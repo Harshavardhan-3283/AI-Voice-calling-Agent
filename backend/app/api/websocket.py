@@ -115,8 +115,8 @@ async def run_call_simulation(lead_name: str, phone: str, scenario: str):
     dialogue_script = [
         {
             "speaker": "AI",
-            "text": f"నమస్కారం {lead_name} గారు, కర్ నిపుణ వాయిస్ AI నుండి కాల్ చేస్తున్నాము. మీరు మా సేవల వివరాలు అడిగారు.",
-            "translation_en": f"Hello {lead_name} garu, calling from Kar Nipuna Voice AI. You requested information about our services.",
+            "text": f"నమస్కారం {lead_name} గారు, Agent వాయిస్ AI నుండి కాల్ చేస్తున్నాము. మీరు మా సేవల వివరాలు అడిగారు.",
+            "translation_en": f"Hello {lead_name} garu, calling from Agent Voice AI. You requested information about our services.",
             "duration": 4
         },
         {

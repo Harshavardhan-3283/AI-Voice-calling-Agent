@@ -589,10 +589,10 @@ export const BillingPage: React.FC<BillingPageProps> = ({ initialClientId }) => 
               {/* Header */}
               <div className="flex justify-between items-start border-b border-zinc-200 pb-4">
                 <div>
-                  <h1 className="text-lg font-black text-zinc-950 tracking-tight">Kar Nipuna Advisors Pvt Ltd</h1>
+                  <h1 className="text-lg font-black text-zinc-950 tracking-tight">Agent Pvt Ltd</h1>
                   <p className="text-zinc-500 text-[11px] mt-0.5">Autonomous AI Calling & Conversation Intelligence</p>
                   <p className="text-zinc-500 text-[11px]">HiTech City, Hyderabad, Telangana 500081</p>
-                  <p className="text-zinc-500 text-[11px] font-mono">GSTIN: 36AAECK9924Q1Z8 • operations@karnipuna.com</p>
+                  <p className="text-zinc-500 text-[11px] font-mono">GSTIN: 36AAECK9924Q1Z8 • operations@agent.com</p>
                 </div>
 
                 <div className="text-right">
@@ -684,7 +684,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ initialClientId }) => 
 
               {/* Footer Note */}
               <div className="pt-4 border-t border-zinc-100 text-[10px] text-zinc-400">
-                Payment is due within 15 days of invoice date. For electronic bank transfer: Kar Nipuna Advisors Pvt Ltd, HDFC Bank, A/C: 50200084920481, IFSC: HDFC0001632.
+                Payment is due within 15 days of invoice date. For electronic bank transfer: Agent Pvt Ltd, HDFC Bank, A/C: 50200084920481, IFSC: HDFC0001632.
               </div>
             </div>
           </div>

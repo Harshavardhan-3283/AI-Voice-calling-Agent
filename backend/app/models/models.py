@@ -219,8 +219,8 @@ class AgentConfig(Base):
     name = Column(String(128), default="Telugu Sales Agent")
     language = Column(String(32), default="Telugu")
     voice_id = Column(String(64), default="te-IN-Standard-A (Female)")
-    greeting_text = Column(Text, default="నమస్కారం! నేను కర్ నిపుణ నుండి కాల్ చేస్తున్నాను. మీరు మా సేవల గురించి వివరాలు కోరారు, నేను మీకు ఎలా సహాయపడగలను?")
-    greeting_text_en = Column(Text, default="Hello! I am calling from Kar Nipuna. You requested details about our services, how can I help you today?")
+    greeting_text = Column(Text, default="నమస్కారం! నేను Agent నుండి కాల్ చేస్తున్నాను. మీరు మా సేవల గురించి వివరాలు కోరారు, నేను మీకు ఎలా సహాయపడగలను?")
+    greeting_text_en = Column(Text, default="Hello! I am calling from Agent. You requested details about our services, how can I help you today?")
     system_instructions = Column(Text, default="You are an empathetic, intelligent Telugu-speaking AI sales assistant. Your goals are: 1. Greet warmly in polite Telugu. 2. Understand customer requirement and budget. 3. Qualify the lead. 4. Offer appointment or consultation. 5. Confirm scheduled date and time.")
     
     max_call_duration_seconds = Column(Integer, default=600)

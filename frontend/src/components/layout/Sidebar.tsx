@@ -57,7 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <div className="min-w-0">
               <div className="text-sm font-semibold text-zinc-900 truncate tracking-tight flex items-center gap-1.5">
-                Kar Nipuna <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600 border border-zinc-200">AI</span>
+                Agent <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600 border border-zinc-200">AI</span>
               </div>
               <div className="text-[11px] text-zinc-500 truncate">Voice Agent CRM</div>
             </div>
@@ -303,7 +303,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="space-y-2">
             <div className="flex items-center gap-2 px-1 text-[11px] text-zinc-600">
               <Building2 className="w-3.5 h-3.5 text-zinc-500" />
-              <span className="truncate font-medium">Kar Nipuna Advisors</span>
+              <span className="truncate font-medium">Agent</span>
             </div>
 
             <div className="flex items-center justify-between pt-1 border-t border-zinc-200/50">

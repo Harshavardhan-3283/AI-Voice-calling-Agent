@@ -1,4 +1,4 @@
-# 🎙️ Kar Nipuna Voice AI CRM Portal
+# 🎙️ Agent Voice AI CRM Portal
 ### Enterprise SaaS Platform for Telugu AI Voice Calling Agent & Conversation Intelligence
 
 A modern, high-performance SaaS CRM operations portal designed specifically to monitor, analyze, and optimize **Autonomous AI Voice Agents** calling leads in **Telugu (`te-IN`)**, qualifying requirements, answering questions from knowledge bases, scheduling appointments, and executing seamless warm transfers to human specialists.
@@ -127,4 +127,4 @@ npm run dev
 ---
 
 ## 📝 License
-Proprietary & Confidential - Built for Kar Nipuna AI Advisors.
+Proprietary & Confidential - Built for Agent.

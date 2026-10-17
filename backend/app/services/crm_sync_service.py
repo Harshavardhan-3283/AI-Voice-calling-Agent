@@ -69,7 +69,7 @@ class CRMSyncService:
                     resp = await client.post(
                         custom_webhook_url,
                         json=payload,
-                        headers={'Content-Type': 'application/json', 'User-Agent': 'KarNipuna-VoiceAgent/2.0'}
+                        headers={'Content-Type': 'application/json', 'User-Agent': 'Agent-VoiceAgent/2.0'}
                     )
                     logger.info(f'[CRM Webhook Dispatch] Target: {custom_webhook_url}, Status: {resp.status_code}')
             except Exception as e:

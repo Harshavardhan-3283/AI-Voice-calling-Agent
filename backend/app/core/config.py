@@ -48,7 +48,7 @@ class Settings(BaseModel):
 
     # Email — onboarding credentials (Resend preferred, SMTP fallback)
     RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
-    RESEND_FROM: str = os.getenv("RESEND_FROM", "Kar Nipuna CRM <onboarding@resend.dev>")
+    RESEND_FROM: str = os.getenv("RESEND_FROM", "Agent CRM <onboarding@resend.dev>")
     SMTP_HOST: str = os.getenv("SMTP_HOST", "")
     SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587") or "587")
     SMTP_USER: str = os.getenv("SMTP_USER", "")
@@ -87,7 +87,7 @@ class Settings(BaseModel):
     SARVAM_DEFAULT_VOICE: str = os.getenv("SARVAM_DEFAULT_VOICE", "pavithra")
 
     # LiveKit Realtime Media configuration
-    LIVEKIT_URL: str = os.getenv("LIVEKIT_URL", "wss://livekit.karnipuna.io")
+    LIVEKIT_URL: str = os.getenv("LIVEKIT_URL", "wss://livekit.agent.io")
     LIVEKIT_API_KEY: str = os.getenv("LIVEKIT_API_KEY", "devkey")
     LIVEKIT_API_SECRET: str = os.getenv("LIVEKIT_API_SECRET", "secret")
 

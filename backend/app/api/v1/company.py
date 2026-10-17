@@ -2214,7 +2214,7 @@ def update_company_profile(
         module="Settings",
         client_name=None,
         previous_value=None,
-        new_value=f"Updated company details: {payload.get('name', 'Kar Nipuna')}",
+        new_value=f"Updated company details: {payload.get('name', 'Agent')}",
         details=payload,
         created_at=now
     )

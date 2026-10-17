@@ -660,7 +660,7 @@ export const SettingsAdminPage: React.FC = () => {
                 <label className="block text-zinc-700 font-semibold mb-1">Email Address *</label>
                 <input
                   type="email"
-                  placeholder="ramesh@karnipuna.com"
+                  placeholder="ramesh@agent.com"
                   value={newAdminForm.email}
                   onChange={(e) => setNewAdminForm({ ...newAdminForm, email: e.target.value })}
                   className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-900 focus:outline-none"

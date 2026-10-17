@@ -174,8 +174,8 @@ class LeadOrchestrator:
         # 2. Plivo Outbound Dispatch
         plivo_result = await plivo_service.initiate_outbound_call(
             to_phone=clean_phone,
-            answer_url="https://api.karnipuna.io/api/v1/telephony/plivo/answer",
-            caller_name="Kar Nipuna Telugu AI"
+            answer_url="https://api.agent.io/api/v1/telephony/plivo/answer",
+            caller_name="Agent Telugu AI"
         )
 
         # 3. LiveKit Room Creation
@@ -308,7 +308,7 @@ class LeadOrchestrator:
                 status="UPCOMING",
                 appointment_source="AI_VOICE_AGENT",
                 call_flow_source=resolved_call_source,
-                location_or_link="https://meet.google.com/karnipuna-voice-ai",
+                location_or_link="https://meet.google.com/agent-voice-ai",
                 notes=f"AI booked site consultation for {name} ({clean_phone}). Interested in {lead_context}, budget ₹1 - 1.25 Cr. Source: {resolved_call_source}.",
                 created_at=now
             )
@@ -396,8 +396,8 @@ class LeadOrchestrator:
         from app.services.follow_up_service import follow_up_service
 
         org_record = db_sql.query(Organization).filter((Organization.id == org_id) | (Organization.slug == org_id)).first()
-        org_name = org_record.name if org_record else "Kar Nipuna Advisors"
-        org_slug = org_record.slug if org_record else "karnipuna"
+        org_name = org_record.name if org_record else "Agent"
+        org_slug = org_record.slug if org_record else "agent"
 
         whatsapp_res = {"status": "SKIPPED"}
         follow_up_res: Dict[str, Any] = {"skipped": True, "reason": "not_run"}

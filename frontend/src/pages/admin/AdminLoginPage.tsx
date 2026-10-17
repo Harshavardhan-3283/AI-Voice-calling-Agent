@@ -42,7 +42,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoggedIn }) =>
           </div>
           <div>
             <h1 className="text-lg font-bold text-white tracking-tight">Company Admin</h1>
-            <p className="text-[11px] text-zinc-500">Kar Nipuna Voice Agent CRM</p>
+            <p className="text-[11px] text-zinc-500">Agent Voice CRM</p>
           </div>
         </div>
 

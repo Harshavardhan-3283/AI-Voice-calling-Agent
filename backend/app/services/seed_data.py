@@ -24,7 +24,7 @@ from app.models.models import (
 
 # Legacy seeded demo tenants + automated-test fixture IDs.
 DEMO_ORG_IDS = (
-    "org_kar_nipuna_01",
+    "org_agent_01",
     "org_aura_realty",
     "org_kims_health",
     "org_apex_edtech",

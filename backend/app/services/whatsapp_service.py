@@ -41,7 +41,7 @@ class WhatsAppService:
     def generate_whatsapp_message(
         self,
         customer_name: str,
-        organization_name: str = "Kar Nipuna Advisors",
+        organization_name: str = "Agent",
         requirement: str = "Consultation",
         appointment_time: Optional[str] = None,
         agent_name: str = "AI Specialist",
@@ -255,7 +255,7 @@ class WhatsAppService:
         self,
         to_phone: str,
         customer_name: str,
-        organization_name: str = "Kar Nipuna Advisors",
+        organization_name: str = "Agent",
         requirement: str = "Consultation",
         appointment_time: Optional[str] = None,
         brochure_url: str = "",

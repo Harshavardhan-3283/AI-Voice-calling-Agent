@@ -86,7 +86,7 @@ Portal: {portal_url}
 For security, you must change this password immediately after your first login.
 Do not share this one-time password with anyone.
 
-— Kar Nipuna AI Voice CRM
+— Agent AI Voice CRM
 """
     html = f"""<!DOCTYPE html>
 <html>
@@ -101,7 +101,7 @@ Do not share this one-time password with anyone.
   </table>
   <p><a href="{portal_url}" style="display:inline-block;background:#18181b;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;">Open Client Portal</a></p>
   <p style="font-size:12px;color:#71717a;">You must change this password after first login.</p>
-  <p style="font-size:12px;color:#a1a1aa;">— Kar Nipuna AI Voice CRM</p>
+  <p style="font-size:12px;color:#a1a1aa;">— Agent AI Voice CRM</p>
 </body>
 </html>"""
     return text, html
@@ -109,7 +109,7 @@ Do not share this one-time password with anyone.
 
 def _send_via_resend(*, to_email: str, subject: str, text: str, html: str) -> Tuple[bool, str]:
     api_key = settings.RESEND_API_KEY
-    from_addr = settings.SMTP_FROM or settings.RESEND_FROM or "Kar Nipuna CRM <onboarding@resend.dev>"
+    from_addr = settings.SMTP_FROM or settings.RESEND_FROM or "Agent CRM <onboarding@resend.dev>"
     try:
         resp = httpx.post(
             "https://api.resend.com/emails",

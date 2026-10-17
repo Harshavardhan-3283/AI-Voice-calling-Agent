@@ -225,7 +225,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                   </div>
                   <div className="bg-white p-2.5 rounded-md border border-emerald-100 text-[11px] text-zinc-700 leading-relaxed font-sans space-y-1">
                     <div className="font-medium text-zinc-900">నమస్కారం {call.lead_name || 'Customer'} గారు! 🙏</div>
-                    <div>Kar Nipuna Advisors తరపున మా Telugu AI Voice Assistant తో మాట్లాడినందుకు ధన్యవాదాలు.</div>
+                    <div>Agent తరపున మా Telugu AI Voice Assistant తో మాట్లాడినందుకు ధన్యవాదాలు.</div>
                     <div className="pt-1 text-[10px] text-emerald-800 font-semibold">
                       📄 బ్రోచర్ లింక్ & అపాయింట్‌మెంట్ వివరాలు షేర్ చేయబడ్డాయి.
                     </div>

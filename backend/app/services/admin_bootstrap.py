@@ -26,7 +26,7 @@ def ensure_admin_passwords() -> None:
         if not primary:
             primary = (
                 db.query(AdminUser)
-                .filter(AdminUser.email.ilike("harsha@karnipuna.com"))
+                .filter(AdminUser.email.ilike("harsha@agent.com"))
                 .first()
             )
         if not primary:
