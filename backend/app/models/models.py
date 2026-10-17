@@ -1,0 +1,506 @@
+import uuid
+from datetime import datetime, timezone
+from sqlalchemy import (
+    Column, String, Integer, Float, Boolean, DateTime, ForeignKey, Text, JSON
+)
+from sqlalchemy.orm import relationship
+from app.core.database import Base
+
+def generate_uuid():
+    return str(uuid.uuid4())
+
+def generate_api_key():
+    return f"kn_live_{uuid.uuid4().hex}"
+
+def utc_now():
+    return datetime.now(timezone.utc)
+
+class Organization(Base):
+    __tablename__ = "organizations"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    name = Column(String(255), nullable=False)
+    slug = Column(String(100), unique=True, nullable=False)
+    api_key = Column(String(128), default=generate_api_key, unique=True)
+    industry = Column(String(128), default="General Business")
+    business_type = Column(String(128), default="Luxury Real Estate")
+    address = Column(Text, nullable=True)
+    plan_tier = Column(String(32), default="GROWTH")  # ENTERPRISE, GROWTH, STARTER
+    selected_rate_id = Column(String(64), nullable=True)
+    rate_per_minute = Column(Float, default=4.50)  # In INR ₹
+    monthly_budget_inr = Column(Float, default=15000.0)
+    daily_call_quota = Column(Integer, default=500)
+    concurrency_limit = Column(Integer, default=5)
+    billing_status = Column(String(32), default="ACTIVE")  # ACTIVE, PENDING, SUSPENDED
+    status = Column(String(32), default="ACTIVE")  # ACTIVE, DEACTIVATED
+    contact_name = Column(String(255), nullable=True)
+    contact_email = Column(String(255), nullable=True)
+    contact_phone = Column(String(32), nullable=True)
+    receiving_phone_number = Column(String(32), nullable=True)  # Inbound Number Calls DID
+    website_url = Column(String(512), nullable=True)
+    logo_url = Column(String(512), nullable=True)
+    timezone = Column(String(64), default="Asia/Kolkata")
+    business_hours_start = Column(String(10), default="09:00")
+    business_hours_end = Column(String(10), default="19:00")
+    created_at = Column(DateTime, default=utc_now)
+
+    users = relationship("User", back_populates="organization", cascade="all, delete-orphan")
+    leads = relationship("Lead", back_populates="organization", cascade="all, delete-orphan")
+    applications = relationship("Application", back_populates="organization", cascade="all, delete-orphan")
+    call_sessions = relationship("CallSession", back_populates="organization", cascade="all, delete-orphan")
+    appointments = relationship("Appointment", back_populates="organization", cascade="all, delete-orphan")
+    agent_configs = relationship("AgentConfig", back_populates="organization", cascade="all, delete-orphan")
+    knowledge_documents = relationship("KnowledgeDocument", back_populates="organization", cascade="all, delete-orphan")
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    name = Column(String(255), nullable=False)
+    email = Column(String(255), unique=True, nullable=False)
+    role = Column(String(32), default="ADMIN")  # ADMIN, MANAGER, OPERATOR, VIEWER
+    avatar_url = Column(String(512), nullable=True)
+    password_hash = Column(String(255), nullable=True)
+    must_change_password = Column(Boolean, default=True)
+    password_changed_at = Column(DateTime, nullable=True)
+    last_login = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    organization = relationship("Organization", back_populates="users")
+
+
+class Lead(Base):
+    __tablename__ = "leads"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    name = Column(String(255), nullable=False)
+    phone = Column(String(32), nullable=False)
+    email = Column(String(255), nullable=True)
+    company = Column(String(255), nullable=True)
+    requirement = Column(String(512), nullable=True)
+    source = Column(String(64), default="Website Form")  # Website Form, Google Ads, Meta Ads, Referral, CSV Import
+    status = Column(String(64), default="NEW")  # NEW, CONTACTED, INTERESTED, QUALIFIED, APPOINTMENT_BOOKED, NOT_INTERESTED, CONVERTED, UNREACHABLE
+    custom_fields = Column(JSON, default=dict)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    organization = relationship("Organization", back_populates="leads")
+    call_sessions = relationship("CallSession", back_populates="lead", cascade="all, delete-orphan", order_by="CallSession.created_at.desc()")
+    appointments = relationship("Appointment", back_populates="lead", cascade="all, delete-orphan")
+
+
+class CallSession(Base):
+    __tablename__ = "call_sessions"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    call_code = Column(String(32), nullable=False, unique=True)  # e.g., CALL-1024
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    lead_id = Column(String(64), ForeignKey("leads.id"), nullable=False)
+    provider_call_id = Column(String(128), nullable=True)
+    direction = Column(String(16), default="OUTBOUND")  # OUTBOUND, INBOUND
+    # Original call-flow source retained across all views:
+    # NUMBER_CALL (inbound), INSTANT_AUTO (form/webhook), INSTANT_MANUAL (CRM dialer)
+    call_source = Column(String(32), default="INSTANT_MANUAL")
+    called_number = Column(String(32), nullable=True)  # Company DID for inbound Number Calls
+    platform_source = Column(String(128), nullable=True)  # Website / Meta / Google / Manual Dialer
+    form_submission_id = Column(String(64), nullable=True)
+    idempotency_key = Column(String(128), nullable=True, unique=True, index=True)
+
+    started_at = Column(DateTime, default=utc_now)
+    answered_at = Column(DateTime, nullable=True)
+    ended_at = Column(DateTime, nullable=True)
+    
+    duration_seconds = Column(Integer, default=0)
+    customer_speaking_seconds = Column(Integer, default=0)
+    ai_speaking_seconds = Column(Integer, default=0)
+
+    # Core AI Status System:
+    # 🤖 AI Handled, 📅 Appointment Booked, 📞 Callback Scheduled, 📵 No Answer, 📵 Busy, ❌ Call Failed, 🚫 Not Interested
+    status = Column(String(64), default="AI_HANDLED")
+    outcome = Column(String(64), default="INTERESTED")  # APPOINTMENT_BOOKED, INTERESTED, QUALIFIED, CALLBACK_REQUESTED, NOT_INTERESTED, UNREACHABLE, FAILED
+
+    recording_id = Column(String(64), nullable=True)
+    ai_participated = Column(Boolean, default=True)
+
+    created_at = Column(DateTime, default=utc_now)
+
+    organization = relationship("Organization", back_populates="call_sessions")
+    lead = relationship("Lead", back_populates="call_sessions")
+    messages = relationship("ConversationMessage", back_populates="call_session", cascade="all, delete-orphan", order_by="ConversationMessage.start_time.asc()")
+    recording = relationship("CallRecording", back_populates="call_session", uselist=False, cascade="all, delete-orphan")
+    intelligence = relationship("CallOutcomeIntelligence", back_populates="call_session", uselist=False, cascade="all, delete-orphan")
+    appointments = relationship("Appointment", back_populates="call_session")
+
+
+class ConversationMessage(Base):
+    __tablename__ = "conversation_messages"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    call_session_id = Column(String(64), ForeignKey("call_sessions.id"), nullable=False)
+    speaker = Column(String(32), nullable=False)  # AI, LEAD
+    text = Column(Text, nullable=False)  # Telugu text
+    translation_en = Column(Text, nullable=True)  # English translation/transliteration
+    start_time = Column(Float, default=0.0)
+    end_time = Column(Float, default=0.0)
+    confidence = Column(Float, default=0.98)
+    language = Column(String(16), default="te-IN")
+    created_at = Column(DateTime, default=utc_now)
+
+    call_session = relationship("CallSession", back_populates="messages")
+
+
+class CallRecording(Base):
+    __tablename__ = "call_recordings"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    call_session_id = Column(String(64), ForeignKey("call_sessions.id"), nullable=False)
+    storage_key = Column(String(255), nullable=False)
+    duration_seconds = Column(Integer, default=0)
+    format = Column(String(16), default="mp3")
+    size_bytes = Column(Integer, default=1048576)
+    waveform_peaks = Column(JSON, default=list)
+    created_at = Column(DateTime, default=utc_now)
+
+    call_session = relationship("CallSession", back_populates="recording")
+
+
+class CallOutcomeIntelligence(Base):
+    __tablename__ = "call_outcome_intelligence"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    call_session_id = Column(String(64), ForeignKey("call_sessions.id"), nullable=False)
+    summary = Column(Text, nullable=False)
+    customer_intent = Column(String(128), default="Interested")
+    lead_quality = Column(String(32), default="High")  # High, Medium, Low
+    requirement = Column(String(255), nullable=True)
+    budget = Column(String(128), nullable=True)
+    timeline = Column(String(128), nullable=True)
+    next_action = Column(String(255), nullable=True)
+    sentiment = Column(String(32), default="Positive")  # Positive, Neutral, Negative
+    key_topics = Column(JSON, default=list)
+    objections = Column(JSON, default=list)
+    questions_asked = Column(JSON, default=list)
+    created_at = Column(DateTime, default=utc_now)
+
+    call_session = relationship("CallSession", back_populates="intelligence")
+
+
+class Appointment(Base):
+    __tablename__ = "appointments"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    lead_id = Column(String(64), ForeignKey("leads.id"), nullable=False)
+    call_session_id = Column(String(64), ForeignKey("call_sessions.id"), nullable=True)
+    title = Column(String(255), nullable=False)
+    scheduled_at = Column(DateTime, nullable=False)
+    status = Column(String(32), default="UPCOMING")  # UPCOMING, COMPLETED, CANCELLED, RESCHEDULED
+    
+    appointment_source = Column(String(64), default="AI_VOICE_AGENT")  # 🤖 AI Booked
+    # Mirrors linked call_session.call_source for view filtering (no duplicate records)
+    call_flow_source = Column(String(32), nullable=True)  # NUMBER_CALL | INSTANT_AUTO | INSTANT_MANUAL
+    notes = Column(Text, nullable=True)
+    location_or_link = Column(String(255), default="Google Meet / Telephonic Consultation")
+    created_at = Column(DateTime, default=utc_now)
+
+    organization = relationship("Organization", back_populates="appointments")
+    lead = relationship("Lead", back_populates="appointments")
+    call_session = relationship("CallSession", back_populates="appointments")
+
+
+class AgentConfig(Base):
+    __tablename__ = "agent_configs"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    name = Column(String(128), default="Telugu Sales Agent")
+    language = Column(String(32), default="Telugu")
+    voice_id = Column(String(64), default="te-IN-Standard-A (Female)")
+    greeting_text = Column(Text, default="నమస్కారం! నేను కర్ నిపుణ నుండి కాల్ చేస్తున్నాను. మీరు మా సేవల గురించి వివరాలు కోరారు, నేను మీకు ఎలా సహాయపడగలను?")
+    greeting_text_en = Column(Text, default="Hello! I am calling from Kar Nipuna. You requested details about our services, how can I help you today?")
+    system_instructions = Column(Text, default="You are an empathetic, intelligent Telugu-speaking AI sales assistant. Your goals are: 1. Greet warmly in polite Telugu. 2. Understand customer requirement and budget. 3. Qualify the lead. 4. Offer appointment or consultation. 5. Confirm scheduled date and time.")
+    
+    max_call_duration_seconds = Column(Integer, default=600)
+    max_retries = Column(Integer, default=3)
+    retry_interval_minutes = Column(Integer, default=30)
+    business_hours_only = Column(Boolean, default=True)
+    allowed_start_time = Column(String(10), default="09:30")
+    allowed_end_time = Column(String(10), default="19:00")
+    
+    recording_enabled = Column(Boolean, default=True)
+    retention_days = Column(Integer, default=90)
+    consent_announcement_enabled = Column(Boolean, default=True)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    organization = relationship("Organization", back_populates="agent_configs")
+
+
+class KnowledgeDocument(Base):
+    __tablename__ = "knowledge_documents"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    title = Column(String(255), nullable=False)
+    doc_type = Column(String(32), default="TEXT")  # TEXT, FAQ, PDF, URL
+    content = Column(Text, nullable=False)
+    source_url = Column(String(512), nullable=True)
+    status = Column(String(32), default="INDEXED")  # INDEXED, PROCESSING, FAILED
+    created_at = Column(DateTime, default=utc_now)
+
+    organization = relationship("Organization", back_populates="knowledge_documents")
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), nullable=True)  # Can be specific client or NULL for platform-wide
+    user_id = Column(String(64), nullable=True)
+    user_name = Column(String(128), default="Harsha Vardhan")
+    action = Column(String(128), nullable=False)
+    module = Column(String(64), default="Master")  # Master, Billing, Finance Setup, API & Integrations, Settings
+    client_name = Column(String(255), nullable=True)
+    previous_value = Column(Text, nullable=True)
+    new_value = Column(Text, nullable=True)
+    details = Column(JSON, default=dict)
+    created_at = Column(DateTime, default=utc_now)
+
+
+class FinanceRate(Base):
+    __tablename__ = "finance_rates"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    service_name = Column(String(128), default="AI Voice Calling")
+    billing_unit = Column(String(32), default="Per Minute")  # Per Minute, Per Hour, Fixed Charge
+    client_rate = Column(Float, default=0.0)  # In INR ₹
+    internal_cost = Column(Float, default=0.0)  # In INR ₹
+    description = Column(Text, nullable=True)
+    effective_from = Column(DateTime, default=utc_now)
+    effective_until = Column(DateTime, nullable=True)  # None = Current active rate
+    status = Column(String(32), default="ACTIVE")  # ACTIVE, DEACTIVATED, ARCHIVED
+    created_by = Column(String(128), default="")
+    created_at = Column(DateTime, default=utc_now)
+
+
+class Invoice(Base):
+    __tablename__ = "invoices"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    invoice_number = Column(String(64), unique=True, nullable=False)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    billing_period_start = Column(DateTime, nullable=False)
+    billing_period_end = Column(DateTime, nullable=False)
+    total_calls = Column(Integer, default=0)
+    total_minutes = Column(Float, default=0.0)
+    rate_applied = Column(Float, default=4.00)
+    usage_charge = Column(Float, default=0.0)
+    additional_charges = Column(Float, default=0.0)
+    discount = Column(Float, default=0.0)
+    tax = Column(Float, default=0.0)  # GST 18%
+    final_amount = Column(Float, default=0.0)
+    status = Column(String(32), default="PENDING")  # PAID, PENDING, OVERDUE
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    organization = relationship("Organization")
+
+
+class IntegrationConfig(Base):
+    __tablename__ = "integration_configs"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    category = Column(String(64), nullable=False)  # Telephony, Speech-to-Text, LLM, Text-to-Speech, Realtime, Firebase, Storage, Calendar
+    provider = Column(String(128), nullable=False)  # Exotel, Whisper, OpenAI, ElevenLabs, Google Cloud, Firebase
+    status = Column(String(32), default="DISCONNECTED")  # CONNECTED, DEGRADED, DISCONNECTED
+    config_masked = Column(JSON, default=dict)  # {"api_key": "••••••••••••7F92", "endpoint": "https://..."}
+    config_secrets = Column(JSON, default=dict)  # stored credentials (never returned to clients)
+    is_enabled = Column(Boolean, default=True)
+    last_checked = Column(DateTime, default=utc_now)
+    usage_stats = Column(JSON, default=dict)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+
+class AdminUser(Base):
+    __tablename__ = "admin_users"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    name = Column(String(255), nullable=False)
+    email = Column(String(255), unique=True, nullable=False)
+    password_hash = Column(String(255), nullable=True)
+    role = Column(String(64), default="SUPER_ADMIN")  # SUPER_ADMIN, ADMIN, FINANCE_ADMIN, OPERATIONS_ADMIN
+    status = Column(String(32), default="ACTIVE")  # ACTIVE, DEACTIVATED
+    last_login = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+
+class WebhookEvent(Base):
+    __tablename__ = "webhook_events"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), nullable=True)
+    event_type = Column(String(64), nullable=False)
+    provider = Column(String(64), default="TELEPHONY")  # TELEPHONY, AI, CALENDAR
+    payload = Column(JSON, default=dict)
+    status = Column(String(32), default="PROCESSED")
+    created_at = Column(DateTime, default=utc_now)
+
+
+class Application(Base):
+    __tablename__ = "applications"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    customer_name = Column(String(255), nullable=False)
+    phone = Column(String(32), nullable=False)
+    email = Column(String(255), nullable=True)
+    form_name = Column(String(128), default="Website Inquiry Form")
+    source_url = Column(String(512), nullable=True)
+    form_data = Column(JSON, default=dict)
+    platform_source = Column(String(128), nullable=True)  # Website, Meta Ads, Google Ads, Zoho, etc.
+    event_id = Column(String(128), nullable=True, unique=True, index=True)  # Idempotency for webhook retries
+    ai_call_status = Column(String(64), default="COMPLETED")  # TRIGGERED, CALL_IN_PROGRESS, COMPLETED, FAILED
+    call_session_id = Column(String(64), ForeignKey("call_sessions.id"), nullable=True)
+    call_outcome = Column(String(64), default="APPOINTMENT_BOOKED")
+    submitted_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime, default=utc_now)
+
+    call_session = relationship("CallSession")
+    organization = relationship("Organization", back_populates="applications")
+
+
+class ClientPaymentPeriod(Base):
+    """Server-side payment/billing period status (replaces localStorage payment flags)."""
+    __tablename__ = "client_payment_periods"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    period_mode = Column(String(16), nullable=False)  # monthly | yearly
+    period_key = Column(String(32), nullable=False)  # e.g. 2026-09 or 2026
+    status = Column(String(16), default="PENDING")  # PAID | PENDING | OVERDUE
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    updated_by = Column(String(128), nullable=True)
+
+
+class FollowUpSettings(Base):
+    """Per-tenant post-call follow-up configuration (secrets stay server-side)."""
+    __tablename__ = "follow_up_settings"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), unique=True, nullable=False, index=True)
+
+    enabled = Column(Boolean, default=False)
+    preferred_channel = Column(String(32), default="WHATSAPP")  # WHATSAPP, SMS, BOTH
+
+    # Content (public)
+    brochure_pdf_url = Column(String(1024), nullable=True)
+    website_url = Column(String(1024), nullable=True)
+    maps_url = Column(String(1024), nullable=True)
+    site_visit_address = Column(Text, nullable=True)
+
+    # Rules
+    rule_interested_send_brochure = Column(Boolean, default=True)
+    rule_appointment_send_confirmation = Column(Boolean, default=True)
+    rule_site_visit_send_location = Column(Boolean, default=True)
+    require_messaging_consent = Column(Boolean, default=True)
+
+    # Templates (public text / Meta template names)
+    templates = Column(JSON, default=dict)
+    # e.g. interested_text, appointment_text, site_visit_text,
+    # wa_template_interested, wa_template_appointment, wa_template_site_visit
+
+    # Provider connection (non-secret display / IDs)
+    whatsapp_phone_number_id = Column(String(128), nullable=True)
+    whatsapp_business_account_id = Column(String(128), nullable=True)
+    whatsapp_configured = Column(Boolean, default=False)
+    sms_provider = Column(String(32), default="MSG91")  # MSG91 | TWILIO
+    sms_sender_id = Column(String(64), nullable=True)
+    sms_configured = Column(Boolean, default=False)
+
+    # Secrets — never returned to API clients
+    secrets = Column(JSON, default=dict)
+    # whatsapp_access_token, sms_auth_key, sms_auth_token, twilio_account_sid, etc.
+
+    test_phone = Column(String(32), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    organization = relationship("Organization")
+
+
+class CallJob(Base):
+    """Persistent outbound call queue — survives process restarts."""
+    __tablename__ = "call_jobs"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    lead_id = Column(String(64), ForeignKey("leads.id"), nullable=True, index=True)
+    phone = Column(String(32), nullable=False)
+    name = Column(String(255), nullable=False)
+    # QUEUED | RUNNING | COMPLETED | FAILED | CANCELLED | DEAD
+    status = Column(String(32), default="QUEUED", index=True)
+    idempotency_key = Column(String(191), unique=True, nullable=False, index=True)
+    call_source = Column(String(32), default="INSTANT_MANUAL")
+    attempts = Column(Integer, default=0)
+    max_attempts = Column(Integer, default=3)
+    next_attempt_at = Column(DateTime, default=utc_now, index=True)
+    last_error = Column(Text, nullable=True)
+    call_session_id = Column(String(64), nullable=True)
+    payload = Column(JSON, default=dict)
+    batch_id = Column(String(64), nullable=True, index=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+
+    organization = relationship("Organization")
+    lead = relationship("Lead")
+
+
+class RateHistory(Base):
+    """Immutable effective-rate ledger when client rates change."""
+    __tablename__ = "rate_history"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    rate_per_minute = Column(Float, nullable=False)
+    previous_rate = Column(Float, nullable=True)
+    effective_from = Column(DateTime, default=utc_now)
+    changed_by = Column(String(128), nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+
+class FollowUpMessage(Base):
+    """Outbound follow-up attempt history with idempotency + delivery tracking."""
+    __tablename__ = "follow_up_messages"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    call_session_id = Column(String(64), ForeignKey("call_sessions.id"), nullable=True, index=True)
+    lead_id = Column(String(64), ForeignKey("leads.id"), nullable=True, index=True)
+
+    idempotency_key = Column(String(191), unique=True, nullable=False, index=True)
+    channel = Column(String(16), nullable=False)  # WHATSAPP | SMS
+    content_type = Column(String(64), default="TEXT")  # TEXT, TEMPLATE, DOCUMENT, LINKS
+    rule_type = Column(String(64), nullable=False)  # INTERESTED, APPOINTMENT_BOOKED, SITE_VISIT, TEST, MANUAL
+    to_phone = Column(String(32), nullable=False)
+    body_preview = Column(Text, nullable=True)
+    payload = Column(JSON, default=dict)
+
+    status = Column(String(32), default="QUEUED")  # QUEUED, SENT, DELIVERED, READ, FAILED, SKIPPED
+    provider = Column(String(64), nullable=True)
+    provider_message_id = Column(String(191), nullable=True, index=True)
+    error_detail = Column(Text, nullable=True)
+    attempt_count = Column(Integer, default=1)
+
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    sent_at = Column(DateTime, nullable=True)
+    delivered_at = Column(DateTime, nullable=True)
+
+    organization = relationship("Organization")
+

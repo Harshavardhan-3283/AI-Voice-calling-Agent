@@ -1,0 +1,181 @@
+from datetime import datetime
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session, joinedload
+from app.core.database import get_db
+from app.core.deps import require_client_org_id
+from app.models.models import Appointment, Lead, CallSession
+from app.schemas.schemas import AppointmentOut, AppointmentCreate, AppointmentUpdate
+
+router = APIRouter()
+
+
+def _serialize_appointment(apt: Appointment) -> AppointmentOut:
+    item = AppointmentOut.model_validate(apt)
+    if apt.lead:
+        item.lead_name = apt.lead.name
+        item.lead_phone = apt.lead.phone
+        item.lead_company = apt.lead.company
+        item.lead_requirement = apt.lead.requirement
+    if apt.call_session:
+        item.call_code = apt.call_session.call_code
+        item.call_direction = apt.call_session.direction
+        item.call_duration_seconds = apt.call_session.duration_seconds
+        item.called_number = apt.call_session.called_number
+        item.platform_source = apt.call_session.platform_source
+        # Prefer denormalized field; fall back to linked call
+        if not item.call_flow_source:
+            item.call_flow_source = apt.call_session.call_source
+    return item
+
+
+@router.get("", response_model=List[AppointmentOut])
+def list_appointments(
+    status: Optional[str] = Query(None, description="UPCOMING, COMPLETED, CANCELLED, RESCHEDULED"),
+    source: Optional[str] = Query(None, description="AI_BOOKED, AI_TRANSFERRED_HUMAN, HUMAN_FOLLOWUP"),
+    organization_id: Optional[str] = Query(None, description="Ignored — scoped from JWT"),
+    call_flow: Optional[str] = Query(
+        None,
+        description="number | instant | NUMBER_CALL | INSTANT_AUTO | INSTANT_MANUAL"
+    ),
+    instant_source: Optional[str] = Query(None, description="AUTO | MANUAL (only with call_flow=instant)"),
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+):
+    query = db.query(Appointment).options(
+        joinedload(Appointment.lead),
+        joinedload(Appointment.call_session)
+    ).order_by(Appointment.scheduled_at.desc())
+    query = query.filter(Appointment.organization_id == org_id)
+
+    if status and status != "ALL":
+        query = query.filter(Appointment.status == status)
+
+    if source and source != "ALL":
+        query = query.filter(Appointment.appointment_source == source)
+
+    appointments = query.all()
+
+    # Filter by call-flow source (same underlying records — no duplicates)
+    flow = (call_flow or "").strip().upper()
+    if flow in ("NUMBER", "NUMBER_CALL", "INBOUND"):
+        appointments = [
+            a for a in appointments
+            if (a.call_flow_source or (a.call_session.call_source if a.call_session else None)) == "NUMBER_CALL"
+            or (a.call_session and a.call_session.direction == "INBOUND")
+        ]
+    elif flow in ("INSTANT", "INSTANT_CALL", "OUTBOUND"):
+        allowed = {"INSTANT_AUTO", "INSTANT_MANUAL"}
+        sub = (instant_source or "").strip().upper()
+        if sub == "AUTO":
+            allowed = {"INSTANT_AUTO"}
+        elif sub == "MANUAL":
+            allowed = {"INSTANT_MANUAL"}
+        appointments = [
+            a for a in appointments
+            if (a.call_flow_source or (a.call_session.call_source if a.call_session else None)) in allowed
+        ]
+    elif flow in ("NUMBER_CALL", "INSTANT_AUTO", "INSTANT_MANUAL"):
+        appointments = [
+            a for a in appointments
+            if (a.call_flow_source or (a.call_session.call_source if a.call_session else None)) == flow
+        ]
+
+    return [_serialize_appointment(apt) for apt in appointments]
+
+
+@router.post("", response_model=AppointmentOut)
+def create_appointment(
+    payload: AppointmentCreate,
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+):
+    call_flow_source = None
+    if payload.call_session_id:
+        linked = db.query(CallSession).filter(
+            CallSession.id == payload.call_session_id,
+            CallSession.organization_id == org_id,
+        ).first()
+        if not linked:
+            raise HTTPException(status_code=404, detail="Call session not found for this client")
+        call_flow_source = linked.call_source
+
+    apt = Appointment(
+        organization_id=org_id,
+        lead_id=payload.lead_id,
+        call_session_id=payload.call_session_id,
+        title=payload.title,
+        scheduled_at=payload.scheduled_at,
+        status=payload.status,
+        appointment_source=payload.appointment_source,
+        call_flow_source=call_flow_source,
+        notes=payload.notes,
+        location_or_link=payload.location_or_link
+    )
+    db.add(apt)
+    db.commit()
+    db.refresh(apt)
+
+    lead = db.query(Lead).filter(Lead.id == payload.lead_id).first()
+    if lead:
+        lead.status = "APPOINTMENT_BOOKED"
+        db.commit()
+
+    apt = db.query(Appointment).options(
+        joinedload(Appointment.lead),
+        joinedload(Appointment.call_session)
+    ).filter(Appointment.id == apt.id).first()
+    return _serialize_appointment(apt)
+
+
+@router.put("/{apt_id}", response_model=AppointmentOut)
+def update_appointment(
+    apt_id: str,
+    payload: AppointmentUpdate,
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+):
+    apt = db.query(Appointment).options(
+        joinedload(Appointment.lead),
+        joinedload(Appointment.call_session)
+    ).filter(Appointment.id == apt_id, Appointment.organization_id == org_id).first()
+    if not apt:
+        raise HTTPException(status_code=404, detail="Appointment not found")
+
+    if payload.title is not None:
+        apt.title = payload.title
+    if payload.scheduled_at is not None:
+        apt.scheduled_at = payload.scheduled_at
+    if payload.status is not None:
+        apt.status = payload.status
+    if payload.appointment_source is not None:
+        apt.appointment_source = payload.appointment_source
+    if payload.notes is not None:
+        apt.notes = payload.notes
+    if payload.location_or_link is not None:
+        apt.location_or_link = payload.location_or_link
+
+    db.commit()
+    db.refresh(apt)
+
+    # Mirror status to Firestore so all views stay consistent
+    try:
+        from app.core.firebase import get_firestore_client
+        fs = get_firestore_client()
+        if fs:
+            fs.collection("appointments").document(apt.id).set({
+                "id": apt.id,
+                "organization_id": apt.organization_id,
+                "status": apt.status,
+                "scheduled_at": apt.scheduled_at.isoformat() if apt.scheduled_at else None,
+                "call_flow_source": apt.call_flow_source,
+                "updated_at": datetime.utcnow().isoformat()
+            }, merge=True)
+            if apt.call_session_id and apt.status:
+                fs.collection("call_sessions").document(apt.call_session_id).set({
+                    "appointment_status": apt.status
+                }, merge=True)
+    except Exception:
+        pass
+
+    return _serialize_appointment(apt)

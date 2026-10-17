@@ -1,0 +1,68 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Client isolation: documents are scoped by organization_id.
+    // Replace request.auth.token.org_id with your Firebase Auth custom claim
+    // once portal authentication is wired. Until then, deny all client SDK writes.
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function clientOrg() {
+      return request.auth.token.org_id;
+    }
+
+    function belongsToClient() {
+      return signedIn() && resource.data.organization_id == clientOrg();
+    }
+
+    function createBelongsToClient() {
+      return signedIn() && request.resource.data.organization_id == clientOrg();
+    }
+
+    match /call_sessions/{id} {
+      allow read: if belongsToClient();
+      allow create: if createBelongsToClient();
+      allow update, delete: if belongsToClient();
+    }
+
+    match /leads/{id} {
+      allow read: if belongsToClient();
+      allow create: if createBelongsToClient();
+      allow update, delete: if belongsToClient();
+    }
+
+    match /appointments/{id} {
+      allow read: if belongsToClient();
+      allow create: if createBelongsToClient();
+      allow update, delete: if belongsToClient();
+    }
+
+    match /applications/{id} {
+      allow read: if belongsToClient();
+      allow create: if createBelongsToClient();
+      allow update, delete: if belongsToClient();
+    }
+
+    match /organizations/{id} {
+      allow read: if signedIn() && id == clientOrg();
+      allow write: if false; // Admin SDK / backend only
+    }
+
+    // Follow-up message history — client SDK read only for own org; writes via Admin SDK
+    match /follow_up_messages/{id} {
+      allow read: if belongsToClient();
+      allow write: if false;
+    }
+    match /follow_up_settings/{orgId} {
+      allow read: if signedIn() && orgId == clientOrg();
+      allow write: if false;
+    }
+
+    // Deny everything else from client SDKs (backend Admin SDK bypasses rules)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,591 @@
+import React, { useState, useEffect } from 'react';
+import {
+  LayoutDashboard,
+  Users,
+  UserPlus,
+  FileSpreadsheet,
+  BadgePercent,
+  Globe,
+  Plug,
+  Settings,
+  ShieldCheck,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  FolderOpen,
+  GraduationCap,
+  LogOut,
+} from 'lucide-react';
+import { AdminDashboardOverviewPage } from './pages/admin/AdminDashboardOverviewPage';
+import { MasterClientsPage } from './pages/admin/MasterClientsPage';
+import { MasterCreationsPage } from './pages/admin/MasterCreationsPage';
+import { RevisionBillingPage } from './pages/admin/RevisionBillingPage';
+import { FinanceSetupPage } from './pages/admin/FinanceSetupPage';
+import { IntegrationsPage } from './pages/admin/IntegrationsPage';
+import { AdminClientFormsPage } from './pages/admin/AdminClientFormsPage';
+import { TrainingRoomPage } from './pages/admin/TrainingRoomPage';
+import { AdminLoginPage } from './pages/admin/AdminLoginPage';
+import { AdminProfilePage } from './pages/admin/AdminProfilePage';
+import { CallDetailDrawer } from './components/calls/CallDetailDrawer';
+import {
+  clearAdminSession,
+  getAdminUser,
+  isAdminAuthenticated,
+} from './services/adminAuth';
+import { api } from './services/api';
+
+const VALID_ADMIN_PAGES = [
+  'dashboard',
+  'master-clients',
+  'master-creations',
+  'training-room',
+  'revision-billing',
+  'finance-setup',
+  'forms',
+  'client-forms',
+  'integrations',
+  'profile',
+];
+
+export function CompanyAdminApp() {
+  const getInitialAdminPage = (): string => {
+    try {
+      const hash = window.location.hash.replace('#', '');
+      // Legacy #settings → profile only
+      if (hash === 'settings') return 'profile';
+      if (hash && VALID_ADMIN_PAGES.includes(hash)) {
+        return hash;
+      }
+      const saved = localStorage.getItem('admin_current_page');
+      if (saved === 'settings') return 'profile';
+      if (saved && VALID_ADMIN_PAGES.includes(saved)) {
+        return saved;
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return 'dashboard';
+  };
+
+  const [authReady, setAuthReady] = useState(false);
+  const [loggedIn, setLoggedIn] = useState(false);
+  const [adminName, setAdminName] = useState<string | null>(null);
+  const [currentPage, setCurrentPageState] = useState<string>(getInitialAdminPage);
+  const [isMasterExpanded, setIsMasterExpanded] = useState<boolean>(true);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!isAdminAuthenticated()) {
+        if (!cancelled) {
+          setLoggedIn(false);
+          setAuthReady(true);
+        }
+        return;
+      }
+      try {
+        const me = await api.adminMe();
+        if (!cancelled) {
+          setLoggedIn(true);
+          setAdminName(me.name || me.email);
+        }
+      } catch {
+        clearAdminSession();
+        if (!cancelled) setLoggedIn(false);
+      } finally {
+        if (!cancelled) setAuthReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const setCurrentPage = (page: string) => {
+    setCurrentPageState(page);
+    try {
+      localStorage.setItem('admin_current_page', page);
+      window.location.hash = page;
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      const hash = window.location.hash.replace('#', '');
+      if (hash && VALID_ADMIN_PAGES.includes(hash)) {
+        setCurrentPageState(hash);
+        localStorage.setItem('admin_current_page', hash);
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  const handleSwitchToClientWorkspace = (orgId: string) => {
+    // Open client dashboard on port 3000
+    window.open(`http://localhost:3000`, '_blank');
+  };
+
+  const renderPageContent = () => {
+    switch (currentPage) {
+      case 'dashboard':
+        return (
+          <AdminDashboardOverviewPage
+            onInspectClient={(clientId) => {
+              setCurrentPage('master-clients');
+            }}
+            onNavigateToSection={(section) => setCurrentPage(section)}
+          />
+        );
+      case 'master-clients':
+        return (
+          <MasterClientsPage
+            onNavigateToRevision={() => setCurrentPage('revision-billing')}
+            onNavigateToBilling={() => setCurrentPage('revision-billing')}
+            onSwitchToWorkspace={handleSwitchToClientWorkspace}
+          />
+        );
+      case 'master-creations':
+        return (
+          <MasterCreationsPage
+            onClientCreated={(clientId) => {
+              // Client created
+            }}
+            onNavigateToClients={() => setCurrentPage('master-clients')}
+          />
+        );
+      case 'training-room':
+        return <TrainingRoomPage />;
+      case 'revision-billing':
+        return <RevisionBillingPage />;
+      case 'finance-setup':
+        return <FinanceSetupPage />;
+      case 'forms':
+      case 'client-forms':
+        return <AdminClientFormsPage />;
+      case 'integrations':
+        return <IntegrationsPage />;
+      case 'profile':
+        return <AdminProfilePage />;
+      default:
+        return (
+          <AdminDashboardOverviewPage
+            onInspectClient={() => setCurrentPage('master-clients')}
+            onNavigateToSection={(section) => setCurrentPage(section)}
+          />
+        );
+    }
+  };
+
+  const getHeaderTitle = () => {
+    switch (currentPage) {
+      case 'dashboard':
+        return 'Company Admin Overview';
+      case 'master-clients':
+        return 'Master → Clients Directory';
+      case 'master-creations':
+        return 'Master → Master Creations';
+      case 'training-room':
+        return 'Training Room';
+      case 'revision-billing':
+        return 'Revision & Billing Engine';
+      case 'finance-setup':
+        return 'Finance Setup & Service Rates';
+      case 'forms':
+      case 'client-forms':
+        return 'Client Forms & API Keys Hub';
+      case 'integrations':
+        return 'API & Integrations Hub';
+      case 'profile':
+        return 'Admin Profile';
+      default:
+        return 'Company Admin Dashboard';
+    }
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-zinc-950 flex items-center justify-center text-sm text-zinc-400">
+        Loading admin…
+      </div>
+    );
+  }
+
+  if (!loggedIn) {
+    return (
+      <AdminLoginPage
+        onLoggedIn={() => {
+          const u = getAdminUser();
+          setAdminName(u?.name || u?.email || 'Admin');
+          setAuthReady(true);
+          setLoggedIn(true);
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-zinc-50 flex text-zinc-900 font-sans antialiased w-full overflow-x-hidden">
+      {/* COMPANY ADMIN SIDEBAR */}
+      <aside
+        className={`fixed top-0 left-0 bottom-0 z-30 bg-zinc-950 border-r border-zinc-800 flex flex-col transition-all duration-200 select-none text-white overflow-y-auto overflow-x-hidden ${
+          isSidebarCollapsed ? 'w-14' : 'w-56'
+        }`}
+      >
+        {/* Branding Header */}
+        <div className="h-16 flex items-center justify-between px-3.5 border-b border-zinc-800/80 shrink-0">
+          {!isSidebarCollapsed && (
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-emerald-500 text-zinc-950 flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
+                CA
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-white truncate tracking-tight flex items-center gap-1.5">
+                  <span>Company Admin</span>
+                </div>
+                <div className="text-[10px] text-zinc-400 truncate">Internal Platform Portal</div>
+              </div>
+            </div>
+          )}
+
+          {isSidebarCollapsed && (
+            <div className="w-8 h-8 mx-auto rounded-xl bg-emerald-500 text-zinc-950 flex items-center justify-center font-black text-xs shadow-sm">
+              CA
+            </div>
+          )}
+
+          <button
+            onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+            className={`p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition ${
+              isSidebarCollapsed ? 'hidden' : 'block'
+            }`}
+            title="Collapse sidebar"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* SIDEBAR NAVIGATION ITEMS (STRICTLY 6 SECTIONS) */}
+        <div className="flex-1 py-4 px-2 space-y-1 overflow-y-auto">
+          {/* 1. Dashboard */}
+          <button
+            onClick={() => setCurrentPage('dashboard')}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+              currentPage === 'dashboard'
+                ? 'bg-zinc-800 text-white font-semibold'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
+            title={isSidebarCollapsed ? 'Dashboard' : undefined}
+          >
+            <LayoutDashboard
+              className={`w-4 h-4 shrink-0 transition-colors ${
+                currentPage === 'dashboard' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+              }`}
+            />
+            {!isSidebarCollapsed && <span className="truncate flex-1 text-left">Dashboard</span>}
+            {currentPage === 'dashboard' && (
+              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            )}
+          </button>
+
+          {/* 2. Master Accordion (Clients, Master Creations) */}
+          <div>
+            <button
+              onClick={() => {
+                if (isSidebarCollapsed) {
+                  setIsSidebarCollapsed(false);
+                  setIsMasterExpanded(true);
+                  setCurrentPage('master-clients');
+                } else {
+                  setIsMasterExpanded(!isMasterExpanded);
+                }
+              }}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+                currentPage.startsWith('master')
+                  ? 'text-white'
+                  : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+              } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
+              title={isSidebarCollapsed ? 'Master' : undefined}
+            >
+              <FolderOpen
+                className={`w-4 h-4 shrink-0 transition-colors ${
+                  currentPage.startsWith('master') ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+                }`}
+              />
+              {!isSidebarCollapsed && (
+                <>
+                  <span className="truncate flex-1 text-left font-semibold">Master</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-zinc-500 transition-transform ${
+                      isMasterExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
+                </>
+              )}
+            </button>
+
+            {/* Master Nested Items */}
+            {!isSidebarCollapsed && isMasterExpanded && (
+              <div className="pl-6 pr-1 py-1 space-y-1">
+                {/* Master -> Clients */}
+                <button
+                  onClick={() => setCurrentPage('master-clients')}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition relative ${
+                    currentPage === 'master-clients'
+                      ? 'bg-zinc-800/80 text-white font-semibold'
+                      : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5 text-zinc-400" />
+                  <span className="truncate">Clients</span>
+                  {currentPage === 'master-clients' && (
+                    <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-emerald-400 rounded-r" />
+                  )}
+                </button>
+
+                {/* Master -> Master Creations */}
+                <button
+                  onClick={() => setCurrentPage('master-creations')}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition relative ${
+                    currentPage === 'master-creations'
+                      ? 'bg-zinc-800/80 text-white font-semibold'
+                      : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
+                  }`}
+                >
+                  <UserPlus className="w-3.5 h-3.5 text-zinc-400" />
+                  <span className="truncate">Master Creations</span>
+                  {currentPage === 'master-creations' && (
+                    <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-emerald-400 rounded-r" />
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 3. Training Room */}
+          <button
+            onClick={() => setCurrentPage('training-room')}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+              currentPage === 'training-room'
+                ? 'bg-zinc-800 text-white font-semibold'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
+            title={isSidebarCollapsed ? 'Training Room' : undefined}
+          >
+            <GraduationCap
+              className={`w-4 h-4 shrink-0 transition-colors ${
+                currentPage === 'training-room' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+              }`}
+            />
+            {!isSidebarCollapsed && <span className="truncate flex-1 text-left">Training Room</span>}
+            {currentPage === 'training-room' && (
+              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            )}
+          </button>
+
+          {/* 4. Revision & Billing (Combined) */}
+          <button
+            onClick={() => setCurrentPage('revision-billing')}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+              currentPage === 'revision-billing'
+                ? 'bg-zinc-800 text-white font-semibold'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
+            title={isSidebarCollapsed ? 'Revision & Billing' : undefined}
+          >
+            <FileSpreadsheet
+              className={`w-4 h-4 shrink-0 transition-colors ${
+                currentPage === 'revision-billing' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+              }`}
+            />
+            {!isSidebarCollapsed && <span className="truncate flex-1 text-left">Revision & Billing</span>}
+            {currentPage === 'revision-billing' && (
+              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            )}
+          </button>
+
+          {/* 4. Finance Setup */}
+          <button
+            onClick={() => setCurrentPage('finance-setup')}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+              currentPage === 'finance-setup'
+                ? 'bg-zinc-800 text-white font-semibold'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
+            title={isSidebarCollapsed ? 'Finance Setup' : undefined}
+          >
+            <BadgePercent
+              className={`w-4 h-4 shrink-0 transition-colors ${
+                currentPage === 'finance-setup' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+              }`}
+            />
+            {!isSidebarCollapsed && <span className="truncate flex-1 text-left">Finance Setup</span>}
+            {currentPage === 'finance-setup' && (
+              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            )}
+          </button>
+
+          {/* 5. Client Forms */}
+          <button
+            onClick={() => setCurrentPage('forms')}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+              currentPage === 'forms' || currentPage === 'client-forms'
+                ? 'bg-zinc-800 text-white font-semibold'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
+            title={isSidebarCollapsed ? 'Client Forms' : undefined}
+          >
+            <Globe
+              className={`w-4 h-4 shrink-0 transition-colors ${
+                currentPage === 'forms' || currentPage === 'client-forms'
+                  ? 'text-emerald-400'
+                  : 'text-zinc-400 group-hover:text-zinc-200'
+              }`}
+            />
+            {!isSidebarCollapsed && (
+              <div className="flex items-center justify-between flex-1 truncate">
+                <span className="truncate">Client Forms</span>
+                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-emerald-400 border border-emerald-500/30">
+                  API
+                </span>
+              </div>
+            )}
+            {(currentPage === 'forms' || currentPage === 'client-forms') && (
+              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            )}
+          </button>
+
+          {/* 6. API & Integrations */}
+          <button
+            onClick={() => setCurrentPage('integrations')}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+              currentPage === 'integrations'
+                ? 'bg-zinc-800 text-white font-semibold'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
+            title={isSidebarCollapsed ? 'API & Integrations' : undefined}
+          >
+            <Plug
+              className={`w-4 h-4 shrink-0 transition-colors ${
+                currentPage === 'integrations' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+              }`}
+            />
+            {!isSidebarCollapsed && <span className="truncate flex-1 text-left">API & Integrations</span>}
+            {currentPage === 'integrations' && (
+              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            )}
+          </button>
+
+        </div>
+
+        {/* Expand Collapse Toggle */}
+        {isSidebarCollapsed && (
+          <div className="p-2 border-t border-zinc-800 flex justify-center">
+            <button
+              onClick={() => setIsSidebarCollapsed(false)}
+              className="p-1.5 text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-md transition"
+              title="Expand sidebar"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Footer — profile gear opens profile only (no Settings nav item) */}
+        <div className="border-t border-zinc-800/80 p-3 bg-zinc-950">
+          {!isSidebarCollapsed ? (
+            <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
+                  {(adminName || 'A').slice(0, 2).toUpperCase()}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-white truncate">{adminName || 'Admin'}</div>
+                  <div className="text-[10px] text-zinc-400 truncate flex items-center gap-1">
+                    <ShieldCheck className="w-3 h-3 text-emerald-400" /> Platform Admin
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                title="Admin Profile"
+                onClick={() => setCurrentPage('profile')}
+                className={`p-1.5 rounded-lg transition ${
+                  currentPage === 'profile'
+                    ? 'text-emerald-400 bg-zinc-800'
+                    : 'text-zinc-500 hover:text-white hover:bg-zinc-800'
+                }`}
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Sign out"
+                onClick={() => {
+                  clearAdminSession();
+                  setLoggedIn(false);
+                }}
+                className="p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-zinc-800"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-2">
+              <button
+                type="button"
+                title="Admin Profile"
+                onClick={() => setCurrentPage('profile')}
+                className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-bold"
+              >
+                {(adminName || 'A').slice(0, 1).toUpperCase()}
+              </button>
+              <button
+                type="button"
+                title="Admin Profile"
+                onClick={() => setCurrentPage('profile')}
+                className={`p-1 rounded-lg transition ${
+                  currentPage === 'profile' ? 'text-emerald-400' : 'text-zinc-500 hover:text-white'
+                }`}
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* MAIN CONTENT WORKSPACE */}
+      <div
+        className={`min-w-0 flex-1 w-full flex flex-col transition-all duration-200 overflow-x-hidden ${
+          isSidebarCollapsed ? 'ml-14' : 'ml-56'
+        }`}
+      >
+        {/* Top Header */}
+        <header className="h-16 bg-white border-b border-zinc-200 px-6 flex items-center sticky top-0 z-20 shadow-2xs shrink-0">
+          <h1 className="text-base font-bold text-zinc-900 tracking-tight flex items-center gap-2">
+            <span>{getHeaderTitle()}</span>
+          </h1>
+        </header>
+
+        {/* Page Content Body */}
+        <main className="flex-1 p-4 md:p-6 w-full max-w-full overflow-x-hidden box-border">
+          {renderPageContent()}
+        </main>
+      </div>
+
+      {/* Call Detail Drawer (if opened from any call preview) */}
+      <CallDetailDrawer
+        callId={selectedCallId}
+        onClose={() => setSelectedCallId(null)}
+      />
+    </div>
+  );
+}
+
+export default CompanyAdminApp;
+

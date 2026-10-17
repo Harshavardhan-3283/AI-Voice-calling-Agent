@@ -1,0 +1,245 @@
+"""Client and admin portal authentication endpoints."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.deps import get_current_admin, get_current_user
+from app.models.models import AdminUser, Organization, User
+from app.services.auth_service import (
+    create_access_token,
+    create_admin_access_token,
+    hash_password,
+    verify_password,
+)
+
+router = APIRouter(tags=["Auth"])
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3)
+    password: str = Field(min_length=1)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+def _user_payload(user: User, org: Optional[Organization] = None) -> Dict[str, Any]:
+    return {
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+        "role": user.role,
+        "organization_id": user.organization_id,
+        "organization_name": org.name if org else None,
+        "must_change_password": bool(user.must_change_password),
+        "avatar_url": user.avatar_url,
+    }
+
+
+@router.post("/login")
+def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    email = payload.email.strip().lower()
+    user = db.query(User).filter(User.email == email).first()
+    if not user:
+        # Case-insensitive fallback for legacy seed emails
+        user = db.query(User).filter(User.email.ilike(email)).first()
+
+    if not user or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+
+    org = db.query(Organization).filter(Organization.id == user.organization_id).first()
+    # Deactivated clients may still sign in to view historical records;
+    # new outbound calls are blocked elsewhere.
+
+    user.last_login = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(user)
+
+    token = create_access_token(
+        user_id=user.id,
+        email=user.email,
+        organization_id=user.organization_id,
+        role=user.role or "ADMIN",
+        must_change_password=bool(user.must_change_password),
+    )
+
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "must_change_password": bool(user.must_change_password),
+        "user": _user_payload(user, org),
+    }
+
+
+@router.post("/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        )
+
+    if payload.current_password == payload.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from the one-time password",
+        )
+
+    if len(payload.new_password.strip()) < 8:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be at least 8 characters",
+        )
+
+    current_user.password_hash = hash_password(payload.new_password)
+    current_user.must_change_password = False
+    current_user.password_changed_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(current_user)
+
+    org = db.query(Organization).filter(Organization.id == current_user.organization_id).first()
+    token = create_access_token(
+        user_id=current_user.id,
+        email=current_user.email,
+        organization_id=current_user.organization_id,
+        role=current_user.role or "ADMIN",
+        must_change_password=False,
+    )
+
+    return {
+        "success": True,
+        "message": "Password updated successfully",
+        "access_token": token,
+        "token_type": "bearer",
+        "must_change_password": False,
+        "user": _user_payload(current_user, org),
+    }
+
+
+@router.get("/me")
+def me(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    org = db.query(Organization).filter(Organization.id == current_user.organization_id).first()
+    return _user_payload(current_user, org)
+
+
+@router.get("/profile")
+def get_client_profile(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Logged-in client profile: account + business details for the Settings page."""
+    org = db.query(Organization).filter(Organization.id == current_user.organization_id).first()
+    return {
+        "user": _user_payload(current_user, org),
+        "organization": None
+        if not org
+        else {
+            "id": org.id,
+            "name": org.name,
+            "slug": org.slug,
+            "business_type": org.business_type or org.industry,
+            "address": org.address,
+            "contact_name": org.contact_name,
+            "contact_email": org.contact_email,
+            "contact_phone": org.contact_phone,
+            "timezone": org.timezone,
+            "business_hours_start": org.business_hours_start,
+            "business_hours_end": org.business_hours_end,
+            "status": org.status,
+            "billing_status": org.billing_status,
+            "website_url": org.website_url,
+            "receiving_phone_number": org.receiving_phone_number,
+            "created_at": org.created_at.isoformat() if org.created_at else None,
+        },
+    }
+
+
+# ==========================================
+# PLATFORM ADMIN AUTH
+# ==========================================
+
+def _admin_payload(admin: AdminUser) -> Dict[str, Any]:
+    return {
+        "id": admin.id,
+        "name": admin.name,
+        "email": admin.email,
+        "role": admin.role,
+        "status": admin.status,
+        "portal": "admin",
+    }
+
+
+@router.post("/admin/login")
+def admin_login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    email = payload.email.strip().lower()
+    admin = db.query(AdminUser).filter(AdminUser.email == email).first()
+    if not admin:
+        admin = db.query(AdminUser).filter(AdminUser.email.ilike(email)).first()
+
+    if not admin or not verify_password(payload.password, admin.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid admin email or password",
+        )
+    if (admin.status or "").upper() != "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin account is deactivated",
+        )
+
+    admin.last_login = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(admin)
+
+    token = create_admin_access_token(
+        admin_id=admin.id,
+        email=admin.email,
+        role=admin.role or "ADMIN",
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "admin": _admin_payload(admin),
+    }
+
+
+@router.get("/admin/me")
+def admin_me(current_admin: AdminUser = Depends(get_current_admin)) -> Dict[str, Any]:
+    return _admin_payload(current_admin)
+
+
+@router.post("/admin/change-password")
+def admin_change_password(
+    payload: ChangePasswordRequest,
+    current_admin: AdminUser = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    if not verify_password(payload.current_password, current_admin.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Current password is incorrect",
+        )
+    current_admin.password_hash = hash_password(payload.new_password)
+    db.commit()
+    return {
+        "success": True,
+        "message": "Admin password updated successfully",
+    }

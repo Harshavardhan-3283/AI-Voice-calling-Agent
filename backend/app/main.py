@@ -1,0 +1,89 @@
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.core.config import settings
+from app.core.database import Base, engine
+from app.services.seed_data import seed_database
+from app.api.v1 import (
+    analytics, calls, leads, appointments, agent,
+    settings as settings_routes, webhooks, storage,
+    firebase_routes, integrations, campaigns, applications, company, auth,
+    follow_up,
+)
+from app.api import websocket
+
+def _cors_origins() -> list:
+    raw = (settings.CORS_ORIGINS or "").strip()
+    origins = [o.strip() for o in raw.split(",") if o.strip()]
+    for extra in (settings.FRONTEND_CLIENT_URL, settings.FRONTEND_ADMIN_URL):
+        if extra and extra not in origins:
+            origins.append(extra)
+    # Always allow local Vite portals (any common port)
+    for o in (
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:3001",
+    ):
+        if o not in origins:
+            origins.append(o)
+    return origins
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Initialize Database & Seed (does NOT wipe existing clients)
+    from app.core.schema_migrate import ensure_all_schema
+    from app.services.admin_bootstrap import ensure_admin_passwords
+    from app.services.call_queue_service import start_call_queue_worker, stop_call_queue_worker
+    import app.models  # noqa: F401 — register all SQLAlchemy models for create_all
+
+    Base.metadata.create_all(bind=engine)
+    ensure_all_schema()
+    seed_database()
+    ensure_admin_passwords()
+    if settings.CALL_QUEUE_WORKER_ENABLED:
+        start_call_queue_worker()
+    yield
+    stop_call_queue_worker()
+
+app = FastAPI(
+    title=settings.PROJECT_NAME,
+    version=settings.VERSION,
+    description="Enterprise SaaS CRM Portal for Telugu AI Voice Calling Agent & Conversation Intelligence Platform",
+    lifespan=lifespan
+)
+
+# CORS — explicit origins + localhost regex so Vite --host / alternate ports still work
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins(),
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Telephony-Signature", "X-Idempotency-Key", "Accept"],
+)
+
+# API Routers
+app.include_router(auth.router, prefix="/api/v1/auth", tags=["Auth"])
+app.include_router(company.router, prefix="/api/v1/company", tags=["Company Admin"])
+app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytics"])
+app.include_router(calls.router, prefix="/api/v1/calls", tags=["Calls"])
+app.include_router(applications.router, prefix="/api/v1/applications", tags=["Applications"])
+app.include_router(leads.router, prefix="/api/v1/leads", tags=["Leads"])
+app.include_router(campaigns.router, prefix="/api/v1/campaigns", tags=["Campaigns"])
+app.include_router(appointments.router, prefix="/api/v1/appointments", tags=["Appointments"])
+app.include_router(agent.router, prefix="/api/v1/agent", tags=["Agent"])
+app.include_router(integrations.router, prefix="/api/v1/integrations", tags=["Integrations"])
+app.include_router(settings_routes.router, prefix="/api/v1/settings", tags=["Settings"])
+app.include_router(follow_up.router, prefix="/api/v1/follow-up", tags=["Post-Call Follow-up"])
+app.include_router(firebase_routes.router, prefix="/api/v1/firebase", tags=["Firebase"])
+app.include_router(webhooks.router, prefix="/api/v1/webhooks", tags=["Webhooks"])
+app.include_router(storage.router, prefix="/api/v1/storage", tags=["Storage"])
+
+# WebSocket router
+app.include_router(websocket.router, tags=["WebSocket"])
+
+@app.get("/health")
+def health_check():
+    return {"status": "healthy", "service": "Voice AI CRM Portal", "version": settings.VERSION}

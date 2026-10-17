@@ -1,0 +1,875 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  PhoneCall,
+  PhoneIncoming,
+  PhoneOutgoing,
+  Search,
+  RefreshCw,
+  AlertCircle,
+  Eye,
+  IndianRupee,
+  Clock,
+  CheckCircle2,
+  AlertTriangle,
+  CreditCard,
+  CalendarDays,
+} from 'lucide-react';
+import { CallSession } from '../types';
+import { api } from '../services/api';
+import { CallStatusBadge, normalizeCallStatus, PlatformCallStatus } from '../components/calls/CallStatusBadge';
+import {
+  getClientOrganizationId,
+  callSourceLabel,
+  formatCallDuration,
+  formatDateTime,
+  calculateBillAmount,
+  formatBillAmount,
+} from '../services/clientContext';
+
+interface CallsPageProps {
+  onSelectCall?: (call: CallSession) => void;
+  onOpenSimulator?: () => void;
+  onNavigateTab?: (tab: 'number' | 'forms') => void;
+  activeTab?: 'number' | 'forms';
+}
+
+type PeriodMode = 'daily' | 'monthly' | 'yearly';
+type PaymentStatus = 'PAID' | 'PENDING' | 'OVERDUE';
+
+interface PeriodAggregate {
+  key: string;
+  label: string;
+  allCalls: number;
+  numberCalls: number;
+  instantCalls: number;
+  durationSeconds: number;
+  bill: number;
+  payment: PaymentStatus;
+  calls: CallSession[];
+}
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function pad2(n: number) {
+  return String(n).padStart(2, '0');
+}
+
+function localYMD(d = new Date()) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function paymentMapKey(orgId: string, mode: PeriodMode, key: string) {
+  return `${orgId}|${mode}|${key}`;
+}
+
+function readPaymentFromMap(
+  map: Record<string, PaymentStatus>,
+  orgId: string,
+  mode: PeriodMode,
+  key: string,
+  isCurrent: boolean
+): PaymentStatus {
+  const saved = map[paymentMapKey(orgId, mode, key)];
+  if (saved === 'PAID' || saved === 'PENDING' || saved === 'OVERDUE') return saved;
+  return isCurrent ? 'PENDING' : 'PENDING';
+}
+
+function callDay(iso?: string): string {
+  if (!iso) return '';
+  try {
+    const dt = new Date(iso);
+    if (!Number.isNaN(dt.getTime())) return localYMD(dt);
+  } catch {
+    /* fall through */
+  }
+  return iso.slice(0, 10);
+}
+
+function isNumberCall(c: CallSession) {
+  return c.call_source === 'NUMBER_CALL' || c.direction === 'INBOUND';
+}
+
+function isInstantCall(c: CallSession) {
+  return c.call_source === 'INSTANT_AUTO' || c.call_source === 'INSTANT_MANUAL';
+}
+
+function paymentBadgeCls(status: PaymentStatus) {
+  if (status === 'PAID') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+  if (status === 'OVERDUE') return 'bg-red-50 text-red-800 border-red-200';
+  return 'bg-amber-50 text-amber-800 border-amber-200';
+}
+
+function paymentLabel(status: PaymentStatus) {
+  if (status === 'PAID') return 'Paid';
+  if (status === 'OVERDUE') return 'Overdue';
+  return 'Pending';
+}
+
+function monthLastDay(year: number, month: number) {
+  return new Date(year, month, 0).getDate();
+}
+
+/**
+ * Calls page
+ * - Daily: day stats + that day's call records
+ * - Monthly: year + month dropdown → top = that month stats, bottom = that month's all calls
+ * - Yearly: year-wise summary rows
+ */
+export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
+  const orgId = getClientOrganizationId();
+  const [rawCalls, setRawCalls] = useState<CallSession[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const now = new Date();
+  const [periodMode, setPeriodMode] = useState<PeriodMode>('monthly');
+  const [selectedYear, setSelectedYear] = useState(now.getFullYear());
+  /** null = None (no month selected) */
+  const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
+  const [selectedDay, setSelectedDay] = useState(() => localYMD());
+  const [sourceFilter, setSourceFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | PlatformCallStatus>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [paymentTick, setPaymentTick] = useState(0);
+  const [paymentMap, setPaymentMap] = useState<Record<string, PaymentStatus>>({});
+
+  const selectedMonthKey =
+    selectedMonth != null ? `${selectedYear}-${pad2(selectedMonth)}` : null;
+
+  const fetchRange = useMemo(() => {
+    if (periodMode === 'daily') {
+      return { from: selectedDay, to: selectedDay };
+    }
+    if (periodMode === 'monthly') {
+      // None → whole year; specific month → that month only
+      if (selectedMonth == null || !selectedMonthKey) {
+        return { from: `${selectedYear}-01-01`, to: `${selectedYear}-12-31` };
+      }
+      const last = monthLastDay(selectedYear, selectedMonth);
+      return {
+        from: `${selectedMonthKey}-01`,
+        to: `${selectedMonthKey}-${pad2(last)}`,
+      };
+    }
+    const endY = new Date().getFullYear();
+    return { from: `${endY - 5}-01-01`, to: `${endY}-12-31` };
+  }, [periodMode, selectedDay, selectedYear, selectedMonth, selectedMonthKey]);
+
+  const loadCalls = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await api.getCalls({
+        organization_id: orgId,
+        search: searchQuery || undefined,
+        call_source: sourceFilter !== 'ALL' ? sourceFilter : undefined,
+        date_from: fetchRange.from,
+        date_to: fetchRange.to,
+        limit: 200,
+      });
+      setRawCalls(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      console.error(err);
+      setError(err?.message || 'Failed to load calls');
+      setRawCalls([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [orgId, searchQuery, sourceFilter, fetchRange.from, fetchRange.to]);
+
+  const handleRefresh = () => {
+    // Month filter always resets to None on refresh
+    setSelectedMonth(null);
+    loadCalls();
+  };
+
+  useEffect(() => {
+    const t = setTimeout(loadCalls, 150);
+    return () => clearTimeout(t);
+  }, [loadCalls]);
+
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const rows = await api.getClientPaymentPeriods();
+        if (cancelled) return;
+        const next: Record<string, PaymentStatus> = {};
+        for (const r of rows || []) {
+          const st = (r.status || '').toUpperCase();
+          if (st === 'PAID' || st === 'PENDING' || st === 'OVERDUE') {
+            next[paymentMapKey(orgId, r.period_mode as PeriodMode, r.period_key)] = st;
+          }
+        }
+        setPaymentMap(next);
+      } catch {
+        /* keep prior */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [orgId, paymentTick]);
+
+  const handlePeriodModeChange = (mode: PeriodMode) => {
+    setPeriodMode(mode);
+    const n = new Date();
+    // Always reset month filter to None when switching Daily / Monthly / Yearly
+    setSelectedMonth(null);
+    if (mode === 'daily') setSelectedDay(localYMD(n));
+    if (mode === 'monthly' || mode === 'yearly') setSelectedYear(n.getFullYear());
+  };
+
+  const setPaymentForKey = (_mode: PeriodMode, _key: string, _status: PaymentStatus) => {
+    /* Payment status is admin-managed via Revision & Billing — clients read only */
+  };
+
+  const hasCallTime = (c: CallSession) => Boolean(c.started_at);
+
+  const matchesStatus = (c: CallSession) => {
+    if (statusFilter === 'ALL') return true;
+    return (
+      normalizeCallStatus(c.status, c.outcome, c.duration_seconds) === statusFilter
+    );
+  };
+
+  // Calls for the selected day / month — all statuses with a date/time (not appointments-only)
+  const scopedCalls = useMemo(() => {
+    let list: CallSession[] = [];
+    if (periodMode === 'daily') {
+      list = rawCalls.filter((c) => callDay(c.started_at) === selectedDay);
+    } else if (periodMode === 'monthly') {
+      if (selectedMonth == null || !selectedMonthKey) list = [];
+      else list = rawCalls.filter((c) => callDay(c.started_at).startsWith(selectedMonthKey));
+    } else {
+      list = rawCalls;
+    }
+    return list.filter((c) => hasCallTime(c) && matchesStatus(c));
+  }, [rawCalls, periodMode, selectedDay, selectedMonth, selectedMonthKey, statusFilter]);
+
+  /** Month-wise rows when Monthly + month = None */
+  const monthlyOverviewRows: PeriodAggregate[] = useMemo(() => {
+    void paymentTick;
+    if (periodMode !== 'monthly' || selectedMonth != null) return [];
+    const nowD = new Date();
+    const currentKey = `${nowD.getFullYear()}-${pad2(nowD.getMonth() + 1)}`;
+    const byMonth = new Map<string, CallSession[]>();
+    for (let m = 1; m <= 12; m++) byMonth.set(`${selectedYear}-${pad2(m)}`, []);
+    for (const c of rawCalls) {
+      if (!c.started_at) continue;
+      if (
+        statusFilter !== 'ALL' &&
+        normalizeCallStatus(c.status, c.outcome, c.duration_seconds) !== statusFilter
+      ) {
+        continue;
+      }
+      const day = callDay(c.started_at);
+      if (!day.startsWith(String(selectedYear))) continue;
+      const key = day.slice(0, 7);
+      if (!byMonth.has(key)) byMonth.set(key, []);
+      byMonth.get(key)!.push(c);
+    }
+    return Array.from(byMonth.keys())
+      .sort()
+      .reverse()
+      .filter((key) => (byMonth.get(key)?.length || 0) > 0 || key === currentKey)
+      .map((key) => {
+        const list = byMonth.get(key) || [];
+        const [y, m] = key.split('-').map(Number);
+        const durationSeconds = list.reduce((a, c) => a + (c.duration_seconds || 0), 0);
+        const bill =
+          Math.round(list.reduce((a, c) => a + calculateBillAmount(c.duration_seconds), 0) * 100) / 100;
+        return {
+          key,
+          label: `${MONTH_NAMES[m - 1]} ${y}`,
+          allCalls: list.length,
+          numberCalls: list.filter(isNumberCall).length,
+          instantCalls: list.filter(isInstantCall).length,
+          durationSeconds,
+          bill,
+          payment: readPaymentFromMap(paymentMap, orgId, 'monthly', key, key === currentKey),
+          calls: list,
+        };
+      });
+  }, [rawCalls, periodMode, selectedMonth, selectedYear, orgId, paymentTick, statusFilter]);
+
+  const monthStats = useMemo(() => {
+    void paymentTick;
+    const list = scopedCalls;
+    const secs = list.reduce((a, c) => a + (c.duration_seconds || 0), 0);
+    const bill = Math.round(list.reduce((a, c) => a + calculateBillAmount(c.duration_seconds), 0) * 100) / 100;
+    const nowD = new Date();
+    const isCurrentMonth =
+      selectedMonth != null &&
+      selectedYear === nowD.getFullYear() &&
+      selectedMonth === nowD.getMonth() + 1;
+    const isCurrentDay = selectedDay === localYMD();
+    const paymentKey =
+      periodMode === 'daily' ? selectedDay : selectedMonthKey || `${selectedYear}-00`;
+    return {
+      all: list.length,
+      number: list.filter(isNumberCall).length,
+      instant: list.filter(isInstantCall).length,
+      secs,
+      bill,
+      payment: readPaymentFromMap(
+        paymentMap,
+        orgId,
+        periodMode === 'daily' ? 'daily' : 'monthly',
+        paymentKey,
+        periodMode === 'daily' ? isCurrentDay : isCurrentMonth
+      ),
+      label:
+        periodMode === 'daily'
+          ? selectedDay
+          : selectedMonth != null
+            ? `${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`
+            : `Select a month · ${selectedYear}`,
+      hasMonth: selectedMonth != null,
+    };
+  }, [
+    scopedCalls,
+    paymentTick,
+    orgId,
+    periodMode,
+    selectedDay,
+    selectedMonthKey,
+    selectedYear,
+    selectedMonth,
+  ]);
+
+  // Yearly summary rows
+  const yearlyRows: PeriodAggregate[] = useMemo(() => {
+    void paymentTick;
+    const nowY = new Date().getFullYear();
+    const byYear = new Map<string, CallSession[]>();
+    for (let y = nowY; y >= nowY - 5; y--) byYear.set(String(y), []);
+    for (const c of rawCalls) {
+      const y = callDay(c.started_at).slice(0, 4);
+      if (!byYear.has(y)) byYear.set(y, []);
+      byYear.get(y)!.push(c);
+    }
+    return Array.from(byYear.keys())
+      .sort()
+      .reverse()
+      .map((key) => {
+        const list = byYear.get(key) || [];
+        const durationSeconds = list.reduce((a, c) => a + (c.duration_seconds || 0), 0);
+        const bill =
+          Math.round(list.reduce((a, c) => a + calculateBillAmount(c.duration_seconds), 0) * 100) / 100;
+        return {
+          key,
+          label: key,
+          allCalls: list.length,
+          numberCalls: list.filter(isNumberCall).length,
+          instantCalls: list.filter(isInstantCall).length,
+          durationSeconds,
+          bill,
+          payment: readPaymentFromMap(paymentMap, orgId, 'yearly', key, key === String(nowY)),
+          calls: list,
+        };
+      });
+  }, [rawCalls, orgId, paymentTick]);
+
+  const renderCallRecords = (list: CallSession[], emptyMsg: string) => (
+    <div className="overflow-x-auto">
+      {list.length === 0 ? (
+        <div className="p-12 text-center text-zinc-400 text-xs">{emptyMsg}</div>
+      ) : (
+        <table className="w-full text-left text-xs">
+          <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
+            <tr>
+              <th className="px-4 py-3 font-semibold">Type</th>
+              <th className="px-4 py-3 font-semibold">Name</th>
+              <th className="px-4 py-3 font-semibold">Num</th>
+              <th className="px-4 py-3 font-semibold">Date &amp; time</th>
+              <th className="px-4 py-3 font-semibold">Duration</th>
+              <th className="px-4 py-3 font-semibold">Bill</th>
+              <th className="px-4 py-3 font-semibold">Status</th>
+              <th className="px-4 py-3 font-semibold">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-zinc-100">
+            {list.map((call) => {
+              const number = isNumberCall(call);
+              return (
+                <tr
+                  key={call.id}
+                  className="hover:bg-zinc-50/80 cursor-pointer"
+                  onClick={() => onSelectCall?.(call)}
+                >
+                  <td className="px-4 py-3">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                        number
+                          ? 'bg-emerald-50 text-emerald-800'
+                          : call.call_source === 'INSTANT_AUTO'
+                            ? 'bg-violet-50 text-violet-800'
+                            : 'bg-sky-50 text-sky-800'
+                      }`}
+                    >
+                      {number ? <PhoneIncoming className="w-3 h-3" /> : <PhoneOutgoing className="w-3 h-3" />}
+                      {callSourceLabel(call.call_source || (number ? 'NUMBER_CALL' : 'INSTANT_MANUAL'))}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 font-medium">
+                    {number ? '—' : call.lead_name || call.lead?.name || '—'}
+                  </td>
+                  <td className="px-4 py-3 font-mono font-semibold">
+                    {call.lead_phone || call.lead?.phone || '—'}
+                  </td>
+                  <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
+                    {formatDateTime(call.started_at)}
+                  </td>
+                  <td className="px-4 py-3 font-mono">{formatCallDuration(call.duration_seconds)}</td>
+                  <td className="px-4 py-3 font-mono font-medium">
+                    {formatBillAmount(call.duration_seconds)}
+                  </td>
+                  <td className="px-4 py-3">
+                    <CallStatusBadge
+                      status={call.status}
+                      outcome={call.outcome}
+                      duration_seconds={call.duration_seconds}
+                      size="sm"
+                    />
+                  </td>
+                  <td className="px-4 py-3">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectCall?.(call);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      View
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-6 pb-12">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
+        <div>
+          <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
+            <PhoneCall className="w-5 h-5 text-zinc-700" />
+            Dashboard
+          </h2>
+          <p className="text-xs text-zinc-600 mt-0.5">
+            All call statuses with date &amp; time — Answered, Not Answered, Busy, Appointment Booked
+          </p>
+        </div>
+        <button
+          onClick={handleRefresh}
+          className="flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Refresh
+        </button>
+      </div>
+
+      {/* Filter bar — search left, filters right */}
+      <div className="bg-white border border-zinc-200/80 rounded-xl p-4 shadow-sm space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
+          <div className="relative flex-1 min-w-0 max-w-xs">
+            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Search…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-8 pr-3 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50 focus:outline-none focus:border-zinc-900"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+            <CalendarDays className="w-4 h-4 text-zinc-400" />
+            {(['daily', 'monthly', 'yearly'] as PeriodMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => handlePeriodModeChange(mode)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition ${
+                  periodMode === mode
+                    ? 'bg-zinc-900 text-white'
+                    : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                }`}
+              >
+                {mode}
+              </button>
+            ))}
+
+            {periodMode === 'daily' && (
+              <input
+                type="date"
+                value={selectedDay}
+                onChange={(e) => setSelectedDay(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs"
+              />
+            )}
+
+            {periodMode === 'monthly' && (
+              <>
+                <select
+                  value={selectedYear}
+                  onChange={(e) => {
+                    setSelectedYear(Number(e.target.value));
+                    setSelectedMonth(null);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-medium"
+                  title="Select year"
+                >
+                  {Array.from({ length: 6 }, (_, i) => new Date().getFullYear() - i).map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={selectedMonth == null ? '' : String(selectedMonth)}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSelectedMonth(v === '' ? null : Number(v));
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-medium min-w-[130px]"
+                  title="Select month"
+                >
+                  <option value="">None</option>
+                  {MONTH_NAMES.map((name, idx) => (
+                    <option key={name} value={idx + 1}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+
+            {periodMode === 'yearly' && (
+              <span className="text-[11px] text-zinc-500 px-1">
+                Year-wise summary · View opens that year&apos;s months
+              </span>
+            )}
+
+            {(periodMode === 'daily' || (periodMode === 'monthly' && selectedMonth != null)) && (
+              <label className="flex items-center gap-2 text-xs text-zinc-600">
+                <CreditCard className="w-3.5 h-3.5" />
+                <span className="font-medium">Payment</span>
+                <select
+                  value={monthStats.payment}
+                  onChange={(e) =>
+                    setPaymentForKey(
+                      periodMode === 'daily' ? 'daily' : 'monthly',
+                      periodMode === 'daily' ? selectedDay : selectedMonthKey!,
+                      e.target.value as PaymentStatus
+                    )
+                  }
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold min-w-[140px] ${paymentBadgeCls(monthStats.payment)}`}
+                >
+                  <option value="PENDING">Mark pending</option>
+                  <option value="PAID">Mark paid</option>
+                  <option value="OVERDUE">Mark overdue</option>
+                </select>
+              </label>
+            )}
+
+            <select
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs"
+            >
+              <option value="ALL">All call types</option>
+              <option value="NUMBER_CALL">Number Calls</option>
+              <option value="INSTANT_AUTO">Instant Auto</option>
+              <option value="INSTANT_MANUAL">Instant Manual</option>
+            </select>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'ALL' | PlatformCallStatus)}
+              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs"
+              title="Filter by call status"
+            >
+              <option value="ALL">All statuses</option>
+              <option value="Answered">Answered</option>
+              <option value="Not Answered">Not Answered</option>
+              <option value="Busy">Busy</option>
+              <option value="Appointment Booked">Appointment Booked</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="text-[11px] text-zinc-500">
+          {periodMode === 'monthly' && selectedMonth == null && (
+            <>
+              Month filter: <span className="font-semibold text-zinc-800">None</span>
+              {' · '}Month summary above; each month&apos;s call records appear below ({selectedYear})
+            </>
+          )}
+          {periodMode === 'monthly' && selectedMonth != null && (
+            <>
+              Showing <span className="font-semibold text-zinc-800">{monthStats.label}</span>
+              {' · '}
+              {fetchRange.from} → {fetchRange.to}
+            </>
+          )}
+          {periodMode === 'daily' && (
+            <>
+              Daily records for <span className="font-semibold text-zinc-800">{selectedDay}</span>
+            </>
+          )}
+          {periodMode === 'yearly' && <>Select a year row and click View to open that year (month resets to None)</>}
+        </div>
+      </div>
+
+      {/* TOP: selected month / day stats (hidden when month = None) */}
+      {(periodMode === 'daily' || (periodMode === 'monthly' && selectedMonth != null)) && (
+        <div className="space-y-2">
+          <div className="text-xs font-semibold text-zinc-700 px-0.5">
+            {periodMode === 'monthly' ? 'Month stats' : 'Day stats'} — {monthStats.label}
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+                <PhoneCall className="w-3 h-3" /> All calls
+              </div>
+              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.all}</div>
+            </div>
+            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+                <PhoneIncoming className="w-3 h-3" /> Number
+              </div>
+              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.number}</div>
+            </div>
+            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+                <PhoneOutgoing className="w-3 h-3" /> Instant
+              </div>
+              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.instant}</div>
+            </div>
+            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+                <Clock className="w-3 h-3" /> Duration
+              </div>
+              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">
+                {formatCallDuration(monthStats.secs)}
+              </div>
+            </div>
+            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+                <IndianRupee className="w-3 h-3" /> Bill
+              </div>
+              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">
+                ₹{monthStats.bill.toFixed(2)}
+              </div>
+            </div>
+            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Payment</div>
+              <div
+                className={`mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-semibold ${paymentBadgeCls(monthStats.payment)}`}
+              >
+                {monthStats.payment === 'PAID' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                ) : monthStats.payment === 'OVERDUE' ? (
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                ) : (
+                  <CreditCard className="w-3.5 h-3.5" />
+                )}
+                {paymentLabel(monthStats.payment)}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BOTTOM: records */}
+      <div className="bg-white border border-zinc-200/80 rounded-xl shadow-sm overflow-hidden">
+        <div className="px-4 py-3 border-b border-zinc-100 text-xs font-semibold text-zinc-800">
+          {periodMode === 'monthly' && selectedMonth == null && (
+            <>Month-wise overview — {selectedYear} (call records listed below each month)</>
+          )}
+          {periodMode === 'monthly' && selectedMonth != null && (
+            <>All call records — {monthStats.label}</>
+          )}
+          {periodMode === 'daily' && <>All call records — {selectedDay}</>}
+          {periodMode === 'yearly' && <>Year-wise summary</>}
+        </div>
+
+        {loading ? (
+          <div className="p-12 text-center text-zinc-400 text-xs">Loading…</div>
+        ) : error ? (
+          <div className="p-12 text-center text-xs text-red-600 flex flex-col items-center gap-2">
+            <AlertCircle className="w-5 h-5" />
+            {error}
+            <button onClick={handleRefresh} className="mt-2 px-3 py-1.5 rounded-lg border border-zinc-200">
+              Retry
+            </button>
+          </div>
+        ) : periodMode === 'yearly' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Year</th>
+                  <th className="px-4 py-3 font-semibold">All calls</th>
+                  <th className="px-4 py-3 font-semibold">Number</th>
+                  <th className="px-4 py-3 font-semibold">Instant</th>
+                  <th className="px-4 py-3 font-semibold">Duration</th>
+                  <th className="px-4 py-3 font-semibold">Bill</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Payment</th>
+                  <th className="px-4 py-3 font-semibold">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {yearlyRows.map((row) => (
+                  <tr key={row.key} className="hover:bg-zinc-50/80">
+                    <td className="px-4 py-3 font-semibold">{row.label}</td>
+                    <td className="px-4 py-3 font-mono">{row.allCalls}</td>
+                    <td className="px-4 py-3 font-mono">{row.numberCalls}</td>
+                    <td className="px-4 py-3 font-mono">{row.instantCalls}</td>
+                    <td className="px-4 py-3 font-mono">{formatCallDuration(row.durationSeconds)}</td>
+                    <td className="px-4 py-3 font-mono font-medium">₹{row.bill.toFixed(2)}</td>
+                    <td className="px-4 py-3">
+                      <span className={`inline-flex px-2 py-0.5 rounded-md border text-[10px] font-semibold ${paymentBadgeCls(row.payment)}`}>
+                        {paymentLabel(row.payment)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <select
+                        value={row.payment}
+                        onChange={(e) => setPaymentForKey('yearly', row.key, e.target.value as PaymentStatus)}
+                        className={`px-2 py-1 rounded-md border text-[11px] font-semibold ${paymentBadgeCls(row.payment)}`}
+                      >
+                        <option value="PENDING">Mark pending</option>
+                        <option value="PAID">Mark paid</option>
+                        <option value="OVERDUE">Mark overdue</option>
+                      </select>
+                    </td>
+                    <td className="px-4 py-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedYear(Number(row.key));
+                          setSelectedMonth(null); // reset to None
+                          setPeriodMode('monthly');
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        View months
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : periodMode === 'monthly' && selectedMonth == null ? (
+          <div>
+            {monthlyOverviewRows.length === 0 ? (
+              <div className="p-12 text-center text-zinc-400 text-xs">
+                No month data for {selectedYear}. Pick a month from the dropdown to load records.
+              </div>
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
+                      <tr>
+                        <th className="px-4 py-3 font-semibold">Month</th>
+                        <th className="px-4 py-3 font-semibold">All calls</th>
+                        <th className="px-4 py-3 font-semibold">Number</th>
+                        <th className="px-4 py-3 font-semibold">Instant</th>
+                        <th className="px-4 py-3 font-semibold">Duration</th>
+                        <th className="px-4 py-3 font-semibold">Bill</th>
+                        <th className="px-4 py-3 font-semibold">Status</th>
+                        <th className="px-4 py-3 font-semibold">Payment</th>
+                        <th className="px-4 py-3 font-semibold">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100">
+                      {monthlyOverviewRows.map((row) => {
+                        const mNum = Number(row.key.split('-')[1]);
+                        return (
+                          <tr key={row.key} className="hover:bg-zinc-50/80">
+                            <td className="px-4 py-3 font-semibold">{row.label}</td>
+                            <td className="px-4 py-3 font-mono">{row.allCalls}</td>
+                            <td className="px-4 py-3 font-mono">{row.numberCalls}</td>
+                            <td className="px-4 py-3 font-mono">{row.instantCalls}</td>
+                            <td className="px-4 py-3 font-mono">{formatCallDuration(row.durationSeconds)}</td>
+                            <td className="px-4 py-3 font-mono font-medium">₹{row.bill.toFixed(2)}</td>
+                            <td className="px-4 py-3">
+                              <span className={`inline-flex px-2 py-0.5 rounded-md border text-[10px] font-semibold ${paymentBadgeCls(row.payment)}`}>
+                                {paymentLabel(row.payment)}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <select
+                                value={row.payment}
+                                onChange={(e) => setPaymentForKey('monthly', row.key, e.target.value as PaymentStatus)}
+                                className={`px-2 py-1 rounded-md border text-[11px] font-semibold ${paymentBadgeCls(row.payment)}`}
+                              >
+                                <option value="PENDING">Mark pending</option>
+                                <option value="PAID">Mark paid</option>
+                                <option value="OVERDUE">Mark overdue</option>
+                              </select>
+                            </td>
+                            <td className="px-4 py-3">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedMonth(mNum)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                View
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Below each month summary: that month's full call list */}
+                {monthlyOverviewRows
+                  .filter((row) => row.calls.length > 0)
+                  .map((row) => (
+                    <div key={`calls-${row.key}`} className="border-t border-zinc-200">
+                      <div className="px-4 py-3 bg-zinc-50/80 text-xs font-semibold text-zinc-800 flex items-center justify-between">
+                        <span>All call records — {row.label}</span>
+                        <span className="text-[10px] font-medium text-zinc-500">
+                          {row.allCalls} call{row.allCalls === 1 ? '' : 's'}
+                        </span>
+                      </div>
+                      {renderCallRecords(row.calls, `No calls in ${row.label}.`)}
+                    </div>
+                  ))}
+              </>
+            )}
+          </div>
+        ) : (
+          renderCallRecords(
+            scopedCalls,
+            periodMode === 'monthly'
+              ? `No calls in ${monthStats.label}.`
+              : `No calls on ${selectedDay}.`
+          )
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default CallsPage;

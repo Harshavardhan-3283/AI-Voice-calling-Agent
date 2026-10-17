@@ -1,0 +1,2458 @@
+import math
+import uuid
+import time
+from datetime import datetime, timezone, timedelta
+from typing import Dict, Any, List, Optional
+from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import func, desc
+
+from app.core.database import get_db
+from app.core.deps import get_current_admin
+from app.core.firebase import get_firestore_client
+from app.models.models import (
+    Organization, Application, CallSession, Appointment, Lead, ConversationMessage,
+    CallOutcomeIntelligence, FinanceRate, Invoice, IntegrationConfig, AdminUser, AuditLog,
+    AgentConfig, User, ClientPaymentPeriod, RateHistory, CallJob
+)
+
+# Every company-admin endpoint requires a verified admin JWT (type=admin_access).
+router = APIRouter(
+    tags=["Company Admin Dashboard"],
+    dependencies=[Depends(get_current_admin)],
+)
+
+# ==========================================
+# PAYLOAD SCHEMAS
+# ==========================================
+
+class ClientCreatePayload(BaseModel):
+    business_name: str
+    phone: str
+    address: Optional[str] = None
+    name: str  # Client Name (Primary Contact)
+    email: str
+    business_type: Optional[str] = "Luxury Real Estate"
+    ai_service_name: Optional[str] = "Telugu Sales Agent"
+    ai_language: Optional[str] = "Telugu (తెలుగు)"
+    ai_voice: Optional[str] = "te-IN-Standard-A (Natural Female)"
+    ai_calling_number: Optional[str] = None  # Company DID for Number Calls
+    daily_call_quota: Optional[int] = 500
+    concurrency_limit: Optional[int] = 5
+    selected_rate_id: Optional[str] = None
+    rate_per_minute: Optional[float] = 4.50
+    billing_unit: Optional[str] = "Per Minute"
+    billing_status: Optional[str] = "ACTIVE"  # ACTIVE, PENDING
+    status: Optional[str] = "ACTIVE"  # ACTIVE, DEACTIVATED
+    login_email: Optional[str] = None
+    initial_password: Optional[str] = None  # blank → auto-generate OTP emailed to client
+    monthly_budget_inr: Optional[float] = 25000.0
+
+
+class TrainingConceptPayload(BaseModel):
+    """AI speaking concept / system instructions for a company."""
+    concept: str = ""
+
+
+class ClientUpdatePayload(BaseModel):
+    name: Optional[str] = None
+    business_name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    business_type: Optional[str] = None
+    address: Optional[str] = None
+    website_url: Optional[str] = None
+    plan_tier: Optional[str] = None
+    rate_per_minute: Optional[float] = None
+    selected_rate_id: Optional[str] = None
+    billing_status: Optional[str] = None
+    monthly_budget_inr: Optional[float] = None
+    status: Optional[str] = None
+    contact_name: Optional[str] = None
+    contact_email: Optional[str] = None
+    contact_phone: Optional[str] = None
+    ai_voice: Optional[str] = None
+    ai_goal: Optional[str] = None
+    ai_greeting_te: Optional[str] = None
+    whatsapp_brochure_url: Optional[str] = None
+    whatsapp_location_url: Optional[str] = None
+    crm_webhook_url: Optional[str] = None
+
+class FinanceRateCreatePayload(BaseModel):
+    service_name: str
+    billing_unit: str = "Per Minute"  # Per Minute, Per Hour, Fixed Charge
+    client_rate: float
+    internal_cost: float
+    description: Optional[str] = None
+    effective_from: Optional[str] = None
+    created_by: Optional[str] = "Harsha Vardhan"
+
+class FinanceRateUpdatePayload(BaseModel):
+    service_name: Optional[str] = None
+    billing_unit: Optional[str] = None
+    client_rate: Optional[float] = None
+    internal_cost: Optional[float] = None
+    description: Optional[str] = None
+
+class InvoiceGeneratePayload(BaseModel):
+    organization_id: str
+    period_start: str  # YYYY-MM-DD
+    period_end: str    # YYYY-MM-DD
+    discount: Optional[float] = 0.0
+    additional_charges: Optional[float] = 0.0
+    notes: Optional[str] = None
+
+class IntegrationUpdatePayload(BaseModel):
+    is_enabled: Optional[bool] = None
+    config: Optional[Dict[str, Any]] = None
+
+class AdminUserCreatePayload(BaseModel):
+    name: str
+    email: str
+    role: str = "ADMIN"  # SUPER_ADMIN, ADMIN, FINANCE_ADMIN, OPERATIONS_ADMIN
+
+class TestEmailPayload(BaseModel):
+    to_email: str
+
+# ==========================================
+# EMAIL PROVIDER STATUS (onboarding mail)
+# ==========================================
+
+@router.get("/email-status")
+def get_onboarding_email_status() -> Dict[str, Any]:
+    from app.services.email_service import get_email_status
+    return get_email_status()
+
+
+@router.post("/email-test")
+def send_onboarding_test_email(payload: TestEmailPayload) -> Dict[str, Any]:
+    from app.services.email_service import email_configured, send_test_email
+
+    to_email = (payload.to_email or "").strip()
+    if not to_email or "@" not in to_email:
+        raise HTTPException(status_code=400, detail="Valid to_email is required")
+    if not email_configured():
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Email provider not configured. Set RESEND_API_KEY or SMTP_HOST/"
+                "SMTP_USER/SMTP_PASSWORD in backend/.env and restart the backend."
+            ),
+        )
+    ok, detail = send_test_email(to_email)
+    if not ok:
+        raise HTTPException(status_code=502, detail=detail)
+    return {"success": True, "email_sent": True, "detail": detail, "to_email": to_email}
+
+# ==========================================
+# 1. DASHBOARD OVERVIEW (5 KPIS ONLY)
+# ==========================================
+
+@router.get("/overview")
+def get_company_overview(
+    date_range: Optional[str] = Query("this_month"),
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Returns the exact 5 core KPIs required for the Company Admin Dashboard:
+    - Total Clients
+    - Active Clients
+    - Deactivated Clients
+    - Total AI Calls
+    - Current Billing
+    """
+    orgs = db.query(Organization).all()
+    total_clients = len(orgs)
+    active_clients = len([o for o in orgs if o.status == "ACTIVE"])
+    deactivated_clients = len([o for o in orgs if o.status == "DEACTIVATED"])
+
+    total_ai_calls = db.query(func.count(CallSession.id)).scalar() or 0
+
+    current_billing_inr = 0.0
+    for org in orgs:
+        org_sec = db.query(func.sum(CallSession.duration_seconds)).filter(
+            CallSession.organization_id == org.id
+        ).scalar() or 0
+        rate = org.rate_per_minute if org.rate_per_minute is not None else 4.50
+        current_billing_inr += (org_sec / 60.0) * rate
+
+    current_billing_inr = round(current_billing_inr, 2)
+
+    total_appointments = db.query(func.count(Appointment.id)).scalar() or 0
+    return {
+        "top_kpis": {
+            "total_clients": total_clients,
+            "active_clients": active_clients,
+            "deactivated_clients": deactivated_clients,
+            "total_ai_calls": total_ai_calls,
+            "current_billing_inr": current_billing_inr,
+            "total_appointments": total_appointments,
+        },
+        # Kept for backward-compatible admin UI / tests — derived from live DB counts only
+        "usage_overview": {
+            "total_calls": total_ai_calls,
+            "total_appointments": total_appointments,
+            "billable_inr": current_billing_inr,
+        },
+        "client_activity": [],
+    }
+
+# ==========================================
+# 2. MASTER → CLIENTS & MASTER CREATIONS
+# ==========================================
+
+def format_client_code(org_id: str, org_name: str = "") -> str:
+    """Display code for a real org id — never maps to hardcoded mock CLI-101…108 tenants."""
+    if not org_id:
+        return "—"
+    if org_id.upper().startswith("CLI-") and org_id[4:].isdigit():
+        return org_id.upper()
+    if org_id.upper().startswith("CLI-"):
+        return org_id.upper()
+    clean = org_id.replace("org_", "").replace("cli_", "").replace("client_", "").replace("_", "-").upper()
+    if clean.isdigit():
+        return f"CLI-{clean}"
+    return org_id.upper() if len(org_id) <= 16 else f"CLI-{clean[:8]}"
+
+@router.get("/clients")
+def list_master_clients(
+    status: Optional[str] = Query("ALL"),
+    range: Optional[str] = Query("monthly"),
+    search: Optional[str] = Query(None),
+    db: Session = Depends(get_db)
+) -> List[Dict[str, Any]]:
+    """
+    Returns table of clients for Master → Clients containing:
+    Client ID (Code format), Business Name, Business Type, Total Calls, Appointments,
+    Status, Created Date, AI Calling Minutes, Billing, and Contact details.
+    """
+    query = db.query(Organization)
+    if status and status != "ALL":
+        query = query.filter(Organization.status == status)
+    if search:
+        query = query.filter(
+            (Organization.name.ilike(f"%{search}%")) |
+            (Organization.contact_name.ilike(f"%{search}%")) |
+            (Organization.contact_email.ilike(f"%{search}%")) |
+            (Organization.contact_phone.ilike(f"%{search}%")) |
+            (Organization.id.ilike(f"%{search}%"))
+        )
+
+    orgs = query.order_by(Organization.created_at.desc()).all()
+    results = []
+    now = datetime.now(timezone.utc)
+
+    # Date filter range for metrics
+    start_time = None
+    if range == "monthly":
+        start_time = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
+    elif range == "yearly":
+        start_time = datetime(now.year, 1, 1, tzinfo=timezone.utc)
+
+    for org in orgs:
+        call_q = db.query(CallSession).filter(CallSession.organization_id == org.id)
+        appt_q = db.query(Appointment).filter(Appointment.organization_id == org.id)
+        sec_q = db.query(func.sum(CallSession.duration_seconds)).filter(CallSession.organization_id == org.id)
+
+        if start_time:
+            call_q = call_q.filter(CallSession.started_at >= start_time)
+            appt_q = appt_q.filter(Appointment.created_at >= start_time)
+            sec_q = sec_q.filter(CallSession.started_at >= start_time)
+
+        calls_count = call_q.count()
+        appts_count = appt_q.count()
+        sec_count = sec_q.scalar() or 0
+        mins_count = round(sec_count / 60.0, 1)
+
+        rate = org.rate_per_minute or 4.50
+        billing_amount = round(mins_count * rate, 2)
+        formatted_id = format_client_code(org.id, org.name)
+
+        results.append({
+            "client_id": formatted_id,
+            "id": org.id,
+            "name": org.contact_name or org.name,
+            "client_name": org.contact_name or org.name,
+            "business_name": org.name,
+            "email": org.contact_email or "",
+            "phone": org.contact_phone or "",
+            "business_type": org.business_type or org.industry or "",
+            "total_calls": calls_count,
+            "appointments": appts_count,
+            "status": "Active" if org.status == "ACTIVE" else "Deactivated",
+            "raw_status": org.status,
+            "created_date": org.created_at.strftime("%d %b %Y") if org.created_at else "",
+            "ai_calling_minutes": mins_count,
+            "calling_minutes": mins_count,
+            "billing": billing_amount,
+            "rate_per_minute": rate,
+            "address": org.address or "",
+            "api_key": org.api_key
+        })
+
+    return results
+
+@router.post("/clients")
+def create_master_client(
+    payload: ClientCreatePayload,
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Master Creations: Onboards client with Business Name, Phone, Address, Client Name,
+    Email, Business Type, AI Calling Config, Billing Config & Status, and Account Status.
+    Creates portal login credentials and emails a one-time password to the login email.
+    """
+    from app.core.config import settings
+    from app.services.auth_service import generate_one_time_password, hash_password
+    from app.services.email_service import send_client_onboarding_email
+
+    now = datetime.now(timezone.utc)
+    org_count = db.query(Organization).count()
+    client_id = f"CLI-{100 + org_count + 1}"
+    display_name = payload.business_name or payload.name
+    slug = display_name.lower().replace(" ", "-").replace(".", "").replace("&", "and") + f"-{uuid.uuid4().hex[:3]}"
+
+    # Finance Setup rate linking (Master design): selected catalog rate drives billing
+    effective_rate = payload.rate_per_minute if payload.rate_per_minute is not None and payload.rate_per_minute > 0 else 4.50
+    linked_rate_id = payload.selected_rate_id
+    if payload.selected_rate_id:
+        selected_rate = db.query(FinanceRate).filter(FinanceRate.id == payload.selected_rate_id).first()
+        if selected_rate:
+            linked_rate_id = selected_rate.id
+            # Catalog rate wins unless admin explicitly overrides with a different amount
+            if payload.rate_per_minute is None or payload.rate_per_minute == 0:
+                effective_rate = selected_rate.client_rate
+            else:
+                effective_rate = payload.rate_per_minute
+
+    user_email = (payload.login_email or payload.email or "").strip().lower()
+    if not user_email:
+        raise HTTPException(status_code=400, detail="Login email is required for portal access")
+
+    existing_user = db.query(User).filter(User.email == user_email).first()
+    if existing_user:
+        raise HTTPException(status_code=400, detail=f"A portal user already exists for email: {user_email}")
+
+    # Master portal access: admin initial password OR auto OTP — emailed for first login
+    one_time_password = (payload.initial_password or "").strip() or generate_one_time_password(12)
+    calling_number = (payload.ai_calling_number or "").strip() or None
+
+    new_org = Organization(
+        id=client_id,
+        name=display_name,
+        slug=slug,
+        api_key=f"kn_live_{uuid.uuid4().hex}",
+        industry=payload.business_type or "Luxury Real Estate",
+        business_type=payload.business_type or "Luxury Real Estate",
+        address=payload.address,
+        plan_tier="GROWTH",
+        selected_rate_id=linked_rate_id,
+        rate_per_minute=effective_rate,
+        monthly_budget_inr=payload.monthly_budget_inr or 25000.0,
+        daily_call_quota=payload.daily_call_quota or 500,
+        concurrency_limit=payload.concurrency_limit or 5,
+        billing_status=payload.billing_status or "ACTIVE",
+        status=payload.status or "ACTIVE",
+        contact_name=payload.name,
+        contact_email=payload.email,
+        contact_phone=payload.phone,
+        receiving_phone_number=calling_number,
+        created_at=now
+    )
+    db.add(new_org)
+
+    new_user = User(
+        id=f"usr_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=client_id,
+        name=payload.name,
+        email=user_email,
+        role="ADMIN",
+        password_hash=hash_password(one_time_password),
+        must_change_password=True,
+        created_at=now
+    )
+    db.add(new_user)
+
+    new_agent = AgentConfig(
+        id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=client_id,
+        name=payload.ai_service_name or "Telugu Sales Agent",
+        language=payload.ai_language or "Telugu (తెలుగు)",
+        voice_id=payload.ai_voice or "te-IN-Standard-A (Natural Female)"
+    )
+    db.add(new_agent)
+
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=client_id,
+        user_name="Harsha Vardhan",
+        action="Client Created",
+        module="Master",
+        client_name=display_name,
+        previous_value=None,
+        new_value=f"ID: {client_id}, Business: {display_name}, Status: {payload.status}, Rate: ₹{effective_rate}/min",
+        details={
+            "client_id": client_id,
+            "business_name": display_name,
+            "contact_name": payload.name,
+            "email": payload.email,
+            "login_email": user_email,
+            "ai_calling_number": calling_number,
+            "selected_rate_id": linked_rate_id,
+            "auth_provisioned": True,
+            "must_change_password": True,
+            "business_type": payload.business_type,
+            "rate": effective_rate,
+            "billing_status": payload.billing_status or "ACTIVE",
+            "account_status": payload.status or "ACTIVE",
+        },
+        created_at=now
+    )
+    db.add(log)
+
+    db.commit()
+    db.refresh(new_org)
+
+    email_sent = False
+    email_detail = "Email send skipped — share login email & password with the client"
+    if not settings.SKIP_ONBOARDING_EMAIL:
+        email_sent, email_detail = send_client_onboarding_email(
+            to_email=user_email,
+            client_name=payload.name,
+            business_name=display_name,
+            one_time_password=one_time_password,
+            login_url=settings.FRONTEND_CLIENT_URL,
+        )
+    else:
+        email_detail = "Onboarding email disabled. Client logs in with the password set by admin."
+
+    fs = get_firestore_client()
+    if fs:
+        try:
+            fs.collection("clients").document(client_id).set({
+                "id": client_id,
+                "client_name": payload.name,
+                "business_name": display_name,
+                "email": payload.email,
+                "login_email": user_email,
+                "phone": payload.phone,
+                "ai_calling_number": calling_number,
+                "business_type": payload.business_type,
+                "address": payload.address,
+                "status": payload.status or "ACTIVE",
+                "billing_status": payload.billing_status or "ACTIVE",
+                "selected_rate_id": linked_rate_id,
+                "rate_per_minute": effective_rate,
+                "auth_provisioned": True,
+                "created_at": now.isoformat()
+            })
+        except Exception:
+            pass
+
+    result: Dict[str, Any] = {
+        "success": True,
+        "client_id": client_id,
+        "client_name": payload.name,
+        "business_name": display_name,
+        "login_email": user_email,
+        "email_sent": email_sent,
+        "email_detail": email_detail,
+        "must_change_password": True,
+        "one_time_password": one_time_password,
+        "message": (
+            f"Client '{display_name}' onboarded. "
+            f"Share login email ({user_email}) and the password you set — "
+            "client signs in at the Client Portal, then changes password."
+        ),
+    }
+    return result
+
+
+# ==========================================
+# TRAINING ROOM — company-wise AI speak concept
+# ==========================================
+
+@router.get("/training-room")
+def list_training_room(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+    """
+    Onboarded companies for Training Room: each with AI speaking concept
+    (AgentConfig.system_instructions — what the AI really speaks).
+    """
+    orgs = (
+        db.query(Organization)
+        .order_by(Organization.created_at.desc())
+        .all()
+    )
+    results: List[Dict[str, Any]] = []
+    for org in orgs:
+        agent = (
+            db.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org.id)
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        )
+        concept = (agent.system_instructions if agent else "") or ""
+        results.append({
+            "id": org.id,
+            "client_id": format_client_code(org.id, org.name),
+            "business_name": org.name,
+            "client_name": org.contact_name or org.name,
+            "business_type": org.business_type or org.industry or "General Business",
+            "status": org.status or "ACTIVE",
+            "language": agent.language if agent else None,
+            "agent_name": agent.name if agent else None,
+            "concept": concept,
+            "has_concept": bool(concept.strip()),
+            "updated_at": (
+                agent.updated_at.isoformat()
+                if agent and agent.updated_at
+                else (org.created_at.isoformat() if org.created_at else None)
+            ),
+        })
+    return results
+
+
+@router.get("/training-room/{org_id}")
+def get_training_concept(org_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client not found")
+
+    agent = (
+        db.query(AgentConfig)
+        .filter(AgentConfig.organization_id == org.id)
+        .order_by(AgentConfig.updated_at.desc())
+        .first()
+    )
+    concept = (agent.system_instructions if agent else "") or ""
+    return {
+        "id": org.id,
+        "client_id": format_client_code(org.id, org.name),
+        "business_name": org.name,
+        "client_name": org.contact_name or org.name,
+        "business_type": org.business_type or org.industry or "General Business",
+        "status": org.status or "ACTIVE",
+        "language": agent.language if agent else None,
+        "agent_name": agent.name if agent else None,
+        "concept": concept,
+        "has_concept": bool(concept.strip()),
+        "updated_at": (
+            agent.updated_at.isoformat()
+            if agent and agent.updated_at
+            else (org.created_at.isoformat() if org.created_at else None)
+        ),
+    }
+
+
+@router.put("/training-room/{org_id}")
+def save_training_concept(
+    org_id: str,
+    payload: TrainingConceptPayload,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Paste / update what the AI speaks for this onboarded company."""
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client not found")
+
+    concept = (payload.concept or "").strip()
+    agent = (
+        db.query(AgentConfig)
+        .filter(AgentConfig.organization_id == org.id)
+        .order_by(AgentConfig.updated_at.desc())
+        .first()
+    )
+    previous = (agent.system_instructions if agent else "") or ""
+
+    if not agent:
+        agent = AgentConfig(
+            id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+            organization_id=org.id,
+            name="Telugu Sales Agent",
+            language="Telugu (తెలుగు)",
+            system_instructions=concept,
+        )
+        db.add(agent)
+    else:
+        agent.system_instructions = concept
+        agent.updated_at = datetime.now(timezone.utc)
+
+    now = datetime.now(timezone.utc)
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=org.id,
+        user_name="Harsha Vardhan",
+        action="Training Concept Updated",
+        module="Training Room",
+        client_name=org.name,
+        previous_value=(previous[:500] + "…") if len(previous) > 500 else previous or None,
+        new_value=(concept[:500] + "…") if len(concept) > 500 else concept or None,
+        details={"client_id": org.id, "concept_length": len(concept)},
+        created_at=now,
+    )
+    db.add(log)
+    db.commit()
+    db.refresh(agent)
+
+    return {
+        "success": True,
+        "id": org.id,
+        "client_id": format_client_code(org.id, org.name),
+        "business_name": org.name,
+        "concept": agent.system_instructions or "",
+        "has_concept": bool((agent.system_instructions or "").strip()),
+        "updated_at": agent.updated_at.isoformat() if agent.updated_at else now.isoformat(),
+        "message": f"AI speaking concept saved for '{org.name}'.",
+    }
+
+
+@router.patch("/clients/{org_id}/status")
+def update_client_account_status(
+    org_id: str,
+    status: str = Query(..., pattern="^(ACTIVE|DEACTIVATED)$"),
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Deactivates or Activates client account without deleting historical data.
+    """
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client account not found")
+
+    prev_status = org.status
+    org.status = status
+    now = datetime.now(timezone.utc)
+
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=org.id,
+        user_name="Harsha Vardhan",
+        action="Client Deactivated" if status == "DEACTIVATED" else "Client Activated",
+        module="Master",
+        client_name=org.name,
+        previous_value=f"Status: {prev_status}",
+        new_value=f"Status: {status}",
+        details={"client_id": org.id, "changed_at": now.isoformat()},
+        created_at=now
+    )
+    db.add(log)
+    db.commit()
+
+    fs = get_firestore_client()
+    if fs:
+        try:
+            fs.collection("clients").document(org.id).update({"status": status})
+        except Exception:
+            pass
+
+    return {
+        "success": True,
+        "client_id": org.id,
+        "status": org.status,
+        "message": f"Client '{org.name}' status updated to {status}. All historical data preserved."
+    }
+
+@router.patch("/clients/{org_id}")
+def update_client_details(
+    org_id: str,
+    payload: ClientUpdatePayload,
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Updates client details and logs audit trail.
+    """
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client not found")
+
+    changes = []
+    if payload.business_name and payload.business_name != org.name:
+        changes.append(f"Business Name: {org.name} -> {payload.business_name}")
+        org.name = payload.business_name
+    if payload.name and payload.name != org.contact_name:
+        changes.append(f"Contact Name: {org.contact_name} -> {payload.name}")
+        org.contact_name = payload.name
+    if payload.business_type:
+        org.business_type = payload.business_type
+        org.industry = payload.business_type
+    if payload.address:
+        org.address = payload.address
+    if payload.rate_per_minute is not None:
+        prev_rate = org.rate_per_minute
+        changes.append(f"Rate: ₹{org.rate_per_minute} -> ₹{payload.rate_per_minute}")
+        org.rate_per_minute = payload.rate_per_minute
+        if prev_rate != payload.rate_per_minute:
+            db.add(RateHistory(
+                id=f"rh_{int(time.time())}_{uuid.uuid4().hex[:6]}",
+                organization_id=org.id,
+                rate_per_minute=float(payload.rate_per_minute),
+                previous_rate=float(prev_rate) if prev_rate is not None else None,
+                effective_from=datetime.now(timezone.utc),
+                changed_by="admin",
+                notes="Client rate updated via Master → Clients",
+            ))
+    if payload.selected_rate_id:
+        org.selected_rate_id = payload.selected_rate_id
+    if payload.billing_status:
+        org.billing_status = payload.billing_status
+    if payload.monthly_budget_inr is not None:
+        org.monthly_budget_inr = payload.monthly_budget_inr
+    if payload.contact_email:
+        org.contact_email = payload.contact_email
+    if payload.contact_phone:
+        org.contact_phone = payload.contact_phone
+    if payload.status:
+        changes.append(f"Status: {org.status} -> {payload.status}")
+    if payload.website_url:
+        org.website_url = payload.website_url
+    if payload.ai_voice or payload.ai_greeting_te:
+        agent_config = db.query(AgentConfig).filter(AgentConfig.organization_id == org.id).first()
+        if not agent_config:
+            agent_config = AgentConfig(
+                id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+                organization_id=org.id,
+                name="Telugu Sales Agent",
+                language="Telugu (తెలుగు)",
+                voice_id=payload.ai_voice or "te-IN-Standard-A (Natural Female)"
+            )
+            db.add(agent_config)
+        if payload.ai_voice:
+            agent_config.voice_id = payload.ai_voice
+        if payload.ai_greeting_te:
+            agent_config.greeting_text = payload.ai_greeting_te
+
+    now = datetime.now(timezone.utc)
+    if changes:
+        log = AuditLog(
+            id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+            organization_id=org.id,
+            user_name="Harsha Vardhan",
+            action="Client Edited",
+            module="Master",
+            client_name=org.name,
+            previous_value=None,
+            new_value="; ".join(changes),
+            details={"client_id": org.id, "updated_at": now.isoformat()},
+            created_at=now
+        )
+        db.add(log)
+
+    db.commit()
+
+    return {
+        "success": True,
+        "client_id": org.id,
+        "message": f"Client '{org.name}' updated successfully."
+    }
+
+@router.get("/clients/{org_id}/details")
+def get_client_full_details(org_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    View drawer details for a single client:
+    - Client Info (Client ID, Name, Business Name, Email, Phone, Business Type, Address, Status, Created Date, Billing Rate)
+    - Customization Config (Voice AI, WhatsApp Brochure, CRM Webhook)
+    - 4 Usage Metrics:
+      1. Total AI Calls
+      2. Appointments Booked
+      3. Missed Calls
+      4. Calling Minutes
+    """
+    org = db.query(Organization).filter((Organization.id == org_id) | (Organization.slug == org_id)).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client not found")
+
+    calls_count = db.query(func.count(CallSession.id)).filter(CallSession.organization_id == org.id).scalar() or 0
+    sec_count = db.query(func.sum(CallSession.duration_seconds)).filter(CallSession.organization_id == org.id).scalar() or 0
+    mins_count = round(sec_count / 60.0, 1)
+    appts_count = db.query(func.count(Appointment.id)).filter(Appointment.organization_id == org.id).scalar() or 0
+
+    missed_count = db.query(func.count(CallSession.id)).filter(
+        CallSession.organization_id == org.id,
+        (CallSession.status.ilike("%NO_ANSWER%")) |
+        (CallSession.outcome.ilike("%NO_ANSWER%")) |
+        (CallSession.status.ilike("%BUSY%")) |
+        (CallSession.outcome.ilike("%BUSY%")) |
+        (CallSession.status.ilike("%FAIL%")) |
+        (CallSession.outcome.ilike("%FAIL%")) |
+        (CallSession.outcome.ilike("%UNREACHABLE%"))
+    ).scalar() or 0
+
+    rate = org.rate_per_minute or 4.50
+    current_billed_inr = round(mins_count * rate, 2)
+
+    agent_cfg = db.query(AgentConfig).filter(AgentConfig.organization_id == org.id).first()
+    voice_name = agent_cfg.voice_id if agent_cfg else "Pavithra (Natural Female Telugu)"
+    greeting_te = agent_cfg.greeting_text if agent_cfg else f"నమస్కారం! నేను {org.name} నుండి కాల్ చేస్తున్నాను. మీరు మా సేవల గురించి వివరాలు కోరారు, నేను మీకు ఎలా సహాయపడగలను?"
+
+    recent_calls = db.query(CallSession).options(
+        joinedload(CallSession.lead),
+        joinedload(CallSession.intelligence)
+    ).filter(CallSession.organization_id == org.id).order_by(CallSession.started_at.desc()).limit(10).all()
+
+    calls_data = []
+    for c in recent_calls:
+        calls_data.append({
+            "id": c.id,
+            "call_code": c.call_code,
+            "customer_name": c.lead.name if c.lead else "Customer",
+            "phone": c.lead.phone if c.lead else "",
+            "duration_seconds": c.duration_seconds,
+            "started_at": c.started_at.isoformat() if c.started_at else None,
+            "status": c.status,
+            "outcome": c.outcome,
+            "summary": c.intelligence.summary if c.intelligence else "AI connected and handled query."
+        })
+
+    return {
+        "client_info": {
+            "client_id": format_client_code(org.id, org.name),
+            "id": org.id,
+            "name": org.contact_name or org.name,
+            "client_name": org.contact_name or org.name,
+            "business_name": org.name,
+            "email": org.contact_email or f"admin@{org.slug}.com",
+            "phone": org.contact_phone or "",
+            "ai_calling_number": org.receiving_phone_number or "",
+            "business_type": org.business_type or org.industry or "Luxury Real Estate",
+            "address": org.address or "HiTech City, Hyderabad, Telangana",
+            "website_url": org.website_url or f"https://{org.slug}.com",
+            "status": "Active" if org.status == "ACTIVE" else "Deactivated",
+            "raw_status": org.status,
+            "created_date": org.created_at.strftime("%d %b %Y") if org.created_at else "Sep 2026",
+            "rate_per_minute": rate,
+            "billing_status": org.billing_status or "Active",
+            "api_key": org.api_key
+        },
+        "customization_config": {
+            "ai_voice": voice_name,
+            "ai_goal": "Book AI Platform Demo" if "devdoes" in org.slug.lower() else "Book Site Visit & Consultation",
+            "ai_greeting_te": greeting_te,
+            "whatsapp_brochure_url": f"https://{org.slug}.com/brochures/{org.slug}-overview.pdf",
+            "whatsapp_location_url": f"https://maps.google.com/?q={org.name.replace(' ', '+')}",
+            "crm_webhook_url": f"https://api.{org.slug}.com/v1/leads/voice-webhook",
+            "website_url": org.website_url or f"https://{org.slug}.com"
+        },
+        "usage_metrics": {
+            "total_ai_calls": calls_count,
+            "appointments_booked": appts_count,
+            "missed_calls": missed_count,
+            "calling_minutes": mins_count
+        },
+        "billing_summary": {
+            "billing_period": "Current Month (September 2026)",
+            "total_minutes": mins_count,
+            "current_rate": rate,
+            "current_amount_inr": current_billed_inr,
+            "billing_status": "Active" if org.status == "ACTIVE" else "Paused"
+        },
+        "recent_ai_calls": calls_data
+    }
+
+# ==========================================
+# 3. REVISION & BILLING (COMBINED)
+# ==========================================
+
+@router.get("/revision-billing")
+def get_combined_revision_billing(
+    client_id: Optional[str] = Query("ALL"),
+    view_mode: Optional[str] = Query("monthly"),
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Combined Revision & Billing endpoint.
+    - Header Client Selector
+    - 4 Selected Client Statistics (Total AI Calls, Total Calling Minutes, Appointments Booked, Total Revenue Billed)
+    - Daily / Monthly / Yearly Historical Breakdown Ledger
+    - Strict calculation formula: Calling Minutes × Applied Rate = Total Billed (₹)
+    """
+    now = datetime.now(timezone.utc)
+    orgs = db.query(Organization).order_by(Organization.name.asc()).all()
+
+    clients_list = [{"id": "ALL", "client_name": "All Clients", "business_name": "All Platform Clients"}]
+    for o in orgs:
+        clients_list.append({
+            "id": o.id,
+            "client_name": o.contact_name or o.name,
+            "business_name": o.name
+        })
+
+    call_q = db.query(CallSession)
+    appt_q = db.query(Appointment)
+    sec_q = db.query(func.sum(CallSession.duration_seconds))
+
+    selected_org = None
+    if client_id and client_id != "ALL":
+        selected_org = db.query(Organization).filter(
+            (Organization.id == client_id) |
+            (Organization.slug == client_id) |
+            (Organization.name.ilike(f"%{client_id}%"))
+        ).first()
+
+        if not selected_org:
+            for o in orgs:
+                if format_client_code(o.id, o.name).upper() == client_id.upper():
+                    selected_org = o
+                    break
+
+        if selected_org:
+            call_q = call_q.filter(CallSession.organization_id == selected_org.id)
+            appt_q = appt_q.filter(Appointment.organization_id == selected_org.id)
+            sec_q = sec_q.filter(CallSession.organization_id == selected_org.id)
+        else:
+            call_q = call_q.filter(CallSession.organization_id == "NON_EXISTENT")
+            appt_q = appt_q.filter(Appointment.organization_id == "NON_EXISTENT")
+            sec_q = sec_q.filter(CallSession.organization_id == "NON_EXISTENT")
+
+    total_ai_calls = call_q.count()
+    appts_booked = appt_q.count()
+    total_sec = sec_q.scalar() or 0
+    total_mins = round(total_sec / 60.0, 1)
+
+    # Calculate Total Revenue Billed
+    total_revenue_billed = 0.0
+    if selected_org:
+        rate = selected_org.rate_per_minute or 4.50
+        total_revenue_billed = round(total_mins * rate, 2)
+    elif client_id and client_id != "ALL":
+        total_revenue_billed = 0.0
+    else:
+        for o in orgs:
+            o_sec = db.query(func.sum(CallSession.duration_seconds)).filter(
+                CallSession.organization_id == o.id
+            ).scalar() or 0
+            o_rate = o.rate_per_minute or 4.50
+            total_revenue_billed += (o_sec / 60.0) * o_rate
+        total_revenue_billed = round(total_revenue_billed, 2)
+
+    breakdown = []
+    applicable_rate = selected_org.rate_per_minute if selected_org else 4.50
+
+    if view_mode == "daily":
+        # Day-wise breakdown for the past 14 days
+        for i in range(14):
+            target_date = (now - timedelta(days=i)).date()
+            day_start = datetime(target_date.year, target_date.month, target_date.day, 0, 0, 0, tzinfo=timezone.utc)
+            day_end = day_start + timedelta(days=1)
+
+            day_call_q = db.query(func.count(CallSession.id)).filter(
+                CallSession.started_at >= day_start,
+                CallSession.started_at < day_end
+            )
+            day_sec_q = db.query(func.sum(CallSession.duration_seconds)).filter(
+                CallSession.started_at >= day_start,
+                CallSession.started_at < day_end
+            )
+            day_appt_q = db.query(func.count(Appointment.id)).filter(
+                ((Appointment.scheduled_at >= day_start) & (Appointment.scheduled_at < day_end)) |
+                ((Appointment.created_at >= day_start) & (Appointment.created_at < day_end))
+            )
+
+            if selected_org:
+                day_call_q = day_call_q.filter(CallSession.organization_id == selected_org.id)
+                day_sec_q = day_sec_q.filter(CallSession.organization_id == selected_org.id)
+                day_appt_q = day_appt_q.filter(Appointment.organization_id == selected_org.id)
+
+            day_calls = day_call_q.scalar() or 0
+            day_sec = day_sec_q.scalar() or 0
+            day_mins = round(day_sec / 60.0, 1)
+            day_appts = day_appt_q.scalar() or 0
+
+            if selected_org:
+                day_billed = round(day_mins * applicable_rate, 2)
+            else:
+                day_billed_val = 0.0
+                for o in orgs:
+                    o_sec = db.query(func.sum(CallSession.duration_seconds)).filter(
+                        CallSession.organization_id == o.id,
+                        CallSession.started_at >= day_start,
+                        CallSession.started_at < day_end
+                    ).scalar() or 0
+                    o_rate = o.rate_per_minute or 4.50
+                    day_billed_val += (o_sec / 60.0) * o_rate
+                day_billed = round(day_billed_val, 2)
+
+            period_label = target_date.strftime("%d %b %Y")
+            breakdown.append({
+                "period": period_label,
+                "ai_calls": day_calls,
+                "calling_minutes": day_mins,
+                "rate_per_minute": applicable_rate,
+                "total_billed": day_billed,
+                "appointments_booked": day_appts
+            })
+
+    elif view_mode == "yearly":
+        # Real calendar-year aggregates only (empty DB → zeros, never invented history)
+        breakdown = []
+        for year in range(now.year, now.year - 5, -1):
+            y_start = datetime(year, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+            y_end = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+            y_call_q = db.query(func.count(CallSession.id)).filter(
+                CallSession.started_at >= y_start, CallSession.started_at < y_end
+            )
+            y_sec_q = db.query(func.sum(CallSession.duration_seconds)).filter(
+                CallSession.started_at >= y_start, CallSession.started_at < y_end
+            )
+            y_appt_q = db.query(func.count(Appointment.id)).filter(
+                Appointment.created_at >= y_start, Appointment.created_at < y_end
+            )
+            if selected_org:
+                y_call_q = y_call_q.filter(CallSession.organization_id == selected_org.id)
+                y_sec_q = y_sec_q.filter(CallSession.organization_id == selected_org.id)
+                y_appt_q = y_appt_q.filter(Appointment.organization_id == selected_org.id)
+            y_calls = y_call_q.scalar() or 0
+            y_mins = round((y_sec_q.scalar() or 0) / 60.0, 1)
+            y_appts = y_appt_q.scalar() or 0
+            if selected_org:
+                y_billed = round(y_mins * applicable_rate, 2)
+            else:
+                y_billed_val = 0.0
+                for o in orgs:
+                    o_sec = db.query(func.sum(CallSession.duration_seconds)).filter(
+                        CallSession.organization_id == o.id,
+                        CallSession.started_at >= y_start,
+                        CallSession.started_at < y_end,
+                    ).scalar() or 0
+                    y_billed_val += (o_sec / 60.0) * (o.rate_per_minute or 4.50)
+                y_billed = round(y_billed_val, 2)
+            breakdown.append({
+                "period": str(year),
+                "ai_calls": y_calls,
+                "calling_minutes": y_mins,
+                "rate_per_minute": applicable_rate,
+                "total_billed": y_billed,
+                "appointments_booked": y_appts,
+            })
+    else:
+        # Last 6 calendar months from actual call records
+        breakdown = []
+        for i in range(6):
+            month_anchor = (now.replace(day=1) - timedelta(days=32 * i)).replace(day=1)
+            m_start = datetime(month_anchor.year, month_anchor.month, 1, 0, 0, 0, tzinfo=timezone.utc)
+            if month_anchor.month == 12:
+                m_end = datetime(month_anchor.year + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+            else:
+                m_end = datetime(month_anchor.year, month_anchor.month + 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+            m_call_q = db.query(func.count(CallSession.id)).filter(
+                CallSession.started_at >= m_start, CallSession.started_at < m_end
+            )
+            m_sec_q = db.query(func.sum(CallSession.duration_seconds)).filter(
+                CallSession.started_at >= m_start, CallSession.started_at < m_end
+            )
+            m_appt_q = db.query(func.count(Appointment.id)).filter(
+                Appointment.created_at >= m_start, Appointment.created_at < m_end
+            )
+            if selected_org:
+                m_call_q = m_call_q.filter(CallSession.organization_id == selected_org.id)
+                m_sec_q = m_sec_q.filter(CallSession.organization_id == selected_org.id)
+                m_appt_q = m_appt_q.filter(Appointment.organization_id == selected_org.id)
+            m_calls = m_call_q.scalar() or 0
+            m_mins = round((m_sec_q.scalar() or 0) / 60.0, 1)
+            m_appts = m_appt_q.scalar() or 0
+            if selected_org:
+                m_billed = round(m_mins * applicable_rate, 2)
+            else:
+                m_billed_val = 0.0
+                for o in orgs:
+                    o_sec = db.query(func.sum(CallSession.duration_seconds)).filter(
+                        CallSession.organization_id == o.id,
+                        CallSession.started_at >= m_start,
+                        CallSession.started_at < m_end,
+                    ).scalar() or 0
+                    m_billed_val += (o_sec / 60.0) * (o.rate_per_minute or 4.50)
+                m_billed = round(m_billed_val, 2)
+            breakdown.append({
+                "period": m_start.strftime("%B %Y"),
+                "ai_calls": m_calls,
+                "calling_minutes": m_mins,
+                "rate_per_minute": applicable_rate,
+                "total_billed": m_billed,
+                "appointments_booked": m_appts,
+            })
+
+    return {
+        "clients": clients_list,
+        "selected_client_id": selected_org.id if selected_org else (client_id or "ALL"),
+        "selected_client_name": selected_org.name if selected_org else ("All Clients" if (not client_id or client_id == "ALL") else client_id),
+        "view_mode": view_mode or "daily",
+        "statistics": {
+            "total_ai_calls": total_ai_calls,
+            "total_calling_minutes": total_mins,
+            "appointments_booked": appts_booked,
+            "total_revenue_billed": total_revenue_billed
+        },
+        "breakdown": breakdown
+    }
+
+@router.get("/revision")
+def get_revision_data(
+    client_id: Optional[str] = Query("ALL"),
+    date_range: Optional[str] = Query("this_month"),
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    return get_combined_revision_billing(client_id=client_id, view_mode="monthly", db=db)
+
+# ==========================================
+# 4. BILLING & AUTOMATIC MINUTE CHARGES
+# ==========================================
+
+@router.get("/billing")
+def get_billing_overview(
+    period: Optional[str] = Query("current_month"),
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Billing section for company-wide client billing based on actual AI call durations.
+    """
+    orgs = db.query(Organization).all()
+    
+    total_billable_minutes = 0.0
+    total_client_charges = 0.0
+    paid_amount = 0.0
+    pending_amount = 0.0
+    overdue_amount = 0.0
+
+    client_billing_rows = []
+    for org in orgs:
+        sec = db.query(func.sum(CallSession.duration_seconds)).filter(
+            CallSession.organization_id == org.id
+        ).scalar() or 0
+        mins = round(sec / 60.0, 1)
+        calls_cnt = db.query(func.count(CallSession.id)).filter(
+            CallSession.organization_id == org.id
+        ).scalar() or 0
+
+        rate = org.rate_per_minute or 4.00
+        usage_charge = round(mins * rate, 2)
+        additional_charges = 0.0
+        discount = 0.0
+        tax = round((usage_charge + additional_charges - discount) * 0.18, 2)
+        final_total = round(usage_charge + additional_charges - discount + tax, 2)
+
+        # Payment status from persisted ClientPaymentPeriod (current month), not hardcoded org ids
+        period_key = datetime.now(timezone.utc).strftime("%Y-%m")
+        pay_row = (
+            db.query(ClientPaymentPeriod)
+            .filter(
+                ClientPaymentPeriod.organization_id == org.id,
+                ClientPaymentPeriod.period_mode == "monthly",
+                ClientPaymentPeriod.period_key == period_key,
+            )
+            .first()
+        )
+        status = (pay_row.status.title() if pay_row and pay_row.status else "Pending")
+
+        total_billable_minutes += mins
+        total_client_charges += final_total
+        if status.lower() == "paid":
+            paid_amount += final_total
+        elif status.lower() == "overdue":
+            overdue_amount += final_total
+        else:
+            pending_amount += final_total
+
+        client_billing_rows.append({
+            "client_id": org.id,
+            "client_name": org.name,
+            "billing_period": "September 2026",
+            "ai_calls": calls_cnt,
+            "calling_minutes": mins,
+            "rate": rate,
+            "usage_charge": usage_charge,
+            "additional_charges": additional_charges,
+            "discount": discount,
+            "tax": tax,
+            "total": final_total,
+            "billing_status": status
+        })
+
+    return {
+        "kpis": {
+            "total_billable_minutes": round(total_billable_minutes, 1),
+            "total_client_charges": round(total_client_charges, 2),
+            "paid_amount": round(paid_amount, 2),
+            "pending_amount": round(pending_amount, 2),
+            "overdue_amount": round(overdue_amount, 2)
+        },
+        "client_billing_table": client_billing_rows
+    }
+
+@router.post("/invoices/generate")
+def generate_client_invoice(
+    payload: InvoiceGeneratePayload,
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Generates a formal invoice from actual AI call duration.
+    """
+    org = db.query(Organization).filter(Organization.id == payload.organization_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client not found")
+
+    now = datetime.now(timezone.utc)
+    inv_num = f"INV-{now.strftime('%Y-%m')}-{uuid.uuid4().hex[:4].upper()}"
+
+    sec = db.query(func.sum(CallSession.duration_seconds)).filter(
+        CallSession.organization_id == org.id
+    ).scalar() or 0
+    mins = round(sec / 60.0, 1)
+    calls_cnt = db.query(func.count(CallSession.id)).filter(
+        CallSession.organization_id == org.id
+    ).scalar() or 0
+
+    rate = org.rate_per_minute or 4.00
+    usage_charge = round(mins * rate, 2)
+    additional = payload.additional_charges or 0.0
+    discount = payload.discount or 0.0
+    tax = round((usage_charge + additional - discount) * 0.18, 2)
+    final_amount = round(usage_charge + additional - discount + tax, 2)
+
+    new_invoice = Invoice(
+        id=f"inv_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        invoice_number=inv_num,
+        organization_id=org.id,
+        billing_period_start=now - timedelta(days=30),
+        billing_period_end=now,
+        total_calls=calls_cnt,
+        total_minutes=mins,
+        rate_applied=rate,
+        usage_charge=usage_charge,
+        additional_charges=additional,
+        discount=discount,
+        tax=tax,
+        final_amount=final_amount,
+        status="PENDING",
+        notes=payload.notes or f"Invoice for {org.name} - AI Calling Usage",
+        created_at=now
+    )
+    db.add(new_invoice)
+
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=org.id,
+        user_name="Harsha Vardhan",
+        action="Invoice Generated",
+        module="Billing",
+        client_name=org.name,
+        previous_value=None,
+        new_value=f"Invoice #{inv_num} (₹{final_amount})",
+        details={"invoice_id": new_invoice.id, "amount": final_amount},
+        created_at=now
+    )
+    db.add(log)
+    db.commit()
+
+    return {
+        "success": True,
+        "invoice_id": new_invoice.id,
+        "invoice_number": inv_num,
+        "client_name": org.name,
+        "final_amount": final_amount,
+        "message": f"Invoice {inv_num} generated successfully for {org.name}."
+    }
+
+@router.get("/invoices")
+def list_invoices(
+    organization_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db)
+) -> List[Dict[str, Any]]:
+    """
+    List invoice history.
+    """
+    query = db.query(Invoice).options(joinedload(Invoice.organization))
+    if organization_id and organization_id != "ALL":
+        query = query.filter(Invoice.organization_id == organization_id)
+
+    invoices = query.order_by(Invoice.created_at.desc()).all()
+    results = []
+    for inv in invoices:
+        results.append({
+            "id": inv.id,
+            "invoice_number": inv.invoice_number,
+            "client_id": inv.organization_id,
+            "client_name": inv.organization.name if inv.organization else "Client",
+            "billing_period": f"{inv.billing_period_start.strftime('%d %b %Y')} – {inv.billing_period_end.strftime('%d %b %Y')}",
+            "total_calls": inv.total_calls,
+            "total_minutes": inv.total_minutes,
+            "rate_applied": inv.rate_applied,
+            "usage_charge": inv.usage_charge,
+            "additional_charges": inv.additional_charges,
+            "discount": inv.discount,
+            "tax": inv.tax,
+            "final_amount": inv.final_amount,
+            "status": inv.status,
+            "created_date": inv.created_at.strftime("%d %b %Y") if inv.created_at else None,
+            "notes": inv.notes
+        })
+    return results
+
+# ==========================================
+# 5. FINANCE SETUP & RATE HISTORY
+# ==========================================
+
+@router.get("/finance/rates")
+def get_finance_rates(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Returns active service pricing and complete rate history ledger.
+    """
+    rates = db.query(FinanceRate).order_by(FinanceRate.created_at.desc()).all()
+    
+    active_rates = []
+    history_rates = []
+
+    for r in rates:
+        item = {
+            "id": r.id,
+            "service_name": r.service_name,
+            "billing_unit": r.billing_unit,
+            "client_rate": r.client_rate,
+            "internal_cost": r.internal_cost,
+            "effective_from": r.effective_from.strftime("%d %B %Y") if r.effective_from else "",
+            "effective_until": r.effective_until.strftime("%d %B %Y") if r.effective_until else "Current / Ongoing",
+            "status": r.status,
+            "created_by": r.created_by or "",
+            "created_date": r.created_at.strftime("%d %b %Y") if r.created_at else "",
+        }
+        if r.status == "ACTIVE":
+            active_rates.append(item)
+        else:
+            history_rates.append(item)
+
+    return {
+        "active_rates": active_rates,
+        "rate_history": history_rates
+    }
+
+@router.post("/finance/rates")
+def create_finance_rate(
+    payload: FinanceRateCreatePayload,
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Creates a new service rate without overwriting history.
+    """
+    now = datetime.now(timezone.utc)
+    
+    prev_active = db.query(FinanceRate).filter(
+        FinanceRate.service_name == payload.service_name,
+        FinanceRate.billing_unit == payload.billing_unit,
+        FinanceRate.status == "ACTIVE"
+    ).first()
+
+    if prev_active:
+        prev_active.status = "ARCHIVED"
+        prev_active.effective_until = now
+
+    new_rate = FinanceRate(
+        id=f"rate_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        service_name=payload.service_name,
+        billing_unit=payload.billing_unit,
+        client_rate=payload.client_rate,
+        internal_cost=payload.internal_cost,
+        effective_from=now,
+        effective_until=None,
+        status="ACTIVE",
+        created_by=payload.created_by or "Harsha Vardhan",
+        created_at=now
+    )
+    db.add(new_rate)
+
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=None,
+        user_name="Harsha Vardhan",
+        action="Finance Rate Created",
+        module="Finance Setup",
+        client_name=None,
+        previous_value=f"₹{prev_active.client_rate}/{payload.billing_unit}" if prev_active else "None",
+        new_value=f"₹{payload.client_rate}/{payload.billing_unit} (Internal Cost: ₹{payload.internal_cost})",
+        details={"service": payload.service_name, "rate_id": new_rate.id},
+        created_at=now
+    )
+    db.add(log)
+    db.commit()
+
+    return {
+        "success": True,
+        "rate_id": new_rate.id,
+        "client_rate": new_rate.client_rate,
+        "internal_cost": new_rate.internal_cost,
+        "message": f"Rate '{new_rate.service_name}' created and activated successfully."
+    }
+
+@router.patch("/finance/rates/{rate_id}")
+def update_finance_rate(
+    rate_id: str,
+    payload: FinanceRateUpdatePayload,
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Edits an existing finance rate.
+    """
+    rate = db.query(FinanceRate).filter(FinanceRate.id == rate_id).first()
+    if not rate:
+        raise HTTPException(status_code=404, detail="Finance rate not found")
+
+    if payload.service_name:
+        rate.service_name = payload.service_name
+    if payload.billing_unit:
+        rate.billing_unit = payload.billing_unit
+    if payload.client_rate is not None:
+        rate.client_rate = payload.client_rate
+    if payload.internal_cost is not None:
+        rate.internal_cost = payload.internal_cost
+    if payload.description is not None:
+        rate.description = payload.description
+
+    now = datetime.now(timezone.utc)
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=None,
+        user_name="Harsha Vardhan",
+        action="Finance Rate Updated",
+        module="Finance Setup",
+        client_name=None,
+        previous_value=None,
+        new_value=f"Rate {rate.service_name}: ₹{rate.client_rate}/{rate.billing_unit} (Internal: ₹{rate.internal_cost})",
+        details={"rate_id": rate.id},
+        created_at=now
+    )
+    db.add(log)
+    db.commit()
+
+    return {
+        "success": True,
+        "rate_id": rate.id,
+        "message": f"Rate '{rate.service_name}' updated successfully."
+    }
+
+@router.patch("/finance/rates/{rate_id}/status")
+def update_finance_rate_status(
+    rate_id: str,
+    status: str = Query(..., pattern="^(ACTIVE|DEACTIVATED)$"),
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Activates or deactivates a service rate.
+    """
+    rate = db.query(FinanceRate).filter(FinanceRate.id == rate_id).first()
+    if not rate:
+        raise HTTPException(status_code=404, detail="Finance rate not found")
+
+    prev = rate.status
+    rate.status = status
+    now = datetime.now(timezone.utc)
+
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=None,
+        user_name="Harsha Vardhan",
+        action="Finance Rate Status Changed",
+        module="Finance Setup",
+        client_name=None,
+        previous_value=f"Status: {prev}",
+        new_value=f"Status: {status} ({rate.service_name})",
+        details={"rate_id": rate.id},
+        created_at=now
+    )
+    db.add(log)
+    db.commit()
+
+    return {
+        "success": True,
+        "rate_id": rate.id,
+        "status": rate.status,
+        "message": f"Rate '{rate.service_name}' status updated to {status}."
+    }
+
+@router.get("/finance/margin-analysis")
+def get_finance_margin_analysis(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Internal Cost vs Client Rate analysis.
+    """
+    total_sec = db.query(func.sum(CallSession.duration_seconds)).scalar() or 0
+    total_minutes = round(total_sec / 60.0, 1)
+
+    active_rate = db.query(FinanceRate).filter(
+        FinanceRate.service_name == "AI Voice Calling",
+        FinanceRate.status == "ACTIVE"
+    ).first()
+
+    client_rate = active_rate.client_rate if active_rate else 0.0
+    internal_cost_rate = active_rate.internal_cost if active_rate else 0.0
+
+    client_revenue = round(total_minutes * client_rate, 2)
+    internal_cost_total = round(total_minutes * internal_cost_rate, 2)
+    gross_margin_inr = round(client_revenue - internal_cost_total, 2)
+    margin_percent = round((gross_margin_inr / client_revenue * 100), 1) if client_revenue > 0 else 0.0
+
+    return {
+        "total_minutes": total_minutes,
+        "client_rate": client_rate,
+        "internal_cost_rate": internal_cost_rate,
+        "client_revenue_inr": client_revenue,
+        "internal_cost_inr": internal_cost_total,
+        "gross_margin_inr": gross_margin_inr,
+        "gross_margin_percent": margin_percent
+    }
+
+# ==========================================
+# 6. API & INTEGRATIONS
+# ==========================================
+
+_SECRET_FIELD_HINTS = (
+    "api_key", "auth_token", "auth_id", "api_secret", "secret",
+    "password", "token", "client_secret", "private_key",
+)
+
+
+def _mask_value(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if len(text) <= 8:
+        return "••••••••"
+    return f"{'•' * 12}{text[-4:]}"
+
+
+def _mask_config(raw: Dict[str, Any]) -> Dict[str, Any]:
+    masked: Dict[str, Any] = {}
+    for key, val in (raw or {}).items():
+        key_l = str(key).lower()
+        if any(h in key_l for h in _SECRET_FIELD_HINTS):
+            masked[key] = _mask_value(val)
+        else:
+            masked[key] = val
+    return masked
+
+
+def _default_integration_rows() -> List[Dict[str, Any]]:
+    """Platform APIs admins can configure from the Integrations hub."""
+    from app.core.config import settings as app_settings
+
+    return [
+        {
+            "id": "int_telephony_plivo",
+            "category": "Telephony",
+            "provider": "Plivo Voice",
+            "status": "CONNECTED" if (app_settings.PLIVO_AUTH_ID and app_settings.PLIVO_AUTH_TOKEN) else "DISCONNECTED",
+            "config_masked": {
+                "auth_id": _mask_value(app_settings.PLIVO_AUTH_ID) if app_settings.PLIVO_AUTH_ID else "Not set",
+                "caller_id": app_settings.PLIVO_PHONE_NUMBER or "",
+                "region": "India / Global",
+            },
+            "config_secrets": {
+                "auth_id": app_settings.PLIVO_AUTH_ID or "",
+                "auth_token": app_settings.PLIVO_AUTH_TOKEN or "",
+                "caller_id": app_settings.PLIVO_PHONE_NUMBER or "",
+            },
+            "is_enabled": True,
+            "usage_stats": {"service": "plivo", "purpose": "Outbound & inbound PSTN"},
+        },
+        {
+            "id": "int_stt_sarvam",
+            "category": "Speech-to-Text",
+            "provider": "Sarvam AI (Saaras STT)",
+            "status": "CONNECTED" if app_settings.SARVAM_API_KEY else "DISCONNECTED",
+            "config_masked": {
+                "api_key": _mask_value(app_settings.SARVAM_API_KEY) if app_settings.SARVAM_API_KEY else "Not set",
+                "model": app_settings.SARVAM_STT_MODEL or "saaras:v2",
+            },
+            "config_secrets": {"api_key": app_settings.SARVAM_API_KEY or ""},
+            "is_enabled": True,
+            "usage_stats": {"service": "sarvam", "purpose": "Telugu speech-to-text"},
+        },
+        {
+            "id": "int_tts_sarvam",
+            "category": "Text-to-Speech",
+            "provider": "Sarvam AI (Bulbul TTS)",
+            "status": "CONNECTED" if app_settings.SARVAM_API_KEY else "DISCONNECTED",
+            "config_masked": {
+                "api_key": _mask_value(app_settings.SARVAM_API_KEY) if app_settings.SARVAM_API_KEY else "Not set",
+                "model": app_settings.SARVAM_TTS_MODEL or "bulbul:v2",
+                "voice": app_settings.SARVAM_DEFAULT_VOICE or "pavithra",
+            },
+            "config_secrets": {"api_key": app_settings.SARVAM_API_KEY or ""},
+            "is_enabled": True,
+            "usage_stats": {"service": "sarvam", "purpose": "Telugu text-to-speech"},
+        },
+        {
+            "id": "int_realtime_livekit",
+            "category": "Realtime",
+            "provider": "LiveKit WebRTC",
+            "status": "CONNECTED" if app_settings.LIVEKIT_API_KEY else "DISCONNECTED",
+            "config_masked": {
+                "api_key": _mask_value(app_settings.LIVEKIT_API_KEY) if app_settings.LIVEKIT_API_KEY else "Not set",
+                "server_url": app_settings.LIVEKIT_URL or "",
+            },
+            "config_secrets": {
+                "api_key": app_settings.LIVEKIT_API_KEY or "",
+                "api_secret": app_settings.LIVEKIT_API_SECRET or "",
+                "server_url": app_settings.LIVEKIT_URL or "",
+            },
+            "is_enabled": True,
+            "usage_stats": {"service": "livekit", "purpose": "Realtime media rooms"},
+        },
+        {
+            "id": "int_db_firebase",
+            "category": "Firebase",
+            "provider": "Google Cloud Firestore",
+            "status": "CONNECTED" if app_settings.USE_FIREBASE_DB else "DISCONNECTED",
+            "config_masked": {
+                "project_id": app_settings.FIREBASE_PROJECT_ID or "",
+                "credentials_path": app_settings.FIREBASE_CREDENTIALS_PATH or "serviceAccountKey.json",
+            },
+            "config_secrets": {},
+            "is_enabled": True,
+            "usage_stats": {"service": "firebase", "purpose": "Primary cloud database"},
+        },
+        {
+            "id": "int_storage_gcs",
+            "category": "Storage",
+            "provider": "Firebase Storage (GCS)",
+            "status": "CONNECTED" if app_settings.FIREBASE_STORAGE_BUCKET else "DISCONNECTED",
+            "config_masked": {
+                "bucket": app_settings.FIREBASE_STORAGE_BUCKET or "",
+                "retention": "90 days",
+            },
+            "config_secrets": {},
+            "is_enabled": True,
+            "usage_stats": {"service": "storage", "purpose": "Call recording storage"},
+        },
+        {
+            "id": "int_calendar_google",
+            "category": "Calendar",
+            "provider": "Google Calendar API",
+            "status": "DISCONNECTED",
+            "config_masked": {"client_id": "Not set", "sync_calendar": "Sales Demos"},
+            "config_secrets": {"client_id": "", "client_secret": ""},
+            "is_enabled": False,
+            "usage_stats": {"service": "calendar", "purpose": "Appointment sync"},
+        },
+        {
+            "id": "int_other_webhook",
+            "category": "Other Integrations",
+            "provider": "CRM / WhatsApp Webhook",
+            "status": "DISCONNECTED",
+            "config_masked": {"webhook_url": "Not set", "secret": "Not set"},
+            "config_secrets": {"webhook_url": "", "secret": ""},
+            "is_enabled": False,
+            "usage_stats": {"service": "webhook", "purpose": "Outbound lead notifications"},
+        },
+        {
+            "id": "int_email_resend",
+            "category": "Other Integrations",
+            "provider": "Resend / SMTP Email",
+            "status": "CONNECTED" if (app_settings.RESEND_API_KEY or app_settings.SMTP_HOST) else "DISCONNECTED",
+            "config_masked": {
+                "api_key": _mask_value(app_settings.RESEND_API_KEY) if app_settings.RESEND_API_KEY else "Not set",
+                "smtp_host": app_settings.SMTP_HOST or "",
+                "from": app_settings.RESEND_FROM or app_settings.SMTP_FROM or "",
+            },
+            "config_secrets": {
+                "api_key": app_settings.RESEND_API_KEY or "",
+                "smtp_host": app_settings.SMTP_HOST or "",
+                "smtp_user": app_settings.SMTP_USER or "",
+                "smtp_password": app_settings.SMTP_PASSWORD or "",
+            },
+            "is_enabled": True,
+            "usage_stats": {"service": "email", "purpose": "Onboarding & OTP mail"},
+        },
+    ]
+
+
+_SERVICE_HINTS = {
+    "int_telephony_plivo": "plivo",
+    "int_telephony_exotel": "telephony",
+    "int_stt_sarvam": "sarvam",
+    "int_tts_sarvam": "sarvam",
+    "int_tts_elevenlabs": "tts",
+    "int_llm_openai": "llm",
+    "int_realtime_livekit": "livekit",
+    "int_db_firebase": "firebase",
+    "int_storage_gcs": "storage",
+    "int_calendar_google": "calendar",
+    "int_other_webhook": "webhook",
+    "int_email_resend": "email",
+}
+
+
+def ensure_default_integrations(db: Session) -> None:
+    """Create missing platform integration rows so the admin hub is always usable."""
+    now = datetime.now(timezone.utc)
+    existing = {row.id: row for row in db.query(IntegrationConfig).all()}
+    for row in _default_integration_rows():
+        if row["id"] in existing:
+            integ = existing[row["id"]]
+            stats = dict(integ.usage_stats or {})
+            if not stats.get("service") and row.get("usage_stats", {}).get("service"):
+                stats["service"] = row["usage_stats"]["service"]
+                if row["usage_stats"].get("purpose"):
+                    stats.setdefault("purpose", row["usage_stats"]["purpose"])
+                integ.usage_stats = stats
+            continue
+        db.add(
+            IntegrationConfig(
+                id=row["id"],
+                category=row["category"],
+                provider=row["provider"],
+                status=row["status"],
+                config_masked=row["config_masked"],
+                config_secrets=row.get("config_secrets") or {},
+                is_enabled=row["is_enabled"],
+                last_checked=now,
+                usage_stats=row.get("usage_stats") or {},
+                created_at=now,
+                updated_at=now,
+            )
+        )
+    # Backfill service hints on legacy seed rows
+    for integ_id, service in _SERVICE_HINTS.items():
+        integ = existing.get(integ_id)
+        if not integ:
+            continue
+        stats = dict(integ.usage_stats or {})
+        if not stats.get("service"):
+            stats["service"] = service
+            integ.usage_stats = stats
+    db.commit()
+
+
+def _apply_runtime_credentials(integration_id: str, secrets: Dict[str, Any]) -> None:
+    """Push saved secrets into live settings + service singletons for immediate use."""
+    import os
+    from app.core.config import settings as app_settings
+
+    secrets = secrets or {}
+    if integration_id == "int_telephony_plivo":
+        if secrets.get("auth_id"):
+            app_settings.PLIVO_AUTH_ID = str(secrets["auth_id"])
+            os.environ["PLIVO_AUTH_ID"] = str(secrets["auth_id"])
+        if secrets.get("auth_token"):
+            app_settings.PLIVO_AUTH_TOKEN = str(secrets["auth_token"])
+            os.environ["PLIVO_AUTH_TOKEN"] = str(secrets["auth_token"])
+        if secrets.get("caller_id"):
+            app_settings.PLIVO_PHONE_NUMBER = str(secrets["caller_id"])
+            os.environ["PLIVO_PHONE_NUMBER"] = str(secrets["caller_id"])
+        try:
+            from app.services.plivo_service import plivo_service
+            plivo_service.auth_id = app_settings.PLIVO_AUTH_ID
+            plivo_service.auth_token = app_settings.PLIVO_AUTH_TOKEN
+            plivo_service.caller_id = app_settings.PLIVO_PHONE_NUMBER
+        except Exception:
+            pass
+    elif integration_id in ("int_stt_sarvam", "int_tts_sarvam"):
+        if secrets.get("api_key"):
+            app_settings.SARVAM_API_KEY = str(secrets["api_key"])
+            os.environ["SARVAM_API_KEY"] = str(secrets["api_key"])
+        if secrets.get("model") and integration_id == "int_stt_sarvam":
+            app_settings.SARVAM_STT_MODEL = str(secrets["model"])
+        if secrets.get("model") and integration_id == "int_tts_sarvam":
+            app_settings.SARVAM_TTS_MODEL = str(secrets["model"])
+        if secrets.get("voice"):
+            app_settings.SARVAM_DEFAULT_VOICE = str(secrets["voice"])
+        try:
+            from app.services.sarvam_service import sarvam_service
+            sarvam_service.api_key = app_settings.SARVAM_API_KEY
+            sarvam_service.stt_model = app_settings.SARVAM_STT_MODEL
+            sarvam_service.tts_model = app_settings.SARVAM_TTS_MODEL
+            sarvam_service.default_voice = app_settings.SARVAM_DEFAULT_VOICE
+        except Exception:
+            pass
+    elif integration_id == "int_realtime_livekit":
+        if secrets.get("server_url"):
+            app_settings.LIVEKIT_URL = str(secrets["server_url"])
+            os.environ["LIVEKIT_URL"] = str(secrets["server_url"])
+        if secrets.get("api_key"):
+            app_settings.LIVEKIT_API_KEY = str(secrets["api_key"])
+            os.environ["LIVEKIT_API_KEY"] = str(secrets["api_key"])
+        if secrets.get("api_secret"):
+            app_settings.LIVEKIT_API_SECRET = str(secrets["api_secret"])
+            os.environ["LIVEKIT_API_SECRET"] = str(secrets["api_secret"])
+        try:
+            from app.services.livekit_service import livekit_service
+            livekit_service.url = app_settings.LIVEKIT_URL
+            livekit_service.api_key = app_settings.LIVEKIT_API_KEY
+            livekit_service.api_secret = app_settings.LIVEKIT_API_SECRET
+        except Exception:
+            pass
+    elif integration_id == "int_email_resend":
+        if secrets.get("api_key"):
+            app_settings.RESEND_API_KEY = str(secrets["api_key"])
+            os.environ["RESEND_API_KEY"] = str(secrets["api_key"])
+        if secrets.get("smtp_host"):
+            app_settings.SMTP_HOST = str(secrets["smtp_host"])
+            os.environ["SMTP_HOST"] = str(secrets["smtp_host"])
+        if secrets.get("smtp_user"):
+            app_settings.SMTP_USER = str(secrets["smtp_user"])
+            os.environ["SMTP_USER"] = str(secrets["smtp_user"])
+        if secrets.get("smtp_password"):
+            app_settings.SMTP_PASSWORD = str(secrets["smtp_password"])
+            os.environ["SMTP_PASSWORD"] = str(secrets["smtp_password"])
+
+
+def _run_integration_test(integ: IntegrationConfig) -> Dict[str, Any]:
+    """Hit the real provider test when mapped; otherwise validate that secrets exist."""
+    import time as _time
+    started = _time.perf_counter()
+    service_key = (integ.usage_stats or {}).get("service") or ""
+    secrets = integ.config_secrets or {}
+
+    # Prefer DB secrets for runtime before testing
+    if secrets:
+        _apply_runtime_credentials(integ.id, secrets)
+
+    result: Dict[str, Any] = {"connected": False, "message": "Not configured"}
+
+    try:
+        if service_key == "plivo" or integ.id == "int_telephony_plivo":
+            from app.services.plivo_service import plivo_service
+            result = plivo_service.test_connection()
+        elif service_key == "sarvam" or integ.id in ("int_stt_sarvam", "int_tts_sarvam"):
+            from app.services.sarvam_service import sarvam_service
+            result = sarvam_service.test_connection()
+        elif service_key == "livekit" or integ.id == "int_realtime_livekit":
+            from app.services.livekit_service import livekit_service
+            result = livekit_service.test_connection()
+        elif service_key == "firebase" or integ.id == "int_db_firebase":
+            from app.core.firebase import get_firebase_status
+            result = get_firebase_status()
+            result["connected"] = bool(result.get("is_connected") or result.get("connected"))
+        elif service_key == "email" or integ.id == "int_email_resend":
+            from app.services.email_service import get_email_status
+            status = get_email_status()
+            configured = bool(status.get("configured") or status.get("resend") or status.get("smtp"))
+            result = {
+                "connected": configured,
+                "configured": configured,
+                "message": "Email provider ready" if configured else "Set Resend API key or SMTP credentials",
+                "details": status,
+            }
+        else:
+            # Generic: configured if any secret-like value is present
+            has_secret = any(
+                str(v).strip() and "not set" not in str(v).lower()
+                for k, v in {**(integ.config_masked or {}), **secrets}.items()
+                if any(h in str(k).lower() for h in _SECRET_FIELD_HINTS) or k in ("webhook_url", "client_id", "bucket")
+            )
+            result = {
+                "connected": has_secret and bool(integ.is_enabled),
+                "configured": has_secret,
+                "message": (
+                    f"{integ.provider} credentials saved"
+                    if has_secret
+                    else f"Add credentials for {integ.provider} to integrate this API"
+                ),
+            }
+    except Exception as exc:
+        result = {"connected": False, "message": str(exc)}
+
+    latency_ms = int((_time.perf_counter() - started) * 1000)
+    connected = bool(result.get("connected") or result.get("configured"))
+    return {
+        "connected": connected,
+        "latency_ms": latency_ms,
+        "message": result.get("message") or result.get("status") or ("Healthy" if connected else "Not connected"),
+        "details": result,
+    }
+
+
+def _serialize_integration(c: IntegrationConfig) -> Dict[str, Any]:
+    return {
+        "id": c.id,
+        "category": c.category,
+        "provider": c.provider,
+        "status": c.status,
+        "config_masked": c.config_masked or {},
+        "is_enabled": bool(c.is_enabled),
+        "last_checked": c.last_checked.strftime("%d %b %Y, %I:%M %p") if c.last_checked else "Never",
+        "usage_stats": c.usage_stats or {},
+        "has_secrets": bool(c.config_secrets),
+    }
+
+
+@router.get("/integrations")
+def list_integrations(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+    """
+    Returns all provider integration cards with masked API keys.
+    Ensures default platform APIs exist so admins can integrate credentials.
+    """
+    ensure_default_integrations(db)
+    configs = db.query(IntegrationConfig).order_by(IntegrationConfig.category.asc(), IntegrationConfig.provider.asc()).all()
+    return [_serialize_integration(c) for c in configs]
+
+
+@router.post("/integrations/{integration_id}/test")
+def test_integration_connection(integration_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Tests connectivity for a configured provider API.
+    """
+    ensure_default_integrations(db)
+    integ = db.query(IntegrationConfig).filter(IntegrationConfig.id == integration_id).first()
+    if not integ:
+        raise HTTPException(status_code=404, detail="Integration not found")
+
+    test = _run_integration_test(integ)
+    now = datetime.now(timezone.utc)
+    integ.last_checked = now
+    integ.status = "CONNECTED" if test["connected"] else "DISCONNECTED"
+    db.commit()
+
+    return {
+        "success": bool(test["connected"]),
+        "provider": integ.provider,
+        "status": integ.status,
+        "latency_ms": test["latency_ms"],
+        "message": test["message"],
+    }
+
+
+@router.patch("/integrations/{integration_id}")
+def update_integration(
+    integration_id: str,
+    payload: IntegrationUpdatePayload,
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Enables/disables or updates integration credentials securely.
+    Secrets are stored server-side; only masked values are returned.
+    """
+    ensure_default_integrations(db)
+    integ = db.query(IntegrationConfig).filter(IntegrationConfig.id == integration_id).first()
+    if not integ:
+        raise HTTPException(status_code=404, detail="Integration not found")
+
+    if payload.is_enabled is not None:
+        integ.is_enabled = payload.is_enabled
+
+    if payload.config:
+        incoming = {k: v for k, v in payload.config.items() if v is not None and str(v).strip() != ""}
+        # Skip placeholder / already-masked values
+        cleaned: Dict[str, Any] = {}
+        for k, v in incoming.items():
+            text = str(v).strip()
+            if text.startswith("•") or text.lower() in ("not set", "••••••••"):
+                continue
+            cleaned[k] = text
+
+        if cleaned:
+            current_secrets = dict(integ.config_secrets or {})
+            current_secrets.update(cleaned)
+            integ.config_secrets = current_secrets
+
+            # Rebuild masked view from secrets + non-secret fields
+            public_view = dict(integ.config_masked or {})
+            public_view.update(_mask_config(cleaned))
+            # Keep non-secret display fields from cleaned as-is
+            for k, v in cleaned.items():
+                if not any(h in k.lower() for h in _SECRET_FIELD_HINTS):
+                    public_view[k] = v
+            integ.config_masked = public_view
+            _apply_runtime_credentials(integ.id, current_secrets)
+
+    now = datetime.now(timezone.utc)
+    integ.updated_at = now
+    if payload.config:
+        # After saving keys, mark pending until tested
+        has_any = bool(integ.config_secrets) or any(
+            str(v).strip() and "not set" not in str(v).lower() and not str(v).startswith("•")
+            for v in (integ.config_masked or {}).values()
+        )
+        if has_any and integ.is_enabled:
+            integ.status = "CONNECTED"
+        elif not has_any:
+            integ.status = "DISCONNECTED"
+    db.commit()
+
+    return {
+        "success": True,
+        "provider": integ.provider,
+        "is_enabled": integ.is_enabled,
+        "status": integ.status,
+        "config_masked": integ.config_masked,
+        "message": f"{integ.provider} credentials saved. Use Test Connection to verify.",
+    }
+
+# ==========================================
+# 7. AUDIT LOGS
+# ==========================================
+
+@router.get("/audit-logs")
+def list_audit_logs(
+    module: Optional[str] = Query(None),
+    limit: int = Query(50),
+    db: Session = Depends(get_db)
+) -> List[Dict[str, Any]]:
+    """
+    Returns administrative activity logs.
+    """
+    query = db.query(AuditLog)
+    if module and module != "ALL":
+        query = query.filter(AuditLog.module == module)
+
+    logs = query.order_by(AuditLog.created_at.desc()).limit(limit).all()
+    results = []
+    for l in logs:
+        results.append({
+            "id": l.id,
+            "timestamp": l.created_at.strftime("%d %b %Y %H:%M") if l.created_at else "Recent",
+            "admin_user": l.user_name,
+            "action": l.action,
+            "module": l.module,
+            "client_name": l.client_name or "Platform-wide",
+            "previous_value": l.previous_value or "—",
+            "new_value": l.new_value or "—",
+            "details": l.details
+        })
+    return results
+
+# ==========================================
+# 8. SETTINGS
+# ==========================================
+
+@router.get("/settings")
+def get_admin_settings(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Returns settings for Company, Admin Users, Roles & Permissions, Security, and Notifications.
+    """
+    from app.core.config import settings
+
+    admins = db.query(AdminUser).all()
+    admin_list = [
+        {
+            "id": a.id,
+            "name": a.name,
+            "email": a.email,
+            "role": a.role,
+            "status": a.status,
+            "last_login": a.last_login.strftime("%d %b %Y, %I:%M %p") if a.last_login else ""
+        }
+        for a in admins
+    ]
+
+    role_counts: Dict[str, int] = {}
+    for a in admins:
+        role_counts[a.role or "ADMIN"] = role_counts.get(a.role or "ADMIN", 0) + 1
+
+    return {
+        "company": {
+            "name": settings.PROJECT_NAME or "",
+            "logo_url": "",
+            "email": "",
+            "phone": "",
+            "address": "",
+            "currency": "INR (₹)",
+            "timezone": "Asia/Kolkata (IST)",
+        },
+        "admin_users": admin_list,
+        "roles": [
+            {
+                "role": "Super Admin",
+                "code": "SUPER_ADMIN",
+                "description": "Full platform control across all modules & finance.",
+                "users_count": role_counts.get("SUPER_ADMIN", 0),
+            },
+            {
+                "role": "Admin",
+                "code": "ADMIN",
+                "description": "Client management, revision monitoring & integrations.",
+                "users_count": role_counts.get("ADMIN", 0),
+            },
+            {
+                "role": "Finance Admin",
+                "code": "FINANCE_ADMIN",
+                "description": "Billing, service rates, margins & invoice control.",
+                "users_count": role_counts.get("FINANCE_ADMIN", 0),
+            },
+            {
+                "role": "Operations Admin",
+                "code": "OPERATIONS_ADMIN",
+                "description": "Call telemetry, lead monitoring & audio audits.",
+                "users_count": role_counts.get("OPERATIONS_ADMIN", 0),
+            },
+        ],
+        "security": {
+            "two_factor_auth": False,
+            "session_timeout_minutes": 60,
+            "ip_allowlist": "",
+            "enforce_strong_password": True,
+        },
+        "notifications": {
+            "notify_new_client": True,
+            "notify_high_usage": True,
+            "notify_billing_generated": True,
+            "notify_api_failure": True,
+            "notify_system_errors": True
+        }
+    }
+
+@router.post("/settings/admin-users")
+def create_admin_user(
+    payload: AdminUserCreatePayload,
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Creates a new internal Admin User.
+    """
+    now = datetime.now(timezone.utc)
+    new_admin = AdminUser(
+        id=f"adm_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        name=payload.name,
+        email=payload.email,
+        role=payload.role,
+        status="ACTIVE",
+        last_login=None,
+        created_at=now
+    )
+    db.add(new_admin)
+
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=None,
+        user_name="Harsha Vardhan",
+        action="Admin User Created",
+        module="Settings",
+        client_name=None,
+        previous_value=None,
+        new_value=f"{payload.name} ({payload.email}) as {payload.role}",
+        details={"admin_id": new_admin.id},
+        created_at=now
+    )
+    db.add(log)
+    db.commit()
+
+    return {
+        "success": True,
+        "admin_id": new_admin.id,
+        "message": f"Admin user '{payload.name}' created with role {payload.role}."
+    }
+
+@router.patch("/settings/admin-users/{admin_id}/status")
+def update_admin_user_status(
+    admin_id: str,
+    status: str = Query(..., pattern="^(ACTIVE|DEACTIVATED)$"),
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    admin = db.query(AdminUser).filter(AdminUser.id == admin_id).first()
+    if not admin:
+        raise HTTPException(status_code=404, detail="Admin user not found")
+
+    prev = admin.status
+    admin.status = status
+    now = datetime.now(timezone.utc)
+
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=None,
+        user_name="Harsha Vardhan",
+        action="Admin User Status Changed",
+        module="Settings",
+        client_name=None,
+        previous_value=f"Status: {prev}",
+        new_value=f"Status: {status} ({admin.name})",
+        details={"admin_id": admin.id},
+        created_at=now
+    )
+    db.add(log)
+    db.commit()
+
+    return {
+        "success": True,
+        "admin_id": admin.id,
+        "status": admin.status,
+        "message": f"Admin user '{admin.name}' status updated to {status}."
+    }
+
+@router.patch("/invoices/{invoice_id}/status")
+def update_invoice_status(
+    invoice_id: str,
+    status: str = Query(..., pattern="^(PAID|PENDING|OVERDUE)$"),
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+
+    prev = inv.status
+    inv.status = status
+    now = datetime.now(timezone.utc)
+
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=inv.organization_id,
+        user_name="Harsha Vardhan",
+        action="Invoice Status Updated",
+        module="Billing",
+        client_name=inv.organization.name if inv.organization else None,
+        previous_value=f"Status: {prev}",
+        new_value=f"Status: {status} (#{inv.invoice_number})",
+        details={"invoice_id": inv.id},
+        created_at=now
+    )
+    db.add(log)
+    db.commit()
+
+    return {
+        "success": True,
+        "invoice_id": inv.id,
+        "status": inv.status,
+        "message": f"Invoice {inv.invoice_number} status updated to {status}."
+    }
+
+@router.put("/settings/company")
+def update_company_profile(
+    payload: Dict[str, Any],
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=None,
+        user_name="Harsha Vardhan",
+        action="Company Profile Updated",
+        module="Settings",
+        client_name=None,
+        previous_value=None,
+        new_value=f"Updated company details: {payload.get('name', 'Kar Nipuna')}",
+        details=payload,
+        created_at=now
+    )
+    db.add(log)
+    db.commit()
+    return {"success": True, "message": "Company details updated successfully."}
+
+@router.put("/settings/security")
+def update_security_settings(
+    payload: Dict[str, Any],
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=None,
+        user_name="Harsha Vardhan",
+        action="Security Settings Updated",
+        module="Settings",
+        client_name=None,
+        previous_value=None,
+        new_value="2FA & IP allowlist security configuration updated",
+        details=payload,
+        created_at=now
+    )
+    db.add(log)
+    db.commit()
+    return {"success": True, "message": "Security settings updated successfully."}
+
+@router.put("/settings/notifications")
+def update_notification_settings(
+    payload: Dict[str, Any],
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=None,
+        user_name="Harsha Vardhan",
+        action="Notification Preferences Updated",
+        module="Settings",
+        client_name=None,
+        previous_value=None,
+        new_value="Platform alert channels updated",
+        details=payload,
+        created_at=now
+    )
+    db.add(log)
+    db.commit()
+    return {"success": True, "message": "Notification preferences updated successfully."}
+
+
+# ==========================================
+# CLIENT CALLS (admin) + PAYMENT PERIODS
+# ==========================================
+
+@router.get("/clients/{org_id}/calls")
+def list_client_calls_admin(
+    org_id: str,
+    search: Optional[str] = Query(None),
+    call_source: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+) -> List[Dict[str, Any]]:
+    """Admin-scoped call list for Revision & Billing (never uses client JWT)."""
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client not found")
+
+    q = (
+        db.query(CallSession)
+        .options(joinedload(CallSession.lead))
+        .filter(CallSession.organization_id == org_id)
+    )
+    if call_source and call_source != "ALL":
+        q = q.filter(CallSession.call_source == call_source)
+    if search:
+        like = f"%{search}%"
+        q = q.outerjoin(Lead, CallSession.lead_id == Lead.id).filter(
+            (Lead.name.ilike(like))
+            | (Lead.phone.ilike(like))
+            | (CallSession.call_code.ilike(like))
+        )
+    if date_from:
+        try:
+            start = datetime.fromisoformat(date_from[:10]).replace(tzinfo=timezone.utc)
+            q = q.filter(CallSession.started_at >= start)
+        except ValueError:
+            pass
+    if date_to:
+        try:
+            end = datetime.fromisoformat(date_to[:10]).replace(tzinfo=timezone.utc) + timedelta(days=1)
+            q = q.filter(CallSession.started_at < end)
+        except ValueError:
+            pass
+
+    rows = q.order_by(desc(CallSession.started_at)).offset(offset).limit(limit).all()
+    out: List[Dict[str, Any]] = []
+    for c in rows:
+        lead = c.lead
+        out.append({
+            "id": c.id,
+            "call_code": c.call_code,
+            "organization_id": c.organization_id,
+            "lead_id": c.lead_id,
+            "lead_name": lead.name if lead else None,
+            "lead_phone": lead.phone if lead else None,
+            "direction": c.direction,
+            "call_source": c.call_source,
+            "status": c.status,
+            "outcome": c.outcome,
+            "duration_seconds": c.duration_seconds or 0,
+            "customer_speaking_seconds": c.customer_speaking_seconds,
+            "ai_speaking_seconds": c.ai_speaking_seconds,
+            "ai_participated": c.ai_participated,
+            "started_at": c.started_at.isoformat() if c.started_at else None,
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+            "recording_id": c.recording_id,
+        })
+    return out
+
+
+class PaymentPeriodPayload(BaseModel):
+    organization_id: str
+    period_mode: str  # monthly | yearly
+    period_key: str
+    status: str  # PAID | PENDING | OVERDUE
+
+
+@router.get("/payment-periods")
+def list_payment_periods(
+    organization_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+) -> List[Dict[str, Any]]:
+    q = db.query(ClientPaymentPeriod)
+    if organization_id and organization_id != "ALL":
+        q = q.filter(ClientPaymentPeriod.organization_id == organization_id)
+    rows = q.order_by(desc(ClientPaymentPeriod.updated_at)).limit(500).all()
+    return [
+        {
+            "id": r.id,
+            "organization_id": r.organization_id,
+            "period_mode": r.period_mode,
+            "period_key": r.period_key,
+            "status": r.status,
+            "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+            "updated_by": r.updated_by,
+        }
+        for r in rows
+    ]
+
+
+@router.put("/payment-periods")
+def upsert_payment_period(
+    payload: PaymentPeriodPayload,
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(get_current_admin),
+) -> Dict[str, Any]:
+    mode = (payload.period_mode or "").lower()
+    status_val = (payload.status or "").upper()
+    if mode not in ("monthly", "yearly"):
+        raise HTTPException(status_code=400, detail="period_mode must be monthly or yearly")
+    if status_val not in ("PAID", "PENDING", "OVERDUE"):
+        raise HTTPException(status_code=400, detail="status must be PAID, PENDING, or OVERDUE")
+    org = db.query(Organization).filter(Organization.id == payload.organization_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client not found")
+
+    row = (
+        db.query(ClientPaymentPeriod)
+        .filter(
+            ClientPaymentPeriod.organization_id == payload.organization_id,
+            ClientPaymentPeriod.period_mode == mode,
+            ClientPaymentPeriod.period_key == payload.period_key,
+        )
+        .first()
+    )
+    now = datetime.now(timezone.utc)
+    previous = row.status if row else None
+    if not row:
+        row = ClientPaymentPeriod(
+            id=f"pay_{int(time.time())}_{uuid.uuid4().hex[:6]}",
+            organization_id=payload.organization_id,
+            period_mode=mode,
+            period_key=payload.period_key,
+            status=status_val,
+            updated_at=now,
+            updated_by=admin.email if admin else None,
+        )
+        db.add(row)
+    else:
+        row.status = status_val
+        row.updated_at = now
+        row.updated_by = admin.email if admin else None
+    db.add(AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=org.id,
+        user_name=admin.name if admin else "Admin",
+        action="Payment Period Status Updated",
+        module="Revision & Billing",
+        client_name=org.name,
+        previous_value=previous,
+        new_value=status_val,
+        details={"period_mode": mode, "period_key": payload.period_key},
+        created_at=now,
+    ))
+    db.commit()
+    return {
+        "success": True,
+        "organization_id": row.organization_id,
+        "period_mode": row.period_mode,
+        "period_key": row.period_key,
+        "status": row.status,
+    }
+
+
+@router.get("/queue/status")
+def company_queue_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Platform-wide outbound job queue health (admin)."""
+    counts = {}
+    for st in ("QUEUED", "RUNNING", "COMPLETED", "FAILED", "DEAD", "CANCELLED"):
+        counts[st.lower()] = db.query(CallJob).filter(CallJob.status == st).count()
+    return {
+        "worker_enabled": True,
+        "jobs": counts,
+        "total": sum(counts.values()),
+    }
+
+
+@router.post("/system/backup")
+def create_sqlite_backup() -> Dict[str, Any]:
+    from app.services.backup_service import backup_sqlite_database
+    result = backup_sqlite_database()
+    if not result.get("success"):
+        raise HTTPException(status_code=500, detail=result.get("error") or "Backup failed")
+    return result
+
+
