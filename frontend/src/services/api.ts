@@ -48,6 +48,9 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
     );
   }
   if (!response.ok) {
+    if (response.status === 502) {
+      throw new Error('Backend server is not running on port 8000. Please start the backend with "python run.py" in the backend directory.');
+    }
     let detail = response.statusText;
     try {
       const errBody = await response.json();
