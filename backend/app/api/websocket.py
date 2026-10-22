@@ -1,8 +1,10 @@
 import asyncio
 import json
 import logging
-from typing import Set
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from typing import Optional, Set
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+
+from app.services.auth_service import decode_access_token
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +48,22 @@ class ConnectionManager:
 
 manager = ConnectionManager()
 
+def _token_is_valid(token: Optional[str]) -> bool:
+    """Client or admin JWT (browsers cannot set headers on WebSocket, so it comes as ?token=)."""
+    if not token:
+        return False
+    try:
+        payload = decode_access_token(token)
+    except Exception:
+        return False
+    return bool(payload.get("sub"))
+
+
 @router.websocket("/ws/live-calls")
-async def websocket_endpoint(websocket: WebSocket):
+async def websocket_endpoint(websocket: WebSocket, token: Optional[str] = Query(None)):
+    if not _token_is_valid(token):
+        await websocket.close(code=1008)  # policy violation: not authenticated
+        return
     await manager.connect(websocket)
     try:
         while True:

@@ -14,6 +14,7 @@ from app.services.plivo_service import plivo_service
 from app.services.sarvam_service import sarvam_service
 from app.services.livekit_service import livekit_service
 from app.services.crm_sync_service import crm_sync_service
+from app.services import voice_platform_service as voice_platform
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +171,28 @@ class LeadOrchestrator:
                 })
             except Exception as e:
                 logger.warning(f"[Firestore] Lead write error: {e}")
+
+        # Real calls through the Telugu voice platform (when configured): queue the dial there and
+        # record a QUEUED call; outcome, transcript and recording arrive later from the platform.
+        if voice_platform.is_configured() and resolved_direction == "OUTBOUND":
+            return await self._dial_via_voice_platform(
+                db_sql=db_sql,
+                org_id=org_id,
+                lead_id=lead_id,
+                call_id=call_id,
+                call_code=call_code,
+                name=name,
+                phone=clean_phone,
+                lead_context=lead_context,
+                source=source,
+                resolved_call_source=resolved_call_source,
+                resolved_direction=resolved_direction,
+                resolved_platform=resolved_platform,
+                called_number=called_number,
+                form_submission_id=form_submission_id,
+                idempotency_key=idempotency_key,
+                now=now,
+            )
 
         # 2. Plivo Outbound Dispatch
         plivo_result = await plivo_service.initiate_outbound_call(
@@ -503,6 +526,101 @@ class LeadOrchestrator:
             "follow_up": follow_up_res,
             "crm_sync_status": crm_res.get("crm_status", "SYNCED_TO_CRM"),
             "crm_webhook_target": crm_res.get("crm_webhook_target")
+        }
+
+    async def _dial_via_voice_platform(
+        self,
+        *,
+        db_sql: Session,
+        org_id: str,
+        lead_id: str,
+        call_id: str,
+        call_code: str,
+        name: str,
+        phone: str,
+        lead_context: Optional[str],
+        source: Optional[str],
+        resolved_call_source: str,
+        resolved_direction: str,
+        resolved_platform: str,
+        called_number: Optional[str],
+        form_submission_id: Optional[str],
+        idempotency_key: Optional[str],
+        now: datetime,
+    ) -> Dict[str, Any]:
+        consent_text = (
+            f"Call requested from the CRM ({resolved_platform}) by organization {org_id} "
+            f"about: {lead_context or 'property enquiry'}"
+        )
+        dial_kwargs = dict(
+            org_id=org_id,
+            crm_lead_id=lead_id,
+            name=name,
+            phone=phone,
+            project=lead_context,
+            source=source or resolved_platform,
+            consent_text=consent_text,
+        )
+        result = await voice_platform.dial_lead(**dial_kwargs)
+        if result.status_code == 404 and result.error == "TENANT_NOT_ONBOARDED":
+            # First call for this client: push its agent settings, then retry once.
+            if voice_platform.sync_organization(db_sql, org_id).ok:
+                result = await voice_platform.dial_lead(**dial_kwargs)
+
+        if not result.ok:
+            message = {
+                "DNC_BLOCKED": "Number is on the Do Not Call list",
+                "DUPLICATE_LEAD_24H": "This number was already called in the last 24 hours",
+            }.get(result.error or "", f"Voice platform did not accept the call ({result.error})")
+            return {
+                "success": False,
+                "error": message,
+                "voice_platform_status": result.status_code,
+                "organization_id": org_id,
+                "lead_id": lead_id,
+            }
+
+        call_session = CallSession(
+            id=call_id,
+            call_code=call_code,
+            organization_id=org_id,
+            lead_id=lead_id,
+            provider_call_id=f"voice:{result.data.get('lead_id', '')}",
+            direction=resolved_direction,
+            call_source=resolved_call_source,
+            called_number=called_number,
+            platform_source=resolved_platform,
+            form_submission_id=form_submission_id,
+            idempotency_key=idempotency_key,
+            started_at=now,
+            answered_at=None,
+            ended_at=None,
+            duration_seconds=0,
+            ai_speaking_seconds=0,
+            customer_speaking_seconds=0,
+            status="QUEUED",
+            outcome="PENDING",
+            ai_participated=True,
+            created_at=now,
+        )
+        db_sql.add(call_session)
+        db_sql.commit()
+        return {
+            "success": True,
+            "duplicate": bool(result.data.get("duplicate")),
+            "mode": "voice_platform",
+            "call_id": call_id,
+            "call_code": call_code,
+            "lead_id": lead_id,
+            "lead_name": name,
+            "lead_phone": phone,
+            "outcome": "PENDING",
+            "status": "QUEUED",
+            "call_source": resolved_call_source,
+            "direction": resolved_direction,
+            "platform_source": resolved_platform,
+            "voice_platform_lead_id": result.data.get("lead_id"),
+            "voice_platform_status": result.data.get("status"),
         }
 
     def _resolve_call_status(

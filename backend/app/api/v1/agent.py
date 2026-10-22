@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import require_client_org_id, get_current_user
 from app.models.models import AgentConfig, KnowledgeDocument, AuditLog, User
+from app.services import voice_platform_service as voice_platform
 from app.schemas.schemas import (
     AgentConfigOut, AgentConfigUpdate, KnowledgeDocumentOut, KnowledgeDocumentCreate
 )
@@ -58,6 +59,9 @@ def update_agent_config(
     db.add(audit)
     db.commit()
 
+    # Keep the voice agent in step with the Agent page (best effort; failures are logged).
+    if voice_platform.is_configured():
+        voice_platform.sync_organization(db, org_id)
     return config
 
 @router.get("/knowledge", response_model=List[KnowledgeDocumentOut])
@@ -90,4 +94,6 @@ def add_knowledge_document(
     db.add(doc)
     db.commit()
     db.refresh(doc)
+    if voice_platform.is_configured():
+        voice_platform.sync_organization(db, org_id)
     return doc

@@ -1,5 +1,9 @@
+import hashlib
+import logging
 import os
+import secrets
 from pathlib import Path
+from typing import List
 from pydantic import BaseModel
 
 # Load .env if present
@@ -17,6 +21,19 @@ if env_path.exists():
     except Exception:
         pass
 
+_logger = logging.getLogger(__name__)
+_DEV_RANDOM_SECRET = secrets.token_urlsafe(48)
+# sha256 of credentials that were once hardcoded defaults in this repository; never accept them.
+LEAKED_DEFAULT_SHA256 = {
+    "54e75a447cc610dc9aa4b0cfe2166218118f3b683bc7cee26539a98093a557ec",  # former SECRET_KEY default
+    "d35ccb673c03e80376038a9e2b49b2b35519a4cbc206a17c22db2d76731175f1",  # former ADMIN_BOOTSTRAP_PASSWORD default
+}
+
+
+def is_leaked_default(value: str) -> bool:
+    return hashlib.sha256((value or "").encode("utf-8")).hexdigest() in LEAKED_DEFAULT_SHA256
+
+
 class Settings(BaseModel):
     PROJECT_NAME: str = "AI Voice Calling Agent CRM Portal"
     VERSION: str = "1.0.0"
@@ -29,7 +46,10 @@ class Settings(BaseModel):
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     
     # Secret Key for JWT and authenticated signed recording tokens
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "super-secret-telephony-ai-key-2026-telugu-voice")
+    # No default: production refuses to start without it (check_startup_settings);
+    # development gets a random per-process key (logins reset on restart) with a warning.
+    SECRET_KEY: str = os.getenv("SECRET_KEY") or _DEV_RANDOM_SECRET
+    APP_ENV: str = (os.getenv("APP_ENV") or "development").strip().lower()
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
     FRONTEND_CLIENT_URL: str = os.getenv("FRONTEND_CLIENT_URL", "http://localhost:3000")
     FRONTEND_ADMIN_URL: str = os.getenv("FRONTEND_ADMIN_URL", "http://localhost:3001")
@@ -38,6 +58,10 @@ class Settings(BaseModel):
         "CORS_ORIGINS",
         "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001",
     )
+    # Telugu voice platform (real calls). When both are set, "Call now" and the agent settings go to
+    # the voice platform's CRM API (/crm/v1) instead of the built-in simulator.
+    VOICE_PLATFORM_URL: str = (os.getenv("VOICE_PLATFORM_URL") or "").rstrip("/")
+    VOICE_PLATFORM_TOKEN: str = os.getenv("VOICE_PLATFORM_TOKEN", "")
     # Background outbound call queue worker
     CALL_QUEUE_WORKER_ENABLED: bool = os.getenv("CALL_QUEUE_WORKER_ENABLED", "true").lower() in (
         "true",
@@ -107,3 +131,31 @@ class Settings(BaseModel):
 
 settings = Settings()
 
+
+
+def production_problems(s: "Settings" = settings, env: "os._Environ[str] | dict" = os.environ) -> List[str]:
+    """Names of settings that make a production start unsafe (values are never returned)."""
+    problems: List[str] = []
+    secret_from_env = (env.get("SECRET_KEY") or "").strip()
+    if not secret_from_env or len(secret_from_env) < 32 or is_leaked_default(secret_from_env):
+        problems.append("SECRET_KEY (set a random value of at least 32 characters)")
+    if not (env.get("TELEPHONY_WEBHOOK_SECRET") or "").strip():
+        problems.append("TELEPHONY_WEBHOOK_SECRET (webhooks must be signed)")
+    if s.AUTH_DEV_EXPOSE_OTP:
+        problems.append("AUTH_DEV_EXPOSE_OTP (must be false)")
+    admin_pwd = (env.get("ADMIN_BOOTSTRAP_PASSWORD") or "").strip()
+    if admin_pwd and (len(admin_pwd) < 12 or is_leaked_default(admin_pwd)):
+        problems.append("ADMIN_BOOTSTRAP_PASSWORD (at least 12 characters, not a former default)")
+    return problems
+
+
+def check_startup_settings(s: "Settings" = settings) -> None:
+    """Refuses to start in production with unsafe settings; warns in development."""
+    if s.APP_ENV == "production":
+        problems = production_problems(s)
+        if problems:
+            raise RuntimeError("Refusing to start with APP_ENV=production. Fix: " + "; ".join(problems))
+        if s.DATABASE_URL.startswith("sqlite"):
+            _logger.warning("[config] APP_ENV=production with SQLite; use PostgreSQL (DATABASE_URL)")
+    elif not (os.getenv("SECRET_KEY") or "").strip():
+        _logger.warning("[config] SECRET_KEY not set: using a random key for this process (logins reset on restart)")

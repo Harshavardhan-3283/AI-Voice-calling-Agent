@@ -5,8 +5,10 @@ from app.core.database import get_db
 from app.core.firebase import get_firebase_status, initialize_firebase
 from app.services.firestore_service import firestore_service
 from app.core.config import settings
+from app.core.deps import get_current_admin
 
-router = APIRouter()
+# Platform admin only: /sync copies every tenant's data to Firestore.
+router = APIRouter(dependencies=[Depends(get_current_admin)])
 
 @router.get("/status")
 def get_status():

@@ -1,4 +1,7 @@
 """P0 security regression tests — no live calls or messages."""
+import os
+
+ADMIN_PASSWORD = os.environ["ADMIN_BOOTSTRAP_PASSWORD"]  # set by conftest.py
 from fastapi.testclient import TestClient
 from app.main import app
 from app.core.schema_migrate import ensure_all_schema
@@ -51,7 +54,7 @@ def test_admin_requires_auth():
 def test_admin_login_and_access():
     r = client.post(
         "/api/v1/auth/admin/login",
-        json={"email": "kondasaniharshavardhan@gmail.com", "password": "Harsha@3283"},
+        json={"email": "kondasaniharshavardhan@gmail.com", "password": ADMIN_PASSWORD},
     )
     assert r.status_code == 200, r.text
     token = r.json()["access_token"]

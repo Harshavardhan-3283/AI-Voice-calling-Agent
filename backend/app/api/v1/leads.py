@@ -98,11 +98,15 @@ def get_lead(
     return out
 
 @router.get("/{lead_id}/timeline", response_model=LeadTimelineOut)
-def get_lead_timeline(lead_id: str, db: Session = Depends(get_db)):
+def get_lead_timeline(
+    lead_id: str,
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+):
     lead = db.query(Lead).options(
         joinedload(Lead.call_sessions).joinedload(CallSession.intelligence),
         joinedload(Lead.appointments)
-    ).filter(Lead.id == lead_id).first()
+    ).filter(Lead.id == lead_id, Lead.organization_id == org_id).first()
     
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
@@ -227,6 +231,9 @@ async def trigger_instant_lead_call(
         idempotency_key=idem,
         book_appointment=True,
     )
+    if result.get("success") is False and "voice_platform_status" in result:
+        status = 409 if result.get("voice_platform_status") in (403, 409) else 502
+        raise HTTPException(status_code=status, detail=result.get("error"))
     return result
 
 class BulkImportPayload(BaseModel):

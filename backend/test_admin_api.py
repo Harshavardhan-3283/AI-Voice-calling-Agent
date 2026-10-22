@@ -1,3 +1,7 @@
+import os
+
+ADMIN_PASSWORD = os.environ["ADMIN_BOOTSTRAP_PASSWORD"]  # set by conftest.py
+
 from fastapi.testclient import TestClient
 from app.main import app
 from app.core.database import Base, engine
@@ -26,7 +30,7 @@ def test_company_admin_endpoints():
     # Admin login
     res = client.post(
         "/api/v1/auth/admin/login",
-        json={"email": "kondasaniharshavardhan@gmail.com", "password": "Harsha@3283"},
+        json={"email": "kondasaniharshavardhan@gmail.com", "password": ADMIN_PASSWORD},
     )
     assert res.status_code == 200, res.text
     headers = {"Authorization": f"Bearer {res.json()['access_token']}"}
