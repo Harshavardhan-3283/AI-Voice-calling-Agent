@@ -24,6 +24,7 @@ router = APIRouter(tags=["Website Form Applications"])
 class FormSubmissionPayload(BaseModel):
     api_key: Optional[str] = None
     organization_id: Optional[str] = None
+    project_id: Optional[str] = None
     customer_name: str
     phone: str
     email: Optional[str] = None
@@ -41,6 +42,7 @@ class FormSubmissionPayload(BaseModel):
 @router.get("")
 def list_applications(
     status: Optional[str] = Query(None),
+    project_id: Optional[str] = Query(None, description="Project filter; ALL/empty = all projects"),
     organization_id: Optional[str] = Query(None, description="Ignored — scoped from JWT"),
     limit: int = Query(50),
     offset: int = Query(0),
@@ -56,6 +58,15 @@ def list_applications(
     ).order_by(Application.submitted_at.desc())
     query = query.filter(Application.organization_id == org_id)
 
+    from app.services.project_service import validate_project_id
+
+    try:
+        pid = validate_project_id(db, org_id, project_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Project not found for this client")
+    if pid:
+        query = query.filter(Application.project_id == pid)
+
     if status and status != "ALL":
         query = query.filter(Application.ai_call_status == status)
         
@@ -66,6 +77,7 @@ def list_applications(
         item = {
             "id": a.id,
             "organization_id": a.organization_id,
+            "project_id": a.project_id,
             "organization_name": a.organization.name if a.organization else "Client",
             "customer_name": a.customer_name,
             "phone": a.phone,
@@ -313,9 +325,19 @@ async def submit_website_form(
             "message": "Duplicate form event ignored — existing application returned"
         }
 
+    from app.services.project_service import resolve_write_project_id
+
+    try:
+        resolved_project_id = resolve_write_project_id(
+            db, org_id, payload.project_id or (payload.form_data or {}).get("project_id")
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
     new_app = Application(
         id=app_id,
         organization_id=org_id,
+        project_id=resolved_project_id,
         customer_name=payload.customer_name,
         phone=clean_phone,
         email=payload.email or f"{payload.customer_name.lower().replace(' ', '.')}@example.com",
@@ -348,6 +370,7 @@ async def submit_website_form(
             voice_speaker="pavithra",
             dialect="Telugu (Standard)",
             organization_id=org_id,
+            project_id=resolved_project_id,
             source=platform,
             call_source="INSTANT_AUTO",
             direction="OUTBOUND",

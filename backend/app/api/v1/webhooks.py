@@ -37,9 +37,21 @@ def _normalize_phone(raw: Optional[str]) -> str:
 
 def _resolve_org_by_receiving_number(db: Session, called_number: str) -> Optional[Organization]:
     """Identify client from the company's configured inbound DID."""
+    org, _project = _resolve_route_by_receiving_number(db, called_number)
+    return org
+
+
+def _resolve_route_by_receiving_number(db: Session, called_number: str):
+    """Route inbound DID → (Organization, Project). Project DID wins over org DID."""
     if not called_number:
-        return None
+        return None, None
     norm = _normalize_phone(called_number)
+    from app.models.models import Project
+
+    for proj in db.query(Project).filter(Project.status != "ARCHIVED").all():
+        if proj.receiving_phone_number and _normalize_phone(proj.receiving_phone_number) == norm:
+            org = db.query(Organization).filter(Organization.id == proj.organization_id).first()
+            return org, proj
     orgs = db.query(Organization).all()
     for org in orgs:
         candidates = [
@@ -48,8 +60,8 @@ def _resolve_org_by_receiving_number(db: Session, called_number: str) -> Optiona
         ]
         for cand in candidates:
             if cand and _normalize_phone(cand) == norm:
-                return org
-    return None
+                return org, None
+    return None, None
 
 
 def _verify_telephony_signature(raw_body: bytes, signature: Optional[str]) -> None:
@@ -123,7 +135,7 @@ async def telephony_webhook(
     result: Dict[str, Any] = {"status": "ok", "event_id": event.id, "routed": False}
 
     if is_inbound and called_number and caller_number:
-        org = _resolve_org_by_receiving_number(db, called_number)
+        org, routed_project = _resolve_route_by_receiving_number(db, called_number)
         if not org:
             event.status = "UNROUTED"
             db.commit()
@@ -150,6 +162,7 @@ async def telephony_webhook(
                 lead_context=payload.get("summary") or "Inbound Number Call — AI answered company line",
                 target_goal="Book Consultation",
                 organization_id=org.id,
+                project_id=routed_project.id if routed_project else None,
                 source="Number Call (Inbound)",
                 call_source="NUMBER_CALL",
                 direction="INBOUND",
@@ -176,6 +189,7 @@ class InboundSimulatePayload(BaseModel):
     caller_number: str
     called_number: Optional[str] = None
     organization_id: Optional[str] = None
+    project_id: Optional[str] = None
     caller_name: Optional[str] = None
     book_appointment: bool = True
 
@@ -202,6 +216,7 @@ async def simulate_inbound_number_call(
     if not receiving:
         raise HTTPException(status_code=400, detail="Client has no receiving phone number configured")
     from app.services.lead_orchestrator import lead_orchestrator
+    _org2, routed_project = _resolve_route_by_receiving_number(db, receiving) if receiving else (None, None)
     result = await lead_orchestrator.execute_instant_lead_call(
         db_sql=db,
         name=payload.caller_name or f"Caller {_normalize_phone(payload.caller_number)[-4:]}",
@@ -209,6 +224,7 @@ async def simulate_inbound_number_call(
         lead_context="Inbound Number Call — AI answered company receiving line",
         target_goal="Book Consultation" if payload.book_appointment else "Lead Qualification",
         organization_id=org.id,
+        project_id=payload.project_id or (routed_project.id if routed_project else None),
         source="Number Call (Inbound)",
         call_source="NUMBER_CALL",
         direction="INBOUND",

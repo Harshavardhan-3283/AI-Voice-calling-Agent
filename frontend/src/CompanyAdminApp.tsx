@@ -13,17 +13,17 @@ import {
   ChevronRight,
   ChevronDown,
   FolderOpen,
-  GraduationCap,
   LogOut,
+  LayoutGrid,
 } from 'lucide-react';
 import { AdminDashboardOverviewPage } from './pages/admin/AdminDashboardOverviewPage';
+import { AdminOverallDashboardPage } from './pages/admin/AdminOverallDashboardPage';
 import { MasterClientsPage } from './pages/admin/MasterClientsPage';
 import { MasterCreationsPage } from './pages/admin/MasterCreationsPage';
 import { RevisionBillingPage } from './pages/admin/RevisionBillingPage';
 import { FinanceSetupPage } from './pages/admin/FinanceSetupPage';
 import { IntegrationsPage } from './pages/admin/IntegrationsPage';
 import { AdminClientFormsPage } from './pages/admin/AdminClientFormsPage';
-import { TrainingRoomPage } from './pages/admin/TrainingRoomPage';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage';
 import { AdminProfilePage } from './pages/admin/AdminProfilePage';
 import { CallDetailDrawer } from './components/calls/CallDetailDrawer';
@@ -36,9 +36,9 @@ import { api } from './services/api';
 
 const VALID_ADMIN_PAGES = [
   'dashboard',
+  'overall-dashboard',
   'master-clients',
   'master-creations',
-  'training-room',
   'revision-billing',
   'finance-setup',
   'forms',
@@ -125,7 +125,7 @@ export function CompanyAdminApp() {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
-  const handleSwitchToClientWorkspace = (orgId: string) => {
+  const handleSwitchToClientWorkspace = (_orgId: string) => {
     // Open client dashboard on port 3000
     window.open(`http://localhost:3000`, '_blank');
   };
@@ -135,12 +135,14 @@ export function CompanyAdminApp() {
       case 'dashboard':
         return (
           <AdminDashboardOverviewPage
-            onInspectClient={(clientId) => {
+            onInspectClient={(_clientId) => {
               setCurrentPage('master-clients');
             }}
             onNavigateToSection={(section) => setCurrentPage(section)}
           />
         );
+      case 'overall-dashboard':
+        return <AdminOverallDashboardPage />;
       case 'master-clients':
         return (
           <MasterClientsPage
@@ -152,14 +154,12 @@ export function CompanyAdminApp() {
       case 'master-creations':
         return (
           <MasterCreationsPage
-            onClientCreated={(clientId) => {
+            onClientCreated={(_clientId) => {
               // Client created
             }}
             onNavigateToClients={() => setCurrentPage('master-clients')}
           />
         );
-      case 'training-room':
-        return <TrainingRoomPage />;
       case 'revision-billing':
         return <RevisionBillingPage />;
       case 'finance-setup':
@@ -185,12 +185,12 @@ export function CompanyAdminApp() {
     switch (currentPage) {
       case 'dashboard':
         return 'Company Admin Overview';
+      case 'overall-dashboard':
+        return 'Overall Dashboard — Companies & Billing Overview';
       case 'master-clients':
         return 'Master → Clients Directory';
       case 'master-creations':
         return 'Master → Master Creations';
-      case 'training-room':
-        return 'Training Room';
       case 'revision-billing':
         return 'Revision & Billing Engine';
       case 'finance-setup':
@@ -233,40 +233,47 @@ export function CompanyAdminApp() {
       {/* COMPANY ADMIN SIDEBAR */}
       <aside
         className={`fixed top-0 left-0 bottom-0 z-30 bg-zinc-950 border-r border-zinc-800 flex flex-col transition-all duration-200 select-none text-white overflow-y-auto overflow-x-hidden ${
-          isSidebarCollapsed ? 'w-14' : 'w-56'
+          isSidebarCollapsed ? 'w-16' : 'w-56'
         }`}
       >
         {/* Branding Header */}
-        <div className="h-16 flex items-center justify-between px-3.5 border-b border-zinc-800/80 shrink-0">
-          {!isSidebarCollapsed && (
-            <div className="flex items-center gap-2.5 min-w-0">
+        <div className="h-16 flex items-center justify-between px-3 border-b border-zinc-800/80 shrink-0">
+          {!isSidebarCollapsed ? (
+            <>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-emerald-500 text-zinc-950 flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
+                  CA
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-white truncate tracking-tight flex items-center gap-1.5">
+                    <span>Company Admin</span>
+                  </div>
+                  <div className="text-[10px] text-zinc-400 truncate">Internal Platform Portal</div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsSidebarCollapsed(true)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition cursor-pointer"
+                title="Collapse sidebar"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsSidebarCollapsed(false)}
+              className="w-full h-full flex items-center justify-center gap-1 text-zinc-400 hover:text-white hover:bg-zinc-900/80 rounded-lg transition group cursor-pointer"
+              title="Expand sidebar"
+            >
               <div className="w-8 h-8 rounded-xl bg-emerald-500 text-zinc-950 flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
                 CA
               </div>
-              <div className="min-w-0">
-                <div className="text-sm font-bold text-white truncate tracking-tight flex items-center gap-1.5">
-                  <span>Company Admin</span>
-                </div>
-                <div className="text-[10px] text-zinc-400 truncate">Internal Platform Portal</div>
-              </div>
-            </div>
+              <ChevronRight className="w-4 h-4 text-zinc-400 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all" />
+            </button>
           )}
-
-          {isSidebarCollapsed && (
-            <div className="w-8 h-8 mx-auto rounded-xl bg-emerald-500 text-zinc-950 flex items-center justify-center font-black text-xs shadow-sm">
-              CA
-            </div>
-          )}
-
-          <button
-            onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            className={`p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition ${
-              isSidebarCollapsed ? 'hidden' : 'block'
-            }`}
-            title="Collapse sidebar"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
         </div>
 
         {/* SIDEBAR NAVIGATION ITEMS (STRICTLY 6 SECTIONS) */}
@@ -288,6 +295,27 @@ export function CompanyAdminApp() {
             />
             {!isSidebarCollapsed && <span className="truncate flex-1 text-left">Dashboard</span>}
             {currentPage === 'dashboard' && (
+              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            )}
+          </button>
+
+          {/* Overall Dashboard */}
+          <button
+            onClick={() => setCurrentPage('overall-dashboard')}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+              currentPage === 'overall-dashboard'
+                ? 'bg-zinc-800 text-white font-semibold'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
+            title={isSidebarCollapsed ? 'Overall Dashboard' : undefined}
+          >
+            <LayoutGrid
+              className={`w-4 h-4 shrink-0 transition-colors ${
+                currentPage === 'overall-dashboard' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+              }`}
+            />
+            {!isSidebarCollapsed && <span className="truncate flex-1 text-left">Overall Dashboard</span>}
+            {currentPage === 'overall-dashboard' && (
               <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
             )}
           </button>
@@ -365,27 +393,6 @@ export function CompanyAdminApp() {
               </div>
             )}
           </div>
-
-          {/* 3. Training Room */}
-          <button
-            onClick={() => setCurrentPage('training-room')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
-              currentPage === 'training-room'
-                ? 'bg-zinc-800 text-white font-semibold'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
-            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
-            title={isSidebarCollapsed ? 'Training Room' : undefined}
-          >
-            <GraduationCap
-              className={`w-4 h-4 shrink-0 transition-colors ${
-                currentPage === 'training-room' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
-              }`}
-            />
-            {!isSidebarCollapsed && <span className="truncate flex-1 text-left">Training Room</span>}
-            {currentPage === 'training-room' && (
-              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
-            )}
-          </button>
 
           {/* 4. Revision & Billing (Combined) */}
           <button
@@ -482,19 +489,6 @@ export function CompanyAdminApp() {
 
         </div>
 
-        {/* Expand Collapse Toggle */}
-        {isSidebarCollapsed && (
-          <div className="p-2 border-t border-zinc-800 flex justify-center">
-            <button
-              onClick={() => setIsSidebarCollapsed(false)}
-              className="p-1.5 text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-md transition"
-              title="Expand sidebar"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
         {/* Footer — profile gear opens profile only (no Settings nav item) */}
         <div className="border-t border-zinc-800/80 p-3 bg-zinc-950">
           {!isSidebarCollapsed ? (
@@ -562,7 +556,7 @@ export function CompanyAdminApp() {
       {/* MAIN CONTENT WORKSPACE */}
       <div
         className={`min-w-0 flex-1 w-full flex flex-col transition-all duration-200 overflow-x-hidden ${
-          isSidebarCollapsed ? 'ml-14' : 'ml-56'
+          isSidebarCollapsed ? 'ml-16' : 'ml-56'
         }`}
       >
         {/* Top Header */}

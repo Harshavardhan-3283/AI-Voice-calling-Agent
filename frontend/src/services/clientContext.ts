@@ -28,6 +28,38 @@ export function setClientOrganizationId(orgId: string): void {
   }
 }
 
+/* ── Multi-project workspace ─────────────────────────────────────────────
+   Organization = client tenant. Project = workspace inside the client.
+   Selected project is stored as an id, or 'ALL' for the org-wide roll-up. */
+
+export const ALL_PROJECTS_ID = 'ALL';
+const PROJECT_KEY = 'client_project_id';
+export const PROJECT_CHANGED_EVENT = 'client_project_changed';
+export const PROJECTS_LIST_CHANGED_EVENT = 'client_projects_list_changed';
+
+export function getSelectedProjectId(): string {
+  try {
+    return localStorage.getItem(PROJECT_KEY) || ALL_PROJECTS_ID;
+  } catch {
+    return ALL_PROJECTS_ID;
+  }
+}
+
+/** Project id to send to APIs, or undefined when viewing All Projects. */
+export function getApiProjectId(): string | undefined {
+  const id = getSelectedProjectId();
+  return id && id !== ALL_PROJECTS_ID ? id : undefined;
+}
+
+export function setSelectedProjectId(projectId: string): void {
+  try {
+    localStorage.setItem(PROJECT_KEY, projectId || ALL_PROJECTS_ID);
+    window.dispatchEvent(new Event(PROJECT_CHANGED_EVENT));
+  } catch {
+    /* ignore */
+  }
+}
+
 export type CallSource = 'NUMBER_CALL' | 'INSTANT_AUTO' | 'INSTANT_MANUAL';
 
 export function callSourceLabel(source?: string | null): string {

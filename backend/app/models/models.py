@@ -15,6 +15,43 @@ def generate_api_key():
 def utc_now():
     return datetime.now(timezone.utc)
 
+class Project(Base):
+    """
+    A client (Organization) can run multiple Projects — e.g. separate
+    properties, campaigns, clinics, or business units under one login.
+
+    Every operational record (lead, call, appointment, application,
+    agent config, knowledge doc, call job) may belong to a Project.
+    Organization stays the billing / auth tenant; Project is the workspace.
+    """
+    __tablename__ = "projects"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    code = Column(String(64), nullable=True, index=True)  # short display code e.g. PRJ-101
+    description = Column(Text, nullable=True)
+    location = Column(String(255), nullable=True)
+    status = Column(String(32), default="ACTIVE")  # ACTIVE | PAUSED | ARCHIVED
+    is_default = Column(Boolean, default=False)
+    receiving_phone_number = Column(String(32), nullable=True)
+    website_url = Column(String(512), nullable=True)
+    color = Column(String(16), default="#059669")
+    # Structured Training Room profile: {details: {...}, collect_fields: [{key,label,enabled,required,hint}]}
+    training_profile = Column(JSON, default=dict)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    organization = relationship("Organization", back_populates="projects")
+    leads = relationship("Lead", back_populates="project")
+    call_sessions = relationship("CallSession", back_populates="project")
+    appointments = relationship("Appointment", back_populates="project")
+    applications = relationship("Application", back_populates="project")
+    agent_configs = relationship("AgentConfig", back_populates="project")
+    knowledge_documents = relationship("KnowledgeDocument", back_populates="project")
+    call_jobs = relationship("CallJob", back_populates="project")
+
+
 class Organization(Base):
     __tablename__ = "organizations"
 
@@ -44,13 +81,37 @@ class Organization(Base):
     business_hours_end = Column(String(10), default="19:00")
     created_at = Column(DateTime, default=utc_now)
 
+    projects = relationship("Project", back_populates="organization", cascade="all, delete-orphan")
     users = relationship("User", back_populates="organization", cascade="all, delete-orphan")
+    client_roles = relationship("ClientRole", back_populates="organization", cascade="all, delete-orphan")
     leads = relationship("Lead", back_populates="organization", cascade="all, delete-orphan")
     applications = relationship("Application", back_populates="organization", cascade="all, delete-orphan")
     call_sessions = relationship("CallSession", back_populates="organization", cascade="all, delete-orphan")
     appointments = relationship("Appointment", back_populates="organization", cascade="all, delete-orphan")
     agent_configs = relationship("AgentConfig", back_populates="organization", cascade="all, delete-orphan")
     knowledge_documents = relationship("KnowledgeDocument", back_populates="organization", cascade="all, delete-orphan")
+
+
+class ClientRole(Base):
+    """A role created by a client's Super Admin inside the client portal.
+
+    permissions JSON shape:
+      {"pages": {"dashboard": true, "number-calls": false, ...},
+       "projects": "ALL" | ["proj_id", ...]}
+    """
+    __tablename__ = "client_roles"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    permissions = Column(JSON, default=dict)
+    is_system = Column(Boolean, default=False)  # Super Admin role — locked
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    organization = relationship("Organization", back_populates="client_roles")
+    users = relationship("User", back_populates="client_role")
 
 
 class User(Base):
@@ -60,7 +121,13 @@ class User(Base):
     organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
     name = Column(String(255), nullable=False)
     email = Column(String(255), unique=True, nullable=False)
-    role = Column(String(32), default="ADMIN")  # ADMIN, MANAGER, OPERATOR, VIEWER
+    role = Column(String(32), default="ADMIN")  # ADMIN (=client Super Admin), SUB_ADMIN, MANAGER, OPERATOR, VIEWER
+    phone = Column(String(32), nullable=True)
+    status = Column(String(32), default="ACTIVE")  # ACTIVE | INACTIVE
+    client_role_id = Column(String(64), ForeignKey("client_roles.id"), nullable=True, index=True)
+    # Per-user overrides edited via "Edit Permissions": same shape as ClientRole.permissions.
+    # Keys present here win over the role; absent keys inherit the role.
+    permission_overrides = Column(JSON, nullable=True)
     avatar_url = Column(String(512), nullable=True)
     password_hash = Column(String(255), nullable=True)
     must_change_password = Column(Boolean, default=True)
@@ -69,6 +136,7 @@ class User(Base):
     created_at = Column(DateTime, default=utc_now)
 
     organization = relationship("Organization", back_populates="users")
+    client_role = relationship("ClientRole", back_populates="users")
 
 
 class Lead(Base):
@@ -76,6 +144,7 @@ class Lead(Base):
 
     id = Column(String(64), primary_key=True, default=generate_uuid)
     organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    project_id = Column(String(64), ForeignKey("projects.id"), nullable=True, index=True)
     name = Column(String(255), nullable=False)
     phone = Column(String(32), nullable=False)
     email = Column(String(255), nullable=True)
@@ -88,6 +157,7 @@ class Lead(Base):
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     organization = relationship("Organization", back_populates="leads")
+    project = relationship("Project", back_populates="leads")
     call_sessions = relationship("CallSession", back_populates="lead", cascade="all, delete-orphan", order_by="CallSession.created_at.desc()")
     appointments = relationship("Appointment", back_populates="lead", cascade="all, delete-orphan")
 
@@ -98,6 +168,7 @@ class CallSession(Base):
     id = Column(String(64), primary_key=True, default=generate_uuid)
     call_code = Column(String(32), nullable=False, unique=True)  # e.g., CALL-1024
     organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    project_id = Column(String(64), ForeignKey("projects.id"), nullable=True, index=True)
     lead_id = Column(String(64), ForeignKey("leads.id"), nullable=False)
     provider_call_id = Column(String(128), nullable=True)
     direction = Column(String(16), default="OUTBOUND")  # OUTBOUND, INBOUND
@@ -128,6 +199,7 @@ class CallSession(Base):
     created_at = Column(DateTime, default=utc_now)
 
     organization = relationship("Organization", back_populates="call_sessions")
+    project = relationship("Project", back_populates="call_sessions")
     lead = relationship("Lead", back_populates="call_sessions")
     messages = relationship("ConversationMessage", back_populates="call_session", cascade="all, delete-orphan", order_by="ConversationMessage.start_time.asc()")
     recording = relationship("CallRecording", back_populates="call_session", uselist=False, cascade="all, delete-orphan")
@@ -193,6 +265,7 @@ class Appointment(Base):
 
     id = Column(String(64), primary_key=True, default=generate_uuid)
     organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    project_id = Column(String(64), ForeignKey("projects.id"), nullable=True, index=True)
     lead_id = Column(String(64), ForeignKey("leads.id"), nullable=False)
     call_session_id = Column(String(64), ForeignKey("call_sessions.id"), nullable=True)
     title = Column(String(255), nullable=False)
@@ -207,6 +280,7 @@ class Appointment(Base):
     created_at = Column(DateTime, default=utc_now)
 
     organization = relationship("Organization", back_populates="appointments")
+    project = relationship("Project", back_populates="appointments")
     lead = relationship("Lead", back_populates="appointments")
     call_session = relationship("CallSession", back_populates="appointments")
 
@@ -216,6 +290,7 @@ class AgentConfig(Base):
 
     id = Column(String(64), primary_key=True, default=generate_uuid)
     organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    project_id = Column(String(64), ForeignKey("projects.id"), nullable=True, index=True)
     name = Column(String(128), default="Telugu Sales Agent")
     language = Column(String(32), default="Telugu")
     voice_id = Column(String(64), default="te-IN-Standard-A (Female)")
@@ -236,6 +311,7 @@ class AgentConfig(Base):
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     organization = relationship("Organization", back_populates="agent_configs")
+    project = relationship("Project", back_populates="agent_configs")
 
 
 class KnowledgeDocument(Base):
@@ -243,6 +319,7 @@ class KnowledgeDocument(Base):
 
     id = Column(String(64), primary_key=True, default=generate_uuid)
     organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    project_id = Column(String(64), ForeignKey("projects.id"), nullable=True, index=True)
     title = Column(String(255), nullable=False)
     doc_type = Column(String(32), default="TEXT")  # TEXT, FAQ, PDF, URL
     content = Column(Text, nullable=False)
@@ -251,6 +328,7 @@ class KnowledgeDocument(Base):
     created_at = Column(DateTime, default=utc_now)
 
     organization = relationship("Organization", back_populates="knowledge_documents")
+    project = relationship("Project", back_populates="knowledge_documents")
 
 
 class AuditLog(Base):
@@ -354,6 +432,7 @@ class Application(Base):
 
     id = Column(String(64), primary_key=True, default=generate_uuid)
     organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False)
+    project_id = Column(String(64), ForeignKey("projects.id"), nullable=True, index=True)
     customer_name = Column(String(255), nullable=False)
     phone = Column(String(32), nullable=False)
     email = Column(String(255), nullable=True)
@@ -370,6 +449,7 @@ class Application(Base):
 
     call_session = relationship("CallSession")
     organization = relationship("Organization", back_populates="applications")
+    project = relationship("Project", back_populates="applications")
 
 
 class ClientPaymentPeriod(Base):
@@ -437,6 +517,7 @@ class CallJob(Base):
 
     id = Column(String(64), primary_key=True, default=generate_uuid)
     organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    project_id = Column(String(64), ForeignKey("projects.id"), nullable=True, index=True)
     lead_id = Column(String(64), ForeignKey("leads.id"), nullable=True, index=True)
     phone = Column(String(32), nullable=False)
     name = Column(String(255), nullable=False)
@@ -457,6 +538,7 @@ class CallJob(Base):
     completed_at = Column(DateTime, nullable=True)
 
     organization = relationship("Organization")
+    project = relationship("Project", back_populates="call_jobs")
     lead = relationship("Lead")
 
 

@@ -1,0 +1,269 @@
+from datetime import datetime, timezone, timedelta
+from typing import Any, Dict, List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.deps import require_client_org_id
+from app.models.models import CallSession, Organization, Project, ClientPaymentPeriod
+
+router = APIRouter()
+
+
+def format_duration(seconds: int) -> str:
+    if not seconds or seconds <= 0:
+        return "0m 00s"
+    hours = seconds // 3600
+    minutes = (seconds % 3600) // 60
+    secs = seconds % 60
+    if hours > 0:
+        return f"{hours}h {minutes:02d}m"
+    return f"{minutes}m {secs:02d}s"
+
+
+@router.get("/overall-dashboard")
+def get_overall_dashboard(
+    project_id: Optional[str] = Query("ALL", description="ALL or specific project ID"),
+    status: Optional[str] = Query("ALL", description="ALL, PAID, PENDING, or DUE/OVERDUE"),
+    view_mode: Optional[str] = Query("monthly", description="monthly or yearly"),
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+) -> Dict[str, Any]:
+    """
+    Client Portal Overall Dashboard:
+    - Overall projects statistics (calculated from CallSession records)
+    - Project filter (default: ALL projects)
+    - Status filter (default: ALL)
+    - Monthly breakdown: Month | All calls | Number | Instant | Duration | Bill | Status | Payment
+    - Yearly breakdown: Year | All calls | Number | Instant | Duration | Bill | Status | Payment | Action
+    """
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    rate = float(org.rate_per_minute or 4.50) if org else 4.50
+
+    # 1. Fetch all projects for this organization for the project filter dropdown
+    projects_db = db.query(Project).filter(Project.organization_id == org_id).order_by(Project.name.asc()).all()
+    projects_list = [{"id": "ALL", "name": "All Projects", "is_default": False, "color": "#059669"}]
+    valid_pids = set()
+    for p in projects_db:
+        valid_pids.add(p.id)
+        projects_list.append({
+            "id": p.id,
+            "name": p.name,
+            "is_default": bool(p.is_default),
+            "color": p.color or "#059669",
+            "code": p.code or "",
+        })
+
+    active_project_id = project_id if (project_id and project_id in valid_pids) else "ALL"
+
+    # 2. Base CallSession query scoped to organization and optional project
+    call_q = db.query(CallSession).filter(CallSession.organization_id == org_id)
+    if active_project_id != "ALL":
+        call_q = call_q.filter(CallSession.project_id == active_project_id)
+
+    all_calls_list = call_q.all()
+
+    # 3. Overall KPI Calculations
+    total_calls_count = len(all_calls_list)
+    number_calls_count = 0
+    instant_calls_count = 0
+    total_duration_sec = 0
+
+    for c in all_calls_list:
+        dur = int(c.duration_seconds or 0)
+        total_duration_sec += dur
+        source = (c.call_source or "").upper()
+        if source == "NUMBER_CALL" or (c.direction or "").upper() == "INBOUND":
+            number_calls_count += 1
+        else:
+            instant_calls_count += 1
+
+    total_calling_minutes = round(total_duration_sec / 60.0, 1)
+    # Total Bill = Minutes * Rate + 18% GST
+    usage_charge = round(total_calling_minutes * rate, 2)
+    tax_amount = round(usage_charge * 0.18, 2)
+    total_bill_amount = round(usage_charge + tax_amount, 2)
+
+    # 4. Fetch ClientPaymentPeriod records for this organization
+    payment_periods = (
+        db.query(ClientPaymentPeriod)
+        .filter(ClientPaymentPeriod.organization_id == org_id)
+        .all()
+    )
+    period_status_map = {f"{p.period_mode}:{p.period_key}": (p.status or "PENDING").upper() for p in payment_periods}
+
+    # 5. Build Monthly Records (Past 12 months)
+    now = datetime.now(timezone.utc)
+    monthly_rows: List[Dict[str, Any]] = []
+
+    for i in range(12):
+        # Month anchor calculation
+        month_anchor = (now.replace(day=1) - timedelta(days=31 * i)).replace(day=1)
+        m_start = datetime(month_anchor.year, month_anchor.month, 1, 0, 0, 0, tzinfo=timezone.utc)
+        if month_anchor.month == 12:
+            m_end = datetime(month_anchor.year + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        else:
+            m_end = datetime(month_anchor.year, month_anchor.month + 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+
+        m_key = month_anchor.strftime("%Y-%m")
+        period_label = month_anchor.strftime("%B %Y")
+
+        m_calls_q = db.query(CallSession).filter(
+            CallSession.organization_id == org_id,
+            CallSession.started_at >= m_start,
+            CallSession.started_at < m_end,
+        )
+        if active_project_id != "ALL":
+            m_calls_q = m_calls_q.filter(CallSession.project_id == active_project_id)
+
+        m_calls = m_calls_q.all()
+        m_total_calls = len(m_calls)
+        m_number = 0
+        m_instant = 0
+        m_sec = 0
+
+        for c in m_calls:
+            dur = int(c.duration_seconds or 0)
+            m_sec += dur
+            source = (c.call_source or "").upper()
+            if source == "NUMBER_CALL" or (c.direction or "").upper() == "INBOUND":
+                m_number += 1
+            else:
+                m_instant += 1
+
+        m_mins = round(m_sec / 60.0, 1)
+        m_usage = round(m_mins * rate, 2)
+        m_bill = round(m_usage + round(m_usage * 0.18, 2), 2)
+
+        # Status determination:
+        # Check explicit payment period status or default: past month with bill = PAID, current = PENDING / DUE
+        st = period_status_map.get(f"monthly:{m_key}")
+        if not st:
+            if i == 0:
+                st = "PENDING"
+            elif m_bill > 0:
+                st = "PAID"
+            else:
+                st = "PAID"
+
+        payment_text = "Paid (Bank Transfer)" if st == "PAID" else ("Invoice Due" if st in ("DUE", "OVERDUE") else "Pending Settlement")
+
+        # Apply status filter if passed
+        status_filter = (status or "ALL").upper()
+        if status_filter != "ALL":
+            if status_filter in ("DUE", "OVERDUE", "PENDING") and st not in ("DUE", "OVERDUE", "PENDING"):
+                continue
+            elif status_filter == "PAID" and st != "PAID":
+                continue
+
+        monthly_rows.append({
+            "period": period_label,
+            "period_key": m_key,
+            "all_calls": m_total_calls,
+            "number_calls": m_number,
+            "instant_calls": m_instant,
+            "duration_seconds": m_sec,
+            "duration": format_duration(m_sec),
+            "bill": m_bill,
+            "status": st,
+            "payment": payment_text,
+        })
+
+    # 6. Build Yearly Records (Past 5 years)
+    yearly_rows: List[Dict[str, Any]] = []
+    current_year = now.year
+
+    for year in range(current_year, current_year - 5, -1):
+        y_start = datetime(year, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        y_end = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        y_key = str(year)
+
+        y_calls_q = db.query(CallSession).filter(
+            CallSession.organization_id == org_id,
+            CallSession.started_at >= y_start,
+            CallSession.started_at < y_end,
+        )
+        if active_project_id != "ALL":
+            y_calls_q = y_calls_q.filter(CallSession.project_id == active_project_id)
+
+        y_calls = y_calls_q.all()
+        y_total_calls = len(y_calls)
+        y_number = 0
+        y_instant = 0
+        y_sec = 0
+
+        for c in y_calls:
+            dur = int(c.duration_seconds or 0)
+            y_sec += dur
+            source = (c.call_source or "").upper()
+            if source == "NUMBER_CALL" or (c.direction or "").upper() == "INBOUND":
+                y_number += 1
+            else:
+                y_instant += 1
+
+        y_mins = round(y_sec / 60.0, 1)
+        y_usage = round(y_mins * rate, 2)
+        y_bill = round(y_usage + round(y_usage * 0.18, 2), 2)
+
+        st = period_status_map.get(f"yearly:{y_key}")
+        if not st:
+            if year == current_year:
+                st = "PENDING"
+            elif y_bill > 0:
+                st = "PAID"
+            else:
+                st = "PAID"
+
+        payment_text = "Settled (Annual)" if st == "PAID" else ("Balance Due" if st in ("DUE", "OVERDUE") else "Current Cycle")
+
+        # Apply status filter if passed
+        status_filter = (status or "ALL").upper()
+        if status_filter != "ALL":
+            if status_filter in ("DUE", "OVERDUE", "PENDING") and st not in ("DUE", "OVERDUE", "PENDING"):
+                continue
+            elif status_filter == "PAID" and st != "PAID":
+                continue
+
+        yearly_rows.append({
+            "year": y_key,
+            "period_key": y_key,
+            "all_calls": y_total_calls,
+            "number_calls": y_number,
+            "instant_calls": y_instant,
+            "duration_seconds": y_sec,
+            "duration": format_duration(y_sec),
+            "bill": y_bill,
+            "status": st,
+            "payment": payment_text,
+            "action": "View Details",
+        })
+
+    # Calculate paid vs pending totals from monthly records
+    total_paid_inr = sum(r["bill"] for r in monthly_rows if r["status"] == "PAID")
+    total_pending_inr = sum(r["bill"] for r in monthly_rows if r["status"] != "PAID")
+
+    selected_project_obj = next((p for p in projects_list if p["id"] == active_project_id), None)
+
+    return {
+        "organization_id": org_id,
+        "organization_name": org.name if org else "",
+        "selected_project_id": active_project_id,
+        "selected_project_name": selected_project_obj["name"] if selected_project_obj else "All Projects",
+        "selected_status": status or "ALL",
+        "view_mode": view_mode or "monthly",
+        "applied_rate_per_minute": rate,
+        "projects": projects_list,
+        "statistics": {
+            "all_calls": total_calls_count,
+            "number_calls": number_calls_count,
+            "instant_calls": instant_calls_count,
+            "total_duration_seconds": total_duration_sec,
+            "total_duration": format_duration(total_duration_sec),
+            "total_bill": total_bill_amount,
+            "total_paid": round(total_paid_inr, 2),
+            "total_pending": round(total_pending_inr, 2),
+        },
+        "monthly_records": monthly_rows,
+        "yearly_records": yearly_rows,
+    }

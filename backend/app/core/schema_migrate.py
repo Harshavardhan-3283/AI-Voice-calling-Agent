@@ -14,6 +14,10 @@ _USER_AUTH_COLUMNS = {
     "must_change_password": "ALTER TABLE users ADD COLUMN must_change_password BOOLEAN DEFAULT 1",
     "password_changed_at": "ALTER TABLE users ADD COLUMN password_changed_at DATETIME",
     "last_login": "ALTER TABLE users ADD COLUMN last_login DATETIME",
+    "phone": "ALTER TABLE users ADD COLUMN phone VARCHAR(32)",
+    "status": "ALTER TABLE users ADD COLUMN status VARCHAR(32) DEFAULT 'ACTIVE'",
+    "client_role_id": "ALTER TABLE users ADD COLUMN client_role_id VARCHAR(64)",
+    "permission_overrides": "ALTER TABLE users ADD COLUMN permission_overrides JSON",
 }
 
 _INTEGRATION_COLUMNS = {
@@ -73,7 +77,59 @@ def ensure_admin_users_schema() -> None:
         logger.exception("[schema] Failed to ensure admin_users columns")
 
 
+_PROJECT_COLUMNS = {
+    "leads": "ALTER TABLE leads ADD COLUMN project_id VARCHAR(64)",
+    "call_sessions": "ALTER TABLE call_sessions ADD COLUMN project_id VARCHAR(64)",
+    "appointments": "ALTER TABLE appointments ADD COLUMN project_id VARCHAR(64)",
+    "applications": "ALTER TABLE applications ADD COLUMN project_id VARCHAR(64)",
+    "agent_configs": "ALTER TABLE agent_configs ADD COLUMN project_id VARCHAR(64)",
+    "knowledge_documents": "ALTER TABLE knowledge_documents ADD COLUMN project_id VARCHAR(64)",
+    "call_jobs": "ALTER TABLE call_jobs ADD COLUMN project_id VARCHAR(64)",
+}
+
+
+def ensure_projects_schema() -> None:
+    """Create projects table + project_id columns, then backfill Default projects."""
+    try:
+        from app.core.database import Base
+        from app.models.models import Project  # noqa: F401
+
+        Base.metadata.create_all(bind=engine)
+        insp = inspect(engine)
+        tables = insp.get_table_names()
+        with engine.begin() as conn:
+            if "projects" in tables:
+                proj_cols = {c["name"] for c in insp.get_columns("projects")}
+                if "training_profile" not in proj_cols:
+                    conn.execute(text("ALTER TABLE projects ADD COLUMN training_profile JSON"))
+                    logger.info("[schema] Added projects.training_profile")
+            for table, ddl in _PROJECT_COLUMNS.items():
+                if table not in tables:
+                    continue
+                existing = {c["name"] for c in insp.get_columns(table)}
+                if "project_id" not in existing:
+                    conn.execute(text(ddl))
+                    logger.info("[schema] Added %s.project_id", table)
+        # Backfill: one Default project per org + assign legacy NULL rows
+        try:
+            from app.core.database import SessionLocal
+            from app.services.project_service import backfill_all_orgs
+
+            db = SessionLocal()
+            try:
+                n = backfill_all_orgs(db)
+                if n:
+                    logger.info("[schema] Created default projects for %s orgs", n)
+            finally:
+                db.close()
+        except Exception:
+            logger.exception("[schema] Project backfill failed (non-fatal)")
+    except Exception:
+        logger.exception("[schema] Failed to ensure projects schema")
+
+
 def ensure_all_schema() -> None:
     ensure_auth_schema()
     ensure_integrations_schema()
     ensure_admin_users_schema()
+    ensure_projects_schema()

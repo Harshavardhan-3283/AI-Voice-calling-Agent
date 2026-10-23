@@ -1,45 +1,110 @@
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import require_client_org_id, get_current_user
-from app.models.models import AgentConfig, KnowledgeDocument, AuditLog, User
+from app.models.models import AgentConfig, KnowledgeDocument, AuditLog, Organization, Project, User
 from app.schemas.schemas import (
     AgentConfigOut, AgentConfigUpdate, KnowledgeDocumentOut, KnowledgeDocumentCreate
 )
+from app.services.project_service import resolve_write_project_id, validate_project_id
 
 router = APIRouter()
 
-@router.get("/config", response_model=AgentConfigOut)
-def get_agent_config(
-    db: Session = Depends(get_db),
-    org_id: str = Depends(require_client_org_id),
-):
-    config = (
+
+def _filter_pid(db, org_id, project_id):
+    try:
+        return validate_project_id(db, org_id, project_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Project not found for this client")
+
+
+def _org_config(db, org_id):
+    return (
         db.query(AgentConfig)
         .filter(AgentConfig.organization_id == org_id)
         .order_by(AgentConfig.updated_at.desc())
         .first()
     )
+
+
+@router.get("/config", response_model=AgentConfigOut)
+def get_agent_config(
+    project_id: Optional[str] = Query(None, description="Project workspace; ALL/empty = org default"),
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+):
+    pid = _filter_pid(db, org_id, project_id)
+    if pid:
+        config = (
+            db.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id == pid)
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        )
+        if config:
+            return config
+        # Fall back to org-level config until this project gets its own
+        fallback = _org_config(db, org_id)
+        if fallback:
+            return fallback
+        raise HTTPException(status_code=404, detail="Agent configuration not found")
+    config = _org_config(db, org_id)
     if not config:
         raise HTTPException(status_code=404, detail="Agent configuration not found")
     return config
 
+
 @router.put("/config", response_model=AgentConfigOut)
 def update_agent_config(
     payload: AgentConfigUpdate,
+    project_id: Optional[str] = Query(None, description="Save as this project's own agent config"),
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
     current_user: User = Depends(get_current_user),
 ):
-    config = (
-        db.query(AgentConfig)
-        .filter(AgentConfig.organization_id == org_id)
-        .order_by(AgentConfig.updated_at.desc())
-        .first()
-    )
-    if not config:
-        raise HTTPException(status_code=404, detail="Agent configuration not found")
+    pid = _filter_pid(db, org_id, project_id)
+    config = None
+    if pid:
+        config = (
+            db.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id == pid)
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        )
+        if not config:
+            # Clone org config (or defaults) into a project-owned config
+            base = _org_config(db, org_id)
+            config = AgentConfig(
+                organization_id=org_id,
+                project_id=pid,
+                name=base.name if base else "Telugu Sales Agent",
+                language=base.language if base else "Telugu",
+                voice_id=base.voice_id if base else "te-IN-Standard-A (Female)",
+                greeting_text=base.greeting_text if base else "",
+                greeting_text_en=base.greeting_text_en if base else "",
+                system_instructions=base.system_instructions if base else "",
+                max_call_duration_seconds=base.max_call_duration_seconds if base else 600,
+                max_retries=base.max_retries if base else 3,
+                retry_interval_minutes=base.retry_interval_minutes if base else 30,
+                business_hours_only=base.business_hours_only if base else True,
+                allowed_start_time=base.allowed_start_time if base else "09:30",
+                allowed_end_time=base.allowed_end_time if base else "19:00",
+                recording_enabled=base.recording_enabled if base else True,
+                retention_days=base.retention_days if base else 90,
+                consent_announcement_enabled=base.consent_announcement_enabled if base else True,
+            )
+            db.add(config)
+            db.flush()
+    else:
+        config = _org_config(db, org_id)
+        if not config:
+            raise HTTPException(status_code=404, detail="Agent configuration not found")
 
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(config, field, val)
@@ -53,25 +118,277 @@ def update_agent_config(
         action="UPDATE_AGENT_CONFIG",
         module="Agent",
         client_name=None,
-        details={"agent_id": config.id, "updated_fields": list(payload.model_dump(exclude_unset=True).keys())},
+        details={"agent_id": config.id, "project_id": config.project_id, "updated_fields": list(payload.model_dump(exclude_unset=True).keys())},
     )
     db.add(audit)
     db.commit()
 
     return config
 
-@router.get("/knowledge", response_model=List[KnowledgeDocumentOut])
-def list_knowledge_documents(
+
+# ── Training Room (client-owned) ─────────────────────────────────────────
+# Shifted from Company Admin: the client trains its own AI speaking concept.
+# Concept lives in AgentConfig.system_instructions — the exact text the voice
+# engine loads on calls (per-project config wins, org-level is the fallback).
+
+class TrainingConceptPayload(BaseModel):
+    concept: str = ""
+    agent_name: Optional[str] = None  # display name for this project's AI, e.g. "Priya"
+    # Structured per-project Training Room profile (all optional for back-compat)
+    project_name: Optional[str] = None
+    project_description: Optional[str] = None
+    project_location: Optional[str] = None
+    project_website_url: Optional[str] = None
+    project_receiving_phone_number: Optional[str] = None
+    details: Optional[dict] = None  # category, price_range, highlights, site_address, brochure_url
+    collect_fields: Optional[List[dict]] = None  # [{key,label,enabled,required,hint}]
+
+
+DEFAULT_COLLECT_FIELDS: List[dict] = [
+    {"key": "name", "label": "Full name", "enabled": True, "required": True, "hint": "May I know your full name?"},
+    {"key": "mobile", "label": "Mobile number", "enabled": True, "required": True, "hint": "Best mobile number to reach you?"},
+    {"key": "email", "label": "Email", "enabled": True, "required": True, "hint": "Email to share details / brochure?"},
+    {"key": "address", "label": "Address", "enabled": True, "required": True, "hint": "Your current address / area?"},
+    {"key": "city", "label": "City", "enabled": True, "required": True, "hint": "Which city are you based in?"},
+    {"key": "requirement", "label": "Requirement / interest", "enabled": True, "required": True, "hint": "What exactly are you looking for?"},
+    {"key": "budget", "label": "Budget", "enabled": True, "required": True, "hint": "What budget range have you planned?"},
+    {"key": "timeline", "label": "Timeline", "enabled": True, "required": True, "hint": "When are you planning to decide / buy?"},
+    {"key": "callback_time", "label": "Preferred callback / visit time", "enabled": True, "required": True, "hint": "What time suits you for a visit or callback?"},
+    {"key": "notes", "label": "Additional notes", "enabled": False, "required": False, "hint": "Anything else we should note?"},
+]
+
+
+def _sanitize_collect_fields(raw) -> List[dict]:
+    out: List[dict] = []
+    seen = set()
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip()[:80]
+        if not label:
+            continue
+        key = "".join(ch if ch.isalnum() else "_" for ch in str(item.get("key") or label).lower()).strip("_")[:40] or "field"
+        base, n = key, 2
+        while key in seen:
+            key = f"{base}_{n}"
+            n += 1
+        seen.add(key)
+        enabled = bool(item.get("enabled", True))
+        req_val = item.get("required")
+        required = (bool(req_val) if req_val is not None else enabled) and enabled
+        out.append({
+            "key": key,
+            "label": label,
+            "enabled": enabled,
+            "required": required,
+            "hint": str(item.get("hint") or "").strip()[:240],
+        })
+        if len(out) >= 40:
+            break
+    return out
+
+
+def _profile_project(db: Session, org_id: str, pid: Optional[str]) -> Optional[Project]:
+    """Concrete project a Training profile belongs to (Default when All Projects)."""
+    if pid:
+        return db.query(Project).filter(Project.id == pid, Project.organization_id == org_id).first()
+    from app.services.project_service import ensure_default_project
+
+    return ensure_default_project(db, org_id)
+
+
+def _project_profile_view(project: Optional[Project]) -> dict:
+    if not project:
+        return {}
+    profile = project.training_profile or {}
+    details = profile.get("details") or {}
+    collect = profile.get("collect_fields")
+    return {
+        "id": project.id,
+        "name": project.name,
+        "code": project.code or "",
+        "location": project.location or "",
+        "description": project.description or "",
+        "website_url": project.website_url or "",
+        "receiving_phone_number": project.receiving_phone_number or "",
+        "status": project.status or "ACTIVE",
+        "color": project.color or "#059669",
+        "is_default": bool(project.is_default),
+        "details": {
+            "category": details.get("category") or "",
+            "price_range": details.get("price_range") or "",
+            "highlights": details.get("highlights") or "",
+            "site_address": details.get("site_address") or "",
+            "brochure_url": details.get("brochure_url") or "",
+        },
+        "collect_fields": _sanitize_collect_fields(collect) if collect is not None else list(DEFAULT_COLLECT_FIELDS),
+    }
+
+
+def _training_view(db: Session, org_id: str, pid: Optional[str], config: Optional[AgentConfig]) -> dict:
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    project = _profile_project(db, org_id, pid)
+    concept = (config.system_instructions if config else "") or ""
+    return {
+        "id": org_id,
+        "organization_id": org_id,
+        "project_id": pid,
+        "project_name": project.name if project else None,
+        "business_name": org.name if org else "",
+        "client_name": (org.contact_name or org.name) if org else "",
+        "business_type": (org.business_type or org.industry) if org else "",
+        "status": org.status if org else "ACTIVE",
+        "language": config.language if config else None,
+        "agent_name": config.name if config else None,
+        "concept": concept,
+        "has_concept": bool(concept.strip()),
+        "updated_at": config.updated_at.isoformat() if config and config.updated_at else None,
+        "project": _project_profile_view(project),
+    }
+
+
+def _resolve_training_config(db: Session, org_id: str, pid: Optional[str]) -> Optional[AgentConfig]:
+    if pid:
+        cfg = (
+            db.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id == pid)
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        )
+        return cfg or _org_config(db, org_id)
+    return _org_config(db, org_id)
+
+
+@router.get("/training")
+def get_my_training_concept(
+    project_id: Optional[str] = Query(None, description="Project workspace; ALL/empty = client-wide concept"),
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
 ):
-    docs = (
-        db.query(KnowledgeDocument)
-        .filter(KnowledgeDocument.organization_id == org_id)
-        .order_by(KnowledgeDocument.created_at.desc())
-        .all()
-    )
-    return docs
+    """Training Room for the logged-in client only — never another client's concept."""
+    pid = _filter_pid(db, org_id, project_id)
+    config = _resolve_training_config(db, org_id, pid)
+    return _training_view(db, org_id, pid, config)
+
+
+@router.put("/training")
+def save_my_training_concept(
+    payload: TrainingConceptPayload,
+    project_id: Optional[str] = Query(None, description="Save as this project's own concept"),
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
+):
+    pid = _filter_pid(db, org_id, project_id)
+    concept = (payload.concept or "").strip()
+
+    # Structured profile → concrete Project row (Default project when All Projects)
+    profile_project = _profile_project(db, org_id, pid)
+    if profile_project is not None:
+        if payload.project_name and payload.project_name.strip():
+            profile_project.name = payload.project_name.strip()[:255]
+        if payload.project_description is not None:
+            profile_project.description = payload.project_description.strip() or None
+        if payload.project_location is not None:
+            profile_project.location = payload.project_location.strip() or None
+        if payload.project_website_url is not None:
+            profile_project.website_url = payload.project_website_url.strip() or None
+        if payload.project_receiving_phone_number is not None:
+            profile_project.receiving_phone_number = payload.project_receiving_phone_number.strip() or None
+        if payload.details is not None or payload.collect_fields is not None:
+            profile = dict(profile_project.training_profile or {})
+            if payload.details is not None:
+                d = payload.details or {}
+                profile["details"] = {
+                    "category": str(d.get("category") or "").strip()[:120],
+                    "price_range": str(d.get("price_range") or "").strip()[:120],
+                    "highlights": str(d.get("highlights") or "").strip()[:4000],
+                    "site_address": str(d.get("site_address") or "").strip()[:500],
+                    "brochure_url": str(d.get("brochure_url") or "").strip()[:512],
+                }
+            if payload.collect_fields is not None:
+                profile["collect_fields"] = _sanitize_collect_fields(payload.collect_fields)
+            profile_project.training_profile = profile
+        profile_project.updated_at = datetime.now(timezone.utc)
+
+    config = None
+    previous = ""
+    if pid:
+        config = (
+            db.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id == pid)
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        )
+        if config:
+            previous = config.system_instructions or ""
+        if not config:
+            base = _org_config(db, org_id)
+            config = AgentConfig(
+                id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+                organization_id=org_id,
+                project_id=pid,
+                name=base.name if base else "Telugu Sales Agent",
+                language=base.language if base else "Telugu",
+                voice_id=base.voice_id if base else "te-IN-Standard-A (Female)",
+                greeting_text=base.greeting_text if base else "",
+                greeting_text_en=base.greeting_text_en if base else "",
+                system_instructions=concept,
+            )
+            db.add(config)
+    else:
+        config = _org_config(db, org_id)
+        if config:
+            previous = config.system_instructions or ""
+        if not config:
+            config = AgentConfig(
+                id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+                organization_id=org_id,
+                name="Telugu Sales Agent",
+                language="Telugu",
+                system_instructions=concept,
+            )
+            db.add(config)
+
+    config.system_instructions = concept
+    if payload.agent_name is not None and payload.agent_name.strip():
+        config.name = payload.agent_name.strip()[:120]
+    config.updated_at = datetime.now(timezone.utc)
+    db.flush()
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    db.add(AuditLog(
+        organization_id=org_id,
+        user_name=current_user.name or current_user.email,
+        action="Training Concept Updated",
+        module="Training Room",
+        client_name=org.name if org else None,
+        previous_value=(previous[:500] + "…") if len(previous) > 500 else previous or None,
+        new_value=(concept[:500] + "…") if len(concept) > 500 else concept or None,
+        details={"project_id": pid, "concept_length": len(concept)},
+    ))
+    db.commit()
+    db.refresh(config)
+    view = _training_view(db, org_id, pid, config)
+    view.update({
+        "success": True,
+        "message": "AI speaking concept saved. Your voice agent will use it on new calls.",
+    })
+    return view
+
+
+@router.get("/knowledge", response_model=List[KnowledgeDocumentOut])
+def list_knowledge_documents(
+    project_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+):
+    pid = _filter_pid(db, org_id, project_id)
+    q = db.query(KnowledgeDocument).filter(KnowledgeDocument.organization_id == org_id)
+    if pid:
+        q = q.filter(KnowledgeDocument.project_id == pid)
+    return q.order_by(KnowledgeDocument.created_at.desc()).all()
+
 
 @router.post("/knowledge", response_model=KnowledgeDocumentOut)
 def add_knowledge_document(
@@ -79,8 +396,13 @@ def add_knowledge_document(
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
 ):
+    try:
+        pid = resolve_write_project_id(db, org_id, payload.project_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     doc = KnowledgeDocument(
         organization_id=org_id,
+        project_id=pid,
         title=payload.title,
         doc_type=payload.doc_type,
         content=payload.content,

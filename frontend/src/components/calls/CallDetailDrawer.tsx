@@ -65,7 +65,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
   };
 
   const formatDate = (isoString?: string) => {
-    if (!isoString) return 'Today, 10:32 AM';
+    if (!isoString) return '—';
     try {
       const d = new Date(isoString);
       return d.toLocaleDateString('en-IN', {

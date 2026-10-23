@@ -39,13 +39,6 @@ function localYMD(d = new Date()) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
-function shiftYMD(ymd: string, days: number) {
-  const [y, m, d] = ymd.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  dt.setDate(dt.getDate() + days);
-  return localYMD(dt);
-}
-
 function callDay(iso?: string): string {
   if (!iso) return '';
   try {
@@ -76,7 +69,7 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   /** YYYY-MM-DD or 'ALL' for every day */
-  const [dayFilter, setDayFilter] = useState<string>(() => localYMD());
+  const [dayFilter, setDayFilter] = useState<string>('ALL');
 
   const loadReceivingNumber = useCallback(async () => {
     try {
@@ -167,9 +160,6 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
       return true;
     });
   }, [calls, statusFilter, dayFilter]);
-
-  const today = localYMD();
-  const yesterday = shiftYMD(today, -1);
 
   const exportNumberCalls = () => {
     const rows = filtered.map((call) => ({
@@ -307,32 +297,23 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Day</span>
-            {(
-              [
-                { id: today, label: 'Today' },
-                { id: yesterday, label: 'Yesterday' },
-                { id: 'ALL', label: 'All days' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setDayFilter(opt.id)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
-                  dayFilter === opt.id
-                    ? 'bg-zinc-900 text-white border-zinc-900'
-                    : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => setDayFilter('ALL')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                dayFilter === 'ALL'
+                  ? 'bg-zinc-900 text-white border-zinc-900'
+                  : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
+              }`}
+            >
+              All days
+            </button>
             <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-600">
               <CalendarCheck className="w-3.5 h-3.5 text-zinc-400" />
               <input
                 type="date"
-                value={dayFilter === 'ALL' ? today : dayFilter}
-                onChange={(e) => setDayFilter(e.target.value || today)}
+                value={dayFilter === 'ALL' ? '' : dayFilter}
+                onChange={(e) => setDayFilter(e.target.value || 'ALL')}
                 className="px-2 py-1 rounded-lg border border-zinc-200 bg-white text-xs focus:outline-none focus:border-zinc-900"
               />
             </label>

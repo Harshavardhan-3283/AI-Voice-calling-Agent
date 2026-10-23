@@ -14,6 +14,12 @@ export interface AuthUser {
   organization_name?: string | null;
   must_change_password: boolean;
   avatar_url?: string | null;
+  phone?: string;
+  status?: string;
+  is_super_admin?: boolean;
+  client_role_id?: string | null;
+  client_role_name?: string | null;
+  permissions?: import('../types').TeamPermissions;
 }
 
 export interface LoginResponse {
@@ -52,6 +58,10 @@ export function mustChangePassword(): boolean {
 export function persistSession(data: LoginResponse): void {
   localStorage.setItem(TOKEN_KEY, data.access_token);
   localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+  if (typeof window !== 'undefined' && window.location.port !== '3001') {
+    localStorage.removeItem('admin_access_token');
+    localStorage.removeItem('admin_user');
+  }
   if (data.user.organization_id) {
     setClientOrganizationId(data.user.organization_id);
   }
@@ -71,4 +81,29 @@ export function updateAuthUser(user: AuthUser): void {
   if (user.organization_id) {
     setClientOrganizationId(user.organization_id);
   }
+}
+
+/**
+ * Projects can only be created / managed by the Client Super Admin,
+ * OR by any user who has all permissions across the entire system.
+ */
+export function canUserManageProjects(user: AuthUser | null): boolean {
+  if (!user) return false;
+  if (user.is_super_admin) return true;
+  const perms = user.permissions;
+  if (!perms) return false;
+  if (perms.projects !== 'ALL') return false;
+  const pages = perms.pages || {};
+  const coreModules = [
+    'projects',
+    'manage-users',
+    'dashboard',
+    'training-room',
+    'number-calls',
+    'instant-call',
+    'appointments',
+    'api-key',
+    'analytics',
+  ];
+  return coreModules.every((m) => Boolean(pages[m]));
 }

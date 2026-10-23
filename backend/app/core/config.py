@@ -46,18 +46,19 @@ class Settings(BaseModel):
     )
     SQLITE_BACKUP_DIR: str = os.getenv("SQLITE_BACKUP_DIR", "./backups")
 
-    # Email — onboarding credentials (Resend preferred, SMTP fallback)
+    # Email — onboarding credentials (SMTP preferred e.g. Office 365, Resend API fallback)
     RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
     RESEND_FROM: str = os.getenv("RESEND_FROM", "Agent CRM <onboarding@resend.dev>")
     SMTP_HOST: str = os.getenv("SMTP_HOST", "")
     SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587") or "587")
     SMTP_USER: str = os.getenv("SMTP_USER", "")
-    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
+    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS", "")
     SMTP_FROM: str = os.getenv("SMTP_FROM", "")
     SMTP_USE_TLS: bool = os.getenv("SMTP_USE_TLS", "true").lower() in ("true", "1", "yes")
+    SUPPORT_EMAIL: str = os.getenv("SUPPORT_EMAIL", "support@karncy.com")
     AUTH_DEV_EXPOSE_OTP: bool = os.getenv("AUTH_DEV_EXPOSE_OTP", "true").lower() in ("true", "1", "yes")
-    # When true, Master create skips outbound mail; admin-set email+password are used for login
-    SKIP_ONBOARDING_EMAIL: bool = os.getenv("SKIP_ONBOARDING_EMAIL", "true").lower() in ("true", "1", "yes")
+    # When true, skips outbound mail; credentials remain viewable in local email_outbox and UI
+    SKIP_ONBOARDING_EMAIL: bool = os.getenv("SKIP_ONBOARDING_EMAIL", "false").lower() in ("true", "1", "yes")
     
     # Organization defaults — empty; never bind portals to a hardcoded mock tenant
     DEFAULT_ORG_ID: str = os.getenv("DEFAULT_ORG_ID", "")

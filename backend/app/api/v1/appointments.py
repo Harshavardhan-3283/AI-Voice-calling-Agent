@@ -33,6 +33,7 @@ def _serialize_appointment(apt: Appointment) -> AppointmentOut:
 def list_appointments(
     status: Optional[str] = Query(None, description="UPCOMING, COMPLETED, CANCELLED, RESCHEDULED"),
     source: Optional[str] = Query(None, description="AI_BOOKED, AI_TRANSFERRED_HUMAN, HUMAN_FOLLOWUP"),
+    project_id: Optional[str] = Query(None, description="Project filter; ALL/empty = all projects"),
     organization_id: Optional[str] = Query(None, description="Ignored — scoped from JWT"),
     call_flow: Optional[str] = Query(
         None,
@@ -47,6 +48,15 @@ def list_appointments(
         joinedload(Appointment.call_session)
     ).order_by(Appointment.scheduled_at.desc())
     query = query.filter(Appointment.organization_id == org_id)
+
+    from app.services.project_service import validate_project_id
+
+    try:
+        pid = validate_project_id(db, org_id, project_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Project not found for this client")
+    if pid:
+        query = query.filter(Appointment.project_id == pid)
 
     if status and status != "ALL":
         query = query.filter(Appointment.status == status)
@@ -91,6 +101,7 @@ def create_appointment(
     org_id: str = Depends(require_client_org_id),
 ):
     call_flow_source = None
+    project_id = payload.project_id
     if payload.call_session_id:
         linked = db.query(CallSession).filter(
             CallSession.id == payload.call_session_id,
@@ -99,9 +110,20 @@ def create_appointment(
         if not linked:
             raise HTTPException(status_code=404, detail="Call session not found for this client")
         call_flow_source = linked.call_source
+        project_id = project_id or linked.project_id
+    if not project_id:
+        lead_row = db.query(Lead).filter(Lead.id == payload.lead_id, Lead.organization_id == org_id).first()
+        project_id = lead_row.project_id if lead_row else None
+    from app.services.project_service import resolve_write_project_id
+
+    try:
+        project_id = resolve_write_project_id(db, org_id, project_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
     apt = Appointment(
         organization_id=org_id,
+        project_id=project_id,
         lead_id=payload.lead_id,
         call_session_id=payload.call_session_id,
         title=payload.title,

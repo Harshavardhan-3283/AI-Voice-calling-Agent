@@ -8,6 +8,89 @@ export interface Organization {
   business_hours_end: string;
 }
 
+export interface TeamPermissions {
+  pages: Record<string, boolean>;
+  projects: 'ALL' | string[];
+  project_permissions?: Record<string, Record<string, boolean>>;
+}
+
+export interface PermissionCatalogItem {
+  id: string;
+  label: string;
+  group: string;
+}
+
+export interface TeamRole {
+  id: string;
+  name: string;
+  description?: string;
+  permissions: TeamPermissions;
+  permission_count: number;
+  is_system: boolean;
+  user_count: number;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface TeamUser {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  role: string;
+  status: string;
+  is_super_admin: boolean;
+  client_role_id?: string | null;
+  client_role_name?: string | null;
+  permission_overrides?: TeamPermissions | null;
+  effective_permissions: TeamPermissions;
+  must_change_password?: boolean;
+  last_login?: string | null;
+  created_at?: string | null;
+}
+
+export interface TeamOverview {
+  organization_id: string;
+  me: TeamUser;
+  permission_catalog: PermissionCatalogItem[];
+  projects: { id: string; name: string; code?: string; status?: string }[];
+  roles: TeamRole[];
+  users: TeamUser[];
+}
+
+/** A workspace inside one client Organization (multi-project architecture). */
+export interface ProjectItem {
+  id: string;
+  organization_id: string;
+  name: string;
+  code?: string;
+  description?: string;
+  location?: string;
+  status: 'ACTIVE' | 'PAUSED' | 'ARCHIVED' | string;
+  is_default: boolean;
+  receiving_phone_number?: string;
+  website_url?: string;
+  color?: string;
+  stats?: {
+    leads: number;
+    calls: number;
+    appointments: number;
+    applications: number;
+    minutes: number;
+  };
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ProjectCreatePayload {
+  name: string;
+  description?: string;
+  location?: string;
+  receiving_phone_number?: string;
+  website_url?: string;
+  color?: string;
+}
+
 export interface User {
   id: string;
   name: string;
@@ -79,6 +162,8 @@ export interface CallSession {
   id: string;
   call_code: string;
   organization_id: string;
+  project_id?: string | null;
+  project_name?: string | null;
   lead_id: string;
   lead_name?: string;
   lead_phone?: string;
@@ -114,6 +199,7 @@ export interface CallSession {
 export interface Lead {
   id: string;
   organization_id: string;
+  project_id?: string | null;
   name: string;
   phone: string;
   email?: string;
@@ -148,6 +234,7 @@ export interface LeadTimelineData {
 export interface Appointment {
   id: string;
   organization_id: string;
+  project_id?: string | null;
   lead_id: string;
   lead_name?: string;
   lead_phone?: string;
@@ -173,6 +260,7 @@ export interface Appointment {
 export interface AgentConfig {
   id: string;
   organization_id: string;
+  project_id?: string | null;
   name: string;
   language: string;
   voice_id: string;
@@ -194,6 +282,7 @@ export interface AgentConfig {
 export interface KnowledgeDocument {
   id: string;
   organization_id: string;
+  project_id?: string | null;
   title: string;
   doc_type: 'TEXT' | 'FAQ' | 'PDF' | 'URL';
   content: string;
@@ -308,6 +397,8 @@ export interface FirestoreSyncResult {
 
 export interface Application {
   id: string;
+  organization_id?: string;
+  project_id?: string | null;
   customer_name: string;
   phone: string;
   email?: string;
@@ -537,8 +628,44 @@ export interface MasterClientItem {
   monthly_budget_inr?: number;
 }
 
-/** Admin Training Room — per-company AI speaking concept */
+/** One field the AI should collect from a lead during the call. */
+export interface LeadCollectField {
+  key: string;
+  label: string;
+  enabled: boolean;
+  required: boolean;
+  hint?: string;
+}
+
+export interface ProjectTrainingDetails {
+  category?: string;
+  price_range?: string;
+  highlights?: string;
+  site_address?: string;
+  brochure_url?: string;
+}
+
+export interface ProjectProfileView {
+  id: string;
+  name: string;
+  code?: string;
+  location?: string;
+  description?: string;
+  website_url?: string;
+  receiving_phone_number?: string;
+  status?: string;
+  color?: string;
+  is_default?: boolean;
+  details?: ProjectTrainingDetails;
+  collect_fields?: LeadCollectField[];
+}
+
+/** Client Training Room — own company's AI speaking concept (per project when selected) */
 export interface TrainingRoomCompany {
+  organization_id?: string;
+  project_id?: string | null;
+  project_name?: string | null;
+  project?: ProjectProfileView;
   id: string;
   client_id: string;
   business_name: string;
@@ -905,5 +1032,88 @@ export interface FollowUpMessageItem {
   sent_at?: string | null;
   delivered_at?: string | null;
 }
+
+export interface OverallDashboardProject {
+  id: string;
+  name: string;
+  is_default: boolean;
+  color: string;
+  code?: string;
+}
+
+export interface OverallDashboardStats {
+  all_calls: number;
+  number_calls: number;
+  instant_calls: number;
+  total_duration_seconds: number;
+  total_duration: string;
+  total_bill: number;
+  total_paid: number;
+  total_pending: number;
+}
+
+export interface MonthlyBillingRecord {
+  period: string;
+  period_key: string;
+  all_calls: number;
+  number_calls: number;
+  instant_calls: number;
+  duration_seconds: number;
+  duration: string;
+  bill: number;
+  status: 'PAID' | 'PENDING' | 'DUE' | 'OVERDUE' | string;
+  payment: string;
+}
+
+export interface YearlyBillingRecord {
+  year: string;
+  period_key: string;
+  all_calls: number;
+  number_calls: number;
+  instant_calls: number;
+  duration_seconds: number;
+  duration: string;
+  bill: number;
+  status: 'PAID' | 'PENDING' | 'DUE' | 'OVERDUE' | string;
+  payment: string;
+  action: string;
+}
+
+export interface OverallDashboardResponse {
+  organization_id: string;
+  organization_name: string;
+  selected_project_id: string;
+  selected_project_name: string;
+  selected_status: string;
+  view_mode: 'monthly' | 'yearly';
+  applied_rate_per_minute: number;
+  projects: OverallDashboardProject[];
+  statistics: OverallDashboardStats;
+  monthly_records: MonthlyBillingRecord[];
+  yearly_records: YearlyBillingRecord[];
+}
+
+export interface AdminOverallCompanyItem {
+  id: string;
+  name: string;
+  code: string;
+  rate_per_minute?: number;
+}
+
+export interface AdminOverallDashboardResponse {
+  selected_company_id: string;
+  selected_company_name: string;
+  selected_project_id: string;
+  selected_project_name: string;
+  selected_status: string;
+  view_mode: 'monthly' | 'yearly';
+  companies: AdminOverallCompanyItem[];
+  projects: OverallDashboardProject[];
+  statistics: OverallDashboardStats;
+  monthly_records: MonthlyBillingRecord[];
+  yearly_records: YearlyBillingRecord[];
+}
+
+
 
 

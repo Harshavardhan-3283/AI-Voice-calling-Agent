@@ -8,7 +8,7 @@ from app.api.v1 import (
     analytics, calls, leads, appointments, agent,
     settings as settings_routes, webhooks, storage,
     firebase_routes, integrations, campaigns, applications, company, auth,
-    follow_up,
+    follow_up, projects, team, overall_dashboard,
 )
 from app.api import websocket
 
@@ -68,6 +68,7 @@ app.add_middleware(
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Auth"])
 app.include_router(company.router, prefix="/api/v1/company", tags=["Company Admin"])
 app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytics"])
+app.include_router(overall_dashboard.router, prefix="/api/v1/analytics", tags=["Overall Dashboard"])
 app.include_router(calls.router, prefix="/api/v1/calls", tags=["Calls"])
 app.include_router(applications.router, prefix="/api/v1/applications", tags=["Applications"])
 app.include_router(leads.router, prefix="/api/v1/leads", tags=["Leads"])
@@ -76,6 +77,8 @@ app.include_router(appointments.router, prefix="/api/v1/appointments", tags=["Ap
 app.include_router(agent.router, prefix="/api/v1/agent", tags=["Agent"])
 app.include_router(integrations.router, prefix="/api/v1/integrations", tags=["Integrations"])
 app.include_router(settings_routes.router, prefix="/api/v1/settings", tags=["Settings"])
+app.include_router(projects.router, prefix="/api/v1/projects", tags=["Projects"])
+app.include_router(team.router, prefix="/api/v1/team", tags=["Client Team"])
 app.include_router(follow_up.router, prefix="/api/v1/follow-up", tags=["Post-Call Follow-up"])
 app.include_router(firebase_routes.router, prefix="/api/v1/firebase", tags=["Firebase"])
 app.include_router(webhooks.router, prefix="/api/v1/webhooks", tags=["Webhooks"])

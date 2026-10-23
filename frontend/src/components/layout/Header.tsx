@@ -18,6 +18,10 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const getPageTitle = (page: string) => {
     switch (page) {
+      case 'projects':
+        return 'Projects';
+      case 'training-room':
+        return 'Training Room';
       case 'dashboard':
       case 'calls':
       case 'calls-forms':
@@ -45,6 +49,8 @@ export const Header: React.FC<HeaderProps> = ({
         return 'API Key';
       case 'analytics':
         return 'AI Analytics';
+      case 'manage-users':
+        return 'Manage Users & Roles';
       case 'settings':
         return 'Client Profile';
       default:
@@ -53,22 +59,22 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="h-16 bg-white border-b border-zinc-200/80 px-6 flex items-center justify-between sticky top-0 z-20">
-      <h1 className="text-base font-semibold text-zinc-900 tracking-tight">
-        {getPageTitle(currentPage)}
+    <header className="h-16 bg-white border-b border-zinc-200 px-6 flex items-center justify-between sticky top-0 z-20 shadow-2xs shrink-0">
+      <h1 className="text-base font-bold text-zinc-900 tracking-tight flex items-center gap-2">
+        <span>{getPageTitle(currentPage)}</span>
       </h1>
 
       {(userName || userEmail || onLogout) && (
         <div className="flex items-center gap-3">
           <div className="text-right hidden sm:block">
-            {userName && <p className="text-xs font-semibold text-zinc-800">{userName}</p>}
+            {userName && <p className="text-xs font-semibold text-zinc-900">{userName}</p>}
             {userEmail && <p className="text-[10px] text-zinc-500">{userEmail}</p>}
           </div>
           {onLogout && (
             <button
               type="button"
               onClick={onLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg transition"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg border border-zinc-200 transition cursor-pointer"
               title="Sign out"
             >
               <LogOut className="w-3.5 h-3.5" />

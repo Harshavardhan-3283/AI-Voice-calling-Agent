@@ -149,7 +149,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
         return { from: `${selectedYear}-01-01`, to: `${selectedYear}-12-31` };
       }
       const last = monthLastDay(selectedYear, selectedMonth);
-      return {
+    return {
         from: `${selectedMonthKey}-01`,
         to: `${selectedMonthKey}-${pad2(last)}`,
       };
@@ -415,7 +415,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                       {number ? <PhoneIncoming className="w-3 h-3" /> : <PhoneOutgoing className="w-3 h-3" />}
                       {callSourceLabel(call.call_source || (number ? 'NUMBER_CALL' : 'INSTANT_MANUAL'))}
                     </span>
-                  </td>
+              </td>
                   <td className="px-4 py-3 font-medium">
                     {number ? '—' : call.lead_name || call.lead?.name || '—'}
                   </td>
@@ -450,19 +450,19 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                       View
                     </button>
                   </td>
-                </tr>
+            </tr>
               );
             })}
           </tbody>
         </table>
       )}
-    </div>
+        </div>
   );
 
   return (
     <div className="space-y-6 pb-12">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
-        <div>
+      <div>
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
             <PhoneCall className="w-5 h-5 text-zinc-700" />
             Dashboard
@@ -470,7 +470,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
           <p className="text-xs text-zinc-600 mt-0.5">
             All call statuses with date &amp; time — Answered, Not Answered, Busy, Appointment Booked
           </p>
-        </div>
+      </div>
         <button
           onClick={handleRefresh}
           className="flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50"
@@ -478,7 +478,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           Refresh
         </button>
-      </div>
+        </div>
 
       {/* Filter bar — search left, filters right */}
       <div className="bg-white border border-zinc-200/80 rounded-xl p-4 shadow-sm space-y-3">
@@ -559,7 +559,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
             {periodMode === 'yearly' && (
               <span className="text-[11px] text-zinc-500 px-1">
                 Year-wise summary · View opens that year&apos;s months
-              </span>
+                          </span>
             )}
 
             {(periodMode === 'daily' || (periodMode === 'monthly' && selectedMonth != null)) && (
@@ -606,8 +606,8 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
               <option value="Busy">Busy</option>
               <option value="Appointment Booked">Appointment Booked</option>
             </select>
-          </div>
-        </div>
+                            </div>
+                        </div>
 
         <div className="text-[11px] text-zinc-500">
           {periodMode === 'monthly' && selectedMonth == null && (
@@ -637,42 +637,42 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
         <div className="space-y-2">
           <div className="text-xs font-semibold text-zinc-700 px-0.5">
             {periodMode === 'monthly' ? 'Month stats' : 'Day stats'} — {monthStats.label}
-          </div>
+                </div>
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
             <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
                 <PhoneCall className="w-3 h-3" /> All calls
-              </div>
+                </div>
               <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.all}</div>
-            </div>
+              </div>
             <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
                 <PhoneIncoming className="w-3 h-3" /> Number
-              </div>
-              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.number}</div>
             </div>
+              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.number}</div>
+                  </div>
             <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
                 <PhoneOutgoing className="w-3 h-3" /> Instant
-              </div>
+                  </div>
               <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.instant}</div>
-            </div>
+                    </div>
             <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
                 <Clock className="w-3 h-3" /> Duration
-              </div>
+                    </div>
               <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">
                 {formatCallDuration(monthStats.secs)}
-              </div>
-            </div>
+                    </div>
+                    </div>
             <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
                 <IndianRupee className="w-3 h-3" /> Bill
-              </div>
+                  </div>
               <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">
                 ₹{monthStats.bill.toFixed(2)}
-              </div>
-            </div>
+                  </div>
+                </div>
             <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Payment</div>
               <div
@@ -686,10 +686,10 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                   <CreditCard className="w-3.5 h-3.5" />
                 )}
                 {paymentLabel(monthStats.payment)}
-              </div>
-            </div>
-          </div>
-        </div>
+                    </div>
+                    </div>
+                    </div>
+                    </div>
       )}
 
       {/* BOTTOM: records */}
@@ -703,7 +703,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
           )}
           {periodMode === 'daily' && <>All call records — {selectedDay}</>}
           {periodMode === 'yearly' && <>Year-wise summary</>}
-        </div>
+                  </div>
 
         {loading ? (
           <div className="p-12 text-center text-zinc-400 text-xs">Loading…</div>
@@ -713,7 +713,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
             {error}
             <button onClick={handleRefresh} className="mt-2 px-3 py-1.5 rounded-lg border border-zinc-200">
               Retry
-            </button>
+                      </button>
           </div>
         ) : periodMode === 'yearly' ? (
           <div className="overflow-x-auto">
@@ -774,15 +774,15 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                 ))}
               </tbody>
             </table>
-          </div>
+                    </div>
         ) : periodMode === 'monthly' && selectedMonth == null ? (
           <div>
             {monthlyOverviewRows.length === 0 ? (
               <div className="p-12 text-center text-zinc-400 text-xs">
                 No month data for {selectedYear}. Pick a month from the dropdown to load records.
-              </div>
-            ) : (
-              <>
+                  </div>
+                          ) : (
+                            <>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
@@ -826,21 +826,21 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                               </select>
                             </td>
                             <td className="px-4 py-3">
-                              <button
+                          <button
                                 type="button"
                                 onClick={() => setSelectedMonth(mNum)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
                               >
                                 <Eye className="w-3.5 h-3.5" />
                                 View
-                              </button>
+                          </button>
                             </td>
                           </tr>
                         );
                       })}
                     </tbody>
                   </table>
-                </div>
+                      </div>
 
                 {/* Below each month summary: that month's full call list */}
                 {monthlyOverviewRows
@@ -854,11 +854,11 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                         </span>
                       </div>
                       {renderCallRecords(row.calls, `No calls in ${row.label}.`)}
-                    </div>
+                        </div>
                   ))}
-              </>
-            )}
-          </div>
+                        </>
+                      )}
+                    </div>
         ) : (
           renderCallRecords(
             scopedCalls,
@@ -866,8 +866,8 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
               ? `No calls in ${monthStats.label}.`
               : `No calls on ${selectedDay}.`
           )
-        )}
-      </div>
+              )}
+            </div>
     </div>
   );
 };

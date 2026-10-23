@@ -38,6 +38,10 @@ export const ChangePasswordPage: React.FC<ChangePasswordPageProps> = ({
 
     setLoading(true);
     try {
+      if (typeof window !== 'undefined' && window.location.port !== '3001') {
+        localStorage.removeItem('admin_access_token');
+        localStorage.removeItem('admin_user');
+      }
       const res = await api.changePassword(currentPassword, newPassword);
       persistSession({
         access_token: res.access_token,

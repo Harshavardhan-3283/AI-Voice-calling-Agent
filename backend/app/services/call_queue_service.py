@@ -41,6 +41,7 @@ def enqueue_outbound_call(
     db: Session,
     *,
     organization_id: str,
+    project_id: Optional[str] = None,
     name: str,
     phone: str,
     lead_id: Optional[str] = None,
@@ -68,9 +69,17 @@ def enqueue_outbound_call(
     if (org.status or "").upper() == "DEACTIVATED":
         return {"success": False, "error": "Client account is deactivated — outbound queue rejected"}
 
+    from app.services.project_service import resolve_write_project_id
+
+    try:
+        resolved_pid = resolve_write_project_id(db, organization_id, project_id or (payload or {}).get("project_id"))
+    except ValueError:
+        resolved_pid = None
+
     job = CallJob(
         id=f"job_{int(time.time())}_{uuid.uuid4().hex[:8]}",
         organization_id=organization_id,
+        project_id=resolved_pid,
         lead_id=lead_id,
         phone=phone,
         name=name,
@@ -177,6 +186,7 @@ async def process_job(job_id: str) -> None:
                 db_sql=db,
                 name=job.name,
                 phone=job.phone,
+                project_id=job.project_id or payload.get("project_id"),
                 email=payload.get("email"),
                 city=payload.get("city", "Hyderabad"),
                 lead_context=payload.get("lead_context", "Queued outbound call"),

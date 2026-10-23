@@ -35,12 +35,15 @@ def _serialize_call(c: CallSession) -> CallSessionOut:
         item.lead_phone = c.lead.phone
         item.lead_company = c.lead.company
         item.lead_requirement = c.lead.requirement
+    if getattr(c, "project", None):
+        item.project_name = c.project.name
     return item
 
 
 @router.get("", response_model=List[CallSessionOut])
 def list_calls(
     status: Optional[str] = Query(None, description="Filter by AI status"),
+    project_id: Optional[str] = Query(None, description="Project workspace filter; ALL/empty = all projects"),
     organization_id: Optional[str] = Query(None, description="Ignored — scoped from JWT"),
     search: Optional[str] = Query(None, description="Search lead name, phone, or call code"),
     direction: Optional[str] = Query(None, description="INBOUND | OUTBOUND"),
@@ -53,8 +56,17 @@ def list_calls(
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
 ):
-    query = db.query(CallSession).options(joinedload(CallSession.lead)).order_by(CallSession.started_at.desc())
+    query = db.query(CallSession).options(joinedload(CallSession.lead), joinedload(CallSession.project)).order_by(CallSession.started_at.desc())
     query = query.filter(CallSession.organization_id == org_id)
+
+    from app.services.project_service import validate_project_id
+
+    try:
+        pid = validate_project_id(db, org_id, project_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Project not found for this client")
+    if pid:
+        query = query.filter(CallSession.project_id == pid)
 
     if direction and direction != "ALL":
         query = query.filter(CallSession.direction == direction.upper())

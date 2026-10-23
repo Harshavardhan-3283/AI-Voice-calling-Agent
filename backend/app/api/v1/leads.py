@@ -14,6 +14,7 @@ router = APIRouter()
 def list_leads(
     status: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
+    project_id: Optional[str] = Query(None, description="Project filter; ALL/empty = all projects"),
     limit: int = Query(50),
     offset: int = Query(0),
     db: Session = Depends(get_db),
@@ -23,7 +24,16 @@ def list_leads(
         joinedload(Lead.call_sessions),
         joinedload(Lead.appointments)
     ).filter(Lead.organization_id == org_id).order_by(Lead.created_at.desc())
-    
+
+    from app.services.project_service import validate_project_id
+
+    try:
+        pid = validate_project_id(db, org_id, project_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Project not found for this client")
+    if pid:
+        query = query.filter(Lead.project_id == pid)
+
     if status and status != "ALL":
         query = query.filter(Lead.status == status)
         
@@ -55,8 +65,15 @@ def create_lead(
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
 ):
+    from app.services.project_service import resolve_write_project_id
+
+    try:
+        pid = resolve_write_project_id(db, org_id, payload.project_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     lead = Lead(
         organization_id=org_id,
+        project_id=pid,
         name=payload.name,
         phone=payload.phone,
         email=payload.email,
@@ -172,6 +189,7 @@ def get_lead_timeline(lead_id: str, db: Session = Depends(get_db)):
 class InstantCallPayload(BaseModel):
     name: str
     phone: str
+    project_id: Optional[str] = None
     email: Optional[str] = None
     city: Optional[str] = "Hyderabad"
     lead_context: Optional[str] = "3BHK Flat Inquiry"
@@ -213,6 +231,7 @@ async def trigger_instant_lead_call(
         db_sql=db,
         name=payload.name.strip(),
         phone=payload.phone.strip(),
+        project_id=payload.project_id,
         email=payload.email,
         city=payload.city,
         lead_context=payload.lead_context,
@@ -233,6 +252,7 @@ class BulkImportPayload(BaseModel):
     leads: List[dict]
     queue_calls: bool = False  # when true, mark leads for outbound (respect concurrency)
     batch_id: Optional[str] = None
+    project_id: Optional[str] = None
 
 @router.post("/bulk-import")
 def bulk_import_leads(
@@ -261,6 +281,13 @@ def bulk_import_leads(
         raise HTTPException(status_code=404, detail="Organization not found")
     if (org.status or "").upper() == "DEACTIVATED":
         raise HTTPException(status_code=403, detail="Client account is deactivated — bulk calling disabled")
+
+    from app.services.project_service import resolve_write_project_id
+
+    try:
+        bulk_project_id = resolve_write_project_id(db, org_id, payload.project_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
     now = datetime.now(timezone.utc)
     fs = get_firestore_client()
@@ -295,7 +322,9 @@ def bulk_import_leads(
         elif not phone.startswith("+"):
             phone = f"+{digits}" if digits.startswith("91") else f"+91{digits[-10:]}"
 
-        existing = db.query(Lead).filter(Lead.phone == phone, Lead.organization_id == org_id).first()
+        existing = db.query(Lead).filter(
+            Lead.phone == phone, Lead.organization_id == org_id, Lead.project_id == bulk_project_id
+        ).first()
         if existing:
             skipped_dup += 1
             lead_for_queue = existing
@@ -304,6 +333,7 @@ def bulk_import_leads(
             lead_for_queue = Lead(
                 id=lead_id,
                 organization_id=org_id,
+                project_id=bulk_project_id,
                 name=name,
                 phone=phone,
                 email=item.get("email") or f"{name.lower().replace(' ', '.')}@example.com",
@@ -341,6 +371,7 @@ def bulk_import_leads(
             res = enqueue_outbound_call(
                 db,
                 organization_id=org_id,
+                project_id=bulk_project_id,
                 name=lead_for_queue.name,
                 phone=lead_for_queue.phone,
                 lead_id=lead_for_queue.id,

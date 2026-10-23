@@ -99,7 +99,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               onChange={(e) => setDateRange(e.target.value)}
               className="bg-transparent text-xs font-medium focus:outline-none cursor-pointer"
             >
-              <option value="today">Today</option>
               <option value="last_7_days">Last 7 days</option>
               <option value="last_30_days">Last 30 days</option>
               <option value="custom">Custom range</option>

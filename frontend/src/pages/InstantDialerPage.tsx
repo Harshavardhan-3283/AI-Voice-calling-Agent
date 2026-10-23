@@ -45,13 +45,6 @@ function localYMD(d = new Date()) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
-function shiftYMD(ymd: string, days: number) {
-  const [y, m, d] = ymd.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  dt.setDate(dt.getDate() + days);
-  return localYMD(dt);
-}
-
 function callDay(iso?: string): string {
   if (!iso) return '';
   try {
@@ -113,7 +106,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   /** YYYY-MM-DD or 'ALL' for every day */
-  const [dayFilter, setDayFilter] = useState<string>(() => localYMD());
+  const [dayFilter, setDayFilter] = useState<string>('ALL');
   /** Manual tab only: All | Direct form | Bulk Excel */
   const [manualSourceFilter, setManualSourceFilter] = useState<'ALL' | 'DIRECT' | 'BULK'>('ALL');
   const [banner, setBanner] = useState<string | null>(null);
@@ -129,8 +122,6 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   } | null>(null);
 
   const callSource = activeOption === 'auto' ? 'INSTANT_AUTO' : 'INSTANT_MANUAL';
-  const today = localYMD();
-  const yesterday = shiftYMD(today, -1);
 
   const loadCalls = useCallback(async () => {
     setLoading(true);
@@ -345,8 +336,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           failed: fail,
           skipped,
           status: 'Processing',
-        });
-        try {
+            });
+            try {
           const eventId = `manual_bulk_${orgId}_${lead.phone}_${Date.now()}_${i}`;
           await api.triggerInstantCall({
             name: lead.name,
@@ -447,17 +438,17 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       );
       setTimeout(() => setBanner(null), 5000);
 
-      setName('');
-      setPhone('');
-      setEmail('');
-      setLeadContext('');
+    setName('');
+    setPhone('');
+    setEmail('');
+    setLeadContext('');
       await loadCalls();
 
       if (result.call_id) {
         try {
           const detail = await api.getCallDetails(result.call_id);
           onSelectCall(detail);
-        } catch {
+    } catch {
           /* list refresh is enough */
         }
       }
@@ -508,7 +499,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-100 px-4 py-2.5 rounded-xl flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           {banner}
-        </div>
+          </div>
       )}
 
       {/* Auto panel */}
@@ -517,13 +508,13 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
             <Bot className="w-4 h-4 text-emerald-600" />
             Website & platform form integrations
-          </div>
+            </div>
           <p className="text-[11px] text-zinc-500">
             Valid enquiry submissions hit <code className="font-mono bg-zinc-100 px-1 rounded">/applications/submit</code> with
             your API key, save the lead, and trigger an Instant Auto call. Webhook retries use{' '}
             <code className="font-mono bg-zinc-100 px-1 rounded">event_id</code> for idempotency. Configure your key under Forms.
-          </p>
-        </div>
+                </p>
+              </div>
       )}
 
       {/* Manual form + Excel upload */}
@@ -538,23 +529,23 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               Manual lead entry
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
+                <button
+                  type="button"
                 onClick={downloadLeadTemplate}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 text-zinc-700 hover:bg-zinc-50 text-[11px] font-medium"
-              >
+                >
                 <Download className="w-3.5 h-3.5" />
                 Download template
-              </button>
-              <button
-                type="button"
+                </button>
+                          <button
+                            type="button"
                 disabled={bulkUploading}
                 onClick={() => fileInputRef.current?.click()}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 text-[11px] font-medium"
               >
                 <Upload className={`w-3.5 h-3.5 ${bulkUploading ? 'animate-pulse' : ''}`} />
                 {bulkUploading ? 'Uploading…' : 'Upload Excel / CSV'}
-              </button>
+                          </button>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -572,8 +563,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           {bulkProgress && (
             <div className="text-[11px] text-sky-800 bg-sky-50 border border-sky-100 px-3 py-2 rounded-lg">
               {bulkProgress}
-            </div>
-          )}
+        </div>
+      )}
           {bulkConfirm && (
             <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -594,7 +585,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 >
                   {bulkConfirm.status}
                 </span>
-              </div>
+                </div>
               <p className="text-[10px] text-zinc-500 truncate">File: {bulkConfirm.fileName}</p>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 {[
@@ -611,7 +602,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                     <div className="text-sm font-bold text-zinc-900 tabular-nums">{s.value}</div>
                     <div className="text-[9px] uppercase tracking-wider text-zinc-500 font-semibold mt-0.5">
                       {s.label}
-                    </div>
+            </div>
                   </div>
                 ))}
               </div>
@@ -620,27 +611,27 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <label className="text-xs space-y-1">
               <span className="text-zinc-600 font-medium">Lead name *</span>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
+                    <input
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
                 className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
                 placeholder="Ravi Kumar"
                 required
               />
-            </label>
+                  </label>
             <label className="text-xs space-y-1">
               <span className="text-zinc-600 font-medium">Phone *</span>
-              <input
-                value={phone}
+                    <input
+                      value={phone}
                 onChange={handlePhoneChange}
                 className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm font-mono focus:outline-none focus:border-zinc-900"
                 placeholder="+919848012345"
                 required
               />
-            </label>
+                  </label>
             <label className="text-xs space-y-1">
               <span className="text-zinc-600 font-medium">Email</span>
-              <input
+                  <input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -651,11 +642,11 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             <label className="text-xs space-y-1">
               <span className="text-zinc-600 font-medium">City</span>
               <input
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
                 className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
               />
-            </label>
+                  </label>
             <label className="text-xs space-y-1 md:col-span-2">
               <span className="text-zinc-600 font-medium">Enquiry details *</span>
               <textarea
@@ -669,33 +660,33 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             </label>
             <label className="text-xs space-y-1">
               <span className="text-zinc-600 font-medium">Target goal</span>
-              <select
-                value={targetGoal}
-                onChange={(e) => setTargetGoal(e.target.value)}
+                  <select
+                    value={targetGoal}
+                    onChange={(e) => setTargetGoal(e.target.value)}
                 className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
               >
                 <option>Book Site Visit</option>
                 <option>Book Consultation</option>
                 <option>Lead Qualification</option>
                 <option>Book Demo Slot</option>
-              </select>
-            </label>
-          </div>
+                  </select>
+                  </label>
+                </div>
           {formError && (
             <div className="text-xs text-red-600 flex items-center gap-1">
               <AlertCircle className="w-3.5 h-3.5" />
               {formError}
-            </div>
+                </div>
           )}
-          <button
-            type="submit"
-            disabled={isCalling}
+                <button
+                  type="submit"
+                  disabled={isCalling}
             className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-zinc-900 text-white text-xs font-semibold hover:bg-zinc-800 disabled:opacity-50"
           >
             <Phone className={`w-3.5 h-3.5 ${isCalling ? 'animate-pulse' : ''}`} />
             {isCalling ? 'Placing AI call…' : 'Call now'}
-          </button>
-        </form>
+                </button>
+            </form>
       )}
 
       {/* Records table */}
@@ -705,7 +696,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             <div className="text-xs font-semibold text-zinc-800 shrink-0">
               {activeOption === 'auto' ? 'Auto' : 'Manual'} call history
               <span className="ml-2 text-zinc-400 font-normal">{filtered.length} records</span>
-            </div>
+                  </div>
             <div className="relative flex-1 min-w-0 max-w-xs">
               <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
@@ -714,75 +705,56 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 placeholder="Search…"
                 className="w-full pl-8 pr-3 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50 focus:outline-none focus:border-zinc-900"
               />
-            </div>
-          </div>
+                    </div>
+                    </div>
           <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
             {activeOption === 'manual' && (
-              <>
+              <label className="inline-flex items-center gap-1.5">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
                   Source
                 </span>
-                {(
-                  [
-                    { id: 'ALL' as const, label: 'All' },
-                    { id: 'DIRECT' as const, label: 'Direct' },
-                    { id: 'BULK' as const, label: 'Bulk' },
-                  ]
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setManualSourceFilter(opt.id)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
-                      manualSourceFilter === opt.id
-                        ? 'bg-zinc-900 text-white border-zinc-900'
-                        : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </>
+                <select
+                  value={manualSourceFilter}
+                  onChange={(e) => setManualSourceFilter(e.target.value as 'ALL' | 'DIRECT' | 'BULK')}
+                  className="px-2 py-1.5 text-xs font-semibold border border-zinc-200 rounded-lg bg-zinc-50 text-zinc-700 focus:outline-none focus:border-zinc-900 cursor-pointer"
+                  aria-label="Filter by source"
+                >
+                  <option value="ALL">All</option>
+                  <option value="DIRECT">Direct</option>
+                  <option value="BULK">Bulk</option>
+                </select>
+              </label>
             )}
             <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Day</span>
-            {(
-              [
-                { id: today, label: 'Today' },
-                { id: yesterday, label: 'Yesterday' },
-                { id: 'ALL', label: 'All days' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setDayFilter(opt.id)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
-                  dayFilter === opt.id
-                    ? 'bg-zinc-900 text-white border-zinc-900'
-                    : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => setDayFilter('ALL')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                dayFilter === 'ALL'
+                  ? 'bg-zinc-900 text-white border-zinc-900'
+                  : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
+              }`}
+            >
+              All days
+            </button>
             <input
               type="date"
-              value={dayFilter === 'ALL' ? today : dayFilter}
-              onChange={(e) => setDayFilter(e.target.value || today)}
+              value={dayFilter === 'ALL' ? '' : dayFilter}
+              onChange={(e) => setDayFilter(e.target.value || 'ALL')}
               className="px-2 py-1 rounded-lg border border-zinc-200 bg-white text-xs focus:outline-none focus:border-zinc-900"
             />
-            <select
+                <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="px-2 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50"
             >
               <option value="ALL">All statuses</option>
-              <option value="Appointment Booked">Appointment Booked</option>
+                  <option value="Appointment Booked">Appointment Booked</option>
               <option value="Answered">Answered</option>
-              <option value="Not Answered">Not Answered</option>
-              <option value="Busy">Busy</option>
-            </select>
-            <button
+                  <option value="Not Answered">Not Answered</option>
+                  <option value="Busy">Busy</option>
+                </select>
+                <button
               type="button"
               onClick={exportInstantCalls}
               disabled={filtered.length === 0}
@@ -798,9 +770,9 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               className="p-1.5 rounded-lg border border-zinc-200 text-zinc-500 hover:bg-zinc-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
+                </button>
+              </div>
+            </div>
 
         {loading ? (
           <div className="p-12 text-center text-zinc-400 text-xs">Loading Instant Calls…</div>
@@ -827,7 +799,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 : `No ${activeOption === 'auto' ? 'Auto' : 'Manual'} Instant Calls yet.`}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
                 <tr>
@@ -838,8 +810,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   <th className="px-4 py-3 font-semibold">Bill</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold">Action</th>
-                </tr>
-              </thead>
+                  </tr>
+                </thead>
               <tbody className="divide-y divide-zinc-100">
                 {filtered.map((call) => (
                   <tr
@@ -849,46 +821,46 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   >
                     <td className="px-4 py-3 font-medium text-zinc-900">
                       {call.lead_name || call.lead?.name || '—'}
-                    </td>
+                      </td>
                     <td className="px-4 py-3 font-mono font-semibold text-zinc-900">
                       {call.lead_phone || call.lead?.phone || '—'}
-                    </td>
+                        </td>
                     <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
                       {formatDateTime(call.started_at)}
-                    </td>
+                        </td>
                     <td className="px-4 py-3 font-mono text-zinc-700">
                       {formatCallDuration(call.duration_seconds)}
-                    </td>
+                        </td>
                     <td className="px-4 py-3 font-mono font-medium text-zinc-900">
                       {formatBillAmount(call.duration_seconds)}
-                    </td>
+                        </td>
                     <td className="px-4 py-3">
-                      <CallStatusBadge
+                            <CallStatusBadge
                         status={call.status}
                         outcome={call.outcome}
                         duration_seconds={call.duration_seconds}
-                        size="sm"
-                      />
-                    </td>
+                              size="sm"
+                            />
+                        </td>
                     <td className="px-4 py-3">
-                      <button
-                        type="button"
+                          <button
+                            type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectCall(call);
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
+                          >
+                            <Eye className="w-3.5 h-3.5" />
                         View
-                      </button>
-                    </td>
-                  </tr>
+                          </button>
+                        </td>
+                      </tr>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </tbody>
+              </table>
+        </div>
+      )}
       </div>
     </div>
   );

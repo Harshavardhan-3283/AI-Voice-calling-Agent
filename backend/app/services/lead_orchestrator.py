@@ -33,6 +33,7 @@ class LeadOrchestrator:
         voice_speaker: Optional[str] = "pavithra",
         dialect: Optional[str] = "Telugu (Standard)",
         organization_id: Optional[str] = None,
+        project_id: Optional[str] = None,
         source: Optional[str] = "Website Contact Form",
         call_source: Optional[str] = "INSTANT_AUTO",
         direction: Optional[str] = "OUTBOUND",
@@ -90,6 +91,13 @@ class LeadOrchestrator:
         org_id = organization_id
 
         from app.models.models import Organization as OrgModel, AgentConfig
+        from app.services.project_service import resolve_write_project_id
+
+        try:
+            resolved_project_id = resolve_write_project_id(db_sql, org_id, project_id)
+        except ValueError as e:
+            return {"success": False, "error": str(e), "organization_id": org_id}
+
         org_check = db_sql.query(OrgModel).filter(OrgModel.id == org_id).first()
         if org_check and (org_check.status or "").upper() == "DEACTIVATED" and resolved_direction == "OUTBOUND":
             return {
@@ -98,8 +106,13 @@ class LeadOrchestrator:
                 "organization_id": org_id,
             }
 
-        # Load per-client Training Room instructions for the AI engine
+        # Load per-project Training Room instructions, falling back to org-level
         agent_cfg = (
+            db_sql.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id == resolved_project_id)
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        ) or (
             db_sql.query(AgentConfig)
             .filter(AgentConfig.organization_id == org_id)
             .order_by(AgentConfig.updated_at.desc())
@@ -109,16 +122,17 @@ class LeadOrchestrator:
         org_display_name = org_check.name if org_check else "our team"
 
         # 1. Lead Record (SQL + Firestore)
-        # Tenant-scoped lead lookup — never merge across organizations
+        # Project-scoped lead lookup — same phone can exist in multiple projects
         lead = (
             db_sql.query(Lead)
-            .filter(Lead.phone == clean_phone, Lead.organization_id == org_id)
+            .filter(Lead.phone == clean_phone, Lead.organization_id == org_id, Lead.project_id == resolved_project_id)
             .first()
         )
         if not lead:
             lead = Lead(
                 id=lead_id,
                 organization_id=org_id,
+                project_id=resolved_project_id,
                 name=name,
                 phone=clean_phone,
                 email=email or f"{name.lower().replace(' ', '.')}@example.com",
@@ -219,6 +233,7 @@ class LeadOrchestrator:
             id=call_id,
             call_code=call_code,
             organization_id=org_id,
+            project_id=resolved_project_id,
             lead_id=lead_id,
             provider_call_id=plivo_result.get("call_uuid", f"plivo_{call_id}"),
             direction=resolved_direction,
@@ -301,6 +316,7 @@ class LeadOrchestrator:
             apt_obj = Appointment(
                 id=apt_id,
                 organization_id=org_id,
+                project_id=resolved_project_id,
                 lead_id=lead_id,
                 call_session_id=call_id,
                 title=f"Site Visit & Consultation - {name}",
@@ -479,6 +495,7 @@ class LeadOrchestrator:
             "duplicate": False,
             "call_id": call_id,
             "call_code": call_code,
+            "project_id": resolved_project_id,
             "lead_id": lead_id,
             "appointment_id": apt_id,
             "lead_name": name,

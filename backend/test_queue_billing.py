@@ -11,7 +11,8 @@ from app.core.schema_migrate import ensure_all_schema
 from app.core.database import Base, engine, SessionLocal
 from app.services.admin_bootstrap import ensure_admin_passwords
 from app.services.seed_data import seed_database, ensure_test_organization
-from app.models.models import Organization, AgentConfig, CallJob, ClientPaymentPeriod
+from app.models.models import Organization, AgentConfig, CallJob, ClientPaymentPeriod, User
+from app.services.auth_service import hash_password
 from app.services.call_queue_service import enqueue_outbound_call, claim_next_jobs, recover_stale_jobs
 from app.services.backup_service import backup_sqlite_database
 
@@ -115,26 +116,63 @@ def test_payment_period_admin_persist():
     print("[PASS] payment period persisted server-side")
 
 
+def _ensure_client_user(email: str, org_id: str, password: str = "ClientPass123!") -> dict:
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.email == email).first()
+        if not user:
+            user = User(
+                id=f"usr_test_{email.split('@')[0]}",
+                organization_id=org_id,
+                name="Test User",
+                email=email,
+                role="ADMIN",
+                password_hash=hash_password(password),
+                must_change_password=False,
+            )
+            db.add(user)
+        else:
+            user.password_hash = hash_password(password)
+            user.must_change_password = False
+            user.organization_id = org_id
+        db.commit()
+    finally:
+        db.close()
+    r = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
 def test_training_room_isolated_per_client():
-    headers = _admin_headers()
+    """Training Room is client-owned now: /agent/training, scoped from the client JWT."""
     db = SessionLocal()
     orgs = db.query(Organization).limit(2).all()
     db.close()
     assert len(orgs) >= 2
     a, b = orgs[0], orgs[1]
+    ha = _ensure_client_user("train_a@test.local", a.id)
+    hb = _ensure_client_user("train_b@test.local", b.id)
+
+    # Old admin endpoint is gone (shifted to client)
+    r_gone = client.put(
+        f"/api/v1/company/training-room/{a.id}",
+        headers=_admin_headers(),
+        json={"concept": "SHOULD_NOT_SAVE"},
+    )
+    assert r_gone.status_code == 404, r_gone.text
+
     concept_a = "TRAINING_MARKER_CLIENT_A_UNIQUE_ZZZ"
     concept_b = "TRAINING_MARKER_CLIENT_B_UNIQUE_YYY"
-    r1 = client.put(
-        f"/api/v1/company/training-room/{a.id}",
-        headers=headers,
-        json={"concept": concept_a},
-    )
-    r2 = client.put(
-        f"/api/v1/company/training-room/{b.id}",
-        headers=headers,
-        json={"concept": concept_b},
-    )
+    r1 = client.put("/api/v1/agent/training", headers=ha, json={"concept": concept_a})
+    r2 = client.put("/api/v1/agent/training", headers=hb, json={"concept": concept_b})
     assert r1.status_code == 200 and r2.status_code == 200, (r1.text, r2.text)
+
+    # Each client only ever reads back its own concept
+    ga = client.get("/api/v1/agent/training", headers=ha)
+    gb = client.get("/api/v1/agent/training", headers=hb)
+    assert concept_a in ga.json()["concept"] and concept_b not in ga.json()["concept"]
+    assert concept_b in gb.json()["concept"] and concept_a not in gb.json()["concept"]
+
     db = SessionLocal()
     cfg_a = db.query(AgentConfig).filter(AgentConfig.organization_id == a.id).first()
     cfg_b = db.query(AgentConfig).filter(AgentConfig.organization_id == b.id).first()
@@ -143,7 +181,7 @@ def test_training_room_isolated_per_client():
     assert cfg_b and concept_b in (cfg_b.system_instructions or "")
     assert concept_a not in (cfg_b.system_instructions or "")
     assert concept_b not in (cfg_a.system_instructions or "")
-    print("[PASS] training instructions isolated per client")
+    print("[PASS] training instructions isolated per client (client-owned /agent/training)")
 
 
 def test_revision_billing_no_fabricated_zeros_ok():

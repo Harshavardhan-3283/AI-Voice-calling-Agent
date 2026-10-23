@@ -31,8 +31,8 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
-def _user_payload(user: User, org: Optional[Organization] = None) -> Dict[str, Any]:
-    return {
+def _user_payload(user: User, org: Optional[Organization] = None, db: Optional[Session] = None) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {
         "id": user.id,
         "name": user.name,
         "email": user.email,
@@ -41,7 +41,20 @@ def _user_payload(user: User, org: Optional[Organization] = None) -> Dict[str, A
         "organization_name": org.name if org else None,
         "must_change_password": bool(user.must_change_password),
         "avatar_url": user.avatar_url,
+        "phone": user.phone or "",
+        "status": (user.status or "ACTIVE").upper(),
     }
+    if db is not None:
+        from app.services.team_service import is_super_admin, resolve_permissions
+
+        role = user.client_role
+        payload.update({
+            "is_super_admin": is_super_admin(user),
+            "client_role_id": user.client_role_id,
+            "client_role_name": role.name if role else ("Super Admin" if is_super_admin(user) else None),
+            "permissions": resolve_permissions(db, user),
+        })
+    return payload
 
 
 @router.post("/login")
@@ -56,6 +69,12 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
+        )
+
+    if (user.status or "ACTIVE").upper() != "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account is deactivated. Contact your client Super Admin.",
         )
 
     org = db.query(Organization).filter(Organization.id == user.organization_id).first()
@@ -78,7 +97,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any
         "access_token": token,
         "token_type": "bearer",
         "must_change_password": bool(user.must_change_password),
-        "user": _user_payload(user, org),
+        "user": _user_payload(user, org, db),
     }
 
 
@@ -127,7 +146,7 @@ def change_password(
         "access_token": token,
         "token_type": "bearer",
         "must_change_password": False,
-        "user": _user_payload(current_user, org),
+        "user": _user_payload(current_user, org, db),
     }
 
 
@@ -137,7 +156,7 @@ def me(
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     org = db.query(Organization).filter(Organization.id == current_user.organization_id).first()
-    return _user_payload(current_user, org)
+    return _user_payload(current_user, org, db)
 
 
 @router.get("/profile")
@@ -148,7 +167,7 @@ def get_client_profile(
     """Logged-in client profile: account + business details for the Settings page."""
     org = db.query(Organization).filter(Organization.id == current_user.organization_id).first()
     return {
-        "user": _user_payload(current_user, org),
+        "user": _user_payload(current_user, org, db),
         "organization": None
         if not org
         else {

@@ -27,10 +27,49 @@ class UserOut(BaseSchema):
     must_change_password: bool = False
     created_at: datetime
 
+# Project Schemas (multi-project workspace inside one client Organization)
+class ProjectCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+    location: Optional[str] = None
+    receiving_phone_number: Optional[str] = None
+    website_url: Optional[str] = None
+    color: Optional[str] = None
+
+
+class ProjectUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    location: Optional[str] = None
+    status: Optional[str] = None  # ACTIVE | PAUSED | ARCHIVED
+    receiving_phone_number: Optional[str] = None
+    website_url: Optional[str] = None
+    color: Optional[str] = None
+    is_default: Optional[bool] = None
+
+
+class ProjectOut(BaseSchema):
+    id: str
+    organization_id: str
+    name: str
+    code: Optional[str] = None
+    description: Optional[str] = None
+    location: Optional[str] = None
+    status: str = "ACTIVE"
+    is_default: bool = False
+    receiving_phone_number: Optional[str] = None
+    website_url: Optional[str] = None
+    color: Optional[str] = None
+    stats: Dict[str, Any] = Field(default_factory=dict)
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
 # Lead Schemas
 class LeadBase(BaseModel):
     name: str
     phone: str
+    project_id: Optional[str] = None
     email: Optional[str] = None
     company: Optional[str] = None
     requirement: Optional[str] = None
@@ -54,6 +93,7 @@ class LeadUpdate(BaseModel):
 class LeadOut(LeadBase, BaseSchema):
     id: str
     organization_id: str
+    project_id: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     total_calls_count: int = 0
@@ -113,6 +153,8 @@ class CallSessionOut(BaseSchema):
     id: str
     call_code: str
     organization_id: str
+    project_id: Optional[str] = None
+    project_name: Optional[str] = None
     lead_id: str
     lead_name: Optional[str] = None
     lead_phone: Optional[str] = None
@@ -173,6 +215,7 @@ class AppointmentBase(BaseModel):
 class AppointmentCreate(AppointmentBase):
     lead_id: str
     call_session_id: Optional[str] = None
+    project_id: Optional[str] = None
 
 class AppointmentUpdate(BaseModel):
     title: Optional[str] = None
@@ -185,6 +228,7 @@ class AppointmentUpdate(BaseModel):
 class AppointmentOut(AppointmentBase, BaseSchema):
     id: str
     organization_id: str
+    project_id: Optional[str] = None
     lead_id: str
     lead_name: Optional[str] = None
     lead_phone: Optional[str] = None
@@ -217,6 +261,7 @@ class LeadTimelineOut(BaseModel):
 class AgentConfigOut(BaseSchema):
     id: str
     organization_id: str
+    project_id: Optional[str] = None
     name: str
     language: str
     voice_id: str
@@ -257,10 +302,12 @@ class KnowledgeDocumentCreate(BaseModel):
     doc_type: str = "TEXT"  # TEXT, FAQ, PDF, URL
     content: str
     source_url: Optional[str] = None
+    project_id: Optional[str] = None
 
 class KnowledgeDocumentOut(BaseSchema):
     id: str
     organization_id: str
+    project_id: Optional[str] = None
     title: str
     doc_type: str
     content: str

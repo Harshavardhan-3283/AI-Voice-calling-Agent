@@ -15,15 +15,51 @@ import {
   ApplicationDetail
 } from '../types';
 
+import { getApiProjectId } from './clientContext';
+
 const API_BASE = '/api/v1';
 
-function authHeaders(): Record<string, string> {
+/** Selected project workspace for client-portal reads/writes (undefined = All Projects). */
+function projParam(params?: { project_id?: string }): string | undefined {
+  if (params && 'project_id' in params) return params.project_id || undefined;
+  return getApiProjectId();
+}
+
+function withProject(url: string): string {
+  const pid = getApiProjectId();
+  if (!pid) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}project_id=${encodeURIComponent(pid)}`;
+}
+
+function authHeaders(url: string = ''): Record<string, string> {
   try {
-    // Prefer admin token on admin portal; otherwise client JWT
+    const isCompanyAdminEndpoint = url.includes('/company') || url.includes('/auth/admin');
+    const isCompanyAdminContext =
+      typeof window !== 'undefined' &&
+      (window.location.port === '3001' || window.location.pathname.startsWith('/admin'));
+
     const adminToken = localStorage.getItem('admin_access_token');
+    const clientToken = localStorage.getItem('client_access_token');
+
+    // 1. Company Admin endpoints (/company/*, /auth/admin/*): strictly send admin token
+    if (isCompanyAdminEndpoint) {
+      if (adminToken) return { Authorization: `Bearer ${adminToken}` };
+      if (clientToken) return { Authorization: `Bearer ${clientToken}` };
+    }
+
+    // 2. Client Portal endpoints (/auth/change-password, /auth/me, /team/*, /projects/*, etc.): strictly send client token
+    if (!isCompanyAdminContext || url.includes('/auth/change-password') || url.includes('/auth/me')) {
+      if (clientToken) return { Authorization: `Bearer ${clientToken}` };
+    }
+
+    // 3. Admin portal context general fallback
+    if (isCompanyAdminContext && adminToken) {
+      return { Authorization: `Bearer ${adminToken}` };
+    }
+
+    // 4. Default fallback
+    if (clientToken) return { Authorization: `Bearer ${clientToken}` };
     if (adminToken) return { Authorization: `Bearer ${adminToken}` };
-    const token = localStorage.getItem('client_access_token');
-    if (token) return { Authorization: `Bearer ${token}` };
   } catch {
     /* ignore */
   }
@@ -38,7 +74,7 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
       ...rest,
       headers: {
         'Content-Type': 'application/json',
-        ...authHeaders(),
+        ...authHeaders(url),
         ...(optionHeaders as Record<string, string> | undefined),
       },
     });
@@ -70,6 +106,76 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  // Client team (multi-user: roles + sub-admins, own org only)
+  getTeamOverview: () =>
+    fetchJson<import('../types').TeamOverview>(`${API_BASE}/team/overview`),
+  createTeamRole: (payload: { name: string; description?: string; permissions: import('../types').TeamPermissions }) =>
+    fetchJson<{ success: boolean; role: import('../types').TeamRole }>(`${API_BASE}/team/roles`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateTeamRole: (roleId: string, payload: { name: string; description?: string; permissions: import('../types').TeamPermissions }) =>
+    fetchJson<{ success: boolean; role: import('../types').TeamRole }>(`${API_BASE}/team/roles/${roleId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteTeamRole: (roleId: string) =>
+    fetchJson<{ success: boolean; message: string }>(`${API_BASE}/team/roles/${roleId}`, { method: 'DELETE' }),
+  createTeamUser: (payload: {
+    name: string;
+    email: string;
+    phone?: string;
+    password?: string;
+    client_role_id: string;
+    permissions?: import('../types').TeamPermissions;
+  }) =>
+    fetchJson<{
+      success: boolean;
+      message: string;
+      temp_password?: string | null;
+      email_sent?: boolean;
+      email_detail?: string;
+      user: import('../types').TeamUser;
+    }>(`${API_BASE}/team/users`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateTeamUser: (
+    userId: string,
+    payload: {
+      name?: string;
+      phone?: string;
+      client_role_id?: string;
+      status?: string;
+      permissions?: import('../types').TeamPermissions;
+      clear_permission_overrides?: boolean;
+    }
+  ) =>
+    fetchJson<{ success: boolean; user: import('../types').TeamUser }>(`${API_BASE}/team/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deactivateTeamUser: (userId: string) =>
+    fetchJson<{ success: boolean; message: string }>(`${API_BASE}/team/users/${userId}`, { method: 'DELETE' }),
+
+  // Projects (multi-project workspace inside one client Organization)
+  getProjects: (includeArchived = false) =>
+    fetchJson<import('../types').ProjectItem[]>(
+      `${API_BASE}/projects${includeArchived ? '?include_archived=true' : ''}`
+    ),
+  createProject: (payload: import('../types').ProjectCreatePayload) =>
+    fetchJson<import('../types').ProjectItem>(`${API_BASE}/projects`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateProject: (projectId: string, payload: Partial<import('../types').ProjectItem>) =>
+    fetchJson<import('../types').ProjectItem>(`${API_BASE}/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  archiveProject: (projectId: string) =>
+    fetchJson<{ success: boolean; project_id: string; status: string }>(
+      `${API_BASE}/projects/${projectId}`,
+      { method: 'DELETE' }
+    ),
+
   // Auth
   login: (email: string, password: string) =>
     fetchJson<import('./authContext').LoginResponse>(`${API_BASE}/auth/login`, {
@@ -155,14 +261,24 @@ export const api = {
 
   // Analytics
   getOverview: (dateRange = 'last_30_days', agentId = 'all') =>
-    fetchJson<DashboardMetrics>(`${API_BASE}/analytics/overview?date_range=${dateRange}&agent_id=${agentId}`),
+    fetchJson<DashboardMetrics>(withProject(`${API_BASE}/analytics/overview?date_range=${dateRange}&agent_id=${agentId}`)),
   getAIPerformance: (dateRange = 'last_30_days') =>
-    fetchJson<AIPerformanceData>(`${API_BASE}/analytics/ai-performance?date_range=${dateRange}`),
+    fetchJson<AIPerformanceData>(withProject(`${API_BASE}/analytics/ai-performance?date_range=${dateRange}`)),
+  getOverallDashboard: (projectId = 'ALL', status = 'ALL', viewMode = 'monthly') => {
+    const params = new URLSearchParams();
+    if (projectId) params.set('project_id', projectId);
+    if (status) params.set('status', status);
+    if (viewMode) params.set('view_mode', viewMode);
+    return fetchJson<import('../types').OverallDashboardResponse>(
+      `${API_BASE}/analytics/overall-dashboard?${params.toString()}`
+    );
+  },
 
   // Calls
   getCalls: (params?: {
     status?: string;
     organization_id?: string;
+    project_id?: string;
     search?: string;
     direction?: string;
     call_source?: string;
@@ -174,6 +290,8 @@ export const api = {
   }) => {
     const searchParams = new URLSearchParams();
     if (params?.status) searchParams.append('status', params.status);
+    const pid = projParam(params);
+    if (pid) searchParams.append('project_id', pid);
     if (params?.organization_id) searchParams.append('organization_id', params.organization_id);
     if (params?.search) searchParams.append('search', params.search);
     if (params?.direction) searchParams.append('direction', params.direction);
@@ -199,9 +317,11 @@ export const api = {
     }>(`${API_BASE}/calls/${callId}/recording`),
 
   // Leads
-  getLeads: (params?: { status?: string; search?: string }) => {
+  getLeads: (params?: { status?: string; search?: string; project_id?: string }) => {
     const searchParams = new URLSearchParams();
     if (params?.status) searchParams.append('status', params.status);
+    const pid = projParam(params);
+    if (pid) searchParams.append('project_id', pid);
     if (params?.search) searchParams.append('search', params.search);
     return fetchJson<Lead[]>(`${API_BASE}/leads?${searchParams.toString()}`);
   },
@@ -212,7 +332,7 @@ export const api = {
   createLead: (lead: Partial<Lead>) =>
     fetchJson<Lead>(`${API_BASE}/leads`, {
       method: 'POST',
-      body: JSON.stringify(lead),
+      body: JSON.stringify({ project_id: getApiProjectId(), ...lead }),
     }),
 
   // Appointments
@@ -220,12 +340,15 @@ export const api = {
     status?: string;
     source?: string;
     organization_id?: string;
+    project_id?: string;
     call_flow?: string;
     instant_source?: string;
   }) => {
     const searchParams = new URLSearchParams();
     if (params?.status) searchParams.append('status', params.status);
     if (params?.source) searchParams.append('source', params.source);
+    const pid = projParam(params);
+    if (pid) searchParams.append('project_id', pid);
     if (params?.organization_id) searchParams.append('organization_id', params.organization_id);
     if (params?.call_flow) searchParams.append('call_flow', params.call_flow);
     if (params?.instant_source) searchParams.append('instant_source', params.instant_source);
@@ -234,7 +357,7 @@ export const api = {
   createAppointment: (apt: Partial<Appointment>) =>
     fetchJson<Appointment>(`${API_BASE}/appointments`, {
       method: 'POST',
-      body: JSON.stringify(apt),
+      body: JSON.stringify({ project_id: getApiProjectId(), ...apt }),
     }),
   updateAppointment: (id: string, apt: Partial<Appointment>) =>
     fetchJson<Appointment>(`${API_BASE}/appointments/${id}`, {
@@ -242,20 +365,20 @@ export const api = {
       body: JSON.stringify(apt),
     }),
 
-  // Agent & Knowledge Base
+  // Agent & Knowledge Base (per-project when a project workspace is selected)
   getAgentConfig: () =>
-    fetchJson<AgentConfig>(`${API_BASE}/agent/config`),
+    fetchJson<AgentConfig>(withProject(`${API_BASE}/agent/config`)),
   updateAgentConfig: (config: Partial<AgentConfig>) =>
-    fetchJson<AgentConfig>(`${API_BASE}/agent/config`, {
+    fetchJson<AgentConfig>(withProject(`${API_BASE}/agent/config`), {
       method: 'PUT',
       body: JSON.stringify(config),
     }),
   getKnowledgeDocs: () =>
-    fetchJson<KnowledgeDocument[]>(`${API_BASE}/agent/knowledge`),
-  addKnowledgeDoc: (doc: { title: string; doc_type: string; content: string; source_url?: string }) =>
+    fetchJson<KnowledgeDocument[]>(withProject(`${API_BASE}/agent/knowledge`)),
+  addKnowledgeDoc: (doc: { title: string; doc_type: string; content: string; source_url?: string; project_id?: string }) =>
     fetchJson<KnowledgeDocument>(`${API_BASE}/agent/knowledge`, {
       method: 'POST',
-      body: JSON.stringify(doc),
+      body: JSON.stringify({ project_id: getApiProjectId(), ...doc }),
     }),
 
   // Settings & Users
@@ -284,6 +407,7 @@ export const api = {
   triggerInstantCall: (payload: {
     name: string;
     phone: string;
+    project_id?: string;
     email?: string;
     city?: string;
     lead_context?: string;
@@ -297,7 +421,7 @@ export const api = {
   }) =>
     fetchJson<any>(`${API_BASE}/leads/instant-call`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ project_id: getApiProjectId(), ...payload }),
     }),
   getIntegrationsStatus: () =>
     fetchJson<any>(`${API_BASE}/integrations/status`),
@@ -331,9 +455,11 @@ export const api = {
     }),
 
   // Website Form Applications
-  getApplications: (status?: string, organizationId?: string) => {
+  getApplications: (status?: string, organizationId?: string, projectId?: string) => {
     const searchParams = new URLSearchParams();
     if (status && status !== 'ALL') searchParams.append('status', status);
+    const pid = projectId !== undefined ? projectId : getApiProjectId();
+    if (pid) searchParams.append('project_id', pid);
     if (organizationId && organizationId !== 'ALL') searchParams.append('organization_id', organizationId);
     return fetchJson<Application[]>(`${API_BASE}/applications?${searchParams.toString()}`);
   },
@@ -342,7 +468,7 @@ export const api = {
   submitWebsiteForm: (payload: any) =>
     fetchJson<any>(`${API_BASE}/applications/submit`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ project_id: getApiProjectId(), ...payload }),
     }),
   simulateWebsiteFormSubmission: (organizationId?: string) => {
     const searchParams = new URLSearchParams();
@@ -384,6 +510,17 @@ export const api = {
   getCompanyOverview: async (dateRange = 'this_month') => {
     return fetchJson<import('../types').AdminDashboardOverviewData>(
       `${API_BASE}/company/overview?date_range=${dateRange}`
+    );
+  },
+
+  getAdminOverallDashboard: async (companyId = 'ALL', status = 'ALL', viewMode = 'monthly') => {
+    const params = new URLSearchParams();
+    if (companyId) params.set('company_id', companyId);
+    params.set('project_id', 'ALL');
+    if (status) params.set('status', status);
+    if (viewMode) params.set('view_mode', viewMode);
+    return fetchJson<import('../types').AdminOverallDashboardResponse>(
+      `${API_BASE}/company/overall-dashboard?${params.toString()}`
     );
   },
 
@@ -497,31 +634,31 @@ export const api = {
     );
   },
 
-  getTrainingRoom: async () => {
-    return await fetchJson<import('../types').TrainingRoomCompany[]>(
-      `${API_BASE}/company/training-room`
-    );
-  },
-
-  getTrainingConcept: async (orgId: string) => {
+  // Training Room — client-owned AI speaking concept (scoped to own org + selected project)
+  getMyTrainingConcept: async () => {
     return await fetchJson<import('../types').TrainingRoomCompany>(
-      `${API_BASE}/company/training-room/${orgId}`
+      withProject(`${API_BASE}/agent/training`)
     );
   },
 
-  saveTrainingConcept: async (orgId: string, concept: string) => {
-    return await fetchJson<{
-      success: boolean;
-      id: string;
-      client_id: string;
-      business_name: string;
-      concept: string;
-      has_concept: boolean;
-      updated_at?: string;
-      message: string;
-    }>(`${API_BASE}/company/training-room/${orgId}`, {
+  saveMyTrainingConcept: async (
+    concept: string,
+    profile?: {
+      agent_name?: string;
+      project_name?: string;
+      project_description?: string;
+      project_location?: string;
+      project_website_url?: string;
+      project_receiving_phone_number?: string;
+      details?: import('../types').ProjectTrainingDetails;
+      collect_fields?: import('../types').LeadCollectField[];
+    }
+  ) => {
+    return await fetchJson<
+      import('../types').TrainingRoomCompany & { success: boolean; message: string }
+    >(withProject(`${API_BASE}/agent/training`), {
       method: 'PUT',
-      body: JSON.stringify({ concept }),
+      body: JSON.stringify({ concept, ...(profile || {}) }),
     });
   },
 

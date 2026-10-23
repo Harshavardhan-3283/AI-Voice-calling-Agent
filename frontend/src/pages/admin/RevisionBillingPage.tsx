@@ -188,7 +188,7 @@ export const RevisionBillingPage: React.FC = () => {
           }
         }
         setPaymentMap(next);
-      } catch {
+    } catch {
         /* keep prior map */
       }
     })();
@@ -271,7 +271,7 @@ export const RevisionBillingPage: React.FC = () => {
     } else if (periodMode === 'monthly') {
       if (selectedMonth == null || !selectedMonthKey) list = [];
       else list = rawCalls.filter((c) => callDay(c.started_at).startsWith(selectedMonthKey));
-    } else {
+        } else {
       list = rawCalls;
     }
     return list.filter(matchesStatus);
@@ -315,8 +315,8 @@ export const RevisionBillingPage: React.FC = () => {
       .filter((row) => {
         if (row.allCalls === 0 && row.key !== currentKey) return false;
         if (paymentFilter !== 'ALL' && row.payment !== paymentFilter) return false;
-        return true;
-      });
+      return true;
+    });
   }, [rawCalls, periodMode, selectedMonth, selectedYear, orgId, statusFilter, paymentFilter, paymentMap]);
 
   const monthStats = useMemo(() => {
@@ -437,7 +437,7 @@ export const RevisionBillingPage: React.FC = () => {
           <tbody className="divide-y divide-zinc-100">
             {list.map((call) => {
               const number = isNumberCall(call);
-              return (
+  return (
                 <tr
                   key={call.id}
                   className="hover:bg-zinc-50/80 cursor-pointer"
@@ -455,7 +455,7 @@ export const RevisionBillingPage: React.FC = () => {
                     >
                       {number ? <PhoneIncoming className="w-3 h-3" /> : <PhoneOutgoing className="w-3 h-3" />}
                       {callSourceLabel(call.call_source || (number ? 'NUMBER_CALL' : 'INSTANT_MANUAL'))}
-                    </span>
+            </span>
                   </td>
                   <td className="px-4 py-3 font-medium">
                     {number ? '—' : call.lead_name || call.lead?.name || '—'}
@@ -479,8 +479,8 @@ export const RevisionBillingPage: React.FC = () => {
                     />
                   </td>
                   <td className="px-4 py-3">
-                    <button
-                      type="button"
+                <button
+                  type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleSelectCall(call);
@@ -489,15 +489,15 @@ export const RevisionBillingPage: React.FC = () => {
                     >
                       <Eye className="w-3.5 h-3.5" />
                       View
-                    </button>
+                </button>
                   </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-      )}
-    </div>
+              )}
+            </div>
   );
 
   return (
@@ -521,16 +521,16 @@ export const RevisionBillingPage: React.FC = () => {
             </p>
           </div>
           <div className="flex items-center gap-2 self-start">
-            <button
-              type="button"
+                  <button
+                    type="button"
               onClick={handleRefresh}
               className="flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
-            </button>
+                  </button>
+              </div>
           </div>
-        </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-wrap">
           <label className="flex items-center gap-2 text-xs text-zinc-600 min-w-[240px] flex-1">
@@ -548,8 +548,8 @@ export const RevisionBillingPage: React.FC = () => {
               {clients.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.business_name || c.client_name || c.name || c.id}
-                </option>
-              ))}
+                  </option>
+                ))}
             </select>
           </label>
 
@@ -574,7 +574,7 @@ export const RevisionBillingPage: React.FC = () => {
             </div>
           )}
         </div>
-      </div>
+          </div>
 
       {/* Filter bar — search left, filters right (mirrors client Calls) */}
       <div className="bg-white border border-zinc-200/80 rounded-xl p-4 shadow-sm space-y-3">
@@ -593,9 +593,9 @@ export const RevisionBillingPage: React.FC = () => {
           <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
             <CalendarDays className="w-4 h-4 text-zinc-400" />
             {(['daily', 'monthly', 'yearly'] as PeriodMode[]).map((mode) => (
-              <button
+            <button
                 key={mode}
-                type="button"
+              type="button"
                 onClick={() => handlePeriodModeChange(mode)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition ${
                   periodMode === mode
@@ -604,7 +604,7 @@ export const RevisionBillingPage: React.FC = () => {
                 }`}
               >
                 {mode}
-              </button>
+            </button>
             ))}
 
             {periodMode === 'daily' && (
@@ -693,8 +693,8 @@ export const RevisionBillingPage: React.FC = () => {
                 <option value="OVERDUE">Overdue</option>
               </select>
             )}
-          </div>
         </div>
+      </div>
 
         <div className="text-[11px] text-zinc-500">
           {periodMode === 'monthly' && selectedMonth == null && (
@@ -731,7 +731,7 @@ export const RevisionBillingPage: React.FC = () => {
               <span className="font-normal text-zinc-500">
                 {' '}
                 · {selectedClient.business_name || selectedClient.client_name}
-              </span>
+            </span>
             )}
           </div>
           <div
@@ -807,9 +807,9 @@ export const RevisionBillingPage: React.FC = () => {
                       <option value="PAID">Paid</option>
                       <option value="OVERDUE">Overdue</option>
                     </select>
-                  )}
-                </div>
-              </div>
+              )}
+            </div>
+            </div>
             )}
           </div>
         </div>
@@ -845,8 +845,8 @@ export const RevisionBillingPage: React.FC = () => {
             </button>
           </div>
         ) : periodMode === 'yearly' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
               <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Year</th>
@@ -856,8 +856,8 @@ export const RevisionBillingPage: React.FC = () => {
                   <th className="px-4 py-3 font-semibold">Duration</th>
                   <th className="px-4 py-3 font-semibold">Bill</th>
                   <th className="px-4 py-3 font-semibold">Action</th>
-                </tr>
-              </thead>
+              </tr>
+            </thead>
               <tbody className="divide-y divide-zinc-100">
                 {yearlyRows.map((row) => (
                   <tr key={row.key} className="hover:bg-zinc-50/80">
@@ -868,33 +868,33 @@ export const RevisionBillingPage: React.FC = () => {
                     <td className="px-4 py-3 font-mono">{formatCallDuration(row.durationSeconds)}</td>
                     <td className="px-4 py-3 font-mono font-medium">₹{row.bill.toFixed(2)}</td>
                     <td className="px-4 py-3">
-                      <button
-                        type="button"
+                        <button
+                          type="button"
                         onClick={() => {
                           setSelectedYear(Number(row.key));
                           setSelectedMonth(null);
                           setPeriodMode('monthly');
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
+                        >
+                          <Eye className="w-3.5 h-3.5" />
                         View months
-                      </button>
-                    </td>
-                  </tr>
+                        </button>
+                      </td>
+                    </tr>
                 ))}
-              </tbody>
-            </table>
-          </div>
+            </tbody>
+          </table>
+        </div>
         ) : periodMode === 'monthly' && selectedMonth == null ? (
           <div>
             {monthlyOverviewRows.length === 0 ? (
               <div className="p-12 text-center text-zinc-400 text-xs">
                 No month data for {selectedYear}. Pick a month from the dropdown to load records.
-              </div>
+            </div>
             ) : (
               <>
-                <div className="overflow-x-auto">
+        <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
                       <tr>
@@ -906,12 +906,12 @@ export const RevisionBillingPage: React.FC = () => {
                         <th className="px-4 py-3 font-semibold">Bill</th>
                         <th className="px-4 py-3 font-semibold">Payment</th>
                         <th className="px-4 py-3 font-semibold">Action</th>
-                      </tr>
-                    </thead>
+              </tr>
+            </thead>
                     <tbody className="divide-y divide-zinc-100">
                       {monthlyOverviewRows.map((row) => {
                         const mNum = Number(row.key.split('-')[1]);
-                        return (
+                  return (
                           <tr key={row.key} className="hover:bg-zinc-50/80">
                             <td className="px-4 py-3 font-semibold">{row.label}</td>
                             <td className="px-4 py-3 font-mono">{row.allCalls}</td>
@@ -919,25 +919,25 @@ export const RevisionBillingPage: React.FC = () => {
                             <td className="px-4 py-3 font-mono">{row.instantCalls}</td>
                             <td className="px-4 py-3 font-mono">
                               {formatCallDuration(row.durationSeconds)}
-                            </td>
+                      </td>
                             <td className="px-4 py-3 font-mono font-medium">₹{row.bill.toFixed(2)}</td>
                             <td className="px-4 py-3">{renderPaymentBadge(row.payment)}</td>
                             <td className="px-4 py-3">
-                              <button
-                                type="button"
+                        <button
+                          type="button"
                                 onClick={() => setSelectedMonth(mNum)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
-                              >
+                        >
                                 <Eye className="w-3.5 h-3.5" />
                                 View
-                              </button>
-                            </td>
-                          </tr>
-                        );
+                        </button>
+                      </td>
+                    </tr>
+                  );
                       })}
-                    </tbody>
-                  </table>
-                </div>
+            </tbody>
+          </table>
+        </div>
 
                 {monthlyOverviewRows
                   .filter((row) => row.calls.length > 0)

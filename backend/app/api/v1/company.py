@@ -14,7 +14,7 @@ from app.core.firebase import get_firestore_client
 from app.models.models import (
     Organization, Application, CallSession, Appointment, Lead, ConversationMessage,
     CallOutcomeIntelligence, FinanceRate, Invoice, IntegrationConfig, AdminUser, AuditLog,
-    AgentConfig, User, ClientPaymentPeriod, RateHistory, CallJob
+    AgentConfig, User, ClientPaymentPeriod, RateHistory, CallJob, Project
 )
 
 # Every company-admin endpoint requires a verified admin JWT (type=admin_access).
@@ -48,11 +48,6 @@ class ClientCreatePayload(BaseModel):
     login_email: Optional[str] = None
     initial_password: Optional[str] = None  # blank → auto-generate OTP emailed to client
     monthly_budget_inr: Optional[float] = 25000.0
-
-
-class TrainingConceptPayload(BaseModel):
-    """AI speaking concept / system instructions for a company."""
-    concept: str = ""
 
 
 class ClientUpdatePayload(BaseModel):
@@ -422,7 +417,7 @@ def create_master_client(
             client_name=payload.name,
             business_name=display_name,
             one_time_password=one_time_password,
-            login_url=settings.FRONTEND_CLIENT_URL,
+            login_url=f"{settings.FRONTEND_CLIENT_URL}/login" if settings.FRONTEND_CLIENT_URL else "http://localhost:3000/login",
         )
     else:
         email_detail = "Onboarding email disabled. Client logs in with the password set by admin."
@@ -467,144 +462,6 @@ def create_master_client(
         ),
     }
     return result
-
-
-# ==========================================
-# TRAINING ROOM — company-wise AI speak concept
-# ==========================================
-
-@router.get("/training-room")
-def list_training_room(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
-    """
-    Onboarded companies for Training Room: each with AI speaking concept
-    (AgentConfig.system_instructions — what the AI really speaks).
-    """
-    orgs = (
-        db.query(Organization)
-        .order_by(Organization.created_at.desc())
-        .all()
-    )
-    results: List[Dict[str, Any]] = []
-    for org in orgs:
-        agent = (
-            db.query(AgentConfig)
-            .filter(AgentConfig.organization_id == org.id)
-            .order_by(AgentConfig.updated_at.desc())
-            .first()
-        )
-        concept = (agent.system_instructions if agent else "") or ""
-        results.append({
-            "id": org.id,
-            "client_id": format_client_code(org.id, org.name),
-            "business_name": org.name,
-            "client_name": org.contact_name or org.name,
-            "business_type": org.business_type or org.industry or "General Business",
-            "status": org.status or "ACTIVE",
-            "language": agent.language if agent else None,
-            "agent_name": agent.name if agent else None,
-            "concept": concept,
-            "has_concept": bool(concept.strip()),
-            "updated_at": (
-                agent.updated_at.isoformat()
-                if agent and agent.updated_at
-                else (org.created_at.isoformat() if org.created_at else None)
-            ),
-        })
-    return results
-
-
-@router.get("/training-room/{org_id}")
-def get_training_concept(org_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    org = db.query(Organization).filter(Organization.id == org_id).first()
-    if not org:
-        raise HTTPException(status_code=404, detail="Client not found")
-
-    agent = (
-        db.query(AgentConfig)
-        .filter(AgentConfig.organization_id == org.id)
-        .order_by(AgentConfig.updated_at.desc())
-        .first()
-    )
-    concept = (agent.system_instructions if agent else "") or ""
-    return {
-        "id": org.id,
-        "client_id": format_client_code(org.id, org.name),
-        "business_name": org.name,
-        "client_name": org.contact_name or org.name,
-        "business_type": org.business_type or org.industry or "General Business",
-        "status": org.status or "ACTIVE",
-        "language": agent.language if agent else None,
-        "agent_name": agent.name if agent else None,
-        "concept": concept,
-        "has_concept": bool(concept.strip()),
-        "updated_at": (
-            agent.updated_at.isoformat()
-            if agent and agent.updated_at
-            else (org.created_at.isoformat() if org.created_at else None)
-        ),
-    }
-
-
-@router.put("/training-room/{org_id}")
-def save_training_concept(
-    org_id: str,
-    payload: TrainingConceptPayload,
-    db: Session = Depends(get_db),
-) -> Dict[str, Any]:
-    """Paste / update what the AI speaks for this onboarded company."""
-    org = db.query(Organization).filter(Organization.id == org_id).first()
-    if not org:
-        raise HTTPException(status_code=404, detail="Client not found")
-
-    concept = (payload.concept or "").strip()
-    agent = (
-        db.query(AgentConfig)
-        .filter(AgentConfig.organization_id == org.id)
-        .order_by(AgentConfig.updated_at.desc())
-        .first()
-    )
-    previous = (agent.system_instructions if agent else "") or ""
-
-    if not agent:
-        agent = AgentConfig(
-            id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
-            organization_id=org.id,
-            name="Telugu Sales Agent",
-            language="Telugu (తెలుగు)",
-            system_instructions=concept,
-        )
-        db.add(agent)
-    else:
-        agent.system_instructions = concept
-        agent.updated_at = datetime.now(timezone.utc)
-
-    now = datetime.now(timezone.utc)
-    log = AuditLog(
-        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
-        organization_id=org.id,
-        user_name="Harsha Vardhan",
-        action="Training Concept Updated",
-        module="Training Room",
-        client_name=org.name,
-        previous_value=(previous[:500] + "…") if len(previous) > 500 else previous or None,
-        new_value=(concept[:500] + "…") if len(concept) > 500 else concept or None,
-        details={"client_id": org.id, "concept_length": len(concept)},
-        created_at=now,
-    )
-    db.add(log)
-    db.commit()
-    db.refresh(agent)
-
-    return {
-        "success": True,
-        "id": org.id,
-        "client_id": format_client_code(org.id, org.name),
-        "business_name": org.name,
-        "concept": agent.system_instructions or "",
-        "has_concept": bool((agent.system_instructions or "").strip()),
-        "updated_at": agent.updated_at.isoformat() if agent.updated_at else now.isoformat(),
-        "message": f"AI speaking concept saved for '{org.name}'.",
-    }
 
 
 @router.patch("/clients/{org_id}/status")
@@ -2454,5 +2311,308 @@ def create_sqlite_backup() -> Dict[str, Any]:
     if not result.get("success"):
         raise HTTPException(status_code=500, detail=result.get("error") or "Backup failed")
     return result
+
+
+def format_admin_duration(seconds: int) -> str:
+    if not seconds or seconds <= 0:
+        return "0m 00s"
+    hours = seconds // 3600
+    minutes = (seconds % 3600) // 60
+    secs = seconds % 60
+    if hours > 0:
+        return f"{hours}h {minutes:02d}m"
+    return f"{minutes}m {secs:02d}s"
+
+
+@router.get("/overall-dashboard")
+def get_admin_overall_dashboard(
+    company_id: Optional[str] = Query("ALL", description="ALL or specific organization ID"),
+    project_id: Optional[str] = Query("ALL", description="ALL or specific project ID"),
+    status: Optional[str] = Query("ALL", description="ALL, PAID, PENDING, or DUE/OVERDUE"),
+    view_mode: Optional[str] = Query("monthly", description="monthly or yearly"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Company Admin Overall Dashboard:
+    - Platform-wide or company-specific statistics (calculated from CallSession records)
+    - Company-wise filter (default: ALL companies)
+    - Project filter (default: ALL projects; scoped to selected company if one chosen)
+    - Status filter (default: ALL)
+    - Monthly breakdown: Month | All calls | Number | Instant | Duration | Bill | Status | Payment
+    - Yearly breakdown: Year | All calls | Number | Instant | Duration | Bill | Status | Payment | Action
+    """
+    all_orgs = db.query(Organization).order_by(Organization.name.asc()).all()
+    org_map = {o.id: o for o in all_orgs}
+
+    companies_list = [{"id": "ALL", "name": "All Companies", "code": "ALL"}]
+    for o in all_orgs:
+        companies_list.append({
+            "id": o.id,
+            "name": o.name,
+            "code": o.id,
+            "rate_per_minute": float(o.rate_per_minute or 4.50),
+        })
+
+    selected_org = org_map.get(company_id) if (company_id and company_id != "ALL") else None
+    active_company_id = selected_org.id if selected_org else "ALL"
+    selected_company_name = selected_org.name if selected_org else "All Companies"
+
+    projects_q = db.query(Project)
+    if active_company_id != "ALL":
+        projects_q = projects_q.filter(Project.organization_id == active_company_id)
+    projects_db = projects_q.order_by(Project.name.asc()).all()
+
+    projects_list = [{"id": "ALL", "name": "All Projects", "is_default": False, "color": "#059669"}]
+    valid_pids = set()
+    for p in projects_db:
+        valid_pids.add(p.id)
+        p_name = p.name
+        if active_company_id == "ALL" and p.organization_id in org_map:
+            p_name = f"{p.name} ({org_map[p.organization_id].name})"
+        projects_list.append({
+            "id": p.id,
+            "name": p_name,
+            "is_default": bool(p.is_default),
+            "color": p.color or "#059669",
+            "code": p.code or "",
+            "organization_id": p.organization_id,
+        })
+
+    active_project_id = project_id if (project_id and project_id in valid_pids) else "ALL"
+    selected_proj = next((p for p in projects_db if p.id == active_project_id), None)
+    selected_project_name = selected_proj.name if selected_proj else "All Projects"
+
+    call_q = db.query(CallSession)
+    if active_company_id != "ALL":
+        call_q = call_q.filter(CallSession.organization_id == active_company_id)
+    if active_project_id != "ALL":
+        call_q = call_q.filter(CallSession.project_id == active_project_id)
+
+    all_calls_list = call_q.all()
+
+    total_calls_count = len(all_calls_list)
+    number_calls_count = 0
+    instant_calls_count = 0
+    total_duration_sec = 0
+    total_usage_sum = 0.0
+
+    for c in all_calls_list:
+        dur = int(c.duration_seconds or 0)
+        total_duration_sec += dur
+        source = (c.call_source or "").upper()
+        if source == "NUMBER_CALL" or (c.direction or "").upper() == "INBOUND":
+            number_calls_count += 1
+        else:
+            instant_calls_count += 1
+
+        org_rate = float(org_map[c.organization_id].rate_per_minute or 4.50) if c.organization_id in org_map else 4.50
+        total_usage_sum += (dur / 60.0) * org_rate
+
+    total_calling_minutes = round(total_duration_sec / 60.0, 1)
+    total_usage_charge = round(total_usage_sum, 2)
+    total_tax = round(total_usage_charge * 0.18, 2)
+    total_bill_amount = round(total_usage_charge + total_tax, 2)
+
+    pay_q = db.query(ClientPaymentPeriod)
+    if active_company_id != "ALL":
+        pay_q = pay_q.filter(ClientPaymentPeriod.organization_id == active_company_id)
+    payment_periods = pay_q.all()
+    period_status_map = {f"{p.organization_id}:{p.period_mode}:{p.period_key}": (p.status or "PENDING").upper() for p in payment_periods}
+
+    now = datetime.now(timezone.utc)
+
+    # Monthly Records (Past 12 months)
+    monthly_rows: List[Dict[str, Any]] = []
+    for i in range(12):
+        month_anchor = (now.replace(day=1) - timedelta(days=31 * i)).replace(day=1)
+        m_start = datetime(month_anchor.year, month_anchor.month, 1, 0, 0, 0, tzinfo=timezone.utc)
+        if month_anchor.month == 12:
+            m_end = datetime(month_anchor.year + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        else:
+            m_end = datetime(month_anchor.year, month_anchor.month + 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+
+        m_key = month_anchor.strftime("%Y-%m")
+        period_label = month_anchor.strftime("%B %Y")
+
+        m_call_q = db.query(CallSession).filter(
+            CallSession.started_at >= m_start,
+            CallSession.started_at < m_end,
+        )
+        if active_company_id != "ALL":
+            m_call_q = m_call_q.filter(CallSession.organization_id == active_company_id)
+        if active_project_id != "ALL":
+            m_call_q = m_call_q.filter(CallSession.project_id == active_project_id)
+
+        m_calls = m_call_q.all()
+        m_total_calls = len(m_calls)
+        m_number = 0
+        m_instant = 0
+        m_sec = 0
+        m_usage_raw = 0.0
+
+        for c in m_calls:
+            dur = int(c.duration_seconds or 0)
+            m_sec += dur
+            source = (c.call_source or "").upper()
+            if source == "NUMBER_CALL" or (c.direction or "").upper() == "INBOUND":
+                m_number += 1
+            else:
+                m_instant += 1
+
+            o_rate = float(org_map[c.organization_id].rate_per_minute or 4.50) if c.organization_id in org_map else 4.50
+            m_usage_raw += (dur / 60.0) * o_rate
+
+        m_mins = round(m_sec / 60.0, 1)
+        m_usage = round(m_usage_raw, 2)
+        m_bill = round(m_usage + round(m_usage * 0.18, 2), 2)
+
+        if active_company_id != "ALL":
+            explicit_st = period_status_map.get(f"{active_company_id}:monthly:{m_key}")
+            if explicit_st:
+                row_status = "PAID" if explicit_st == "PAID" else "DUE"
+            else:
+                row_status = "PAID" if (i > 0 or m_bill == 0) else "DUE"
+        else:
+            matching_statuses = [st for k, st in period_status_map.items() if k.endswith(f":monthly:{m_key}")]
+            if any(s in ("DUE", "OVERDUE", "PENDING") for s in matching_statuses):
+                row_status = "DUE"
+            elif any(s == "PAID" for s in matching_statuses):
+                row_status = "PAID"
+            else:
+                row_status = "PAID" if (i > 0 or m_bill == 0) else "DUE"
+
+        if row_status == "PAID":
+            payment_str = "Paid (Settled)"
+        else:
+            row_status = "DUE"
+            payment_str = "Payment Due" if i == 0 else "Overdue Settlement"
+
+        monthly_rows.append({
+            "period": period_label,
+            "period_key": m_key,
+            "all_calls": m_total_calls,
+            "number_calls": m_number,
+            "instant_calls": m_instant,
+            "duration_seconds": m_sec,
+            "duration": format_admin_duration(m_sec),
+            "bill": m_bill,
+            "status": row_status,
+            "payment": payment_str,
+        })
+
+    # Yearly Records (Current year and past 4 years)
+    yearly_rows: List[Dict[str, Any]] = []
+    current_year = now.year
+
+    for y_offset in range(5):
+        yr = current_year - y_offset
+        y_start = datetime(yr, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        y_end = datetime(yr + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        y_key = str(yr)
+
+        y_call_q = db.query(CallSession).filter(
+            CallSession.started_at >= y_start,
+            CallSession.started_at < y_end,
+        )
+        if active_company_id != "ALL":
+            y_call_q = y_call_q.filter(CallSession.organization_id == active_company_id)
+        if active_project_id != "ALL":
+            y_call_q = y_call_q.filter(CallSession.project_id == active_project_id)
+
+        y_calls = y_call_q.all()
+        y_total_calls = len(y_calls)
+        y_number = 0
+        y_instant = 0
+        y_sec = 0
+        y_usage_raw = 0.0
+
+        for c in y_calls:
+            dur = int(c.duration_seconds or 0)
+            y_sec += dur
+            source = (c.call_source or "").upper()
+            if source == "NUMBER_CALL" or (c.direction or "").upper() == "INBOUND":
+                y_number += 1
+            else:
+                y_instant += 1
+
+            o_rate = float(org_map[c.organization_id].rate_per_minute or 4.50) if c.organization_id in org_map else 4.50
+            y_usage_raw += (dur / 60.0) * o_rate
+
+        y_mins = round(y_sec / 60.0, 1)
+        y_usage = round(y_usage_raw, 2)
+        y_bill = round(y_usage + round(y_usage * 0.18, 2), 2)
+
+        if active_company_id != "ALL":
+            explicit_st = period_status_map.get(f"{active_company_id}:yearly:{y_key}")
+            if explicit_st:
+                y_status = "PAID" if explicit_st == "PAID" else "DUE"
+            else:
+                y_status = "DUE" if (y_offset == 0 and y_bill > 0) else "PAID"
+        else:
+            matching_statuses = [st for k, st in period_status_map.items() if k.endswith(f":yearly:{y_key}")]
+            if any(s in ("DUE", "OVERDUE", "PENDING") for s in matching_statuses):
+                y_status = "DUE"
+            elif any(s == "PAID" for s in matching_statuses):
+                y_status = "PAID"
+            else:
+                y_status = "DUE" if (y_offset == 0 and y_bill > 0) else "PAID"
+
+        if y_status == "PAID":
+            y_payment = "Settled (Annual)"
+        else:
+            y_status = "DUE"
+            y_payment = "Current Cycle Due" if y_offset == 0 else "Annual Due"
+
+        yearly_rows.append({
+            "year": str(yr),
+            "period_key": y_key,
+            "all_calls": y_total_calls,
+            "number_calls": y_number,
+            "instant_calls": y_instant,
+            "duration_seconds": y_sec,
+            "duration": format_admin_duration(y_sec),
+            "bill": y_bill,
+            "status": y_status,
+            "payment": y_payment,
+            "action": "View Details",
+        })
+
+    total_paid_calc = sum(r["bill"] for r in monthly_rows if r["status"] == "PAID")
+    total_pending_calc = sum(r["bill"] for r in monthly_rows if r["status"] != "PAID")
+
+    filtered_monthly = monthly_rows
+    filtered_yearly = yearly_rows
+    if status and status != "ALL":
+        st_norm = status.upper()
+        if st_norm in ("DUE", "OVERDUE", "PENDING", "UNPAID"):
+            filtered_monthly = [r for r in monthly_rows if r["status"] in ("DUE", "OVERDUE", "PENDING", "UNPAID")]
+            filtered_yearly = [r for r in yearly_rows if r["status"] in ("DUE", "OVERDUE", "PENDING", "UNPAID")]
+        elif st_norm == "PAID":
+            filtered_monthly = [r for r in monthly_rows if r["status"] == "PAID"]
+            filtered_yearly = [r for r in yearly_rows if r["status"] == "PAID"]
+
+    return {
+        "selected_company_id": active_company_id,
+        "selected_company_name": selected_company_name,
+        "selected_project_id": active_project_id,
+        "selected_project_name": selected_project_name,
+        "selected_status": status,
+        "view_mode": view_mode,
+        "companies": companies_list,
+        "projects": projects_list,
+        "statistics": {
+            "all_calls": total_calls_count,
+            "number_calls": number_calls_count,
+            "instant_calls": instant_calls_count,
+            "total_duration_seconds": total_duration_sec,
+            "total_duration": format_admin_duration(total_duration_sec),
+            "total_bill": total_bill_amount,
+            "total_paid": round(total_paid_calc, 2),
+            "total_pending": round(total_pending_calc, 2),
+        },
+        "monthly_records": filtered_monthly,
+        "yearly_records": filtered_yearly,
+    }
+
 
 

@@ -51,10 +51,12 @@ def _outcome_bucket(outcome: Optional[str], status: Optional[str]) -> str:
 
 
 def calculate_dashboard_metrics(
-    db: Session, org_id: str, date_range: str = "last_30_days"
+    db: Session, org_id: str, date_range: str = "last_30_days", project_id: Optional[str] = None
 ) -> DashboardMetricsOut:
     start = _range_start(date_range)
     q = db.query(CallSession).filter(CallSession.organization_id == org_id)
+    if project_id:
+        q = q.filter(CallSession.project_id == project_id)
     if start is not None:
         q = q.filter(CallSession.started_at >= start)
     calls = q.all()
@@ -102,6 +104,8 @@ def calculate_dashboard_metrics(
 
     # Prefer appointment table count when available (same org + period)
     apt_q = db.query(func.count(Appointment.id)).filter(Appointment.organization_id == org_id)
+    if project_id:
+        apt_q = apt_q.filter(Appointment.project_id == project_id)
     if start is not None:
         apt_q = apt_q.filter(Appointment.created_at >= start)
     appointments_booked = int(apt_q.scalar() or 0)
@@ -135,9 +139,9 @@ def calculate_dashboard_metrics(
 
 
 def get_ai_performance_analytics(
-    db: Session, org_id: str, date_range: str = "last_30_days"
+    db: Session, org_id: str, date_range: str = "last_30_days", project_id: Optional[str] = None
 ) -> AIPerformanceOut:
-    overview = calculate_dashboard_metrics(db, org_id, date_range)
+    overview = calculate_dashboard_metrics(db, org_id, date_range, project_id=project_id)
 
     status_distribution = {
         "ai_handled": overview.ai_handled_calls,
@@ -149,15 +153,14 @@ def get_ai_performance_analytics(
 
     start = _range_start(date_range) or (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=14))
     end = datetime.now(timezone.utc).replace(tzinfo=None)
-    calls = (
-        db.query(CallSession)
-        .filter(
-            CallSession.organization_id == org_id,
-            CallSession.started_at >= start,
-            CallSession.started_at <= end,
-        )
-        .all()
+    calls_q = db.query(CallSession).filter(
+        CallSession.organization_id == org_id,
+        CallSession.started_at >= start,
+        CallSession.started_at <= end,
     )
+    if project_id:
+        calls_q = calls_q.filter(CallSession.project_id == project_id)
+    calls = calls_q.all()
 
     # Bucket by calendar day
     by_day: Dict[str, Dict[str, Any]] = {}

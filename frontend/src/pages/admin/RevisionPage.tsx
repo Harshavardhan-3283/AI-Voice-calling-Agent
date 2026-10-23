@@ -123,7 +123,6 @@ export const RevisionPage: React.FC<RevisionPageProps> = ({ initialClientId = 'A
               onChange={(e) => setDateRange(e.target.value)}
               className="bg-transparent text-xs font-semibold text-zinc-800 focus:outline-none cursor-pointer"
             >
-              <option value="today">Today</option>
               <option value="this_week">This Week</option>
               <option value="this_month">This Month</option>
               <option value="last_month">Last Month</option>

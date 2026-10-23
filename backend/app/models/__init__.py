@@ -1,6 +1,8 @@
 from app.models.models import (
     Organization,
+    Project,
     User,
+    ClientRole,
     Lead,
     CallSession,
     ConversationMessage,
