@@ -1,6 +1,10 @@
 """Queue concurrency, billing payment persistence, training isolation — no live carriers."""
 from __future__ import annotations
 
+import os
+
+ADMIN_PASSWORD = os.environ["ADMIN_BOOTSTRAP_PASSWORD"]  # set by conftest.py
+
 import asyncio
 from datetime import datetime, timezone
 
@@ -28,7 +32,7 @@ client = TestClient(app)
 def _admin_headers():
     r = client.post(
         "/api/v1/auth/admin/login",
-        json={"email": "kondasaniharshavardhan@gmail.com", "password": "Harsha@3283"},
+        json={"email": "kondasaniharshavardhan@gmail.com", "password": ADMIN_PASSWORD},
     )
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}

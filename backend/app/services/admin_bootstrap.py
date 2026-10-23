@@ -15,11 +15,21 @@ _PRIMARY_ADMIN_ID = "adm_harsha"
 _PRIMARY_ADMIN_EMAIL = os.getenv(
     "ADMIN_BOOTSTRAP_EMAIL", "kondasaniharshavardhan@gmail.com"
 ).strip().lower()
-_PRIMARY_ADMIN_PASSWORD = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "Harsha@3283")
+# No default password: without ADMIN_BOOTSTRAP_PASSWORD no admin is created and no password is reset.
+_PRIMARY_ADMIN_PASSWORD = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "").strip()
 _PRIMARY_ADMIN_NAME = os.getenv("ADMIN_BOOTSTRAP_NAME", "Harsha Vardhan")
 
 
 def ensure_admin_passwords() -> None:
+    from app.core.config import is_leaked_default
+
+    password = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "").strip() or _PRIMARY_ADMIN_PASSWORD
+    if not password:
+        logger.warning("[admin] ADMIN_BOOTSTRAP_PASSWORD not set: admin accounts are not created or reset")
+        return
+    if is_leaked_default(password):
+        logger.error("[admin] ADMIN_BOOTSTRAP_PASSWORD is a former hardcoded default; refusing to use it")
+        return
     db = SessionLocal()
     try:
         primary = db.query(AdminUser).filter(AdminUser.id == _PRIMARY_ADMIN_ID).first()
@@ -41,7 +51,7 @@ def ensure_admin_passwords() -> None:
                 id=_PRIMARY_ADMIN_ID,
                 name=_PRIMARY_ADMIN_NAME,
                 email=_PRIMARY_ADMIN_EMAIL,
-                password_hash=hash_password(_PRIMARY_ADMIN_PASSWORD),
+                password_hash=hash_password(password),
                 role="SUPER_ADMIN",
                 status="ACTIVE",
             )
@@ -61,7 +71,7 @@ def ensure_admin_passwords() -> None:
             primary.status = "ACTIVE"
             changed = True
         # Always align primary admin password to bootstrap credential when set
-        primary.password_hash = hash_password(_PRIMARY_ADMIN_PASSWORD)
+        primary.password_hash = hash_password(password)
         changed = True
         if primary.role != "SUPER_ADMIN":
             primary.role = "SUPER_ADMIN"
@@ -72,7 +82,7 @@ def ensure_admin_passwords() -> None:
             if admin.id == primary.id:
                 continue
             if not admin.password_hash:
-                admin.password_hash = hash_password(_PRIMARY_ADMIN_PASSWORD)
+                admin.password_hash = hash_password(password)
                 changed = True
 
         if changed:

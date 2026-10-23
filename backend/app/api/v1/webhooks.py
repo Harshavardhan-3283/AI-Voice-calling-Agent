@@ -1,3 +1,4 @@
+import json
 import re
 import time
 import uuid
@@ -14,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.config import settings
-from app.core.deps import get_current_user
+from app.core.deps import get_current_admin, get_current_user
 from app.core.firebase import get_firestore_client
 from app.models.models import WebhookEvent, Organization
 
@@ -68,7 +69,10 @@ def _verify_telephony_signature(raw_body: bytes, signature: Optional[str]) -> No
     """Reject telephony webhooks when TELEPHONY_WEBHOOK_SECRET is set and signature mismatches."""
     secret = (getattr(settings, "TELEPHONY_WEBHOOK_SECRET", None) or "").strip()
     if not secret:
-        return  # Optional in staging; set secret in production
+        if settings.APP_ENV == "production":
+            # Fail closed: unsigned webhooks could create calls for any client
+            raise HTTPException(status_code=503, detail="Webhook signing is not configured")
+        return  # development only
     if not signature:
         raise HTTPException(status_code=401, detail="Missing telephony webhook signature")
     expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
@@ -197,9 +201,12 @@ class InboundSimulatePayload(BaseModel):
 @router.post("/telephony/inbound-simulate")
 async def simulate_inbound_number_call(
     payload: InboundSimulatePayload,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _admin=Depends(get_current_admin),
 ):
-    """Dev/ops helper: simulate an inbound Number Call against a client's receiving number."""
+    """Dev/ops helper (platform admin only, disabled in production): simulate an inbound Number Call."""
+    if settings.APP_ENV == "production":
+        raise HTTPException(status_code=404, detail="Not found")
     org = None
     if payload.organization_id:
         org = db.query(Organization).filter(Organization.id == payload.organization_id).first()
@@ -302,8 +309,20 @@ def update_receiving_number(
 
 
 @router.post("/ai")
-async def ai_event_webhook(request: Request, db: Session = Depends(get_db)):
-    payload = await request.json()
+async def ai_event_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+    x_telephony_signature: Optional[str] = Header(None, alias="X-Telephony-Signature"),
+):
+    """AI turn events from the voice platform. Signed like /telephony (HMAC-SHA256 of the body)."""
+    raw = await request.body()
+    _verify_telephony_signature(raw, x_telephony_signature)
+    try:
+        payload = json.loads(raw or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="JSON object expected")
     event = WebhookEvent(
         event_type=payload.get("event", "SPEECH_RECOGNITION_TURN"),
         provider="AI",

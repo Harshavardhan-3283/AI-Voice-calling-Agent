@@ -37,7 +37,9 @@ async def lifespan(app: FastAPI):
     from app.services.admin_bootstrap import ensure_admin_passwords
     from app.services.call_queue_service import start_call_queue_worker, stop_call_queue_worker
     import app.models  # noqa: F401 — register all SQLAlchemy models for create_all
+    from app.core.config import check_startup_settings
 
+    check_startup_settings()  # APP_ENV=production refuses unsafe secrets
     Base.metadata.create_all(bind=engine)
     ensure_all_schema()
     seed_database()

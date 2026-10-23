@@ -23,9 +23,21 @@ class WebSocketClient {
       return;
     }
 
+    // The server requires a login token; browsers cannot send headers on WebSocket, so use ?token=
+    let token: string | null = null;
+    try {
+      token = localStorage.getItem('admin_access_token') || localStorage.getItem('client_access_token');
+    } catch {
+      token = null;
+    }
+    if (!token) {
+      this.reconnectTimeout = setTimeout(() => this.connect(), 3000);
+      return;
+    }
+
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const host = window.location.host;
-    const wsUrl = `${protocol}//${host}/ws/live-calls`;
+    const wsUrl = `${protocol}//${host}/ws/live-calls?token=${encodeURIComponent(token)}`;
 
     try {
       this.ws = new WebSocket(wsUrl);

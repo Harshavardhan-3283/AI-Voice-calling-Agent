@@ -3,12 +3,14 @@ from typing import Dict, Any
 from pydantic import BaseModel
 
 from app.core.config import settings
+from app.core.deps import get_current_admin
 from app.core.firebase import get_firebase_status
 from app.services.plivo_service import plivo_service
 from app.services.sarvam_service import sarvam_service
 from app.services.livekit_service import livekit_service
 
-router = APIRouter(tags=["Integrations & Platform Health"])
+# Platform admin only (used by the company admin Integrations page).
+router = APIRouter(tags=["Integrations & Platform Health"], dependencies=[Depends(get_current_admin)])
 
 class IntegrationConfigUpdate(BaseModel):
     service: str
