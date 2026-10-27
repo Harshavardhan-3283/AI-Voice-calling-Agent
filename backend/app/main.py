@@ -1,6 +1,8 @@
+import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.services.seed_data import seed_database
@@ -9,6 +11,7 @@ from app.api.v1 import (
     settings as settings_routes, webhooks, storage,
     firebase_routes, integrations, campaigns, applications, company, auth,
     follow_up, projects, team, overall_dashboard, calling_settings, enquiries,
+    business_profile, api_keys, public_leads, voice_events,
 )
 from app.api import websocket
 
@@ -69,6 +72,10 @@ app.add_middleware(
 # API Routers
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Auth"])
 app.include_router(company.router, prefix="/api/v1/company", tags=["Company Admin"])
+app.include_router(business_profile.router, prefix="/api/v1/business-profile", tags=["Business Profile"])
+app.include_router(api_keys.router, prefix="/api/v1", tags=["API Keys"])
+app.include_router(public_leads.router, prefix="/api/v1", tags=["Public Lead Intake"])
+app.include_router(voice_events.router, prefix="/api/v1", tags=["Voice Platform Integration"])
 app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytics"])
 app.include_router(overall_dashboard.router, prefix="/api/v1/analytics", tags=["Overall Dashboard"])
 app.include_router(calls.router, prefix="/api/v1/calls", tags=["Calls"])
@@ -90,6 +97,11 @@ app.include_router(enquiries.router, prefix="/api/v1/enquiries", tags=["Enquirie
 
 # WebSocket router
 app.include_router(websocket.router, tags=["WebSocket"])
+
+# Static embed scripts
+_embed_dir = os.path.join(os.path.dirname(__file__), "static", "embed")
+if os.path.exists(_embed_dir):
+    app.mount("/embed", StaticFiles(directory=_embed_dir), name="embed")
 
 @app.get("/health")
 def health_check():

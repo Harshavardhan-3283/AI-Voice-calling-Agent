@@ -28,6 +28,12 @@ _ADMIN_USER_COLUMNS = {
     "password_hash": "ALTER TABLE admin_users ADD COLUMN password_hash VARCHAR(255)",
 }
 
+_VOICE_CALL_COLUMNS = {
+    "voice_call_id": "ALTER TABLE call_sessions ADD COLUMN voice_call_id VARCHAR(128)",
+    "voice_snapshot": "ALTER TABLE call_sessions ADD COLUMN voice_snapshot JSON",
+    "voice_snapshot_at": "ALTER TABLE call_sessions ADD COLUMN voice_snapshot_at DATETIME",
+}
+
 
 def ensure_auth_schema() -> None:
     """Add User auth columns if missing (existing SQLite DBs)."""
@@ -204,6 +210,119 @@ def ensure_enquiries_schema() -> None:
         logger.exception("[schema] Failed to ensure enquiries schema")
 
 
+def ensure_voice_call_schema() -> None:
+    """Add the CRM snapshot fields for feature-flagged /service calls."""
+    try:
+        insp = inspect(engine)
+        if "call_sessions" not in insp.get_table_names():
+            return
+        existing = {c["name"] for c in insp.get_columns("call_sessions")}
+        with engine.begin() as conn:
+            for col, ddl in _VOICE_CALL_COLUMNS.items():
+                if col not in existing:
+                    conn.execute(text(ddl))
+                    logger.info("[schema] Added call_sessions.%s", col)
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_call_sessions_voice_call_id ON call_sessions (voice_call_id)"))
+    except Exception:
+        logger.exception("[schema] Failed to ensure voice call columns")
+
+
+def ensure_business_profile_schema() -> None:
+    """Ensure business profile and version tables exist."""
+    try:
+        from app.models.models import BusinessProfile, BusinessProfileProject, CrmProfileVersion
+        from app.core.database import Base
+        Base.metadata.create_all(
+            bind=engine,
+            tables=[
+                BusinessProfile.__table__,
+                BusinessProfileProject.__table__,
+                CrmProfileVersion.__table__,
+            ],
+        )
+    except Exception:
+        logger.exception("[schema] Failed to ensure business profile tables")
+
+
+def ensure_api_keys_and_lead_intake_schema() -> None:
+    """Ensure api_keys, dnc_audit_logs tables and new organization/lead columns exist."""
+    try:
+        from app.models.models import ApiKey, DncAuditLog
+        from app.core.database import Base
+        Base.metadata.create_all(
+            bind=engine,
+            tables=[
+                ApiKey.__table__,
+                DncAuditLog.__table__,
+            ],
+        )
+
+        insp = inspect(engine)
+        tables = insp.get_table_names()
+
+        # Add missing columns to organizations
+        if "organizations" in tables:
+            org_cols = {c["name"] for c in insp.get_columns("organizations")}
+            org_additions = {
+                "auto_call_new_leads": "ALTER TABLE organizations ADD COLUMN auto_call_new_leads BOOLEAN DEFAULT 0",
+                "auto_call_delay_seconds": "ALTER TABLE organizations ADD COLUMN auto_call_delay_seconds INTEGER DEFAULT 30",
+                "auto_call_sources": "ALTER TABLE organizations ADD COLUMN auto_call_sources JSON DEFAULT '[\"website\"]'",
+            }
+            with engine.begin() as conn:
+                for col, ddl in org_additions.items():
+                    if col not in org_cols:
+                        conn.execute(text(ddl))
+                        logger.info("[schema] Added organizations.%s", col)
+
+        # Add missing columns to leads
+        if "leads" in tables:
+            lead_cols = {c["name"] for c in insp.get_columns("leads")}
+            lead_additions = {
+                "idempotency_key": "ALTER TABLE leads ADD COLUMN idempotency_key VARCHAR(128)",
+                "is_dnc": "ALTER TABLE leads ADD COLUMN is_dnc BOOLEAN DEFAULT 0",
+                "dnc_reason": "ALTER TABLE leads ADD COLUMN dnc_reason VARCHAR(255)",
+                "dnc_at": "ALTER TABLE leads ADD COLUMN dnc_at TIMESTAMP",
+                "consent_text": "ALTER TABLE leads ADD COLUMN consent_text TEXT",
+                "consent_hash": "ALTER TABLE leads ADD COLUMN consent_hash VARCHAR(64)",
+                "consent_timestamp": "ALTER TABLE leads ADD COLUMN consent_timestamp TIMESTAMP",
+                "consent_ip_hash": "ALTER TABLE leads ADD COLUMN consent_ip_hash VARCHAR(64)",
+                "consent_user_agent": "ALTER TABLE leads ADD COLUMN consent_user_agent VARCHAR(512)",
+                "last_called_at": "ALTER TABLE leads ADD COLUMN last_called_at TIMESTAMP",
+                "call_status": "ALTER TABLE leads ADD COLUMN call_status VARCHAR(64) DEFAULT 'IDLE'",
+                "call_skip_reason": "ALTER TABLE leads ADD COLUMN call_skip_reason VARCHAR(64)",
+            }
+            with engine.begin() as conn:
+                for col, ddl in lead_additions.items():
+                    if col not in lead_cols:
+                        conn.execute(text(ddl))
+                        logger.info("[schema] Added leads.%s", col)
+                conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_leads_idempotency_key ON leads (idempotency_key)"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_leads_phone ON leads (phone)"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_leads_is_dnc ON leads (is_dnc)"))
+    except Exception:
+        logger.exception("[schema] Failed to ensure api_keys and lead intake schema")
+
+
+def ensure_multilingual_schema() -> None:
+    """Ensure preferred_language on leads and language on call_sessions."""
+    try:
+        insp = inspect(engine)
+        tables = insp.get_table_names()
+        with engine.begin() as conn:
+            if "leads" in tables:
+                lead_cols = {c["name"] for c in insp.get_columns("leads")}
+                if "preferred_language" not in lead_cols:
+                    conn.execute(text("ALTER TABLE leads ADD COLUMN preferred_language VARCHAR(32)"))
+                    logger.info("[schema] Added leads.preferred_language")
+            if "call_sessions" in tables:
+                call_cols = {c["name"] for c in insp.get_columns("call_sessions")}
+                if "language" not in call_cols:
+                    conn.execute(text("ALTER TABLE call_sessions ADD COLUMN language VARCHAR(32)"))
+                    logger.info("[schema] Added call_sessions.language")
+    except Exception:
+        logger.exception("[schema] Failed to ensure multilingual schema")
+
+
 def ensure_all_schema() -> None:
     ensure_auth_schema()
     ensure_integrations_schema()
@@ -211,3 +330,7 @@ def ensure_all_schema() -> None:
     ensure_projects_schema()
     ensure_retry_schema()
     ensure_enquiries_schema()
+    ensure_voice_call_schema()
+    ensure_business_profile_schema()
+    ensure_api_keys_and_lead_intake_schema()
+    ensure_multilingual_schema()
