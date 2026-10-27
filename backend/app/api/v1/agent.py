@@ -148,18 +148,7 @@ class TrainingConceptPayload(BaseModel):
     collect_fields: Optional[List[dict]] = None  # [{key,label,enabled,required,hint}]
 
 
-DEFAULT_COLLECT_FIELDS: List[dict] = [
-    {"key": "name", "label": "Full name", "enabled": True, "required": True, "hint": "May I know your full name?"},
-    {"key": "mobile", "label": "Mobile number", "enabled": True, "required": True, "hint": "Best mobile number to reach you?"},
-    {"key": "email", "label": "Email", "enabled": True, "required": True, "hint": "Email to share details / brochure?"},
-    {"key": "address", "label": "Address", "enabled": True, "required": True, "hint": "Your current address / area?"},
-    {"key": "city", "label": "City", "enabled": True, "required": True, "hint": "Which city are you based in?"},
-    {"key": "requirement", "label": "Requirement / interest", "enabled": True, "required": True, "hint": "What exactly are you looking for?"},
-    {"key": "budget", "label": "Budget", "enabled": True, "required": True, "hint": "What budget range have you planned?"},
-    {"key": "timeline", "label": "Timeline", "enabled": True, "required": True, "hint": "When are you planning to decide / buy?"},
-    {"key": "callback_time", "label": "Preferred callback / visit time", "enabled": True, "required": True, "hint": "What time suits you for a visit or callback?"},
-    {"key": "notes", "label": "Additional notes", "enabled": False, "required": False, "hint": "Anything else we should note?"},
-]
+DEFAULT_COLLECT_FIELDS: List[dict] = []
 
 
 def _sanitize_collect_fields(raw) -> List[dict]:

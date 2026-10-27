@@ -138,6 +138,8 @@ export interface CallOutcomeIntelligence {
   key_topics: string[];
   objections: string[];
   questions_asked: string[];
+  appointment_date?: string;
+  appointment_time?: string;
 }
 
 export type CallSource = 'NUMBER_CALL' | 'INSTANT_AUTO' | 'INSTANT_MANUAL';
@@ -194,6 +196,57 @@ export interface CallSession {
   intelligence?: CallOutcomeIntelligence;
   /** Instant Auto / Manual submitted form payload */
   form_submission?: FormSubmissionDetails;
+  /** WhatsApp automated follow-up dispatch details */
+  whatsapp_dispatch?: WhatsAppDispatchInfo;
+  /** Retry tracking (Busy, Not Answered, Call Failed, Connection Issue) */
+  original_call_id?: string;
+  retry_attempt?: number;
+  retry_source?: 'AUTOMATIC' | 'MANUAL' | string;
+  retry_status?: 'NONE' | 'ELIGIBLE' | 'SCHEDULED' | 'CALLING' | 'COMPLETED' | 'MAX_RETRIES_REACHED' | string;
+  next_retry_at?: string;
+  retry_count?: number;
+  retry_history?: CallRetryHistoryItem[];
+}
+
+export interface CallRetryHistoryItem {
+  id?: string;
+  call_id?: string;
+  call_code: string;
+  started_at?: string;
+  status: string;
+  outcome?: string;
+  duration_seconds: number;
+  retry_attempt: number;
+  retry_source?: string;
+  retry_status?: string;
+  next_retry_at?: string;
+}
+
+export interface CallingSettings {
+  id?: string;
+  organization_id: string;
+  auto_call_failed_attempts: boolean;
+  retry_delay_minutes: number;
+  max_retry_attempts: number;
+  calling_mode: 'AUTOMATIC' | 'MANUAL';
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface WhatsAppDispatchInfo {
+  sent: boolean;
+  status: 'DELIVERED' | 'SENT' | 'FAILED' | 'NOT_SENT' | string;
+  to_phone?: string;
+  recipient_name?: string;
+  message_text?: string;
+  sent_at?: string;
+  delivered_at?: string;
+  channel?: string;
+  requirement?: string;
+  appointment_time?: string;
+  brochure_url?: string;
+  error_detail?: string;
+  fields?: Record<string, any>;
 }
 
 export interface Lead {

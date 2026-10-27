@@ -128,8 +128,38 @@ def ensure_projects_schema() -> None:
         logger.exception("[schema] Failed to ensure projects schema")
 
 
+_CALL_SESSION_RETRY_COLUMNS = {
+    "original_call_id": "ALTER TABLE call_sessions ADD COLUMN original_call_id VARCHAR(64)",
+    "retry_attempt": "ALTER TABLE call_sessions ADD COLUMN retry_attempt INTEGER DEFAULT 0",
+    "retry_source": "ALTER TABLE call_sessions ADD COLUMN retry_source VARCHAR(32)",
+    "retry_status": "ALTER TABLE call_sessions ADD COLUMN retry_status VARCHAR(32) DEFAULT 'NONE'",
+    "next_retry_at": "ALTER TABLE call_sessions ADD COLUMN next_retry_at DATETIME",
+    "retry_count": "ALTER TABLE call_sessions ADD COLUMN retry_count INTEGER DEFAULT 0",
+}
+
+
+def ensure_retry_schema() -> None:
+    """Create calling_settings table and add CallSession retry columns if missing."""
+    try:
+        from app.core.database import Base
+        import app.models  # noqa: F401
+        Base.metadata.create_all(bind=engine)
+        insp = inspect(engine)
+        if "call_sessions" not in insp.get_table_names():
+            return
+        existing = {c["name"] for c in insp.get_columns("call_sessions")}
+        with engine.begin() as conn:
+            for col, ddl in _CALL_SESSION_RETRY_COLUMNS.items():
+                if col not in existing:
+                    conn.execute(text(ddl))
+                    logger.info("[schema] Added call_sessions.%s", col)
+    except Exception:
+        logger.exception("[schema] Failed to ensure retry schema")
+
+
 def ensure_all_schema() -> None:
     ensure_auth_schema()
     ensure_integrations_schema()
     ensure_admin_users_schema()
     ensure_projects_schema()
+    ensure_retry_schema()

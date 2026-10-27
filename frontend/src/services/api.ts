@@ -100,6 +100,24 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
         /* ignore */
       }
     }
+    if (response.status === 401 && (detail.toLowerCase().includes('token') || detail.toLowerCase().includes('authenticated'))) {
+      const isCompanyAdmin = typeof window !== 'undefined' &&
+        (window.location.port === '3001' || window.location.pathname.startsWith('/admin'));
+      if (isCompanyAdmin) {
+        try {
+          localStorage.removeItem('admin_access_token');
+          localStorage.removeItem('admin_user');
+        } catch { /* ignore */ }
+      } else {
+        try {
+          localStorage.removeItem('client_access_token');
+          localStorage.removeItem('client_auth_user');
+        } catch { /* ignore */ }
+      }
+      if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+        window.location.href = isCompanyAdmin ? '/admin/login' : '/login';
+      }
+    }
     throw new Error(detail || `API Error ${response.status}`);
   }
   return response.json();
@@ -183,6 +201,12 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
 
+  signup: (payload: { name: string; email: string; password: string; business_name?: string; plan?: string }) =>
+    fetchJson<import('./authContext').LoginResponse & { selected_plan?: string }>(`${API_BASE}/auth/signup`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   adminLogin: (email: string, password: string) =>
     fetchJson<{
       access_token: string;
@@ -258,6 +282,19 @@ export const api = {
       `${API_BASE}/follow-up/messages?${params.toString()}`
     );
   },
+
+  // Calling Settings (Auto-Call Failed Attempts & Retries)
+  getCallingSettings: () =>
+    fetchJson<import('../types').CallingSettings>(`${API_BASE}/settings/calling`),
+  updateCallingSettings: (payload: Partial<import('../types').CallingSettings>) =>
+    fetchJson<import('../types').CallingSettings>(`${API_BASE}/settings/calling`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  retryCall: (callId: string) =>
+    fetchJson<any>(`${API_BASE}/calls/${callId}/retry`, {
+      method: 'POST',
+    }),
 
   // Analytics
   getOverview: (dateRange = 'last_30_days', agentId = 'all') =>

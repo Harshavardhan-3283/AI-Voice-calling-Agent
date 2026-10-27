@@ -156,6 +156,13 @@ def claim_next_jobs(db: Session, limit: int = 20) -> list[CallJob]:
             job.last_error = "Organization missing or deactivated"
             job.updated_at = now
             continue
+        if (payload := (job.payload or {})).get("is_auto_retry"):
+            from app.models.models import CallingSettings
+            c_set = db.query(CallingSettings).filter(CallingSettings.organization_id == job.organization_id).first()
+            if not c_set or not c_set.auto_call_failed_attempts:
+                # Auto-calling disabled: do not initiate queued automatic retries
+                continue
+
         conc = max(1, int(org.concurrency_limit or 5))
         if job.organization_id not in org_slots:
             org_slots[job.organization_id] = conc - _org_in_flight(db, job.organization_id)
@@ -181,6 +188,14 @@ async def process_job(job_id: str) -> None:
         if not job or job.status != "RUNNING":
             return
         payload = job.payload or {}
+        orig_call_id = payload.get("original_call_id")
+        if orig_call_id:
+            from app.models.models import CallSession
+            p_call = db.query(CallSession).filter(CallSession.id == orig_call_id).first()
+            if p_call:
+                p_call.retry_status = "CALLING"
+                db.commit()
+
         try:
             result = await lead_orchestrator.execute_instant_lead_call(
                 db_sql=db,
@@ -201,6 +216,9 @@ async def process_job(job_id: str) -> None:
                 form_submission_id=payload.get("form_submission_id"),
                 idempotency_key=job.idempotency_key,
                 book_appointment=bool(payload.get("book_appointment", True)),
+                original_call_id=orig_call_id,
+                retry_attempt=int(payload.get("retry_attempt", 0)),
+                retry_source=payload.get("retry_source", "AUTOMATIC" if payload.get("is_auto_retry") else None),
             )
             if result.get("success") is False and result.get("error"):
                 raise RuntimeError(result.get("error"))

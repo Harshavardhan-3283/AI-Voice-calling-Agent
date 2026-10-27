@@ -196,6 +196,14 @@ class CallSession(Base):
     recording_id = Column(String(64), nullable=True)
     ai_participated = Column(Boolean, default=True)
 
+    # Retry Tracking (Busy, Not Answered, Call Failed, Connection Issue)
+    original_call_id = Column(String(64), nullable=True, index=True)
+    retry_attempt = Column(Integer, default=0)
+    retry_source = Column(String(32), nullable=True)  # AUTOMATIC | MANUAL
+    retry_status = Column(String(32), default="NONE")  # NONE, ELIGIBLE, SCHEDULED, CALLING, COMPLETED, MAX_RETRIES_REACHED
+    next_retry_at = Column(DateTime, nullable=True)
+    retry_count = Column(Integer, default=0)
+
     created_at = Column(DateTime, default=utc_now)
 
     organization = relationship("Organization", back_populates="call_sessions")
@@ -505,6 +513,23 @@ class FollowUpSettings(Base):
     # whatsapp_access_token, sms_auth_key, sms_auth_token, twilio_account_sid, etc.
 
     test_phone = Column(String(32), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    organization = relationship("Organization")
+
+
+class CallingSettings(Base):
+    """Per-client calling & retry configuration."""
+    __tablename__ = "calling_settings"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), unique=True, nullable=False, index=True)
+
+    auto_call_failed_attempts = Column(Boolean, default=False)
+    retry_delay_minutes = Column(Integer, default=10)  # 5, 10, 15, 30
+    max_retry_attempts = Column(Integer, default=3)   # 1, 2, 3, 4, 5
+
     created_at = Column(DateTime, default=utc_now)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 

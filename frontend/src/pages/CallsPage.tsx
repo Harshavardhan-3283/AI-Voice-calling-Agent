@@ -464,7 +464,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
       <div>
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
-            <PhoneCall className="w-5 h-5 text-zinc-700" />
+            <PhoneCall className="w-5 h-5 text-emerald-600" />
             Dashboard
           </h2>
           <p className="text-xs text-zinc-600 mt-0.5">

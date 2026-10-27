@@ -27,6 +27,7 @@ interface AppointmentsPageProps {
   onSelectLead?: (leadId: string) => void;
   activeTab?: 'number' | 'instant';
   onTabChange?: (tab: 'number' | 'instant') => void;
+  onDurationChange?: (seconds: number, count: number) => void;
 }
 
 function pad2(n: number) {
@@ -57,6 +58,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
   onSelectCall,
   activeTab = 'number',
   onTabChange,
+  onDurationChange,
 }) => {
   const orgId = getClientOrganizationId();
   const [currentTab, setCurrentTab] = useState<'number' | 'instant'>(activeTab);
@@ -123,6 +125,14 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
     });
   }, [appointments, searchQuery, dayFilter]);
 
+  const totalSeconds = useMemo(() => {
+    return filtered.reduce((acc, apt) => acc + (Number(apt.call_duration_seconds) || 0), 0);
+  }, [filtered]);
+
+  useEffect(() => {
+    onDurationChange?.(totalSeconds, filtered.length);
+  }, [totalSeconds, filtered.length, onDurationChange]);
+
   const openLinkedCall = async (apt: Appointment) => {
     if (!onSelectCall) return;
     if (apt.call_session_id) {
@@ -183,6 +193,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
             Same record layout as Number Calls and Instant Call sidebars
           </p>
         </div>
+
         <div className="flex items-center gap-2">
           <button
             type="button"

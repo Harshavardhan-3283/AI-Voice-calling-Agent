@@ -8,9 +8,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+import time
+import uuid
+
 from app.core.database import get_db
 from app.core.deps import get_current_admin, get_current_user
-from app.models.models import AdminUser, Organization, User
+from app.models.models import AdminUser, AgentConfig, Organization, Project, User
 from app.services.auth_service import (
     create_access_token,
     create_admin_access_token,
@@ -24,6 +27,14 @@ router = APIRouter(tags=["Auth"])
 class LoginRequest(BaseModel):
     email: str = Field(min_length=3)
     password: str = Field(min_length=1)
+
+
+class SignupRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=8, max_length=128)
+    business_name: Optional[str] = None
+    plan: Optional[str] = "basic"  # basic | pro | pay-as-you-go
 
 
 class ChangePasswordRequest(BaseModel):
@@ -98,6 +109,130 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any
         "token_type": "bearer",
         "must_change_password": bool(user.must_change_password),
         "user": _user_payload(user, org, db),
+    }
+
+
+@router.post("/signup")
+def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    email = payload.email.strip().lower()
+    existing_user = db.query(User).filter(User.email.ilike(email)).first()
+    if existing_user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="An account with this email already exists. Please sign in instead.",
+        )
+
+    now = datetime.now(timezone.utc)
+    org_count = db.query(Organization).count()
+    client_id = f"CLI-{100 + org_count + 1}"
+    display_name = (payload.business_name or payload.name or "My Business").strip()
+    slug_base = display_name.lower().replace(" ", "-").replace(".", "")
+    slug = f"{slug_base[:30]}-{uuid.uuid4().hex[:4]}"
+
+    # Map landing plan parameter (starter, growth, business, basic, pro, pay-as-you-go) to organization tier & rate
+    plan_key = (payload.plan or "starter").lower().strip()
+    if plan_key in ("business", "enterprise"):
+        plan_tier = "BUSINESS"
+        monthly_budget = 19999.0
+        rate = 3.00
+        concurrency = 20
+        quota = 2500
+    elif plan_key in ("growth", "pro"):
+        plan_tier = "GROWTH"
+        monthly_budget = 11999.0
+        rate = 3.50
+        concurrency = 10
+        quota = 1500
+    elif plan_key in ("pay-as-you-go", "pay_as_you_go", "payasyougo"):
+        plan_tier = "PAY_AS_YOU_GO"
+        monthly_budget = 0.0
+        rate = 3.00
+        concurrency = 5
+        quota = 500
+    else:  # starter / basic
+        plan_tier = "STARTER"
+        monthly_budget = 3999.0
+        rate = 4.00
+        concurrency = 5
+        quota = 500
+
+    new_org = Organization(
+        id=client_id,
+        name=display_name,
+        slug=slug,
+        api_key=f"kn_live_{uuid.uuid4().hex}",
+        industry="General Business",
+        business_type="General Business",
+        plan_tier=plan_tier,
+        rate_per_minute=rate,
+        monthly_budget_inr=monthly_budget,
+        daily_call_quota=quota,
+        concurrency_limit=concurrency,
+        billing_status="ACTIVE",
+        status="ACTIVE",
+        contact_name=payload.name.strip(),
+        contact_email=email,
+        created_at=now,
+    )
+    db.add(new_org)
+
+    new_user = User(
+        id=f"usr_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=client_id,
+        name=payload.name.strip(),
+        email=email,
+        role="ADMIN",
+        password_hash=hash_password(payload.password),
+        must_change_password=False,
+        created_at=now,
+    )
+    db.add(new_user)
+
+    # Automatically provision default project & agent config
+    default_project = Project(
+        id=f"prj_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=client_id,
+        name=f"{display_name} Workspace",
+        code=f"PRJ-{org_count + 1}",
+        description="Main AI calling workspace",
+        is_default=True,
+        status="ACTIVE",
+        color="#059669",
+        training_profile={"collect_fields": []},
+        created_at=now,
+    )
+    db.add(default_project)
+
+    default_agent = AgentConfig(
+        id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=client_id,
+        project_id=default_project.id,
+        name="AI Calling Assistant",
+        language="English",
+        system_instructions=f"You are the AI Calling Assistant for {display_name}.",
+    )
+    db.add(default_agent)
+
+    db.commit()
+    db.refresh(new_org)
+    db.refresh(new_user)
+
+    token = create_access_token(
+        user_id=new_user.id,
+        email=new_user.email,
+        organization_id=new_org.id,
+        role="ADMIN",
+        must_change_password=False,
+    )
+
+    return {
+        "success": True,
+        "message": "Account created successfully",
+        "access_token": token,
+        "token_type": "bearer",
+        "must_change_password": False,
+        "user": _user_payload(new_user, new_org, db),
+        "selected_plan": plan_tier,
     }
 
 

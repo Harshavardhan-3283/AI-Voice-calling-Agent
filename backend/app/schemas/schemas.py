@@ -178,6 +178,13 @@ class CallSessionOut(BaseSchema):
     recording_id: Optional[str] = None
     ai_participated: bool
     created_at: datetime
+    # Retry tracking (Busy, Not Answered, Call Failed, Connection Issue)
+    original_call_id: Optional[str] = None
+    retry_attempt: int = 0
+    retry_source: Optional[str] = None
+    retry_status: Optional[str] = "NONE"
+    next_retry_at: Optional[datetime] = None
+    retry_count: int = 0
 
 class FormSubmissionDetails(BaseModel):
     """Submitted enquiry / dialer form payload for Instant Auto & Instant Manual calls."""
@@ -196,12 +203,48 @@ class FormSubmissionDetails(BaseModel):
     call_source: Optional[str] = None
 
 
+class WhatsAppDispatchDetails(BaseModel):
+    sent: bool
+    status: str = "NOT_SENT"
+    to_phone: Optional[str] = None
+    recipient_name: Optional[str] = None
+    message_text: Optional[str] = None
+    sent_at: Optional[datetime] = None
+    delivered_at: Optional[datetime] = None
+    channel: str = "WhatsApp Cloud API"
+    requirement: Optional[str] = None
+    appointment_time: Optional[str] = None
+    brochure_url: Optional[str] = None
+    error_detail: Optional[str] = None
+    fields: Dict[str, Any] = Field(default_factory=dict)
+
+
 class CallSessionDetailOut(CallSessionOut):
     lead: Optional[LeadOut] = None
     messages: List[ConversationMessageOut] = []
     recording: Optional[CallRecordingOut] = None
     intelligence: Optional[CallOutcomeIntelligenceOut] = None
     form_submission: Optional[FormSubmissionDetails] = None
+    whatsapp_dispatch: Optional[WhatsAppDispatchDetails] = None
+    retry_history: List[Dict[str, Any]] = []
+
+
+# Calling & Retry Settings Schemas
+class CallingSettingsOut(BaseSchema):
+    id: str
+    organization_id: str
+    auto_call_failed_attempts: bool = False
+    retry_delay_minutes: int = 10
+    max_retry_attempts: int = 3
+    calling_mode: str = "MANUAL"
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class CallingSettingsUpdate(BaseModel):
+    auto_call_failed_attempts: Optional[bool] = None
+    retry_delay_minutes: Optional[int] = None
+    max_retry_attempts: Optional[int] = None
 
 # Appointment Schemas
 class AppointmentBase(BaseModel):

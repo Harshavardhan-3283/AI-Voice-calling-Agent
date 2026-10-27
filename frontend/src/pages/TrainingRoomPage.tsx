@@ -15,7 +15,7 @@ import {
   MapPin,
   Phone,
   Plus,
-  RotateCcw,
+  Power,
   Save,
   Sparkles,
   Trash2,
@@ -34,17 +34,7 @@ import type {
   TrainingRoomCompany,
 } from '../types';
 
-const DEFAULT_FIELDS: LeadCollectField[] = [
-  { key: 'name', label: 'Full name', enabled: true, required: true, hint: '' },
-  { key: 'mobile', label: 'Mobile number', enabled: true, required: true, hint: '' },
-  { key: 'email', label: 'Email address', enabled: false, required: false, hint: '' },
-  { key: 'requirement', label: 'Requirement / configuration', enabled: true, required: true, hint: '' },
-  { key: 'budget', label: 'Budget range', enabled: true, required: true, hint: '' },
-  { key: 'timeline', label: 'Timeline to buy', enabled: true, required: true, hint: '' },
-  { key: 'address', label: 'Current city / location', enabled: false, required: false, hint: '' },
-  { key: 'callback_time', label: 'Preferred visit / callback time', enabled: true, required: true, hint: '' },
-  { key: 'notes', label: 'Additional notes', enabled: false, required: false, hint: '' },
-];
+const DEFAULT_FIELDS: LeadCollectField[] = [];
 
 const slugify = (s: string) =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'field';
@@ -137,7 +127,7 @@ export const TrainingRoomPage = () => {
       { id: 'name', tab: 'profile' as TabKey, label: 'Project name', done: Boolean(projectName.trim()) },
       { id: 'desc', tab: 'profile' as TabKey, label: 'Project description (20+ chars)', done: description.trim().length >= 20 },
       { id: 'loc', tab: 'profile' as TabKey, label: 'Location or category', done: Boolean(location.trim() || details.category?.trim()) },
-      { id: 'leads', tab: 'leads' as TabKey, label: 'Lead capture fields (3+ active)', done: enabledFields.length >= 3 },
+      { id: 'leads', tab: 'leads' as TabKey, label: enabledFields.length > 0 ? `Lead capture fields (${enabledFields.length} active)` : 'Lead capture fields', done: true },
       { id: 'agent', tab: 'concept' as TabKey, label: 'AI voice agent name', done: Boolean(agentName.trim()) },
       { id: 'concept', tab: 'concept' as TabKey, label: 'AI speaking concept (40+ chars)', done: concept.trim().length >= 40 },
     ];
@@ -146,6 +136,18 @@ export const TrainingRoomPage = () => {
 
   const patchField = (key: string, patch: Partial<LeadCollectField>) =>
     setCollectFields((prev) => prev.map((f) => (f.key === key ? { ...f, ...patch } : f)));
+
+  const enableAllFields = () => {
+    setCollectFields((prev) => prev.map((f) => ({ ...f, enabled: true, required: true })));
+  };
+
+  const disableAllFields = () => {
+    setCollectFields((prev) => prev.map((f) => ({ ...f, enabled: false, required: false })));
+  };
+
+  const clearAllFields = () => {
+    setCollectFields([]);
+  };
 
   const addCustomField = () => {
     const label = customLabel.trim();
@@ -160,10 +162,6 @@ export const TrainingRoomPage = () => {
       { key, label, enabled: true, required: true, hint: '' },
     ]);
     setCustomLabel('');
-  };
-
-  const restoreDefaultFields = () => {
-    setCollectFields(DEFAULT_FIELDS);
   };
 
   const buildConcept = () => {
@@ -547,87 +545,117 @@ export const TrainingRoomPage = () => {
                     Toggle details to collect from leads. Enabled fields are strictly required for the AI to ask.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={restoreDefaultFields}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-medium self-start sm:self-auto transition"
-                >
-                  <RotateCcw size={12} />
-                  <span>Reset defaults</span>
-                </button>
+
+                {collectFields.length > 0 && (
+                  <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+                    <button
+                      type="button"
+                      onClick={enableAllFields}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold transition"
+                      title="Enable all lead capture fields"
+                    >
+                      <Check size={13} strokeWidth={2.5} />
+                      <span>Enable all</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={disableAllFields}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold transition"
+                      title="Disable all lead capture fields"
+                    >
+                      <Power size={13} />
+                      <span>Disable all</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearAllFields}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition"
+                      title="Clear all fields (reset to zero)"
+                    >
+                      <Trash2 size={13} />
+                      <span>Clear all (0)</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Tag grid: 2 columns on desktop */}
               <div className="grid sm:grid-cols-2 gap-2.5">
-                {collectFields.map((f) => (
-                  <div
-                    key={f.key}
-                    className={`flex items-center justify-between p-3 rounded-xl border transition-all ${
-                      f.enabled
-                        ? 'bg-emerald-50/40 border-emerald-200 shadow-2xs'
-                        : 'bg-slate-50/60 border-slate-200 opacity-70 hover:opacity-100'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={f.enabled}
-                        onClick={() =>
-                          patchField(
-                            f.key,
-                            f.enabled ? { enabled: false, required: false } : { enabled: true, required: true }
-                          )
-                        }
-                        className={`relative w-8 h-4.5 rounded-full transition-colors shrink-0 ${
-                          f.enabled ? 'bg-emerald-600' : 'bg-slate-300'
-                        }`}
-                        title={f.enabled ? 'Click to disable' : 'Click to enable (Required)'}
-                      >
-                        <span
-                          className={`absolute top-0.5 w-3.5 h-3.5 rounded-full bg-white shadow-xs transition-transform ${
-                            f.enabled ? 'translate-x-3.5' : 'translate-x-0.5'
-                          }`}
-                        />
-                      </button>
-
-                      <span className="text-[13px] font-semibold text-slate-800 truncate" title={f.label}>
-                        {f.label}
-                      </span>
-
-                      {f.enabled ? (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200/60 shrink-0">
-                          Required
-                        </span>
-                      ) : (
-                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-500 shrink-0">
-                          Off
-                        </span>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setCollectFields((prev) => prev.filter((x) => x.key !== f.key))}
-                      className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0 ml-1"
-                      title={`Delete "${f.label}" tag`}
+                {collectFields.map((f) => {
+                  const isEnabled = Boolean(f.enabled);
+                  return (
+                    <div
+                      key={f.key}
+                      className={`flex items-center justify-between p-3 rounded-xl border transition-all ${
+                        isEnabled
+                          ? 'bg-emerald-50/40 border-emerald-300 shadow-2xs'
+                          : 'bg-slate-50/80 border-slate-200 opacity-80 hover:opacity-100'
+                      }`}
                     >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                ))}
+                      <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                        <span
+                          className={`text-[13px] font-semibold truncate ${
+                            isEnabled ? 'text-slate-900 font-bold' : 'text-slate-600'
+                          }`}
+                          title={f.label}
+                        >
+                          {f.label}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {/* Explicit Enable / Disable Button */}
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isEnabled}
+                          onClick={() =>
+                            patchField(
+                              f.key,
+                              isEnabled
+                                ? { enabled: false, required: false }
+                                : { enabled: true, required: true }
+                            )
+                          }
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                            isEnabled
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                              : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                          }`}
+                          title={isEnabled ? 'Click to disable' : 'Click to enable'}
+                        >
+                          {isEnabled ? (
+                            <>
+                              <Check size={12} strokeWidth={3} />
+                              <span>Enabled</span>
+                            </>
+                          ) : (
+                            <>
+                              <Power size={12} />
+                              <span>Disabled</span>
+                            </>
+                          )}
+                        </button>
+
+                        {/* Delete Button */}
+                        <button
+                          type="button"
+                          onClick={() => setCollectFields((prev) => prev.filter((x) => x.key !== f.key))}
+                          className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
+                          title={`Delete "${f.label}" tag`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
               {collectFields.length === 0 && (
-                <div className="p-8 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50/50 text-slate-500 text-xs space-y-2">
-                  <p>No lead capture tags configured.</p>
-                  <button
-                    type="button"
-                    onClick={restoreDefaultFields}
-                    className="font-bold text-emerald-600 underline hover:text-emerald-700"
-                  >
-                    Click here to restore default fields
-                  </button>
+                <div className="p-8 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50/50 text-slate-500 text-xs space-y-1.5">
+                  <p className="font-semibold text-slate-700">No lead capture fields configured (0 fields).</p>
+                  <p className="text-slate-400">Add custom fields below to specify what details your voice agent should collect.</p>
                 </div>
               )}
 

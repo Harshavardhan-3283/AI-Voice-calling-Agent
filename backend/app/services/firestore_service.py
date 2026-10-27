@@ -98,6 +98,12 @@ class FirestoreService:
                     "status": c.status,
                     "outcome": c.outcome,
                     "ai_participated": c.ai_participated,
+                    "original_call_id": c.original_call_id,
+                    "retry_attempt": c.retry_attempt or 0,
+                    "retry_source": c.retry_source,
+                    "retry_status": c.retry_status,
+                    "next_retry_at": c.next_retry_at.isoformat() if c.next_retry_at else None,
+                    "retry_count": c.retry_count or 0,
                     "intelligence": {
                         "summary": c.intelligence.summary if c.intelligence else "",
                         "customer_intent": c.intelligence.customer_intent if c.intelligence else "",

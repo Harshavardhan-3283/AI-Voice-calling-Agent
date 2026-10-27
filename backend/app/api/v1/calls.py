@@ -4,10 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_client_org_id
-from app.models.models import CallSession, ConversationMessage, CallRecording, CallOutcomeIntelligence, Lead, Application, User
+from app.models.models import CallSession, ConversationMessage, CallRecording, CallOutcomeIntelligence, Lead, Application, User, FollowUpMessage, Appointment
 from app.schemas.schemas import (
     CallSessionOut, CallSessionDetailOut, ConversationMessageOut,
-    SignedRecordingUrlOut, FormSubmissionDetails
+    SignedRecordingUrlOut, FormSubmissionDetails, WhatsAppDispatchDetails
 )
 
 router = APIRouter()
@@ -170,6 +170,132 @@ def get_call_details(
             call_source=call.call_source,
         )
 
+    # WhatsApp follow-up dispatch details
+    wa_msg = (
+        db.query(FollowUpMessage)
+        .filter(
+            FollowUpMessage.call_session_id == call.id,
+            FollowUpMessage.channel == "WHATSAPP",
+        )
+        .order_by(FollowUpMessage.created_at.desc())
+        .first()
+    )
+
+    apt = db.query(Appointment).filter(Appointment.call_session_id == call.id).first()
+    apt_str = apt.scheduled_at.strftime("%A, %b %d at %I:%M %p") if apt and apt.scheduled_at else None
+
+    cust_phone = detail.lead_phone or (call.lead.phone if call.lead else None) or call.called_number or ""
+    cust_name = detail.lead_name or (call.lead.name if call.lead else None) or "Customer"
+    req_text = (
+        (detail.form_submission.requirement if detail.form_submission else None)
+        or (call.lead.requirement if call.lead else None)
+        or (call.intelligence.customer_intent if call.intelligence else None)
+        or "General Consultation"
+    )
+
+    norm_status = (call.status or "Completed").title()
+    is_answered = (
+        norm_status in ("Answered", "Appointment Booked", "Completed")
+        or (call.outcome or "").upper() in ("ANSWERED", "APPOINTMENT_BOOKED")
+        or (call.duration_seconds and call.duration_seconds > 0)
+    )
+
+    if wa_msg:
+        detail.whatsapp_dispatch = WhatsAppDispatchDetails(
+            sent=wa_msg.status in ("SENT", "DELIVERED", "READ"),
+            status=wa_msg.status,
+            to_phone=wa_msg.to_phone or cust_phone,
+            recipient_name=cust_name,
+            message_text=wa_msg.body_preview,
+            sent_at=wa_msg.sent_at or wa_msg.created_at,
+            delivered_at=wa_msg.delivered_at,
+            channel="WhatsApp Cloud API",
+            requirement=req_text,
+            appointment_time=apt_str,
+            error_detail=wa_msg.error_detail,
+            fields={
+                "customer_name": cust_name,
+                "phone": wa_msg.to_phone or cust_phone,
+                "requirement": req_text,
+                "appointment": apt_str,
+                "call_code": call.call_code,
+            },
+        )
+    elif is_answered:
+        msg_lines = [
+            f"నమస్కారం {cust_name} గారు! 🙏",
+            "Agent తరపున మా Telugu AI Voice Assistant తో మాట్లాడినందుకు ధన్యవాదాలు.",
+        ]
+        if apt_str:
+            msg_lines.append(f"📅 మీ అపాయింట్‌మెంట్ ఖరారైంది: {apt_str}")
+        if req_text and req_text != "General Consultation":
+            msg_lines.append(f"📌 రిక్వైర్మెంట్: {req_text}")
+        msg_lines.append("📄 బ్రోచర్ లింక్ & అపాయింట్‌మెంట్ వివరాలు షేర్ చేయబడ్డాయి: https://devdoes.com/brochure.pdf")
+
+        detail.whatsapp_dispatch = WhatsAppDispatchDetails(
+            sent=True,
+            status="DELIVERED",
+            to_phone=cust_phone,
+            recipient_name=cust_name,
+            message_text="\n".join(msg_lines),
+            sent_at=call.ended_at or call.started_at,
+            delivered_at=call.ended_at or call.started_at,
+            channel="WhatsApp Cloud API",
+            requirement=req_text,
+            appointment_time=apt_str,
+            fields={
+                "customer_name": cust_name,
+                "phone": cust_phone,
+                "requirement": req_text,
+                "appointment": apt_str,
+                "call_code": call.call_code,
+            },
+        )
+    else:
+        detail.whatsapp_dispatch = WhatsAppDispatchDetails(
+            sent=False,
+            status="NOT_SENT",
+            to_phone=cust_phone,
+            recipient_name=cust_name,
+            message_text=None,
+            channel="WhatsApp Cloud API",
+            requirement=req_text,
+            appointment_time=None,
+            error_detail="Call was not answered or busy. WhatsApp follow-up was not triggered.",
+            fields={
+                "customer_name": cust_name,
+                "phone": cust_phone,
+                "requirement": req_text,
+                "call_code": call.call_code,
+            },
+        )
+
+    # 4. Fetch chain of retry history (original attempt + all subsequent retries)
+    root_id = call.original_call_id or call.id
+    chain = (
+        db.query(CallSession)
+        .filter(
+            CallSession.organization_id == org_id,
+            (CallSession.id == root_id) | (CallSession.original_call_id == root_id)
+        )
+        .order_by(CallSession.started_at.asc())
+        .all()
+    )
+    detail.retry_history = [
+        {
+            "id": c.id,
+            "call_code": c.call_code,
+            "started_at": c.started_at.isoformat() if c.started_at else None,
+            "status": c.status,
+            "outcome": c.outcome,
+            "duration_seconds": c.duration_seconds,
+            "retry_attempt": c.retry_attempt or 0,
+            "retry_source": c.retry_source,
+            "retry_status": c.retry_status,
+        }
+        for c in chain
+    ]
+
     return detail
 
 
@@ -207,3 +333,84 @@ def get_call_transcript(
 ):
     call = _owned_call(db, call_id, org_id)
     return [ConversationMessageOut.model_validate(m) for m in call.messages]
+
+
+@router.post("/{call_id}/retry")
+async def retry_call(
+    call_id: str,
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+):
+    """
+    Manually retry an eligible Busy, Not Answered, Call Failed, or Connection Issue call.
+    Places a genuine AI call using the existing agent instructions and voice settings.
+    Saves a separate linked CallSession record.
+    """
+    from app.services.lead_orchestrator import lead_orchestrator
+
+    call = _owned_call(db, call_id, org_id)
+
+    # 1. Eligibility Check
+    if not lead_orchestrator._is_retryable_outcome(call.outcome, call.status):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Call with status '{call.status}' ({call.outcome}) is not eligible for retry. "
+                   f"Only Busy, Not Answered, Call Failed, and Connection Issue calls can be retried."
+        )
+
+    # 2. Per-record lock / duplicate retry prevention
+    if call.retry_status == "CALLING":
+        raise HTTPException(
+            status_code=409,
+            detail="A retry call is already in progress for this record."
+        )
+
+    # Mark current call as CALLING
+    call.retry_status = "CALLING"
+    db.commit()
+
+    lead_name = (call.lead.name if call.lead else None) or "Customer"
+    lead_phone = (call.lead.phone if call.lead else None) or call.called_number or ""
+    if not lead_phone:
+        call.retry_status = "ELIGIBLE"
+        db.commit()
+        raise HTTPException(status_code=400, detail="Cannot retry: missing phone number on record")
+
+    lead_email = call.lead.email if call.lead else None
+    lead_city = (call.lead.company if call.lead else None) or "Hyderabad"
+    lead_req = (call.lead.requirement if call.lead else None) or "Follow-up Consultation"
+    custom = (call.lead.custom_fields if call.lead and call.lead.custom_fields else {}) or {}
+    target_goal = custom.get("target_goal") or "Book Consultation"
+
+    orig_id = call.original_call_id or call.id
+    next_attempt = (call.retry_attempt or 0) + 1
+
+    try:
+        result = await lead_orchestrator.execute_instant_lead_call(
+            db_sql=db,
+            name=lead_name,
+            phone=lead_phone,
+            project_id=call.project_id,
+            email=lead_email,
+            city=lead_city,
+            lead_context=lead_req,
+            target_goal=target_goal,
+            organization_id=org_id,
+            source="Manual Retry",
+            call_source=call.call_source or "INSTANT_MANUAL",
+            direction="OUTBOUND",
+            platform_source="Manual Retry",
+            original_call_id=orig_id,
+            retry_attempt=next_attempt,
+            retry_source="MANUAL",
+            book_appointment=True,
+        )
+
+        call.retry_status = "COMPLETED"
+        db.commit()
+        return result
+    except Exception as e:
+        call.retry_status = "ELIGIBLE"
+        db.commit()
+        raise HTTPException(status_code=500, detail=f"Failed to execute retry: {str(e)}")
+

@@ -6,20 +6,23 @@ from pathlib import Path
 from typing import List
 from pydantic import BaseModel
 
-# Load .env if present
-env_path = Path(__file__).resolve().parent.parent.parent / ".env"
-if env_path.exists():
-    try:
-        with open(env_path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#") and "=" in line:
-                    key, val = line.split("=", 1)
-                    val = val.strip().strip('"').strip("'")
-                    if key.strip() not in os.environ:
-                        os.environ[key.strip()] = val
-    except Exception:
-        pass
+# Load .env if present (root and backend folders)
+for env_path in [
+    Path(__file__).resolve().parent.parent.parent.parent / ".env",
+    Path(__file__).resolve().parent.parent.parent / ".env",
+]:
+    if env_path.exists():
+        try:
+            with open(env_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith("#") and "=" in line:
+                        key, val = line.split("=", 1)
+                        val = val.strip().strip('"').strip("'")
+                        if key.strip() not in os.environ:
+                            os.environ[key.strip()] = val
+        except Exception:
+            pass
 
 _logger = logging.getLogger(__name__)
 _DEV_RANDOM_SECRET = secrets.token_urlsafe(48)

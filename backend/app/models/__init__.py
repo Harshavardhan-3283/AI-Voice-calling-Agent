@@ -23,4 +23,5 @@ from app.models.models import (
     IntegrationConfig,
     CallJob,
     RateHistory,
+    CallingSettings,
 )

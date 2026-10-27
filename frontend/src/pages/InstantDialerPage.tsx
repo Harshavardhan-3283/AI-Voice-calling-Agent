@@ -12,6 +12,8 @@ import {
   Upload,
   Download,
   FileSpreadsheet,
+  Clock,
+  RotateCcw,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { CallSession } from '../types';
@@ -169,12 +171,41 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const [email, setEmail] = useState('');
   const [city, setCity] = useState('Hyderabad');
   const [leadContext, setLeadContext] = useState('');
-  const [targetGoal, setTargetGoal] = useState('Book Site Visit');
+  const [targetGoal, setTargetGoal] = useState<string>('Book Site Visit');
   const [isCalling, setIsCalling] = useState(false);
+  const [retryingCallId, setRetryingCallId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [bulkUploading, setBulkUploading] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleManualRetry = async (call: CallSession) => {
+    setRetryingCallId(call.id);
+    setBanner(null);
+    try {
+      const result = await api.retryCall(call.id);
+      const targetName = call.lead_name || call.lead?.name || 'Customer';
+      const targetPhone = call.lead_phone || call.lead?.phone || call.called_number || '';
+      setBanner(
+        `Manual AI retry placed to ${targetName} (${targetPhone}). Call ${result.call_code || ''} initiated.`
+      );
+      setTimeout(() => setBanner(null), 6000);
+      await loadCalls();
+      if (result.call_id) {
+        try {
+          const detail = await api.getCallDetails(result.call_id);
+          onSelectCall(detail);
+        } catch {
+          /* fallback */
+        }
+      }
+    } catch (err: any) {
+      setBanner(`Retry failed: ${err?.message || 'Unable to place retry call'}`);
+      setTimeout(() => setBanner(null), 6000);
+    } finally {
+      setRetryingCallId(null);
+    }
+  };
 
   const exportInstantCalls = () => {
     const rows = filtered.map((call) => ({
@@ -741,19 +772,21 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               type="date"
               value={dayFilter === 'ALL' ? '' : dayFilter}
               onChange={(e) => setDayFilter(e.target.value || 'ALL')}
-              className="px-2 py-1 rounded-lg border border-zinc-200 bg-white text-xs focus:outline-none focus:border-zinc-900"
+              className="px-2 py-1 rounded-lg border border-zinc-200 bg-white text-xs focus:outline-none focus:ring-1 focus:ring-zinc-400"
             />
-                <select
+            <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-2 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50"
+              className="px-2 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50 font-medium text-zinc-700 cursor-pointer"
             >
               <option value="ALL">All statuses</option>
-                  <option value="Appointment Booked">Appointment Booked</option>
+              <option value="Not Answered">Not Answered</option>
+              <option value="Busy">Busy</option>
+              <option value="Call Failed">Call Failed</option>
+              <option value="Connection Issue">Connection Issue</option>
               <option value="Answered">Answered</option>
-                  <option value="Not Answered">Not Answered</option>
-                  <option value="Busy">Busy</option>
-                </select>
+              <option value="Appointment Booked">Appointment Booked</option>
+            </select>
                 <button
               type="button"
               onClick={exportInstantCalls}
@@ -820,47 +853,171 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                     onClick={() => onSelectCall(call)}
                   >
                     <td className="px-4 py-3 font-medium text-zinc-900">
-                      {call.lead_name || call.lead?.name || '—'}
-                      </td>
+                      <div className="flex items-center gap-1.5">
+                        <span>{call.lead_name || call.lead?.name || '—'}</span>
+                        {call.retry_attempt && call.retry_attempt > 0 ? (
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200"
+                            title={`Retry attempt #${call.retry_attempt} (${call.retry_source || 'AUTO'})`}
+                          >
+                            Retry #{call.retry_attempt}
+                          </span>
+                        ) : null}
+                      </div>
+                    </td>
                     <td className="px-4 py-3 font-mono font-semibold text-zinc-900">
                       {call.lead_phone || call.lead?.phone || '—'}
-                        </td>
+                    </td>
                     <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
                       {formatDateTime(call.started_at)}
-                        </td>
+                    </td>
                     <td className="px-4 py-3 font-mono text-zinc-700">
                       {formatCallDuration(call.duration_seconds)}
-                        </td>
+                    </td>
                     <td className="px-4 py-3 font-mono font-medium text-zinc-900">
                       {formatBillAmount(call.duration_seconds)}
-                        </td>
+                    </td>
                     <td className="px-4 py-3">
-                            <CallStatusBadge
+                      <CallStatusBadge
                         status={call.status}
                         outcome={call.outcome}
                         duration_seconds={call.duration_seconds}
-                              size="sm"
-                            />
-                        </td>
+                        size="sm"
+                      />
+                    </td>
                     <td className="px-4 py-3">
+                      {(() => {
+                        const norm = normalizeCallStatus(call.status, call.outcome, call.duration_seconds);
+                        const isRetryable =
+                          norm === 'Not Answered' ||
+                          norm === 'Busy' ||
+                          norm === 'Call Failed' ||
+                          norm === 'Connection Issue';
+                        const isCalling = call.retry_status === 'CALLING' || retryingCallId === call.id;
+                        const isScheduled = call.retry_status === 'SCHEDULED';
+                        const isMaxReached = call.retry_status === 'MAX_RETRIES_REACHED';
+
+                        if (isCalling) {
+                          return (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold animate-pulse">
+                              <RefreshCw className="w-3 h-3 animate-spin" />
+                              Calling…
+                            </span>
+                          );
+                        }
+
+                        if (isScheduled) {
+                          return (
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-800 border border-sky-200 font-mono"
+                                title={`Retry Scheduled for ${
+                                  call.next_retry_at ? new Date(call.next_retry_at).toLocaleTimeString() : 'soon'
+                                }`}
+                              >
+                                <Clock className="w-3 h-3 text-sky-600" />
+                                Scheduled
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleManualRetry(call);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold transition cursor-pointer"
+                                title="Trigger manual retry now"
+                              >
+                                <Phone className="w-3 h-3" />
+                                Call
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectCall(call);
+                                }}
+                                className="p-1 rounded-md border border-zinc-200 text-zinc-600 hover:bg-zinc-100"
+                                title="View details"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        if (isRetryable && !isMaxReached) {
+                          return (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleManualRetry(call);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer shadow-2xs"
+                                title="Manually retry AI call"
+                              >
+                                <Phone className="w-3 h-3" />
+                                Call
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectCall(call);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                                title="View details"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                View
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        if (isMaxReached) {
+                          return (
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono text-zinc-500 bg-zinc-100 border border-zinc-200">
+                                Max retries
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectCall(call);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                View
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        return (
                           <button
                             type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectCall(call);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectCall(call);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
                           >
                             <Eye className="w-3.5 h-3.5" />
-                        View
+                            View
                           </button>
-                        </td>
-                      </tr>
+                        );
+                      })()}
+                    </td>
+                  </tr>
                 ))}
-                </tbody>
-              </table>
-        </div>
-      )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

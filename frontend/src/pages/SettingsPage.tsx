@@ -21,6 +21,7 @@ import {
   updateAuthUser,
 } from '../services/authContext';
 import { FollowUpSettingsSection } from '../components/settings/FollowUpSettingsSection';
+import { CallingSettingsSection } from '../components/settings/CallingSettingsSection';
 
 interface OrgProfile {
   id: string;
@@ -254,6 +255,9 @@ export const SettingsPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Calling Settings: Auto-Call & Retry */}
+      <CallingSettingsSection />
 
       {/* Post-Call Follow-up */}
       <FollowUpSettingsSection />

@@ -8,7 +8,7 @@ from app.api.v1 import (
     analytics, calls, leads, appointments, agent,
     settings as settings_routes, webhooks, storage,
     firebase_routes, integrations, campaigns, applications, company, auth,
-    follow_up, projects, team, overall_dashboard,
+    follow_up, projects, team, overall_dashboard, calling_settings,
 )
 from app.api import websocket
 
@@ -79,6 +79,7 @@ app.include_router(appointments.router, prefix="/api/v1/appointments", tags=["Ap
 app.include_router(agent.router, prefix="/api/v1/agent", tags=["Agent"])
 app.include_router(integrations.router, prefix="/api/v1/integrations", tags=["Integrations"])
 app.include_router(settings_routes.router, prefix="/api/v1/settings", tags=["Settings"])
+app.include_router(calling_settings.router, prefix="/api/v1/settings/calling", tags=["Calling Settings"])
 app.include_router(projects.router, prefix="/api/v1/projects", tags=["Projects"])
 app.include_router(team.router, prefix="/api/v1/team", tags=["Client Team"])
 app.include_router(follow_up.router, prefix="/api/v1/follow-up", tags=["Post-Call Follow-up"])

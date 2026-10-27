@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
@@ -192,6 +192,11 @@ export function App() {
   const [selectedCallData, setSelectedCallData] = useState<CallSession | null>(null);
   const [isSimulatorOpen, setIsSimulatorOpen] = useState<boolean>(false);
   const [liveCallActive, setLiveCallActive] = useState<boolean>(false);
+  const [headerDuration, setHeaderDuration] = useState<{
+    seconds: number;
+    count?: number;
+    label?: string;
+  } | null>(null);
   // Remount workspace pages when the selected project changes so they refetch scoped data
   const [projectWorkspaceKey, setProjectWorkspaceKey] = useState<string>(() => {
     try {
@@ -201,11 +206,32 @@ export function App() {
     }
   });
 
+  const [globalCallingStats, setGlobalCallingStats] = useState<{
+    totalSeconds: number;
+    totalCalls: number;
+  }>({ totalSeconds: 0, totalCalls: 0 });
+
+  const loadGlobalCallingStats = useCallback(async () => {
+    try {
+      const pid = localStorage.getItem('client_project_id') || 'ALL';
+      const data = await api.getOverallDashboard(pid);
+      if (data?.statistics) {
+        setGlobalCallingStats({
+          totalSeconds: Number(data.statistics.total_duration_seconds) || 0,
+          totalCalls: Number(data.statistics.all_calls) || 0,
+        });
+      }
+    } catch {
+      /* fallback to default */
+    }
+  }, []);
+
   useEffect(() => {
     const onProjectChanged = () => {
       try {
         const nextProjId = localStorage.getItem('client_project_id') || 'ALL';
         setProjectWorkspaceKey(nextProjId);
+        loadGlobalCallingStats();
         const currentUser = getAuthUser();
         if (currentUser && !isPageAllowed(currentPage, currentUser, nextProjId)) {
           const fallback = getFirstAllowedPage(currentUser, nextProjId);
@@ -217,9 +243,18 @@ export function App() {
     };
     window.addEventListener('client_project_changed', onProjectChanged);
     return () => window.removeEventListener('client_project_changed', onProjectChanged);
-  }, [currentPage]);
+  }, [currentPage, loadGlobalCallingStats]);
 
   useEffect(() => {
+    try {
+      const searchParams = new URLSearchParams(window.location.search);
+      const plan = searchParams.get('plan');
+      if (plan) {
+        localStorage.setItem('selected_subscription_plan', plan.toLowerCase().trim());
+      }
+    } catch {
+      /* ignore */
+    }
     const ok = isAuthenticated();
     setLoggedIn(ok);
     setNeedsPasswordChange(ok && mustChangePassword());
@@ -298,13 +333,21 @@ export function App() {
         setLiveCallActive(true);
       } else if (event.type === 'CALL_ENDED' || event.type === 'CALL_COMPLETED_SUCCESS') {
         setLiveCallActive(false);
+        loadGlobalCallingStats();
       }
     });
 
     return () => {
       unsubscribe();
     };
-  }, []);
+  }, [loadGlobalCallingStats]);
+
+  // Load global calling statistics on login and workspace switch
+  useEffect(() => {
+    if (loggedIn) {
+      loadGlobalCallingStats();
+    }
+  }, [loggedIn, projectWorkspaceKey, loadGlobalCallingStats]);
 
   const handleSelectCall = (call: CallSession) => {
     setSelectedCallId(call.id);
@@ -394,6 +437,13 @@ export function App() {
           <AppointmentsPage
             activeTab={currentPage === 'appointments-instant' ? 'instant' : 'number'}
             onTabChange={(tab) => setCurrentPage(tab === 'instant' ? 'appointments-instant' : 'appointments-number')}
+            onDurationChange={(secs, count) => {
+              setHeaderDuration({
+                seconds: secs,
+                count,
+                label: 'Appointments Duration',
+              });
+            }}
             onSelectCall={(callOrId: any) => {
               if (typeof callOrId === 'string') {
                 setSelectedCallId(callOrId);
@@ -486,7 +536,10 @@ export function App() {
           liveCallActive={liveCallActive}
           userName={authUser?.name}
           userEmail={authUser?.email}
+          organizationName={authUser?.organization_name || 'Client Portal'}
           onLogout={handleLogout}
+          globalCallingSeconds={globalCallingStats.totalSeconds}
+          globalCallsCount={globalCallingStats.totalCalls}
         />
 
         {/* Page View Body — keyed by project so switching workspace refetches scoped data */}
@@ -510,7 +563,7 @@ export function App() {
         isOpen={isSimulatorOpen}
         onClose={() => setIsSimulatorOpen(false)}
         onCallFinished={() => {
-          // Refresh calls if needed
+          loadGlobalCallingStats();
         }}
       />
     </div>

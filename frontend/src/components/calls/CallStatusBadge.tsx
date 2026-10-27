@@ -1,7 +1,13 @@
 import React from 'react';
-import { CalendarCheck, PhoneCall, PhoneMissed, PhoneOff } from 'lucide-react';
+import { CalendarCheck, PhoneCall, PhoneMissed, PhoneOff, XCircle, WifiOff } from 'lucide-react';
 
-export type PlatformCallStatus = 'Answered' | 'Not Answered' | 'Busy' | 'Appointment Booked';
+export type PlatformCallStatus =
+  | 'Answered'
+  | 'Not Answered'
+  | 'Busy'
+  | 'Call Failed'
+  | 'Connection Issue'
+  | 'Appointment Booked';
 
 export function normalizeCallStatus(
   status?: string,
@@ -26,20 +32,41 @@ export function normalizeCallStatus(
     return 'Busy';
   }
 
-  // 3. Not Answered
+  // 3. Connection Issue
+  if (
+    s.includes('connection') ||
+    o.includes('connection') ||
+    s.includes('network') ||
+    o.includes('network') ||
+    s.includes('carrier') ||
+    o.includes('carrier')
+  ) {
+    return 'Connection Issue';
+  }
+
+  // 4. Call Failed
+  if (
+    s.includes('failed') ||
+    s.includes('call failed') ||
+    o.includes('failed') ||
+    o.includes('call_failed')
+  ) {
+    return 'Call Failed';
+  }
+
+  // 5. Not Answered
   if (
     s.includes('no answer') ||
     s.includes('not answered') ||
     s.includes('unreached') ||
     s.includes('missed') ||
     o.includes('no_answer') ||
-    o.includes('unreached') ||
-    ((s.includes('failed') || o.includes('failed')) && (durationSeconds === undefined || durationSeconds <= 15))
+    o.includes('unreached')
   ) {
     return 'Not Answered';
   }
 
-  // 4. Answered (AI Handled, completed, qualified, callback, or duration > 0)
+  // 6. Answered (AI Handled, completed, qualified, callback, or duration > 0)
   if (
     s.includes('answered') ||
     s.includes('handled') ||
@@ -97,6 +124,20 @@ export const CallStatusBadge: React.FC<CallStatusBadgeProps> = ({
         bg: 'bg-amber-50 text-amber-800 border-amber-200/90',
         icon: <PhoneMissed className="w-3.5 h-3.5 text-amber-600" />,
         label: 'Busy',
+      };
+      break;
+    case 'Call Failed':
+      config = {
+        bg: 'bg-rose-50 text-rose-800 border-rose-200/90',
+        icon: <XCircle className="w-3.5 h-3.5 text-rose-600" />,
+        label: 'Call Failed',
+      };
+      break;
+    case 'Connection Issue':
+      config = {
+        bg: 'bg-orange-50 text-orange-800 border-orange-200/90',
+        icon: <WifiOff className="w-3.5 h-3.5 text-orange-600" />,
+        label: 'Connection Issue',
       };
       break;
     case 'Not Answered':

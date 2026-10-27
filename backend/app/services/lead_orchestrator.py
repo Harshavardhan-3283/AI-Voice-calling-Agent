@@ -43,6 +43,9 @@ class LeadOrchestrator:
         form_submission_id: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         book_appointment: bool = True,
+        original_call_id: Optional[str] = None,
+        retry_attempt: int = 0,
+        retry_source: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Executes end-to-end instant AI call for a lead:
@@ -251,7 +254,10 @@ class LeadOrchestrator:
 
         # 5. Call Session Record (SQL + Firestore)
         ended_at = now + timedelta(seconds=total_duration)
-        answered_at = None if outcome_code in ("NO_ANSWER", "BUSY") else now + timedelta(seconds=3)
+        answered_at = None if outcome_code in ("NO_ANSWER", "BUSY", "FAILED", "CONNECTION_ISSUE") else now + timedelta(seconds=3)
+        effective_original_id = original_call_id or call_id
+        current_attempt = int(retry_attempt or 0)
+
         call_session = CallSession(
             id=call_id,
             call_code=call_code,
@@ -274,9 +280,70 @@ class LeadOrchestrator:
             status=status_label,
             outcome=outcome_code,
             recording_id=rec_id,
-            ai_participated=outcome_code not in ("NO_ANSWER", "BUSY"),
+            ai_participated=outcome_code not in ("NO_ANSWER", "BUSY", "FAILED", "CONNECTION_ISSUE"),
+            original_call_id=effective_original_id,
+            retry_attempt=current_attempt,
+            retry_source=retry_source,
+            retry_status="NONE",
+            next_retry_at=None,
+            retry_count=current_attempt,
             created_at=now
         )
+
+        # 5b. Auto-Calling / Retry Scheduling (Busy, Not Answered, Call Failed, Connection Issue)
+        from app.models.models import CallingSettings, CallJob
+
+        c_settings = db_sql.query(CallingSettings).filter(CallingSettings.organization_id == org_id).first()
+        auto_enabled = bool(c_settings and c_settings.auto_call_failed_attempts)
+        delay_mins = int(c_settings.retry_delay_minutes) if c_settings else 10
+        max_retries = int(c_settings.max_retry_attempts) if c_settings else 3
+
+        is_retryable = self._is_retryable_outcome(outcome_code, status_label)
+
+        if is_retryable:
+            if auto_enabled and current_attempt < max_retries:
+                next_retry = now + timedelta(minutes=delay_mins)
+                call_session.retry_status = "SCHEDULED"
+                call_session.next_retry_at = next_retry
+
+                auto_job = CallJob(
+                    id=f"job_retry_{int(time.time())}_{uuid.uuid4().hex[:6]}",
+                    organization_id=org_id,
+                    project_id=resolved_project_id,
+                    lead_id=lead_id,
+                    phone=clean_phone,
+                    name=name,
+                    status="QUEUED",
+                    idempotency_key=f"auto_retry_{effective_original_id}_{current_attempt + 1}_{int(next_retry.timestamp())}",
+                    call_source=resolved_call_source,
+                    attempts=0,
+                    max_attempts=1,
+                    next_attempt_at=next_retry,
+                    payload={
+                        "is_auto_retry": True,
+                        "original_call_id": effective_original_id,
+                        "retry_attempt": current_attempt + 1,
+                        "retry_source": "AUTOMATIC",
+                        "email": email or (lead.email if lead else None),
+                        "city": city,
+                        "lead_context": lead_context,
+                        "target_goal": target_goal,
+                        "voice_speaker": voice_speaker,
+                        "dialect": dialect,
+                        "platform_source": "Auto Retry",
+                        "source": source or resolved_platform,
+                    },
+                    created_at=now,
+                    updated_at=now,
+                )
+                db_sql.add(auto_job)
+            elif current_attempt >= max_retries:
+                call_session.retry_status = "MAX_RETRIES_REACHED"
+            else:
+                call_session.retry_status = "ELIGIBLE"
+        else:
+            call_session.retry_status = "COMPLETED"
+
         db_sql.add(call_session)
 
         # Recording Record with waveform
@@ -380,6 +447,12 @@ class LeadOrchestrator:
                     "ai_speaking_seconds": ai_duration,
                     "customer_speaking_seconds": customer_duration,
                     "recording_id": rec_id,
+                    "original_call_id": call_session.original_call_id,
+                    "retry_attempt": call_session.retry_attempt,
+                    "retry_source": call_session.retry_source,
+                    "retry_status": call_session.retry_status,
+                    "next_retry_at": call_session.next_retry_at.isoformat() if call_session.next_retry_at else None,
+                    "retry_count": call_session.retry_count,
                     "created_at": now.isoformat()
                 })
 
@@ -542,7 +615,13 @@ class LeadOrchestrator:
             "brochure_url": whatsapp_res.get("brochure_sent"),
             "follow_up": follow_up_res,
             "crm_sync_status": crm_res.get("crm_status", "SYNCED_TO_CRM"),
-            "crm_webhook_target": crm_res.get("crm_webhook_target")
+            "crm_webhook_target": crm_res.get("crm_webhook_target"),
+            "original_call_id": call_session.original_call_id,
+            "retry_attempt": call_session.retry_attempt,
+            "retry_source": call_session.retry_source,
+            "retry_status": call_session.retry_status,
+            "next_retry_at": call_session.next_retry_at.isoformat() if call_session.next_retry_at else None,
+            "retry_count": call_session.retry_count,
         }
 
     async def _dial_via_voice_platform(
@@ -640,6 +719,25 @@ class LeadOrchestrator:
             "voice_platform_status": result.data.get("status"),
         }
 
+    @staticmethod
+    def _is_retryable_outcome(outcome_code: str, status_label: str) -> bool:
+        """Checks if a call qualifies for automatic or manual retry."""
+        o = (outcome_code or "").upper().strip()
+        s = (status_label or "").lower().strip()
+        # 1. Explicit retryable conditions: Busy, Not Answered, Call Failed, Connection Issue
+        if o in ("BUSY", "NO_ANSWER", "FAILED", "CALL_FAILED", "CONNECTION_ISSUE", "NETWORK_ERROR", "TELEPHONY_ERROR"):
+            return True
+        if any(k in s for k in ("busy", "not answered", "no answer", "missed", "unreached", "failed", "connection issue", "network")):
+            return True
+        # 2. Non-retryable: Appointment Booked, Interested, Not Interested, Answered
+        if o in ("APPOINTMENT_BOOKED", "INTERESTED", "QUALIFIED", "NOT_INTERESTED", "ANSWERED"):
+            return False
+        if any(k in s for k in ("booked", "appointment", "not interested")):
+            return False
+        if s == "answered" or s.startswith("answered"):
+            return False
+        return False
+
     def _resolve_call_status(
         self,
         book_appointment: bool,
@@ -649,9 +747,8 @@ class LeadOrchestrator:
         customer_duration: int,
     ) -> Tuple[str, str, bool, int, int, int]:
         """
-        Pick a realistic call status so Calls lists include all statuses
-        (Answered, Not Answered, Busy, Appointment Booked), not only appointments.
-        Every outcome still has started_at / duration (time on the call).
+        Pick a realistic call status so Calls lists include all statuses:
+        Answered, Not Answered, Busy, Call Failed, Connection Issue, Appointment Booked.
         """
         goal = (target_goal or "").lower()
         wants_book = book_appointment and any(
@@ -659,16 +756,21 @@ class LeadOrchestrator:
         )
         roll = random.random()
 
-        if wants_book and roll < 0.40:
+        if wants_book and roll < 0.35:
             return "Appointment Booked", "APPOINTMENT_BOOKED", True, total_duration, ai_duration, customer_duration
-        if roll < 0.65:
+        if roll < 0.58:
             return "Answered", "ANSWERED", False, total_duration, ai_duration, customer_duration
-        if roll < 0.82:
+        if roll < 0.72:
             busy_dur = max(8, min(25, total_duration // 8))
             return "Busy", "BUSY", False, busy_dur, 0, 0
-        # Not Answered — short ring time, still has started_at
-        na_dur = max(12, min(45, total_duration // 6))
-        return "Not Answered", "NO_ANSWER", False, na_dur, 0, 0
+        if roll < 0.86:
+            na_dur = max(12, min(45, total_duration // 6))
+            return "Not Answered", "NO_ANSWER", False, na_dur, 0, 0
+        if roll < 0.93:
+            fail_dur = max(4, min(16, total_duration // 10))
+            return "Call Failed", "FAILED", False, fail_dur, 0, 0
+        conn_dur = max(3, min(12, total_duration // 12))
+        return "Connection Issue", "CONNECTION_ISSUE", False, conn_dur, 0, 0
 
 
 lead_orchestrator = LeadOrchestrator()

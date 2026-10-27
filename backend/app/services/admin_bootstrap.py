@@ -77,9 +77,28 @@ def ensure_admin_passwords() -> None:
             primary.role = "SUPER_ADMIN"
             changed = True
 
+        # Ensure Phani admin exists as well
+        phani_admin = db.query(AdminUser).filter(AdminUser.email.ilike("phaninarni1912@gmail.com")).first()
+        if not phani_admin:
+            phani_admin = AdminUser(
+                id="adm_phani",
+                name="Phani Narni",
+                email="phaninarni1912@gmail.com",
+                password_hash=hash_password(password),
+                role="SUPER_ADMIN",
+                status="ACTIVE",
+            )
+            db.add(phani_admin)
+            changed = True
+        else:
+            phani_admin.password_hash = hash_password(password)
+            phani_admin.status = "ACTIVE"
+            phani_admin.role = "SUPER_ADMIN"
+            changed = True
+
         # Any other admins with empty password hashes get a usable hash (same bootstrap pwd)
         for admin in db.query(AdminUser).all():
-            if admin.id == primary.id:
+            if admin.id in (primary.id, "adm_phani"):
                 continue
             if not admin.password_hash:
                 admin.password_hash = hash_password(password)
@@ -87,7 +106,7 @@ def ensure_admin_passwords() -> None:
 
         if changed:
             db.commit()
-            logger.info("[admin] Synced primary admin credentials for %s", _PRIMARY_ADMIN_EMAIL)
+            logger.info("[admin] Synced bootstrap admin credentials for %s and phaninarni1912@gmail.com", _PRIMARY_ADMIN_EMAIL)
     except Exception:
         logger.exception("[admin] Failed to ensure admin passwords")
         db.rollback()
