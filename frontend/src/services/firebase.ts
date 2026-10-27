@@ -1,4 +1,5 @@
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import { getAuth, signOut } from 'firebase/auth';
 import {
   getFirestore,
   Firestore,
@@ -60,6 +61,21 @@ export function getFirebaseClient(): { app: FirebaseApp; db: Firestore } | null 
   } catch (err) {
     console.warn('[Firebase] Firestore client initialization notice:', err);
     return null;
+  }
+}
+
+/** Signs out any active Firebase Auth user session on client logout. */
+export async function signOutFirebase(): Promise<void> {
+  try {
+    const client = getFirebaseClient();
+    if (client?.app) {
+      const auth = getAuth(client.app);
+      if (auth.currentUser) {
+        await signOut(auth);
+      }
+    }
+  } catch (err) {
+    console.warn('[Firebase] Auth signout notice:', err);
   }
 }
 

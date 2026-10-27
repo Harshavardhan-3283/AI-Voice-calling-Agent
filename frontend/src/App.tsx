@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { ShieldAlert, Lock } from 'lucide-react';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
+import { FloatingEnquiryForm } from './components/layout/FloatingEnquiryForm';
+import { SubscriptionAccessGate } from './components/subscription/SubscriptionAccessGate';
 import { CallsPage } from './pages/CallsPage';
 import { FormsPage } from './pages/FormsPage';
 import { DirectCallPage } from './pages/DirectCallPage';
@@ -14,10 +16,12 @@ import { TrainingRoomPage } from './pages/TrainingRoomPage';
 import { OverallDashboardPage } from './pages/OverallDashboardPage';
 import { TeamPage } from './pages/TeamPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { ProfilePage } from './pages/ProfilePage';
 import { LoginPage } from './pages/LoginPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { CallDetailDrawer } from './components/calls/CallDetailDrawer';
 import { LiveCallSimulatorModal } from './components/simulator/LiveCallSimulatorModal';
+import { CallingSettingsProvider } from './context/CallingSettingsContext';
 import { wsClient } from './services/websocket';
 import { CallSession } from './types';
 import {
@@ -55,6 +59,7 @@ const VALID_CLIENT_PAGES = [
   'analytics',
   'manage-users',
   'settings',
+  'profile',
 ];
 
 export function isPageAllowed(
@@ -64,7 +69,7 @@ export function isPageAllowed(
 ): boolean {
   if (!user) return false;
   if (user.is_super_admin) return true;
-  if (pageId === 'settings') return true;
+  if (pageId === 'settings' || pageId === 'profile') return true;
 
   const perms = user.permissions;
   if (!perms) return true;
@@ -249,16 +254,87 @@ export function App() {
     try {
       const searchParams = new URLSearchParams(window.location.search);
       const plan = searchParams.get('plan');
+      const price = searchParams.get('price');
       if (plan) {
         localStorage.setItem('selected_subscription_plan', plan.toLowerCase().trim());
+      }
+      if (price) {
+        localStorage.setItem('selected_subscription_price', price);
       }
     } catch {
       /* ignore */
     }
+
+    const pathname = window.location.pathname.toLowerCase();
+    const hash = window.location.hash.toLowerCase();
+    const isExplicitAuthPath =
+      pathname.includes('/login') ||
+      pathname.includes('/signup') ||
+      pathname.includes('/admin') ||
+      hash.includes('login') ||
+      hash.includes('signup') ||
+      hash.includes('admin') ||
+      Boolean(new URLSearchParams(window.location.search).get('plan'));
+
     const ok = isAuthenticated();
-    setLoggedIn(ok);
-    setNeedsPasswordChange(ok && mustChangePassword());
+
+    // If unauthenticated user opens root http://localhost:3000/ directly without /login or /signup,
+    // redirect them to the public Landing Website
+    if (!ok && !isExplicitAuthPath) {
+      const landingUrl =
+        (import.meta.env.VITE_LANDING_URL as string | undefined) ||
+        'http://localhost:5000';
+      window.location.replace(landingUrl);
+      return;
+    }
+
+    const isSignupPath =
+      pathname.includes('/signup') ||
+      hash.includes('signup');
+    // If arriving explicitly for signup (e.g. clicked plan button on landing page),
+    // require fresh signup/login rather than auto-opening previous session
+    const shouldLogIn = isSignupPath ? false : ok;
+    setLoggedIn(shouldLogIn);
+    setNeedsPasswordChange(shouldLogIn && mustChangePassword());
     setAuthReady(true);
+  }, []);
+
+  // Guard against browser bfcache (Back-Forward Cache) and history navigation
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      const ok = isAuthenticated();
+      if (event.persisted || !ok) {
+        setLoggedIn(ok);
+        setSessionUser(ok ? getAuthUser() : null);
+        setNeedsPasswordChange(ok && mustChangePassword());
+        if (!ok) {
+          setCurrentPageState('dashboard');
+        } else {
+          api.getMe().catch(() => {
+            clearSession();
+            setLoggedIn(false);
+            setSessionUser(null);
+            setNeedsPasswordChange(false);
+          });
+        }
+      }
+    };
+
+    const handlePopState = () => {
+      const ok = isAuthenticated();
+      if (!ok) {
+        setLoggedIn(false);
+        setSessionUser(null);
+        setNeedsPasswordChange(false);
+      }
+    };
+
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('popstate', handlePopState);
+    };
   }, []);
 
   // Refresh the session user so role/permission changes apply without re-login
@@ -278,18 +354,78 @@ export function App() {
       .catch(() => {});
   }, [loggedIn, currentPage]);
 
-  const handleLogout = () => {
-    clearSession();
+  const refreshUser = useCallback(async () => {
     try {
-      localStorage.removeItem('client_current_page');
-      window.location.hash = '';
+      const u = await api.getMe();
+      if (u) {
+        updateAuthUser(u);
+        setSessionUser(u);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const [sidebarWarning, setSidebarWarning] = useState<string | null>(null);
+  const [hasSubmittedEnquiry, setHasSubmittedEnquiry] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!loggedIn || sessionUser?.is_access_approved !== false) return;
+    api
+      .getMyEnquiryStatus()
+      .then((res) => {
+        if (res?.enquiry?.mobile_number && res.enquiry.mobile_number.trim() !== '') {
+          setHasSubmittedEnquiry(true);
+        }
+      })
+      .catch(() => {});
+  }, [loggedIn, sessionUser?.is_access_approved]);
+
+  const handleSidebarRestrictedClick = (itemLabel: string) => {
+    if (hasSubmittedEnquiry) {
+      setSidebarWarning(
+        `Please wait until administrator approves: Your access request has been sent and is currently under review. Access to ${itemLabel} will be unlocked once approved.`
+      );
+    } else {
+      setSidebarWarning(
+        `Subscription Access Required: Send details for access. Please complete the form below to request access to ${itemLabel} from the administrator.`
+      );
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    const isPending = sessionUser?.is_access_approved === false;
+    if (!isPending) return;
+    const interval = setInterval(() => {
+      refreshUser();
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [sessionUser?.is_access_approved, refreshUser]);
+
+  const handleLogout = async () => {
+    try {
+      await clearSession();
     } catch (e) {
-      console.error(e);
+      console.error('Logout error:', e);
     }
     setLoggedIn(false);
     setSessionUser(null);
     setNeedsPasswordChange(false);
     setCurrentPageState('dashboard');
+
+    try {
+      localStorage.removeItem('client_current_page');
+      window.location.hash = '';
+      window.history.replaceState(null, '', '/login');
+    } catch (e) {
+      console.error(e);
+    }
+
+    const landingUrl =
+      (import.meta.env.VITE_LANDING_URL as string | undefined) ||
+      'http://localhost:5000';
+    window.location.replace(landingUrl);
   };
 
   const setCurrentPage = (page: string) => {
@@ -460,6 +596,8 @@ export function App() {
         return <AIAnalyticsPage />;
       case 'manage-users':
         return <TeamPage />;
+      case 'profile':
+        return <ProfilePage />;
       case 'settings':
         return <SettingsPage />;
       default:
@@ -482,7 +620,7 @@ export function App() {
     );
   }
 
-  if (!loggedIn) {
+  if (!loggedIn || !isAuthenticated()) {
     return (
       <LoginPage
         onLoggedIn={(mustChange) => {
@@ -512,61 +650,124 @@ export function App() {
   const authUser = sessionUser ?? getAuthUser();
 
   return (
-    <div className="min-h-screen bg-zinc-50 flex text-zinc-900 font-sans antialiased">
-      {/* Sidebar: 6 Focused Sections */}
-      <Sidebar
-        currentPage={currentPage}
-        onSelectPage={(page) => setCurrentPage(page)}
-        isCollapsed={isSidebarCollapsed}
-        onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-        onOpenSimulator={() => setIsSimulatorOpen(true)}
-        liveCallActive={liveCallActive}
-      />
-
-      {/* Main Content Area */}
-      <div
-        className={`flex-1 flex flex-col transition-all duration-200 ${
-          isSidebarCollapsed ? 'ml-16' : 'ml-64'
-        }`}
-      >
-        {/* Top Header */}
-        <Header
+    <CallingSettingsProvider>
+      <div className="min-h-screen bg-zinc-50 flex text-zinc-900 font-sans antialiased">
+        {/* Sidebar: 6 Focused Sections */}
+        <Sidebar
           currentPage={currentPage}
+          onSelectPage={(page) => setCurrentPage(page)}
+          isCollapsed={isSidebarCollapsed}
+          onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
           onOpenSimulator={() => setIsSimulatorOpen(true)}
           liveCallActive={liveCallActive}
-          userName={authUser?.name}
-          userEmail={authUser?.email}
-          organizationName={authUser?.organization_name || 'Client Portal'}
           onLogout={handleLogout}
-          globalCallingSeconds={globalCallingStats.totalSeconds}
-          globalCallsCount={globalCallingStats.totalCalls}
+          isAccessApproved={authUser?.is_access_approved !== false}
+          hasSubmittedEnquiry={hasSubmittedEnquiry}
+          onRestrictedClick={handleSidebarRestrictedClick}
         />
 
-        {/* Page View Body — keyed by project so switching workspace refetches scoped data */}
-        <main key={projectWorkspaceKey} className="flex-1 p-6 md:p-8 max-w-7xl w-full mx-auto">
-          {renderPage()}
-        </main>
+        {/* Main Content Area */}
+        <div
+          className={`flex-1 flex flex-col transition-all duration-200 ${
+            isSidebarCollapsed ? 'ml-16' : 'ml-64'
+          }`}
+        >
+          {/* Top Header */}
+          <Header
+            currentPage={currentPage}
+            onSelectPage={(page) => {
+              if (authUser?.is_access_approved === false) {
+                handleSidebarRestrictedClick(page);
+                return;
+              }
+              setCurrentPage(page);
+            }}
+            onOpenSimulator={() => {
+              if (authUser?.is_access_approved === false) {
+                handleSidebarRestrictedClick('Live Call Simulator');
+                return;
+              }
+              setIsSimulatorOpen(true);
+            }}
+            liveCallActive={liveCallActive}
+            userName={authUser?.name}
+            userEmail={authUser?.email}
+            userRole={authUser?.client_role_name || (authUser?.is_super_admin ? 'Super Admin' : 'Admin')}
+            organizationName={authUser?.organization_name || 'Client Portal'}
+            onLogout={handleLogout}
+            globalCallingSeconds={globalCallingStats.totalSeconds}
+            globalCallsCount={globalCallingStats.totalCalls}
+          />
+
+          {/* Pending Approval Top Banner */}
+          {authUser?.is_access_approved === false && (
+            <div className="relative z-10 bg-amber-500 text-zinc-950 px-4 py-2.5 text-xs font-semibold flex items-center justify-between border-b border-amber-600 shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <div className="p-1.5 bg-amber-600/30 rounded-lg">
+                  <Lock className="w-4 h-4 text-zinc-950 shrink-0" />
+                </div>
+                <div>
+                  <span className="font-bold uppercase tracking-wider text-[11px] block text-amber-950">
+                    {hasSubmittedEnquiry
+                      ? 'Access Request Sent — Awaiting Administrator Approval'
+                      : 'Subscription Access Required — Send Details for Access'}
+                  </span>
+                  <span className="text-zinc-900 font-normal">
+                    {hasSubmittedEnquiry
+                      ? `Your workspace for ${authUser?.organization_name || 'Client Portal'} is in review. Please wait until administrator approves.`
+                      : `Your workspace for ${authUser?.organization_name || 'Client Portal'} requires subscription setup. Please submit your details below.`}
+                  </span>
+                </div>
+              </div>
+              <div className="text-[11px] font-mono font-bold bg-zinc-950 text-amber-400 px-2.5 py-1 rounded-md shrink-0">
+                {hasSubmittedEnquiry ? 'Pending Approval' : 'Action Required'}
+              </div>
+            </div>
+          )}
+
+          {/* Page View Body — If unapproved, renders SubscriptionAccessGate, otherwise renders full CRM workspace */}
+          {authUser?.is_access_approved === false ? (
+            <main className="flex-1 p-4 sm:p-5 max-w-xl w-full mx-auto relative">
+              <SubscriptionAccessGate
+                user={authUser}
+                onApproved={async () => {
+                  setSidebarWarning(null);
+                  await refreshUser();
+                }}
+                warningAlert={sidebarWarning}
+                onClearWarning={() => setSidebarWarning(null)}
+              />
+            </main>
+          ) : (
+            <main
+              key={projectWorkspaceKey}
+              className="flex-1 p-6 md:p-8 max-w-7xl w-full mx-auto relative"
+            >
+              {renderPage()}
+            </main>
+          )}
+        </div>
+
+        {/* Call Detail Drawer */}
+        <CallDetailDrawer
+          callId={selectedCallId}
+          callData={selectedCallData}
+          onClose={() => {
+            setSelectedCallId(null);
+            setSelectedCallData(null);
+          }}
+        />
+
+        {/* Live Call Simulator Modal */}
+        <LiveCallSimulatorModal
+          isOpen={isSimulatorOpen}
+          onClose={() => setIsSimulatorOpen(false)}
+          onCallFinished={() => {
+            loadGlobalCallingStats();
+          }}
+        />
       </div>
-
-      {/* Call Detail Drawer */}
-      <CallDetailDrawer
-        callId={selectedCallId}
-        callData={selectedCallData}
-        onClose={() => {
-          setSelectedCallId(null);
-          setSelectedCallData(null);
-        }}
-      />
-
-      {/* Live Call Simulator Modal */}
-      <LiveCallSimulatorModal
-        isOpen={isSimulatorOpen}
-        onClose={() => setIsSimulatorOpen(false)}
-        onCallFinished={() => {
-          loadGlobalCallingStats();
-        }}
-      />
-    </div>
+    </CallingSettingsProvider>
   );
 }
 

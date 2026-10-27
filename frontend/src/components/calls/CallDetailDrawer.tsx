@@ -22,6 +22,7 @@ import { ConversationTranscript } from './ConversationTranscript';
 import { SubmittedFormDetailsCard } from './SubmittedFormDetailsCard';
 import { InboundCallDetailsCard } from './InboundCallDetailsCard';
 import { api } from '../../services/api';
+import { useCallingSettings } from '../../context/CallingSettingsContext';
 
 interface CallDetailDrawerProps {
   callId: string | null;
@@ -38,6 +39,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
   onOpenLead,
   onSelectCall,
 }) => {
+  const { autoCallingEnabled } = useCallingSettings();
   const [activeCallId, setActiveCallId] = useState<string | null>(callId);
   const [call, setCall] = useState<CallSession | null>(null);
   const [recordingUrl, setRecordingUrl] = useState<string | undefined>();
@@ -344,116 +346,52 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                     </span>
                   </div>
 
-                  {/* 2-Column Grid: Left = Message Sent, Right = All Dispatch Fields */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-                    {/* Column 1: What msg sent */}
-                    <div className="bg-emerald-50/30 rounded-xl p-4 border border-emerald-200/60 space-y-3 flex flex-col justify-between">
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-zinc-900 flex items-center gap-1.5">
-                            <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>Message Sent</span>
-                          </span>
-                          <span
-                            className={`text-[10px] px-2 py-0.5 rounded font-mono font-semibold ${
-                              isWaSent
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-zinc-200 text-zinc-700'
-                            }`}
-                          >
-                            {isWaSent ? 'DELIVERED' : 'NOT SENT'}
-                          </span>
-                        </div>
-
-                        {isWaSent && messageBody ? (
-                          <div className="bg-white p-3.5 rounded-xl border border-emerald-100 text-xs text-zinc-800 leading-relaxed font-sans shadow-2xs whitespace-pre-line space-y-2">
-                            <div>{messageBody}</div>
-                            <div className="flex items-center justify-end gap-1 text-[10px] text-zinc-400 font-mono pt-1.5 border-t border-zinc-100">
-                              <span>
-                                {call.ended_at
-                                  ? new Date(call.ended_at).toLocaleTimeString([], {
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    })
-                                  : 'Delivered'}
-                              </span>
-                              <CheckCheck className="w-3.5 h-3.5 text-sky-500" />
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="bg-white p-6 rounded-xl border border-zinc-200 text-xs text-zinc-500 italic text-center">
-                            No WhatsApp message was dispatched because this call was not answered or lead did not connect.
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="text-[10px] text-zinc-500 flex items-center justify-between pt-1 border-t border-emerald-100/80">
-                        <span>
-                          To: <b className="font-mono text-zinc-800">{leadPhone}</b>
-                        </span>
-                        <span className="text-emerald-700 font-semibold">Meta Verified WhatsApp API</span>
-                      </div>
-                    </div>
-
-                    {/* Column 2: All The Fields */}
-                    <div className="bg-zinc-50 rounded-xl p-4 border border-zinc-200 space-y-3">
+                  {/* Message Sent Card */}
+                  <div className="bg-emerald-50/30 rounded-xl p-4 border border-emerald-200/60 space-y-3 flex flex-col justify-between text-xs">
+                    <div className="space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-zinc-900 flex items-center gap-1.5">
-                          <span>📋 All Dispatch Fields</span>
+                          <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>Message Sent</span>
                         </span>
-                        <span className="text-[10px] px-2 py-0.5 rounded bg-zinc-200 text-zinc-800 font-mono font-semibold">
-                          {isWaSent ? '8 FIELDS' : 'INCOMPLETE'}
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded font-mono font-semibold ${
+                            isWaSent
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-zinc-200 text-zinc-700'
+                          }`}
+                        >
+                          {isWaSent ? 'DELIVERED' : 'NOT SENT'}
                         </span>
                       </div>
 
-                      <div className="bg-white rounded-lg border border-zinc-200 divide-y divide-zinc-100 text-xs shadow-2xs">
-                        <div className="p-2.5 flex items-center justify-between">
-                          <span className="text-zinc-500">Dispatch Status:</span>
-                          <span
-                            className={`font-semibold ${
-                              isWaSent ? 'text-emerald-700' : 'text-zinc-500'
-                            }`}
-                          >
-                            {isWaSent ? 'Sent & Delivered ✅' : 'Not Sent ❌'}
-                          </span>
-                        </div>
-                        <div className="p-2.5 flex items-center justify-between">
-                          <span className="text-zinc-500">Recipient Phone:</span>
-                          <span className="font-mono font-semibold text-zinc-900">{leadPhone}</span>
-                        </div>
-                        <div className="p-2.5 flex items-center justify-between">
-                          <span className="text-zinc-500">Customer Name:</span>
-                          <span className="font-semibold text-zinc-900">{leadName}</span>
-                        </div>
-                        <div className="p-2.5 flex items-center justify-between">
-                          <span className="text-zinc-500">Call Reference:</span>
-                          <span className="font-mono text-zinc-700">{call.call_code || call.id}</span>
-                        </div>
-                        <div className="p-2.5 flex items-center justify-between">
-                          <span className="text-zinc-500">Call Outcome:</span>
-                          <span className="font-medium text-zinc-900">{normStatus}</span>
-                        </div>
-                        <div className="p-2.5 flex items-center justify-between">
-                          <span className="text-zinc-500">Requirement / Intent:</span>
-                          <span className="font-medium text-zinc-900 truncate max-w-[200px]">
-                            {reqText}
-                          </span>
-                        </div>
-                        {aptInfo && (
-                          <div className="p-2.5 flex items-center justify-between bg-emerald-50/60">
-                            <span className="text-emerald-800 font-semibold">Appointment Scheduled:</span>
-                            <span className="font-bold text-emerald-950 font-mono">{aptInfo}</span>
+                      {isWaSent && messageBody ? (
+                        <div className="bg-white p-3.5 rounded-xl border border-emerald-100 text-xs text-zinc-800 leading-relaxed font-sans shadow-2xs whitespace-pre-line space-y-2">
+                          <div>{messageBody}</div>
+                          <div className="flex items-center justify-end gap-1 text-[10px] text-zinc-400 font-mono pt-1.5 border-t border-zinc-100">
+                            <span>
+                              {call.ended_at
+                                ? new Date(call.ended_at).toLocaleTimeString([], {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })
+                                : 'Delivered'}
+                            </span>
+                            <CheckCheck className="w-3.5 h-3.5 text-sky-500" />
                           </div>
-                        )}
-                        <div className="p-2.5 flex items-center justify-between">
-                          <span className="text-zinc-500">Channel / Gateway:</span>
-                          <span className="font-mono text-zinc-700">WhatsApp Cloud API</span>
                         </div>
-                        <div className="p-2.5 flex items-center justify-between">
-                          <span className="text-zinc-500">Brochure &amp; Maps:</span>
-                          <span className="text-emerald-700 font-medium">Included &amp; Attached</span>
+                      ) : (
+                        <div className="bg-white p-6 rounded-xl border border-zinc-200 text-xs text-zinc-500 italic text-center">
+                          No WhatsApp message was dispatched because this call was not answered or lead did not connect.
                         </div>
-                      </div>
+                      )}
+                    </div>
+
+                    <div className="text-[10px] text-zinc-500 flex items-center justify-between pt-1 border-t border-emerald-100/80">
+                      <span>
+                        To: <b className="font-mono text-zinc-800">{leadPhone}</b>
+                      </span>
+                      <span className="text-emerald-700 font-semibold">Meta Verified WhatsApp API</span>
                     </div>
                   </div>
                 </div>
@@ -481,7 +419,8 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
               const isMaxReached = call.retry_status === 'MAX_RETRIES_REACHED';
               const isCompleted = call.retry_status === 'COMPLETED' || normStatus === 'Answered' || normStatus === 'Appointment Booked';
 
-              const canRetryNow = (isRetryable || isScheduled) && !isCalling && !isMaxReached && !retrying;
+              // Manual retry is ONLY available when Auto-Calling is disabled
+              const canRetryNow = !autoCallingEnabled && isRetryable && !isCalling && !isMaxReached && !retrying;
 
               return (
                 <div className="bg-white rounded-xl border border-zinc-200/80 shadow-xs p-5 space-y-4">
@@ -505,7 +444,9 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                           )}
                         </h3>
                         <p className="text-[11px] text-zinc-500">
-                          Automated retry schedule and full multi-attempt call timeline
+                          {autoCallingEnabled
+                            ? 'Auto-calling is enabled — retries are automated by the AI calling engine'
+                            : 'Auto-calling is disabled — manual retry controls active'}
                         </p>
                       </div>
                     </div>
@@ -538,7 +479,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                       {!isCalling && !isScheduled && !isMaxReached && !isCompleted && isRetryable && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-bold font-mono bg-blue-50 text-blue-700 border-blue-200">
                           <PhoneForwarded className="w-3.5 h-3.5 text-blue-600" />
-                          ELIGIBLE FOR RETRY
+                          {autoCallingEnabled ? 'QUEUED FOR AUTO-RETRY' : 'ELIGIBLE FOR MANUAL RETRY'}
                         </span>
                       )}
                     </div>
@@ -574,7 +515,9 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                         <div className="flex items-center gap-2 text-zinc-800 font-medium">
                           <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
                           <span>
-                            Call ended with <span className="font-semibold text-zinc-900">{normStatus}</span>. You can trigger an immediate retry.
+                            {autoCallingEnabled
+                              ? `Call ended with ${normStatus}. The AI Calling system is automatically scheduling this retry.`
+                              : `Call ended with ${normStatus}. You can trigger a manual AI retry below.`}
                           </span>
                         </div>
                       )}
@@ -585,9 +528,9 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                         </div>
                       )}
                       <p className="text-[11px] text-zinc-500">
-                        {canRetryNow
-                          ? 'Click "Call" to dial immediately using the Telugu AI voice assistant. Telephony is managed automatically.'
-                          : 'DevDoes AI Voice orchestrates all retries without requiring the operator to speak.'}
+                        {autoCallingEnabled
+                          ? 'Auto-Calling is active: the platform initiates retries automatically without requiring manual Call clicks.'
+                          : 'Auto-Calling is disabled: click "Call (AI Voice)" to manually initiate a new AI call attempt.'}
                       </p>
                     </div>
 
@@ -595,17 +538,18 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                       <button
                         onClick={handleManualRetry}
                         disabled={retrying}
-                        className="px-4 py-2 rounded-lg bg-zinc-900 text-white font-medium text-xs hover:bg-zinc-800 disabled:opacity-50 transition shadow-xs flex items-center justify-center gap-2 shrink-0 self-start md:self-center"
+                        className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs disabled:opacity-50 transition shadow-xs flex items-center justify-center gap-2 shrink-0 self-start md:self-center cursor-pointer"
+                        title="Initiate manual AI retry"
                       >
                         {retrying ? (
                           <>
                             <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                            <span>Dispatching...</span>
+                            <span>Calling...</span>
                           </>
                         ) : (
                           <>
-                            <RotateCcw className="w-3.5 h-3.5 text-zinc-300" />
-                            <span>{isScheduled ? 'Call Now (Skip Wait)' : 'Call (AI Voice)'}</span>
+                            <Phone className="w-3.5 h-3.5" />
+                            <span>Call (AI Voice)</span>
                           </>
                         )}
                       </button>

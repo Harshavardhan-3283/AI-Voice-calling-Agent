@@ -8,8 +8,6 @@ import {
   Settings,
   ChevronLeft,
   ChevronRight,
-  Building2,
-  ShieldCheck,
   PhoneIncoming,
   User,
   Key,
@@ -17,6 +15,7 @@ import {
   GraduationCap,
   Users,
   LayoutGrid,
+  LogOut,
 } from 'lucide-react';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { getAuthUser } from '../../services/authContext';
@@ -28,6 +27,10 @@ interface SidebarProps {
   onToggleCollapse: () => void;
   onOpenSimulator: () => void;
   liveCallActive?: boolean;
+  onLogout?: () => void;
+  isAccessApproved?: boolean;
+  hasSubmittedEnquiry?: boolean;
+  onRestrictedClick?: (itemLabel: string) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -37,6 +40,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
   onOpenSimulator: _onOpenSimulator,
   liveCallActive: _liveCallActive = false,
+  onLogout,
+  isAccessApproved = true,
+  hasSubmittedEnquiry = false,
+  onRestrictedClick,
 }) => {
   // Exact Client Dashboard Navigation Items
   const navItems = [
@@ -56,6 +63,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // Sub-admins only see pages their role/user allows for the currently selected project workspace.
   // Super Admin (and un-configured sessions) sees everything.
   const sessionUser = getAuthUser();
+
   const [currentProjectId, setCurrentProjectId] = React.useState<string>(() => {
     try {
       return localStorage.getItem('client_project_id') || 'ALL';
@@ -102,7 +110,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       }`}
     >
       {/* Platform Branding */}
-      <div className="h-16 flex items-center justify-between px-3 border-b border-zinc-800/80 shrink-0">
+      <div
+        className={`h-16 flex items-center ${
+          isCollapsed ? 'justify-center px-0' : 'justify-between px-3'
+        } border-b border-zinc-800/80 shrink-0`}
+      >
         {!isCollapsed ? (
           <>
             <div className="flex items-center gap-2.5 min-w-0">
@@ -133,20 +145,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onToggleCollapse}
-            className="w-full h-full flex items-center justify-center gap-1 text-zinc-400 hover:text-white hover:bg-zinc-900/80 rounded-lg transition group cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition cursor-pointer"
             title="Expand sidebar"
           >
-            <div className="w-8 h-8 rounded-xl bg-emerald-500 text-zinc-950 flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
-              <Bot className="w-4 h-4 text-zinc-950" />
-            </div>
-            <ChevronRight className="w-4 h-4 text-zinc-400 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all" />
+            <ChevronRight className="w-4 h-4" />
           </button>
         )}
       </div>
 
       {/* Project workspace switcher */}
       <div className="pt-3 border-b border-zinc-800/80">
-        <ProjectSwitcher isCollapsed={isCollapsed} onManageProjects={() => onSelectPage('projects')} />
+        <ProjectSwitcher
+          isCollapsed={isCollapsed}
+          onManageProjects={() => {
+            if (isAccessApproved === false) {
+              onRestrictedClick?.('Projects');
+              return;
+            }
+            onSelectPage('projects');
+          }}
+        />
       </div>
 
       {/* Main Navigation */}
@@ -190,6 +208,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div key={item.id} className="space-y-0.5">
               <button
                 onClick={() => {
+                  if (isAccessApproved === false) {
+                    onRestrictedClick?.(item.label);
+                    return;
+                  }
                   if (isInstantCall) {
                     onSelectPage(
                       currentPage === 'instant-call-manual'
@@ -219,7 +241,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span className="truncate flex-1 text-left">{item.label}</span>
                 )}
 
-                {!isCollapsed && item.badge && (
+                {!isCollapsed && item.badge && isAccessApproved && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-emerald-400 border border-emerald-500/30 font-semibold font-mono">
                     {item.badge}
                   </span>
@@ -236,7 +258,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {(!effectivePages || effectivePages['instant-call-auto'] !== false) && (
                     <button
                       type="button"
-                      onClick={() => onSelectPage('instant-call-auto')}
+                      onClick={() => {
+                        if (isAccessApproved === false) {
+                          onRestrictedClick?.('Instant Call (Auto)');
+                          return;
+                        }
+                        onSelectPage('instant-call-auto');
+                      }}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer relative ${
                         currentPage === 'instant-call' || currentPage === 'instant-call-auto'
                           ? 'bg-zinc-800/80 text-white font-semibold'
@@ -268,7 +296,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {(!effectivePages || effectivePages['instant-call-manual'] !== false) && (
                     <button
                       type="button"
-                      onClick={() => onSelectPage('instant-call-manual')}
+                      onClick={() => {
+                        if (isAccessApproved === false) {
+                          onRestrictedClick?.('Instant Call (Manual)');
+                          return;
+                        }
+                        onSelectPage('instant-call-manual');
+                      }}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer relative ${
                         currentPage === 'instant-call-manual'
                           ? 'bg-zinc-800/80 text-white font-semibold'
@@ -305,7 +339,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {(!effectivePages || effectivePages['appointments-number'] !== false) && (
                     <button
                       type="button"
-                      onClick={() => onSelectPage('appointments-number')}
+                      onClick={() => {
+                        if (isAccessApproved === false) {
+                          onRestrictedClick?.('Appointments (Number Calls)');
+                          return;
+                        }
+                        onSelectPage('appointments-number');
+                      }}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer relative ${
                         currentPage === 'appointments-number' || currentPage === 'appointments'
                           ? 'bg-zinc-800/80 text-white font-semibold'
@@ -337,7 +377,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {(!effectivePages || effectivePages['appointments-instant'] !== false) && (
                     <button
                       type="button"
-                      onClick={() => onSelectPage('appointments-instant')}
+                      onClick={() => {
+                        if (isAccessApproved === false) {
+                          onRestrictedClick?.('Appointments (Instant Call)');
+                          return;
+                        }
+                        onSelectPage('appointments-instant');
+                      }}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer relative ${
                         currentPage === 'appointments-instant'
                           ? 'bg-zinc-800/80 text-white font-semibold'
@@ -372,71 +418,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </div>
 
-      {/* Bottom Profile Section */}
-      <div className="border-t border-zinc-800/80 p-3 bg-zinc-950">
-        {!isCollapsed ? (
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 px-1 text-[11px] text-zinc-400">
-              <Building2 className="w-3.5 h-3.5 text-zinc-500" />
-              <span className="truncate font-medium">{sessionUser?.organization_name || 'Workspace'}</span>
-            </div>
-
-            <div className="flex items-center justify-between pt-1 border-t border-zinc-800/60">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-xs">
-                  {(() => {
-                    const name = sessionUser?.name || 'U';
-                    const parts = name.trim().split(/\s+/);
-                    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-                    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-                  })()}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-white truncate">
-                    {sessionUser?.name || 'User'}
-                  </div>
-                  <div className="text-[10px] text-zinc-400 truncate flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                    <span>{sessionUser?.client_role_name || (sessionUser?.is_super_admin ? 'Super Admin' : 'Sub Admin')}</span>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                onClick={() => onSelectPage('settings')}
-                className="p-1.5 text-zinc-400 hover:text-white hover:bg-zinc-800 transition rounded-lg cursor-pointer"
-                title="Client Profile"
-              >
-                <Settings className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-col items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onSelectPage('settings')}
-              className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-bold hover:bg-emerald-500 transition cursor-pointer shadow-xs"
-              title="Client Profile"
-            >
-              {(() => {
-                const name = sessionUser?.name || 'U';
-                const parts = name.trim().split(/\s+/);
-                if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-                return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-              })()}
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectPage('settings')}
-              className="p-1.5 text-zinc-400 hover:text-white hover:bg-zinc-800 transition rounded-lg cursor-pointer"
-              title="Client Profile"
-            >
-              <Settings className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
+      {/* Bottom Logout Section */}
+      {onLogout && (
+        <div className="border-t border-zinc-800/80 p-3 bg-zinc-950">
+          <button
+            type="button"
+            onClick={onLogout}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-400 hover:text-rose-400 hover:bg-zinc-900 transition group cursor-pointer ${
+              isCollapsed ? 'justify-center px-0' : ''
+            }`}
+            title="Logout"
+          >
+            <LogOut className="w-4 h-4 text-zinc-400 group-hover:text-rose-400 transition-colors shrink-0" />
+            {!isCollapsed && <span>Logout</span>}
+          </button>
+        </div>
+      )}
     </aside>
   );
 };

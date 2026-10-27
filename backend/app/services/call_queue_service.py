@@ -134,8 +134,172 @@ def _org_in_flight(db: Session, org_id: str) -> int:
     )
 
 
+def schedule_eligible_auto_retries(db: Session, org_id: Optional[str] = None) -> int:
+    """
+    Detects existing eligible Busy, Not Answered, Call Failed, and Connection Issue records
+    for organizations where auto_call_failed_attempts is enabled, and schedules them for retry.
+    """
+    from app.models.models import CallingSettings, CallSession, Lead
+    from app.services.lead_orchestrator import lead_orchestrator
+
+    now = _utcnow()
+    query = db.query(CallingSettings).filter(CallingSettings.auto_call_failed_attempts == True)
+    if org_id:
+        query = query.filter(CallingSettings.organization_id == org_id)
+
+    enabled_settings = query.all()
+    if not enabled_settings:
+        return 0
+
+    scheduled_count = 0
+    for c_set in enabled_settings:
+        o_id = c_set.organization_id
+        delay_mins = int(c_set.retry_delay_minutes or 10)
+        max_retries = int(c_set.max_retry_attempts or 3)
+
+        # Candidate calls for this organization
+        candidate_calls = (
+            db.query(CallSession)
+            .filter(CallSession.organization_id == o_id)
+            .filter(CallSession.retry_status.in_(["ELIGIBLE", "NONE", "SCHEDULED"]))
+            .all()
+        )
+
+        for call in candidate_calls:
+            # Check retryability
+            if not lead_orchestrator._is_retryable_outcome(call.outcome, call.status):
+                continue
+
+            attempt = int(call.retry_attempt or 0)
+            if attempt >= max_retries:
+                if call.retry_status != "MAX_RETRIES_REACHED":
+                    call.retry_status = "MAX_RETRIES_REACHED"
+                continue
+
+            orig_id = call.original_call_id or call.id
+
+            # Check if any other call in this chain resolved (e.g. answered, appointment booked)
+            chain_sessions = (
+                db.query(CallSession)
+                .filter(
+                    (CallSession.original_call_id == orig_id) | (CallSession.id == orig_id),
+                    CallSession.id != call.id,
+                )
+                .all()
+            )
+            has_resolved = any(
+                not lead_orchestrator._is_retryable_outcome(c.outcome, c.status)
+                for c in chain_sessions
+            )
+            if has_resolved:
+                call.retry_status = "COMPLETED"
+                continue
+
+            # Check if there is already an active QUEUED or RUNNING CallJob for this orig_id
+            active_jobs = (
+                db.query(CallJob)
+                .filter(
+                    CallJob.organization_id == o_id,
+                    CallJob.status.in_(["QUEUED", "RUNNING"]),
+                )
+                .all()
+            )
+            already_queued = any(
+                (j.payload or {}).get("original_call_id") == orig_id
+                for j in active_jobs
+            )
+            if already_queued:
+                continue
+
+            # Calculate next retry time
+            if call.next_retry_at and call.next_retry_at > now:
+                scheduled_time = call.next_retry_at
+            else:
+                scheduled_time = now + timedelta(minutes=delay_mins)
+
+            call.retry_status = "SCHEDULED"
+            call.next_retry_at = scheduled_time
+
+            phone = (call.lead.phone if call.lead else None) or call.called_number or ""
+            name = (call.lead.name if call.lead else None) or "Customer"
+            if not phone:
+                continue
+
+            job_key = f"auto_retry_{orig_id}_{attempt + 1}_{int(scheduled_time.timestamp())}"
+            auto_job = CallJob(
+                id=f"job_retry_{int(time.time())}_{uuid.uuid4().hex[:6]}",
+                organization_id=o_id,
+                project_id=call.project_id,
+                lead_id=call.lead_id,
+                phone=phone,
+                name=name,
+                status="QUEUED",
+                idempotency_key=job_key,
+                call_source=call.call_source or "INSTANT_MANUAL",
+                attempts=0,
+                max_attempts=1,
+                next_attempt_at=scheduled_time,
+                payload={
+                    "is_auto_retry": True,
+                    "original_call_id": orig_id,
+                    "retry_attempt": attempt + 1,
+                    "retry_source": "AUTOMATIC",
+                    "email": call.lead.email if call.lead else None,
+                    "city": (call.lead.company if call.lead else None) or "Hyderabad",
+                    "lead_context": (call.lead.requirement if call.lead else None) or "Auto Retry Call",
+                    "target_goal": "Book Consultation",
+                    "platform_source": "Auto Retry",
+                    "source": "Auto Retry Scheduler",
+                },
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(auto_job)
+            scheduled_count += 1
+
+    if scheduled_count > 0:
+        db.commit()
+        logger.info("[CallQueue] Automatically scheduled %d eligible retries", scheduled_count)
+    return scheduled_count
+
+
+def cancel_pending_auto_retries(db: Session, org_id: str) -> int:
+    """
+    Cancels pending QUEUED auto-retry jobs and reverts SCHEDULED calls to ELIGIBLE
+    when auto-calling is disabled for an organization.
+    """
+    from app.models.models import CallSession
+
+    now = _utcnow()
+    queued_jobs = (
+        db.query(CallJob)
+        .filter(CallJob.organization_id == org_id, CallJob.status == "QUEUED")
+        .all()
+    )
+    cancelled_jobs = 0
+    for j in queued_jobs:
+        if (j.payload or {}).get("is_auto_retry"):
+            j.status = "CANCELLED"
+            j.last_error = "Auto-calling disabled by client"
+            j.updated_at = now
+            cancelled_jobs += 1
+
+    sched_calls = (
+        db.query(CallSession)
+        .filter(CallSession.organization_id == org_id, CallSession.retry_status == "SCHEDULED")
+        .all()
+    )
+    for c in sched_calls:
+        c.retry_status = "ELIGIBLE"
+        c.next_retry_at = None
+
+    db.commit()
+    logger.info("[CallQueue] Cancelled %d pending auto-retry jobs and reset %d calls to ELIGIBLE for org %s", cancelled_jobs, len(sched_calls), org_id)
+    return cancelled_jobs
+
+
 def claim_next_jobs(db: Session, limit: int = 20) -> list[CallJob]:
-    """Claim QUEUED jobs respecting per-org concurrency."""
+    """Claim QUEUED jobs respecting per-org concurrency and auto-calling setting."""
     now = _utcnow()
     candidates = (
         db.query(CallJob)
@@ -156,11 +320,21 @@ def claim_next_jobs(db: Session, limit: int = 20) -> list[CallJob]:
             job.last_error = "Organization missing or deactivated"
             job.updated_at = now
             continue
+
         if (payload := (job.payload or {})).get("is_auto_retry"):
-            from app.models.models import CallingSettings
+            from app.models.models import CallingSettings, CallSession
             c_set = db.query(CallingSettings).filter(CallingSettings.organization_id == job.organization_id).first()
             if not c_set or not c_set.auto_call_failed_attempts:
-                # Auto-calling disabled: do not initiate queued automatic retries
+                # Auto-calling disabled: cancel this job and revert parent call to ELIGIBLE
+                job.status = "CANCELLED"
+                job.last_error = "Auto-calling disabled by client"
+                job.updated_at = now
+                orig_id = payload.get("original_call_id")
+                if orig_id:
+                    p_call = db.query(CallSession).filter(CallSession.id == orig_id).first()
+                    if p_call and p_call.retry_status == "SCHEDULED":
+                        p_call.retry_status = "ELIGIBLE"
+                        p_call.next_retry_at = None
                 continue
 
         conc = max(1, int(org.concurrency_limit or 5))
@@ -189,6 +363,39 @@ async def process_job(job_id: str) -> None:
             return
         payload = job.payload or {}
         orig_call_id = payload.get("original_call_id")
+
+        # Recheck Auto-Calling setting immediately before initiating retry
+        if payload.get("is_auto_retry"):
+            from app.models.models import CallingSettings, CallSession
+            c_set = db.query(CallingSettings).filter(CallingSettings.organization_id == job.organization_id).first()
+            if not c_set or not c_set.auto_call_failed_attempts:
+                job.status = "CANCELLED"
+                job.last_error = "Auto-calling disabled prior to initiation"
+                job.completed_at = _utcnow()
+                job.updated_at = _utcnow()
+                if orig_call_id:
+                    p_call = db.query(CallSession).filter(CallSession.id == orig_call_id).first()
+                    if p_call and p_call.retry_status in ("CALLING", "SCHEDULED"):
+                        p_call.retry_status = "ELIGIBLE"
+                        p_call.next_retry_at = None
+                db.commit()
+                logger.info("[CallQueue] Aborted auto-retry job %s: auto-calling disabled by client", job.id)
+                return
+
+            # Check if call chain was already resolved
+            if orig_call_id:
+                from app.models.models import CallSession
+                chain_calls = db.query(CallSession).filter(
+                    (CallSession.original_call_id == orig_call_id) | (CallSession.id == orig_call_id)
+                ).all()
+                if any(not lead_orchestrator._is_retryable_outcome(c.outcome, c.status) for c in chain_calls):
+                    job.status = "COMPLETED"
+                    job.completed_at = _utcnow()
+                    job.updated_at = _utcnow()
+                    db.commit()
+                    logger.info("[CallQueue] Aborted auto-retry job %s: lead already engaged or appointment booked", job.id)
+                    return
+
         if orig_call_id:
             from app.models.models import CallSession
             p_call = db.query(CallSession).filter(CallSession.id == orig_call_id).first()
@@ -265,8 +472,12 @@ async def _worker_loop() -> None:
         db = SessionLocal()
         try:
             recover_stale_jobs(db)
+            schedule_eligible_auto_retries(db)
             jobs = claim_next_jobs(db, limit=10)
             job_ids = [j.id for j in jobs]
+        except Exception as err:
+            logger.exception("[CallQueue] Worker tick error: %s", err)
+            job_ids = []
         finally:
             db.close()
 

@@ -5,11 +5,12 @@ import logging
 import random
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional, Tuple
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.firebase import get_firestore_client
-from app.models.models import Lead, CallSession, ConversationMessage, CallOutcomeIntelligence, Appointment, CallRecording
+from app.models.models import Lead, CallSession, ConversationMessage, CallOutcomeIntelligence, Appointment, CallRecording, Organization
 from app.services.plivo_service import plivo_service
 from app.services.sarvam_service import sarvam_service
 from app.services.livekit_service import livekit_service
@@ -56,6 +57,15 @@ class LeadOrchestrator:
         5. Saves multi-turn messages, recording & intelligence directly to SQL and Firestore
         6. Creates Appointment if agreed
         """
+        # Enforce subscription access approval
+        if organization_id:
+            org = db_sql.query(Organization).filter(Organization.id == organization_id).first()
+            if org and not getattr(org, "is_access_approved", True):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Subscription access pending administrator approval. Operational calling is locked until approved.",
+                )
+
         now = datetime.now(timezone.utc)
         clean_phone = phone.strip()
         if not clean_phone.startswith("+") and len(clean_phone) == 10:
@@ -504,7 +514,6 @@ class LeadOrchestrator:
                 logger.warning(f"[Firestore] Instant dial sync notice: {e}")
 
         # 7. Post-Call Follow-up Automation (WhatsApp / SMS) — never fails the call flow
-        from app.models.models import Organization
         from app.services.follow_up_service import follow_up_service
 
         org_record = db_sql.query(Organization).filter((Organization.id == org_id) | (Organization.slug == org_id)).first()

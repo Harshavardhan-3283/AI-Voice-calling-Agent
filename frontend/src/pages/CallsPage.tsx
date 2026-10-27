@@ -181,8 +181,9 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
   }, [orgId, searchQuery, sourceFilter, fetchRange.from, fetchRange.to]);
 
   const handleRefresh = () => {
-    // Month filter always resets to None on refresh
+    // Reset filters to today / default on refresh
     setSelectedMonth(null);
+    setSelectedDay(localYMD());
     loadCalls();
   };
 

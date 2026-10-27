@@ -64,8 +64,8 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
   const [currentTab, setCurrentTab] = useState<'number' | 'instant'>(activeTab);
   const [instantSubFilter, setInstantSubFilter] = useState<'ALL' | 'AUTO' | 'MANUAL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  /** YYYY-MM-DD or 'ALL' — same day filter as Number / Instant call lists */
-  const [dayFilter, setDayFilter] = useState<string>('ALL');
+  /** YYYY-MM-DD or 'ALL' — defaults to Today on load/refresh */
+  const [dayFilter, setDayFilter] = useState<string>(() => localYMD());
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -206,8 +206,12 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
             Excel
           </button>
           <button
-            onClick={loadAppointments}
-            className="flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50"
+            onClick={() => {
+              setDayFilter(localYMD());
+              loadAppointments();
+            }}
+            className="flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 cursor-pointer"
+            title="Refresh records (resets to today)"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -283,9 +287,9 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
           <button
             type="button"
             onClick={() => setDayFilter('ALL')}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
               dayFilter === 'ALL'
-                ? 'bg-zinc-900 text-white border-zinc-900'
+                ? 'bg-zinc-900 text-white border-zinc-900 shadow-2xs'
                 : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
             }`}
           >

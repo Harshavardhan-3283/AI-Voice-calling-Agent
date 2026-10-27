@@ -79,6 +79,8 @@ class Organization(Base):
     timezone = Column(String(64), default="Asia/Kolkata")
     business_hours_start = Column(String(10), default="09:00")
     business_hours_end = Column(String(10), default="19:00")
+    is_access_approved = Column(Boolean, default=True)  # True for seeded orgs; False for new signups pending approval
+    subscription_status = Column(String(32), default="ACTIVE")  # ACTIVE, PENDING_APPROVAL, SUSPENDED
     created_at = Column(DateTime, default=utc_now)
 
     projects = relationship("Project", back_populates="organization", cascade="all, delete-orphan")
@@ -90,6 +92,7 @@ class Organization(Base):
     appointments = relationship("Appointment", back_populates="organization", cascade="all, delete-orphan")
     agent_configs = relationship("AgentConfig", back_populates="organization", cascade="all, delete-orphan")
     knowledge_documents = relationship("KnowledgeDocument", back_populates="organization", cascade="all, delete-orphan")
+    enquiries = relationship("SubscriptionEnquiry", back_populates="organization", cascade="all, delete-orphan")
 
 
 class ClientRole(Base):
@@ -610,4 +613,35 @@ class FollowUpMessage(Base):
     delivered_at = Column(DateTime, nullable=True)
 
     organization = relationship("Organization")
+
+
+class SubscriptionEnquiry(Base):
+    """Client subscription access request enquiry (mirrored in Firestore)."""
+    __tablename__ = "subscription_enquiries"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=True, index=True)
+    user_id = Column(String(64), ForeignKey("users.id"), nullable=True, index=True)
+
+    account_type = Column(String(32), default="COMPANY")  # COMPANY | INDIVIDUAL
+    company_name = Column(String(255), nullable=True)
+    contact_name = Column(String(255), nullable=True)
+    mobile_number = Column(String(32), nullable=False)
+    email_address = Column(String(255), nullable=False)
+    company_address = Column(Text, nullable=True)
+
+    selected_plan = Column(String(64), default="Growth")  # Starter, Growth, Business
+    subscription_amount = Column(String(64), default="₹7,999")
+    billing_period = Column(String(32), default="Monthly")
+
+    status = Column(String(32), default="PENDING")  # PENDING, UNDER_REVIEW, APPROVED, REJECTED
+    admin_notes = Column(Text, nullable=True)
+    reviewed_by = Column(String(128), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    organization = relationship("Organization", back_populates="enquiries")
+    user = relationship("User")
 

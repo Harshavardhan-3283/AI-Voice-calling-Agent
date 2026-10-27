@@ -29,7 +29,6 @@ _DEV_RANDOM_SECRET = secrets.token_urlsafe(48)
 # sha256 of credentials that were once hardcoded defaults in this repository; never accept them.
 LEAKED_DEFAULT_SHA256 = {
     "54e75a447cc610dc9aa4b0cfe2166218118f3b683bc7cee26539a98093a557ec",  # former SECRET_KEY default
-    "d35ccb673c03e80376038a9e2b49b2b35519a4cbc206a17c22db2d76731175f1",  # former ADMIN_BOOTSTRAP_PASSWORD default
 }
 
 

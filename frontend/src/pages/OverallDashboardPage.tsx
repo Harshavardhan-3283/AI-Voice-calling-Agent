@@ -88,41 +88,41 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
     const s = (status || '').toUpperCase();
     if (s === 'PAID') {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
           Paid
         </span>
       );
     }
     if (s === 'PENDING') {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-          <Clock3 className="w-3.5 h-3.5 text-amber-600" />
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+          <Clock3 className="w-3 h-3 text-amber-600" />
           Pending
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-        <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+        <AlertCircle className="w-3 h-3 text-rose-600" />
         {status || 'Due'}
       </span>
     );
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-zinc-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-zinc-950">Overall Dashboard</h1>
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-zinc-900 text-white tracking-wide uppercase">
+          <div className="flex items-center gap-2">
+            <h2 className="text-xl font-bold tracking-tight text-zinc-950">Overall Dashboard</h2>
+            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-zinc-900 text-white tracking-wider uppercase">
               Super Admin
             </span>
           </div>
-          <p className="text-sm text-zinc-500 mt-1">
-            Consolidated project records, call volume breakdown, and monthly & yearly billing details.
+          <p className="text-xs text-zinc-600 mt-0.5">
+            Consolidated project records, call volume breakdown, and monthly &amp; yearly billing details.
           </p>
         </div>
 
@@ -131,7 +131,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
             type="button"
             onClick={() => loadData(true)}
             disabled={loading || refreshing}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium text-zinc-700 bg-white border border-zinc-200 hover:bg-zinc-50 transition shadow-2xs disabled:opacity-50 cursor-pointer"
+            className="flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition shadow-2xs disabled:opacity-50 cursor-pointer"
             title="Refresh statistics and records"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-emerald-600' : 'text-zinc-500'}`} />
@@ -141,18 +141,18 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
       </div>
 
       {/* Filter Row & View Mode Switcher */}
-      <div className="bg-white rounded-xl border border-zinc-200 p-4 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white rounded-xl border border-zinc-200/80 p-3 sm:p-3.5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           {/* Project Filter */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
-              <FolderKanban className="w-3.5 h-3.5 text-zinc-400" />
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
+              <FolderKanban className="w-3 h-3 text-zinc-400" />
               Project:
             </span>
             <select
               value={selectedProjectId}
               onChange={(e) => setSelectedProjectId(e.target.value)}
-              className="text-xs font-medium bg-zinc-50 text-zinc-900 border border-zinc-200 rounded-lg px-3 py-2 focus:outline-hidden focus:ring-2 focus:ring-zinc-900 cursor-pointer"
+              className="text-xs font-medium bg-zinc-50 text-zinc-900 border border-zinc-200 rounded-lg px-2.5 py-1.5 focus:outline-hidden focus:ring-1 focus:ring-zinc-900 cursor-pointer"
             >
               {projects.map((proj) => (
                 <option key={proj.id} value={proj.id}>
@@ -163,15 +163,15 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           </div>
 
           {/* Status Filter (Dropdown) */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
-              <Filter className="w-3.5 h-3.5 text-zinc-400" />
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
+              <Filter className="w-3 h-3 text-zinc-400" />
               Status:
             </span>
             <select
               value={selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
-              className="text-xs font-medium bg-zinc-50 text-zinc-900 border border-zinc-200 rounded-lg px-3 py-2 focus:outline-hidden focus:ring-2 focus:ring-zinc-900 cursor-pointer"
+              className="text-xs font-medium bg-zinc-50 text-zinc-900 border border-zinc-200 rounded-lg px-2.5 py-1.5 focus:outline-hidden focus:ring-1 focus:ring-zinc-900 cursor-pointer"
             >
               <option value="ALL">All</option>
               <option value="PAID">Paid</option>
@@ -181,11 +181,11 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
         </div>
 
         {/* View Mode Switcher Toggle */}
-        <div className="flex items-center self-start md:self-auto bg-zinc-100 p-1 rounded-lg border border-zinc-200">
+        <div className="flex items-center self-start md:self-auto bg-zinc-100 p-0.5 rounded-lg border border-zinc-200">
           <button
             type="button"
             onClick={() => setViewMode('monthly')}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer ${
               viewMode === 'monthly'
                 ? 'bg-zinc-900 text-white font-semibold shadow-2xs'
                 : 'text-zinc-600 hover:text-zinc-900'
@@ -196,7 +196,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           <button
             type="button"
             onClick={() => setViewMode('yearly')}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer ${
               viewMode === 'yearly'
                 ? 'bg-zinc-900 text-white font-semibold shadow-2xs'
                 : 'text-zinc-600 hover:text-zinc-900'
@@ -209,7 +209,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
 
       {/* Error Notice */}
       {error && (
-        <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-3 text-rose-800 text-xs">
+        <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2.5 text-rose-800 text-xs">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
           <div className="flex-1">
             <span className="font-semibold">Error loading records:</span> {error}
@@ -225,27 +225,27 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
       )}
 
       {/* Over All Projects Stats (KPI Cards) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: All Calls */}
-        <div className="bg-white rounded-xl border border-zinc-200 p-5 shadow-2xs hover:border-zinc-300 transition">
+        <div className="bg-white rounded-xl border border-zinc-200/80 p-3.5 shadow-sm hover:border-zinc-300 transition">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">All Calls</span>
-            <div className="w-8 h-8 rounded-lg bg-zinc-100 flex items-center justify-center text-zinc-700">
-              <PhoneCall className="w-4 h-4" />
+            <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">All Calls</span>
+            <div className="w-7 h-7 rounded-lg bg-zinc-100 flex items-center justify-center text-zinc-700">
+              <PhoneCall className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-zinc-950">
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-lg font-bold text-zinc-950 font-mono">
               {stats.all_calls.toLocaleString()}
             </span>
-            <span className="text-xs text-zinc-500 font-medium">calls recorded</span>
+            <span className="text-[11px] text-zinc-500 font-medium">calls recorded</span>
           </div>
-          <div className="mt-3 pt-3 border-t border-zinc-100 flex items-center gap-3 text-xs">
-            <span className="inline-flex items-center gap-1 font-medium text-sky-700 bg-sky-50 px-2 py-0.5 rounded">
+          <div className="mt-2.5 pt-2.5 border-t border-zinc-100 flex items-center gap-2 text-[11px]">
+            <span className="inline-flex items-center gap-1 font-medium text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded text-[10px]">
               <PhoneIncoming className="w-3 h-3 text-sky-600" />
               Number: {stats.number_calls}
             </span>
-            <span className="inline-flex items-center gap-1 font-medium text-amber-700 bg-amber-50 px-2 py-0.5 rounded">
+            <span className="inline-flex items-center gap-1 font-medium text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded text-[10px]">
               <Zap className="w-3 h-3 text-amber-600" />
               Instant: {stats.instant_calls}
             </span>
@@ -253,38 +253,38 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
         </div>
 
         {/* Card 2: Duration */}
-        <div className="bg-white rounded-xl border border-zinc-200 p-5 shadow-2xs hover:border-zinc-300 transition">
+        <div className="bg-white rounded-xl border border-zinc-200/80 p-3.5 shadow-sm hover:border-zinc-300 transition">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Total Duration</span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-700">
-              <Clock className="w-4 h-4" />
+            <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Total Duration</span>
+            <div className="w-7 h-7 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-700">
+              <Clock className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-zinc-950">{stats.total_duration}</span>
-            <span className="text-xs text-zinc-500 font-medium">
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-lg font-bold text-zinc-950 font-mono">{stats.total_duration}</span>
+            <span className="text-[11px] text-zinc-500 font-medium">
               ({Math.round(stats.total_duration_seconds / 60)} billable mins)
             </span>
           </div>
-          <div className="mt-3 pt-3 border-t border-zinc-100 flex items-center justify-between text-xs text-zinc-500">
+          <div className="mt-2.5 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
             <span>Voice calling usage</span>
             <span className="font-semibold text-zinc-800">100% completed</span>
           </div>
         </div>
 
         {/* Card 3: Total Bill */}
-        <div className="bg-white rounded-xl border border-zinc-200 p-5 shadow-2xs hover:border-zinc-300 transition">
+        <div className="bg-white rounded-xl border border-zinc-200/80 p-3.5 shadow-sm hover:border-zinc-300 transition">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Total Billed</span>
-            <div className="w-8 h-8 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-700">
-              <CreditCard className="w-4 h-4" />
+            <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Total Billed</span>
+            <div className="w-7 h-7 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-700">
+              <CreditCard className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-zinc-950">{formatCurrency(stats.total_bill)}</span>
-            <span className="text-xs text-zinc-500 font-medium">incl. 18% GST</span>
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-lg font-bold text-zinc-950 font-mono">{formatCurrency(stats.total_bill)}</span>
+            <span className="text-[11px] text-zinc-500 font-medium">incl. 18% GST</span>
           </div>
-          <div className="mt-3 pt-3 border-t border-zinc-100 flex items-center justify-between text-xs text-zinc-500">
+          <div className="mt-2.5 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
             <span>Org base rate</span>
             <span className="font-semibold text-zinc-800">
               ₹{(data?.applied_rate_per_minute || 4.5).toFixed(2)}/min
@@ -293,23 +293,23 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
         </div>
 
         {/* Card 4: Paid vs Pending */}
-        <div className="bg-white rounded-xl border border-zinc-200 p-5 shadow-2xs hover:border-zinc-300 transition">
+        <div className="bg-white rounded-xl border border-zinc-200/80 p-3.5 shadow-sm hover:border-zinc-300 transition">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Settlement Overview</span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-700">
-              <CheckCircle2 className="w-4 h-4" />
+            <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Settlement Overview</span>
+            <div className="w-7 h-7 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-700">
+              <CheckCircle2 className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-emerald-600">
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-lg font-bold text-emerald-600 font-mono">
               {formatCurrency(stats.total_paid)}
             </span>
-            <span className="text-xs text-zinc-500 font-medium">Paid</span>
+            <span className="text-[11px] text-zinc-500 font-medium">Paid</span>
           </div>
-          <div className="mt-3 pt-3 border-t border-zinc-100 flex items-center justify-between text-xs">
+          <div className="mt-2.5 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px]">
             <span className="text-zinc-500">Pending settlement:</span>
             <span
-              className={`font-semibold ${
+              className={`font-semibold font-mono ${
                 stats.total_pending > 0 ? 'text-amber-600' : 'text-zinc-700'
               }`}
             >
@@ -320,22 +320,22 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
       </div>
 
       {/* Main Records Table Section */}
-      <div className="bg-white rounded-xl border border-zinc-200 overflow-hidden shadow-2xs">
+      <div className="bg-white rounded-xl border border-zinc-200/80 overflow-hidden shadow-sm">
         {/* Table Section Header */}
-        <div className="p-4 sm:p-5 border-b border-zinc-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-zinc-50/60">
+        <div className="px-4 py-3 border-b border-zinc-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 bg-zinc-50/70">
           <div>
-            <h2 className="text-base font-bold text-zinc-950 flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-zinc-600" />
+            <h2 className="text-xs font-bold text-zinc-950 flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-zinc-500" />
               {viewMode === 'monthly' ? 'Monthly Billing & Usage Records' : 'Yearly Billing & Usage Records'}
             </h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
+            <p className="text-[11px] text-zinc-500 mt-0.5">
               {selectedProjectId === 'ALL'
                 ? 'Showing consolidated records across all configured projects'
                 : `Filtered for project: ${data?.selected_project_name || selectedProjectId}`}
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-zinc-500 bg-white border border-zinc-200 px-2.5 py-1 rounded-md">
+            <span className="text-[11px] font-medium text-zinc-600 bg-white border border-zinc-200 px-2 py-0.5 rounded-md">
               {viewMode === 'monthly'
                 ? `${data?.monthly_records?.length || 0} Months`
                 : `${data?.yearly_records?.length || 0} Years`}
@@ -345,8 +345,8 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
 
         {/* Loading Skeleton */}
         {loading && (
-          <div className="p-12 text-center">
-            <RefreshCw className="w-6 h-6 animate-spin text-zinc-400 mx-auto mb-2" />
+          <div className="p-10 text-center">
+            <RefreshCw className="w-5 h-5 animate-spin text-zinc-400 mx-auto mb-2" />
             <p className="text-xs text-zinc-500">Loading overall billing records...</p>
           </div>
         )}
@@ -356,21 +356,21 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-zinc-200 bg-zinc-50 text-[11px] font-semibold text-zinc-600 uppercase tracking-wider">
-                  <th className="py-3 px-4">Month</th>
-                  <th className="py-3 px-4 text-center">All calls</th>
-                  <th className="py-3 px-4 text-center">Number</th>
-                  <th className="py-3 px-4 text-center">Instant</th>
-                  <th className="py-3 px-4 text-right">Duration</th>
-                  <th className="py-3 px-4 text-right">Bill</th>
-                  <th className="py-3 px-4 text-center">Status</th>
-                  <th className="py-3 px-4">Payment</th>
+                <tr className="border-b border-zinc-200 bg-zinc-50/80 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">
+                  <th className="py-2.5 px-3">Month</th>
+                  <th className="py-2.5 px-3 text-center">All calls</th>
+                  <th className="py-2.5 px-3 text-center">Number</th>
+                  <th className="py-2.5 px-3 text-center">Instant</th>
+                  <th className="py-2.5 px-3 text-right">Duration</th>
+                  <th className="py-2.5 px-3 text-right">Bill</th>
+                  <th className="py-2.5 px-3 text-center">Status</th>
+                  <th className="py-2.5 px-3">Payment</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 text-xs">
                 {(data?.monthly_records || []).length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-zinc-500 text-xs">
+                    <td colSpan={8} className="py-10 text-center text-zinc-500 text-xs">
                       No monthly billing records found for the selected filters.
                     </td>
                   </tr>
@@ -380,33 +380,33 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
                       key={row.period_key || idx}
                       className="hover:bg-zinc-50/80 transition-colors"
                     >
-                      <td className="py-3 px-4 font-semibold text-zinc-950 flex items-center gap-2">
+                      <td className="py-2.5 px-3 font-semibold text-zinc-950 flex items-center gap-1.5">
                         <Calendar className="w-3.5 h-3.5 text-zinc-400" />
                         <span>{row.period}</span>
                       </td>
-                      <td className="py-3 px-4 text-center font-bold text-zinc-900">
+                      <td className="py-2.5 px-3 text-center font-bold text-zinc-900 font-mono">
                         {row.all_calls}
                       </td>
-                      <td className="py-3 px-4 text-center text-zinc-600">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 font-mono text-[11px]">
+                      <td className="py-2.5 px-3 text-center text-zinc-600">
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700 font-mono text-[10px]">
                           {row.number_calls}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-center text-zinc-600">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-mono text-[11px]">
+                      <td className="py-2.5 px-3 text-center text-zinc-600">
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-mono text-[10px]">
                           {row.instant_calls}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right font-medium text-zinc-700">
+                      <td className="py-2.5 px-3 text-right font-medium text-zinc-700 font-mono">
                         {row.duration}
                       </td>
-                      <td className="py-3 px-4 text-right font-bold text-zinc-950">
+                      <td className="py-2.5 px-3 text-right font-bold text-zinc-950 font-mono">
                         {formatCurrency(row.bill)}
                       </td>
-                      <td className="py-3 px-4 text-center">
+                      <td className="py-2.5 px-3 text-center">
                         {renderStatusBadge(row.status)}
                       </td>
-                      <td className="py-3 px-4 font-medium text-zinc-600">
+                      <td className="py-2.5 px-3 font-medium text-zinc-600">
                         {row.payment || '—'}
                       </td>
                     </tr>
@@ -422,22 +422,22 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-zinc-200 bg-zinc-50 text-[11px] font-semibold text-zinc-600 uppercase tracking-wider">
-                  <th className="py-3 px-4">Year</th>
-                  <th className="py-3 px-4 text-center">All calls</th>
-                  <th className="py-3 px-4 text-center">Number</th>
-                  <th className="py-3 px-4 text-center">Instant</th>
-                  <th className="py-3 px-4 text-right">Duration</th>
-                  <th className="py-3 px-4 text-right">Bill</th>
-                  <th className="py-3 px-4 text-center">Status</th>
-                  <th className="py-3 px-4">Payment</th>
-                  <th className="py-3 px-4 text-right">Action</th>
+                <tr className="border-b border-zinc-200 bg-zinc-50/80 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">
+                  <th className="py-2.5 px-3">Year</th>
+                  <th className="py-2.5 px-3 text-center">All calls</th>
+                  <th className="py-2.5 px-3 text-center">Number</th>
+                  <th className="py-2.5 px-3 text-center">Instant</th>
+                  <th className="py-2.5 px-3 text-right">Duration</th>
+                  <th className="py-2.5 px-3 text-right">Bill</th>
+                  <th className="py-2.5 px-3 text-center">Status</th>
+                  <th className="py-2.5 px-3">Payment</th>
+                  <th className="py-2.5 px-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 text-xs">
                 {(data?.yearly_records || []).length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-zinc-500 text-xs">
+                    <td colSpan={9} className="py-10 text-center text-zinc-500 text-xs">
                       No yearly billing records found for the selected filters.
                     </td>
                   </tr>
@@ -447,40 +447,40 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
                       key={row.period_key || idx}
                       className="hover:bg-zinc-50/80 transition-colors"
                     >
-                      <td className="py-3 px-4 font-bold text-zinc-950 flex items-center gap-2">
+                      <td className="py-2.5 px-3 font-bold text-zinc-950 flex items-center gap-1.5">
                         <TrendingUp className="w-3.5 h-3.5 text-zinc-400" />
                         <span>{row.year}</span>
                       </td>
-                      <td className="py-3 px-4 text-center font-bold text-zinc-900">
+                      <td className="py-2.5 px-3 text-center font-bold text-zinc-900 font-mono">
                         {row.all_calls}
                       </td>
-                      <td className="py-3 px-4 text-center text-zinc-600">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 font-mono text-[11px]">
+                      <td className="py-2.5 px-3 text-center text-zinc-600">
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700 font-mono text-[10px]">
                           {row.number_calls}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-center text-zinc-600">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-mono text-[11px]">
+                      <td className="py-2.5 px-3 text-center text-zinc-600">
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-mono text-[10px]">
                           {row.instant_calls}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right font-medium text-zinc-700">
+                      <td className="py-2.5 px-3 text-right font-medium text-zinc-700 font-mono">
                         {row.duration}
                       </td>
-                      <td className="py-3 px-4 text-right font-bold text-zinc-950">
+                      <td className="py-2.5 px-3 text-right font-bold text-zinc-950 font-mono">
                         {formatCurrency(row.bill)}
                       </td>
-                      <td className="py-3 px-4 text-center">
+                      <td className="py-2.5 px-3 text-center">
                         {renderStatusBadge(row.status)}
                       </td>
-                      <td className="py-3 px-4 font-medium text-zinc-600">
+                      <td className="py-2.5 px-3 font-medium text-zinc-600">
                         {row.payment || '—'}
                       </td>
-                      <td className="py-3 px-4 text-right">
+                      <td className="py-2.5 px-3 text-right">
                         <button
                           type="button"
                           onClick={() => setViewMode('monthly')}
-                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold text-zinc-900 bg-zinc-100 hover:bg-zinc-200 transition cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold text-zinc-900 bg-zinc-100 hover:bg-zinc-200 transition cursor-pointer"
                         >
                           <span>View Monthly</span>
                           <ArrowRight className="w-3 h-3" />

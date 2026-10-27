@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Lock, Mail, Building, User, Sparkles, Check } from 'lucide-react';
+import { Lock, Mail, Building, User, Sparkles, Check, Eye, EyeOff } from 'lucide-react';
 import { api } from '../services/api';
 import { persistSession } from '../services/authContext';
 
@@ -50,12 +50,15 @@ const PLAN_MAP: Record<string, PlanMeta> = {
 export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
+  const [customPrice, setCustomPrice] = useState<string | null>(null);
 
   // Form states
   const [name, setName] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,6 +66,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
     try {
       const searchParams = new URLSearchParams(window.location.search);
       const urlPlan = searchParams.get('plan') || searchParams.get('plan_id');
+      const urlPrice = searchParams.get('price');
       const urlMode = searchParams.get('mode');
       const isSignupPath = window.location.pathname.includes('/signup') || window.location.hash.includes('signup');
 
@@ -75,8 +79,21 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
         if (storedPlan) setSelectedPlan(storedPlan);
       }
 
-      if (urlMode === 'signup' || isSignupPath) {
+      if (urlPrice) {
+        setCustomPrice(urlPrice);
+        localStorage.setItem('selected_subscription_price', urlPrice);
+      } else {
+        const storedPrice = localStorage.getItem('selected_subscription_price');
+        if (storedPrice) setCustomPrice(storedPrice);
+      }
+
+      // Plans / explicit signup → create account. Landing "Sign in" → login only (no create-account path).
+      if (urlMode === 'login') {
+        setMode('login');
+      } else if (urlMode === 'signup' || isSignupPath || Boolean(urlPlan)) {
         setMode('signup');
+      } else {
+        setMode('login');
       }
     } catch {
       /* ignore */
@@ -108,7 +125,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
         email: email.trim(),
         password,
         business_name: businessName.trim() || undefined,
-        plan: selectedPlan || 'basic',
+        plan: selectedPlan || 'growth',
+        price: customPrice || (selectedPlan ? PLAN_MAP[selectedPlan]?.price : undefined),
       });
       persistSession(res);
       onLoggedIn(false);
@@ -119,14 +137,30 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
     }
   };
 
-  const planInfo = selectedPlan ? PLAN_MAP[selectedPlan] || PLAN_MAP['basic'] : null;
+  const basePlan = selectedPlan ? PLAN_MAP[selectedPlan] || PLAN_MAP['growth'] : null;
+  const planInfo = basePlan
+    ? {
+        ...basePlan,
+        price: customPrice ? (customPrice.includes('/') ? customPrice : `${customPrice} / month`) : basePlan.price,
+      }
+    : null;
 
   return (
-    <div className="min-h-screen bg-zinc-100 flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 shadow-sm p-6 sm:p-8 space-y-6">
+    <div className="min-h-screen bg-zinc-100 flex items-center justify-center p-4">
+      <div className="w-full max-w-sm bg-white rounded-xl border border-zinc-200 shadow-sm p-5 sm:p-6 space-y-4">
         
-        {/* Selected Plan Banner (if arriving from pricing or subscribe CTA) */}
-        {planInfo && (
+        {/* Top bar back to landing website */}
+        <div className="flex items-center justify-between">
+          <a
+            href={(import.meta.env.VITE_LANDING_URL as string | undefined) || 'http://localhost:5000'}
+            className="text-[11px] text-zinc-500 hover:text-zinc-900 transition font-medium"
+          >
+            ← Back to website
+          </a>
+        </div>
+
+        {/* Selected Plan Banner — signup / pricing CTA only */}
+        {mode === 'signup' && planInfo && (
           <div className="rounded-xl bg-emerald-50 border border-emerald-200/80 p-3.5 flex items-start gap-3">
             <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 mt-0.5">
               <Sparkles className="w-4 h-4" />
@@ -149,13 +183,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
 
         {/* Header Title */}
         <div className="space-y-1 text-center">
-          <h1 className="text-xl font-bold text-zinc-900">
+          <h1 className="text-lg font-bold text-zinc-900 tracking-tight">
             {mode === 'login' ? 'Client Portal Sign In' : 'Create Your Account'}
           </h1>
-          <p className="text-xs text-zinc-500">
+          <p className="text-[11px] text-zinc-500 leading-relaxed">
             {mode === 'login'
-              ? 'Enter your registered credentials to access your voice calling workspace.'
-              : 'Get started in seconds with autonomous AI voice calling.'}
+              ? 'Sign in with your registered email and password.'
+              : 'Create your account to continue with the selected plan.'}
           </p>
         </div>
 
@@ -189,22 +223,31 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
               <div className="relative">
                 <Lock className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Your account password"
-                  className="w-full pl-10 pr-3 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+                  className="w-full pl-10 pr-10 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-600 transition rounded-md cursor-pointer"
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                  tabIndex={-1}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition cursor-pointer shadow-xs"
+              className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition cursor-pointer"
             >
-              {loading ? 'Signing in…' : planInfo ? `Sign In & Continue with ${planInfo.name}` : 'Sign In'}
+              {loading ? 'Signing in…' : 'Sign In'}
             </button>
           </form>
         ) : (
@@ -258,14 +301,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
               <div className="relative">
                 <Lock className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
-                  type="password"
+                  type={showSignupPassword ? 'text' : 'password'}
                   required
                   minLength={8}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Create a strong password"
-                  className="w-full pl-10 pr-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+                  className="w-full pl-10 pr-10 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowSignupPassword(!showSignupPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-600 transition rounded-md cursor-pointer"
+                  title={showSignupPassword ? 'Hide password' : 'Show password'}
+                  tabIndex={-1}
+                >
+                  {showSignupPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
@@ -279,32 +331,21 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
           </form>
         )}
 
-        {/* Footer switcher */}
-        <div className="pt-2 border-t border-zinc-100 text-center text-xs text-zinc-500">
-          {mode === 'login' ? (
-            <p>
-              New to AI Calling?{' '}
-              <button
-                type="button"
-                onClick={() => { setMode('signup'); setError(null); }}
-                className="font-bold text-zinc-900 underline hover:text-black cursor-pointer"
-              >
-                Create an account
-              </button>
-            </p>
-          ) : (
+        {/* Signup-only footer — login from landing has no "Create an account" */}
+        {mode === 'signup' && (
+          <div className="pt-2 border-t border-zinc-100 text-center text-xs text-zinc-500">
             <p>
               Already have an account?{' '}
               <button
                 type="button"
                 onClick={() => { setMode('login'); setError(null); }}
-                className="font-bold text-zinc-900 underline hover:text-black cursor-pointer"
+                className="font-semibold text-zinc-900 underline hover:text-black cursor-pointer"
               >
                 Sign in here
               </button>
             </p>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

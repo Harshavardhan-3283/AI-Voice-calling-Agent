@@ -350,6 +350,15 @@ async def retry_call(
 
     call = _owned_call(db, call_id, org_id)
 
+    # 0. Check Auto-Calling Setting: manual retry only available when Auto-Calling is disabled
+    from app.models.models import CallingSettings
+    c_set = db.query(CallingSettings).filter(CallingSettings.organization_id == org_id).first()
+    if c_set and c_set.auto_call_failed_attempts:
+        raise HTTPException(
+            status_code=400,
+            detail="Auto-calling is enabled for this organization. Calls are scheduled and retried automatically by the AI calling system. Manual retry is available only when Auto-Calling is disabled."
+        )
+
     # 1. Eligibility Check
     if not lead_orchestrator._is_retryable_outcome(call.outcome, call.status):
         raise HTTPException(

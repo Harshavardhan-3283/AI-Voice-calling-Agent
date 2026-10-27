@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldCheck, AlertCircle, Bot } from 'lucide-react';
+import { ShieldCheck, AlertCircle, Bot, Eye, EyeOff } from 'lucide-react';
 import { api } from '../../services/api';
 import { clearAdminSession, persistAdminSession } from '../../services/adminAuth';
 
@@ -10,6 +10,7 @@ interface AdminLoginPageProps {
 export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoggedIn }) => {
   const [email, setEmail] = useState('kondasaniharshavardhan@gmail.com');
   const [password, setPassword] = useState('Harsha@3283');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const handleSubmit = async (e: React.FormEvent) => {
@@ -69,16 +70,27 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoggedIn }) =>
               className="mt-1 w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-700 text-white text-sm focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
             />
           </label>
-          <label className="block text-xs text-zinc-400">
-            Password
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              className="mt-1 w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-700 text-white text-sm focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
-            />
-          </label>
+          <div className="block text-xs text-zinc-400">
+            <span className="block mb-1">Password</span>
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                className="w-full pl-3 pr-10 py-2.5 rounded-xl bg-zinc-950 border border-zinc-700 text-white text-sm focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-200 transition rounded-md cursor-pointer"
+                title={showPassword ? 'Hide password' : 'Show password'}
+                tabIndex={-1}
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
           <button
             type="submit"
             disabled={loading}

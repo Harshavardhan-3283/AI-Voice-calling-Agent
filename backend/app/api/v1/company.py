@@ -14,7 +14,7 @@ from app.core.firebase import get_firestore_client
 from app.models.models import (
     Organization, Application, CallSession, Appointment, Lead, ConversationMessage,
     CallOutcomeIntelligence, FinanceRate, Invoice, IntegrationConfig, AdminUser, AuditLog,
-    AgentConfig, User, ClientPaymentPeriod, RateHistory, CallJob, Project
+    AgentConfig, User, ClientPaymentPeriod, RateHistory, CallJob, Project, SubscriptionEnquiry
 )
 
 # Every company-admin endpoint requires a verified admin JWT (type=admin_access).
@@ -2613,6 +2613,202 @@ def get_admin_overall_dashboard(
         "monthly_records": filtered_monthly,
         "yearly_records": filtered_yearly,
     }
+
+
+# ==========================================
+# SUBSCRIPTION ACCESS ENQUIRIES
+# ==========================================
+
+class EnquiryStatusUpdatePayload(BaseModel):
+    status: str  # PENDING | UNDER_REVIEW | APPROVED | REJECTED
+    admin_notes: Optional[str] = None
+
+
+@router.get("/enquiries")
+def get_admin_subscription_enquiries(
+    status_filter: Optional[str] = Query(None, alias="status"),
+    account_type: Optional[str] = Query(None),
+    plan: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=100),
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(get_current_admin),
+) -> Dict[str, Any]:
+    """List subscription access request enquiries with filters, pagination, and KPI metrics."""
+    q = db.query(SubscriptionEnquiry)
+
+    if status_filter and status_filter.upper() != "ALL":
+        q = q.filter(SubscriptionEnquiry.status == status_filter.upper())
+    if account_type and account_type.upper() != "ALL":
+        q = q.filter(SubscriptionEnquiry.account_type == account_type.upper())
+    if plan and plan.upper() != "ALL":
+        q = q.filter(SubscriptionEnquiry.selected_plan.ilike(f"%{plan}%"))
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        q = q.filter(
+            (SubscriptionEnquiry.company_name.ilike(term))
+            | (SubscriptionEnquiry.contact_name.ilike(term))
+            | (SubscriptionEnquiry.email_address.ilike(term))
+            | (SubscriptionEnquiry.mobile_number.ilike(term))
+            | (SubscriptionEnquiry.id.ilike(term))
+        )
+
+    # Compute KPI statistics over all enquiries
+    all_enqs = db.query(SubscriptionEnquiry).all()
+    stats = {
+        "total": len(all_enqs),
+        "pending": sum(1 for e in all_enqs if e.status == "PENDING"),
+        "under_review": sum(1 for e in all_enqs if e.status == "UNDER_REVIEW"),
+        "approved": sum(1 for e in all_enqs if e.status == "APPROVED"),
+        "rejected": sum(1 for e in all_enqs if e.status == "REJECTED"),
+    }
+
+    total_count = q.count()
+    total_pages = max(1, math.ceil(total_count / page_size))
+    items = (
+        q.order_by(SubscriptionEnquiry.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+
+    rows = []
+    for enq in items:
+        rows.append({
+            "id": enq.id,
+            "account_type": enq.account_type or "COMPANY",
+            "company_name": enq.company_name or "-",
+            "contact_name": enq.contact_name or "-",
+            "display_name": enq.company_name if enq.account_type == "COMPANY" and enq.company_name else (enq.contact_name or "-"),
+            "mobile_number": enq.mobile_number or "-",
+            "email_address": enq.email_address or "-",
+            "company_address": enq.company_address or "-",
+            "selected_plan": enq.selected_plan or "Growth",
+            "subscription_amount": enq.subscription_amount or "₹7,999",
+            "billing_period": enq.billing_period or "Monthly",
+            "status": enq.status or "PENDING",
+            "organization_id": enq.organization_id,
+            "user_id": enq.user_id,
+            "admin_notes": enq.admin_notes,
+            "reviewed_by": enq.reviewed_by,
+            "reviewed_at": enq.reviewed_at.isoformat() if enq.reviewed_at else None,
+            "created_at": enq.created_at.isoformat() if enq.created_at else None,
+        })
+
+    return {
+        "success": True,
+        "statistics": stats,
+        "enquiries": rows,
+        "pagination": {
+            "total": total_count,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+        },
+    }
+
+
+@router.patch("/enquiries/{enquiry_id}/status")
+def update_admin_subscription_enquiry_status(
+    enquiry_id: str,
+    payload: EnquiryStatusUpdatePayload,
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(get_current_admin),
+) -> Dict[str, Any]:
+    """Update status of a subscription access request."""
+    enq = db.query(SubscriptionEnquiry).filter(SubscriptionEnquiry.id == enquiry_id).first()
+    if not enq:
+        raise HTTPException(status_code=404, detail="Subscription enquiry not found")
+
+    new_st = payload.status.upper()
+    if new_st not in ("PENDING", "UNDER_REVIEW", "APPROVED", "REJECTED"):
+        raise HTTPException(status_code=400, detail="Invalid status value")
+
+    now = datetime.now(timezone.utc)
+    enq.status = new_st
+    if payload.admin_notes is not None:
+        enq.admin_notes = payload.admin_notes
+    enq.reviewed_by = admin.name or admin.email
+    enq.reviewed_at = now
+    enq.updated_at = now
+
+    # If status is set to APPROVED, also activate organization
+    if new_st == "APPROVED" and enq.organization_id:
+        org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
+        if org:
+            org.is_access_approved = True
+            org.subscription_status = "ACTIVE"
+            org.billing_status = "ACTIVE"
+    elif new_st == "REJECTED" and enq.organization_id:
+        org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
+        if org:
+            org.is_access_approved = False
+            org.subscription_status = "REJECTED"
+
+    db.commit()
+    db.refresh(enq)
+
+    # Sync to Firestore
+    try:
+        from app.services.firestore_service import firestore_service
+        firestore_service.sync_enquiry_to_firestore(enq)
+    except Exception:
+        pass
+
+    return {
+        "success": True,
+        "message": f"Enquiry status updated to {new_st}",
+        "enquiry_id": enq.id,
+        "status": enq.status,
+    }
+
+
+@router.post("/enquiries/{enquiry_id}/approve")
+def approve_admin_subscription_enquiry(
+    enquiry_id: str,
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(get_current_admin),
+) -> Dict[str, Any]:
+    """One-click approval: activates user organization, sets subscription active, unlocks CRM access."""
+    enq = db.query(SubscriptionEnquiry).filter(SubscriptionEnquiry.id == enquiry_id).first()
+    if not enq:
+        raise HTTPException(status_code=404, detail="Subscription enquiry not found")
+
+    now = datetime.now(timezone.utc)
+    enq.status = "APPROVED"
+    enq.reviewed_by = admin.name or admin.email
+    enq.reviewed_at = now
+    enq.updated_at = now
+
+    org_unlocked = False
+    if enq.organization_id:
+        org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
+        if org:
+            org.is_access_approved = True
+            org.subscription_status = "ACTIVE"
+            org.billing_status = "ACTIVE"
+            org_unlocked = True
+
+    db.commit()
+    db.refresh(enq)
+
+    # Sync to Firestore
+    try:
+        from app.services.firestore_service import firestore_service
+        firestore_service.sync_enquiry_to_firestore(enq)
+    except Exception:
+        pass
+
+    return {
+        "success": True,
+        "message": "Subscription access approved successfully. Organization portal access unlocked.",
+        "enquiry_id": enq.id,
+        "status": enq.status,
+        "organization_unlocked": org_unlocked,
+    }
+
 
 
 

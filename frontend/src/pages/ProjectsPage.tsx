@@ -2,13 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   Briefcase,
   Plus,
-  Layers,
   PhoneCall,
   Users,
   CalendarCheck,
   Clock,
   Star,
   Archive,
+  ArchiveRestore,
   Pause,
   Play,
   Pencil,
@@ -17,6 +17,8 @@ import {
   AlertCircle,
   RefreshCw,
   ArrowRight,
+  Search,
+  ChevronDown,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { ProjectItem } from '../types';
@@ -51,6 +53,14 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState(emptyForm);
+
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    type: 'ARCHIVE' | 'UNARCHIVE' | 'PAUSE' | 'ACTIVATE' | 'DEFAULT';
+    project: ProjectItem;
+  } | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'PAUSED' | 'ARCHIVED'>('ACTIVE');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const authUser = getAuthUser();
   const canManageProjects = canUserManageProjects(authUser);
@@ -139,46 +149,58 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
     }
   };
 
-  const patchStatus = async (p: ProjectItem, status: string) => {
+  const executeAction = async () => {
+    if (!pendingConfirm) return;
+    const { type, project: p } = pendingConfirm;
+    setActionLoading(true);
+    setError(null);
     try {
-      await api.updateProject(p.id, { status } as any);
+      if (type === 'ARCHIVE') {
+        await api.archiveProject(p.id);
+        if (selected === p.id) choose(ALL_PROJECTS_ID);
+      } else if (type === 'UNARCHIVE') {
+        await api.unarchiveProject(p.id);
+      } else if (type === 'PAUSE') {
+        await api.updateProject(p.id, { status: 'PAUSED' } as any);
+      } else if (type === 'ACTIVATE') {
+        await api.updateProject(p.id, { status: 'ACTIVE' } as any);
+      } else if (type === 'DEFAULT') {
+        await api.updateProject(p.id, { is_default: true } as any);
+      }
+      setPendingConfirm(null);
       await load();
       notifyListChanged();
     } catch (err: any) {
-      setError(err?.message || 'Failed to update status');
+      setError(err?.message || `Failed to ${type.toLowerCase()} project`);
+    } finally {
+      setActionLoading(false);
     }
   };
 
-  const makeDefault = async (p: ProjectItem) => {
-    try {
-      await api.updateProject(p.id, { is_default: true } as any);
-      await load();
-      notifyListChanged();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to set default');
-    }
+  const counts = {
+    ALL: projects.length,
+    ACTIVE: projects.filter((p) => p.status === 'ACTIVE').length,
+    PAUSED: projects.filter((p) => p.status === 'PAUSED').length,
+    ARCHIVED: projects.filter((p) => p.status === 'ARCHIVED').length,
   };
 
-  const archive = async (p: ProjectItem) => {
-    if (!window.confirm(`Archive "${p.name}"? Its history stays under All Projects.`)) return;
-    try {
-      await api.archiveProject(p.id);
-      if (selected === p.id) choose(ALL_PROJECTS_ID);
-      await load();
-      notifyListChanged();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to archive project');
+  const filteredProjects = projects.filter((p) => {
+    if (statusFilter !== 'ALL' && p.status !== statusFilter) {
+      return false;
     }
-  };
-
-  const totals = projects.reduce(
-    (a, p) => ({
-      leads: a.leads + (p.stats?.leads ?? 0),
-      calls: a.calls + (p.stats?.calls ?? 0),
-      appointments: a.appointments + (p.stats?.appointments ?? 0),
-    }),
-    { leads: 0, calls: 0, appointments: 0 }
-  );
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      const matchName = (p.name || '').toLowerCase().includes(q);
+      const matchCode = (p.code || '').toLowerCase().includes(q);
+      const matchLoc = (p.location || '').toLowerCase().includes(q);
+      const matchDesc = (p.description || '').toLowerCase().includes(q);
+      const matchPhone = (p.receiving_phone_number || '').toLowerCase().includes(q);
+      if (!matchName && !matchCode && !matchLoc && !matchDesc && !matchPhone) {
+        return false;
+      }
+    }
+    return true;
+  });
 
   return (
     <div className="space-y-6 pb-12">
@@ -245,118 +267,399 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
         </form>
       )}
 
-      {/* All-projects roll-up card */}
-      <button
-        type="button"
-        onClick={() => choose(ALL_PROJECTS_ID)}
-        className={`w-full text-left bg-white border rounded-2xl p-5 shadow-sm transition ${
-          selected === ALL_PROJECTS_ID ? 'border-zinc-900 ring-1 ring-zinc-900' : 'border-zinc-200 hover:border-zinc-300'
-        }`}
-      >
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="w-9 h-9 rounded-xl bg-zinc-900 text-white flex items-center justify-center"><Layers className="w-4 h-4" /></span>
-            <div>
-              <div className="text-sm font-semibold text-zinc-900">All Projects</div>
-              <div className="text-[11px] text-zinc-500">Org-wide roll-up — every project combined</div>
-            </div>
-          </div>
-          <div className="flex gap-4 text-center text-[11px] text-zinc-500">
-            <span><b className="block text-sm text-zinc-900">{totals.leads}</b>Leads</span>
-            <span><b className="block text-sm text-zinc-900">{totals.calls}</b>Calls</span>
-            <span><b className="block text-sm text-zinc-900">{totals.appointments}</b>Appts</span>
+      {/* Search & Status Filter Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+        {/* Search Input */}
+        <div className="relative flex-1 max-w-md">
+          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search projects by name, code, or location…"
+            className="w-full pl-9 pr-9 py-2 bg-white border border-zinc-200/90 rounded-xl text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900 transition shadow-2xs"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-zinc-400 hover:text-zinc-600 rounded-md transition cursor-pointer"
+              title="Clear search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Dropdown Type Filter */}
+        <div className="flex items-center gap-2">
+          <div className="relative flex items-center">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as any)}
+              className="pl-3.5 pr-8 py-2 bg-white border border-zinc-200/90 rounded-xl text-xs font-medium text-zinc-800 focus:outline-none focus:ring-1 focus:ring-zinc-900 transition cursor-pointer shadow-2xs appearance-none"
+            >
+              <option value="ACTIVE">Active ({counts.ACTIVE})</option>
+              <option value="ALL">All Projects ({counts.ALL})</option>
+              <option value="PAUSED">Paused ({counts.PAUSED})</option>
+              <option value="ARCHIVED">Archived ({counts.ARCHIVED})</option>
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 pointer-events-none" />
           </div>
         </div>
-      </button>
+      </div>
 
       {loading ? (
         <div className="py-16 text-center text-xs text-zinc-400">Loading projects…</div>
-      ) : projects.length === 0 ? (
-        <div className="py-16 text-center text-xs text-zinc-400 bg-white border border-dashed border-zinc-200 rounded-2xl">
-          No projects yet. Create your first project above — existing data moves to the Default project automatically.
+      ) : filteredProjects.length === 0 ? (
+        <div className="py-16 text-center text-xs text-zinc-400 bg-white border border-dashed border-zinc-200 rounded-2xl p-8 space-y-2">
+          <p className="font-semibold text-zinc-700">
+            {searchQuery
+              ? `No projects found matching "${searchQuery}"`
+              : statusFilter === 'ARCHIVED'
+              ? 'No archived projects found. When you archive a project, you can review and unarchive it here anytime.'
+              : statusFilter === 'PAUSED'
+              ? 'No paused projects found.'
+              : statusFilter === 'ACTIVE'
+              ? 'No active projects found.'
+              : 'No projects yet. Create your first project above — existing data moves to the Default project automatically.'}
+          </p>
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="text-xs text-emerald-600 hover:text-emerald-700 underline font-medium cursor-pointer"
+            >
+              Clear search filter
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-4">
-          {projects.map((p) => {
-            const isActive = selected === p.id;
-            const archived = p.status === 'ARCHIVED';
-            return (
-              <div key={p.id} className={`bg-white border rounded-2xl p-5 shadow-sm ${isActive ? 'border-emerald-600 ring-1 ring-emerald-600' : 'border-zinc-200'} ${archived ? 'opacity-60' : ''}`}>
-                {editingId === p.id ? (
-                  <div className="space-y-2">
-                    <input value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full" placeholder="Project name" />
-                    <input value={editForm.location} onChange={(e) => setEditForm({ ...editForm, location: e.target.value })} className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full" placeholder="Location" />
-                    <input value={editForm.receiving_phone_number} onChange={(e) => setEditForm({ ...editForm, receiving_phone_number: e.target.value })} className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full" placeholder="Receiving number (DID)" />
-                    <input value={editForm.website_url} onChange={(e) => setEditForm({ ...editForm, website_url: e.target.value })} className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full" placeholder="Website URL" />
-                    <textarea value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} rows={2} className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full" placeholder="Description" />
-                    <div className="flex gap-2 justify-end">
-                      <button onClick={() => setEditingId(null)} className="text-xs px-3 py-1.5 rounded-lg border border-zinc-200 flex items-center gap-1"><X className="w-3 h-3" /> Cancel</button>
-                      <button onClick={() => saveEdit(p.id)} disabled={saving} className="text-xs px-3 py-1.5 rounded-lg bg-zinc-900 text-white flex items-center gap-1 disabled:opacity-50"><Check className="w-3 h-3" /> Save</button>
+          {filteredProjects.map((p) => {
+              const isActive = selected === p.id;
+              const archived = p.status === 'ARCHIVED';
+              return (
+                <div
+                  key={p.id}
+                  className={`border rounded-2xl p-5 shadow-sm transition ${
+                    isActive
+                      ? 'border-emerald-600 ring-1 ring-emerald-600 bg-white'
+                      : archived
+                      ? 'border-zinc-200 bg-zinc-50/70'
+                      : 'border-zinc-200 bg-white'
+                  }`}
+                >
+                  {editingId === p.id ? (
+                    <div className="space-y-2">
+                      <input
+                        value={editForm.name}
+                        onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                        className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full"
+                        placeholder="Project name"
+                      />
+                      <input
+                        value={editForm.location}
+                        onChange={(e) => setEditForm({ ...editForm, location: e.target.value })}
+                        className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full"
+                        placeholder="Location"
+                      />
+                      <input
+                        value={editForm.receiving_phone_number}
+                        onChange={(e) => setEditForm({ ...editForm, receiving_phone_number: e.target.value })}
+                        className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full"
+                        placeholder="Receiving number (DID)"
+                      />
+                      <input
+                        value={editForm.website_url}
+                        onChange={(e) => setEditForm({ ...editForm, website_url: e.target.value })}
+                        className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full"
+                        placeholder="Website URL"
+                      />
+                      <textarea
+                        value={editForm.description}
+                        onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                        rows={2}
+                        className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full"
+                        placeholder="Description"
+                      />
+                      <div className="flex gap-2 justify-end">
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          className="text-xs px-3 py-1.5 rounded-lg border border-zinc-200 flex items-center gap-1 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" /> Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => saveEdit(p.id)}
+                          disabled={saving}
+                          className="text-xs px-3 py-1.5 rounded-lg bg-zinc-900 text-white flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Check className="w-3 h-3" /> Save
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0" style={{ background: p.color || '#059669' }}>
-                          <Briefcase className="w-4 h-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-sm font-semibold text-zinc-900 truncate flex items-center gap-1.5">
-                            {p.name}
-                            {p.is_default && <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />}
+                  ) : (
+                    <>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
+                            style={{ background: p.color || '#059669' }}
+                          >
+                            <Briefcase className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-zinc-900 truncate flex items-center gap-1.5">
+                              {p.name}
+                              {p.is_default && <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />}
+                            </div>
+                            <div className="text-[11px] text-zinc-500 truncate flex items-center gap-1.5 mt-0.5">
+                              <span className="font-mono">{p.code}</span>
+                              <span>·</span>
+                              <span
+                                className={`px-1.5 py-0.2 rounded text-[10px] font-medium ${
+                                  p.status === 'ACTIVE'
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
+                                    : p.status === 'PAUSED'
+                                    ? 'bg-amber-50 text-amber-700 border border-amber-200/60'
+                                    : 'bg-zinc-100 text-zinc-600 border border-zinc-200'
+                                }`}
+                              >
+                                {p.status}
+                              </span>
+                              {p.location ? `· ${p.location}` : ''}
+                            </div>
                           </div>
-                          <div className="text-[11px] text-zinc-500 truncate">
-                            {p.code} · {p.status}{p.location ? ` · ${p.location}` : ''}
-                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {archived && (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600 border border-zinc-200">
+                              Archived
+                            </span>
+                          )}
+                          {isActive && (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Workspace
+                            </span>
+                          )}
                         </div>
                       </div>
-                      {isActive && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">Workspace</span>}
-                    </div>
 
-                    {p.description && <p className="text-[11px] text-zinc-500 mt-2 line-clamp-2">{p.description}</p>}
-
-                    <div className="grid grid-cols-4 gap-2 mt-4 text-center">
-                      {[
-                        { icon: Users, label: 'Leads', v: p.stats?.leads ?? 0 },
-                        { icon: PhoneCall, label: 'Calls', v: p.stats?.calls ?? 0 },
-                        { icon: CalendarCheck, label: 'Appts', v: p.stats?.appointments ?? 0 },
-                        { icon: Clock, label: 'Minutes', v: p.stats?.minutes ?? 0 },
-                      ].map((s) => (
-                        <div key={s.label} className="rounded-lg bg-zinc-50 border border-zinc-100 py-2">
-                          <s.icon className="w-3.5 h-3.5 mx-auto text-zinc-400" />
-                          <div className="text-sm font-semibold text-zinc-900">{s.v}</div>
-                          <div className="text-[10px] text-zinc-400">{s.label}</div>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5 mt-4">
-                      <button onClick={() => { choose(p.id); onEnterWorkspace?.(); }} className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-zinc-900 text-white hover:bg-zinc-800">
-                        Open <ArrowRight className="w-3 h-3" />
-                      </button>
-                      {canManageProjects && (
-                        <>
-                          <button onClick={() => startEdit(p)} className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50"><Pencil className="w-3 h-3" /> Edit</button>
-                          {!p.is_default && (
-                            <button onClick={() => makeDefault(p)} className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50"><Star className="w-3 h-3" /> Default</button>
-                          )}
-                          {p.status === 'ACTIVE' ? (
-                            <button onClick={() => patchStatus(p, 'PAUSED')} className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50"><Pause className="w-3 h-3" /> Pause</button>
-                          ) : !archived ? (
-                            <button onClick={() => patchStatus(p, 'ACTIVE')} className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50"><Play className="w-3 h-3" /> Activate</button>
-                          ) : null}
-                          {!p.is_default && !archived && (
-                            <button onClick={() => archive(p)} className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><Archive className="w-3 h-3" /> Archive</button>
-                          )}
-                        </>
+                      {p.description && (
+                        <p className="text-[11px] text-zinc-500 mt-2 line-clamp-2">{p.description}</p>
                       )}
-                    </div>
-                  </>
-                )}
+
+                      <div className="grid grid-cols-4 gap-2 mt-4 text-center">
+                        {[
+                          { icon: Users, label: 'Leads', v: p.stats?.leads ?? 0 },
+                          { icon: PhoneCall, label: 'Calls', v: p.stats?.calls ?? 0 },
+                          { icon: CalendarCheck, label: 'Appts', v: p.stats?.appointments ?? 0 },
+                          { icon: Clock, label: 'Minutes', v: p.stats?.minutes ?? 0 },
+                        ].map((s) => (
+                          <div key={s.label} className="rounded-lg bg-zinc-50 border border-zinc-100 py-2">
+                            <s.icon className="w-3.5 h-3.5 mx-auto text-zinc-400" />
+                            <div className="text-sm font-semibold text-zinc-900">{s.v}</div>
+                            <div className="text-[10px] text-zinc-400">{s.label}</div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5 mt-4">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            choose(p.id);
+                            onEnterWorkspace?.();
+                          }}
+                          className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 transition cursor-pointer"
+                        >
+                          Open <ArrowRight className="w-3 h-3" />
+                        </button>
+                        {canManageProjects && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startEdit(p)}
+                              className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" /> Edit
+                            </button>
+                            {!p.is_default && !archived && (
+                              <button
+                                type="button"
+                                onClick={() => setPendingConfirm({ type: 'DEFAULT', project: p })}
+                                className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition cursor-pointer"
+                                title="Set as Default project"
+                              >
+                                <Star className="w-3 h-3 text-amber-500" /> Default
+                              </button>
+                            )}
+                            {p.status === 'ACTIVE' ? (
+                              <button
+                                type="button"
+                                onClick={() => setPendingConfirm({ type: 'PAUSE', project: p })}
+                                className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition cursor-pointer"
+                                title="Pause calling and automations"
+                              >
+                                <Pause className="w-3 h-3 text-amber-600" /> Pause
+                              </button>
+                            ) : !archived ? (
+                              <button
+                                type="button"
+                                onClick={() => setPendingConfirm({ type: 'ACTIVATE', project: p })}
+                                className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 transition cursor-pointer"
+                                title="Activate project"
+                              >
+                                <Play className="w-3 h-3 text-emerald-600" /> Activate
+                              </button>
+                            ) : null}
+                            {!p.is_default && !archived && (
+                              <button
+                                type="button"
+                                onClick={() => setPendingConfirm({ type: 'ARCHIVE', project: p })}
+                                className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                title="Archive project"
+                              >
+                                <Archive className="w-3 h-3" /> Archive
+                              </button>
+                            )}
+                            {archived && (
+                              <button
+                                type="button"
+                                onClick={() => setPendingConfirm({ type: 'UNARCHIVE', project: p })}
+                                className="flex items-center gap-1 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border border-emerald-300 text-emerald-700 bg-emerald-50/70 hover:bg-emerald-100 transition cursor-pointer"
+                                title="Restore project to Active"
+                              >
+                                <ArchiveRestore className="w-3.5 h-3.5" /> Unarchive
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+        </div>
+      )}
+
+      {/* Confirmation Modal */}
+      {pendingConfirm && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-zinc-200 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-start gap-3.5">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  pendingConfirm.type === 'ARCHIVE'
+                    ? 'bg-rose-50 text-rose-600 border border-rose-200'
+                    : pendingConfirm.type === 'UNARCHIVE' || pendingConfirm.type === 'ACTIVATE'
+                    ? 'bg-emerald-50 text-emerald-600 border border-emerald-200'
+                    : pendingConfirm.type === 'PAUSE'
+                    ? 'bg-amber-50 text-amber-600 border border-amber-200'
+                    : 'bg-zinc-100 text-zinc-900 border border-zinc-200'
+                }`}
+              >
+                {pendingConfirm.type === 'ARCHIVE' && <Archive className="w-5 h-5" />}
+                {pendingConfirm.type === 'UNARCHIVE' && <ArchiveRestore className="w-5 h-5" />}
+                {pendingConfirm.type === 'PAUSE' && <Pause className="w-5 h-5" />}
+                {pendingConfirm.type === 'ACTIVATE' && <Play className="w-5 h-5" />}
+                {pendingConfirm.type === 'DEFAULT' && <Star className="w-5 h-5 text-amber-500 fill-amber-400" />}
               </div>
-            );
-          })}
+
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-bold text-zinc-950">
+                  {pendingConfirm.type === 'ARCHIVE' && 'Archive Project'}
+                  {pendingConfirm.type === 'UNARCHIVE' && 'Unarchive Project'}
+                  {pendingConfirm.type === 'PAUSE' && 'Pause Project'}
+                  {pendingConfirm.type === 'ACTIVATE' && 'Activate Project'}
+                  {pendingConfirm.type === 'DEFAULT' && 'Set as Default Project'}
+                </h3>
+                <p className="text-xs text-zinc-600 mt-1">
+                  Are you sure you want to{' '}
+                  <span className="font-semibold text-zinc-900">
+                    {pendingConfirm.type === 'ARCHIVE' && 'archive'}
+                    {pendingConfirm.type === 'UNARCHIVE' && 'unarchive'}
+                    {pendingConfirm.type === 'PAUSE' && 'pause'}
+                    {pendingConfirm.type === 'ACTIVATE' && 'activate'}
+                    {pendingConfirm.type === 'DEFAULT' && 'set as default'}
+                  </span>{' '}
+                  <span className="font-bold text-zinc-900">"{pendingConfirm.project.name}"</span>?
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-zinc-50 rounded-xl p-3 text-xs text-zinc-600 border border-zinc-200/80 leading-relaxed">
+              {pendingConfirm.type === 'ARCHIVE' && (
+                <p>
+                  Archived projects are removed from the active workspace switcher. Historical calls, leads, and recordings remain fully intact and accessible under <b>All Projects</b>.
+                </p>
+              )}
+              {pendingConfirm.type === 'UNARCHIVE' && (
+                <p>
+                  This project will be restored to <b>Active</b> status and will reappear in your active workspace selector, re-enabling live calling and lead workflows.
+                </p>
+              )}
+              {pendingConfirm.type === 'PAUSE' && (
+                <p>
+                  Automated AI dialing, instant call form triggers, and scheduled retries for this project will be temporarily suspended until reactivated.
+                </p>
+              )}
+              {pendingConfirm.type === 'ACTIVATE' && (
+                <p>
+                  This will resume live AI agent operations, inbound/outbound call capacity, and automated follow-ups for this project.
+                </p>
+              )}
+              {pendingConfirm.type === 'DEFAULT' && (
+                <p>
+                  The Default project acts as the primary fallback workspace for unassigned inbound calls and website inquiries. Default projects cannot be archived.
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingConfirm(null)}
+                disabled={actionLoading}
+                className="px-3.5 py-2 rounded-xl text-xs font-medium border border-zinc-200 text-zinc-700 hover:bg-zinc-50 transition cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={executeAction}
+                disabled={actionLoading}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shadow-xs ${
+                  pendingConfirm.type === 'ARCHIVE'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : pendingConfirm.type === 'UNARCHIVE' || pendingConfirm.type === 'ACTIVATE'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : pendingConfirm.type === 'PAUSE'
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-zinc-900 hover:bg-zinc-800'
+                }`}
+              >
+                {actionLoading && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {actionLoading
+                    ? 'Processing…'
+                    : pendingConfirm.type === 'ARCHIVE'
+                    ? 'Yes, Archive'
+                    : pendingConfirm.type === 'UNARCHIVE'
+                    ? 'Yes, Unarchive'
+                    : pendingConfirm.type === 'PAUSE'
+                    ? 'Yes, Pause'
+                    : pendingConfirm.type === 'ACTIVATE'
+                    ? 'Yes, Activate'
+                    : 'Yes, Set Default'}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

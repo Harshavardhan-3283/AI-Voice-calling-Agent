@@ -68,8 +68,8 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  /** YYYY-MM-DD or 'ALL' for every day */
-  const [dayFilter, setDayFilter] = useState<string>('ALL');
+  /** YYYY-MM-DD or 'ALL' for every day — defaults to Today on load/refresh */
+  const [dayFilter, setDayFilter] = useState<string>(() => localYMD());
 
   const loadReceivingNumber = useCallback(async () => {
     try {
@@ -300,9 +300,9 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
             <button
               type="button"
               onClick={() => setDayFilter('ALL')}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
                 dayFilter === 'ALL'
-                  ? 'bg-zinc-900 text-white border-zinc-900'
+                  ? 'bg-zinc-900 text-white border-zinc-900 shadow-2xs'
                   : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
               }`}
             >
@@ -320,7 +320,7 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs"
+              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs cursor-pointer"
             >
               <option value="ALL">All statuses</option>
               <option value="Appointment Booked">Appointment Booked</option>
@@ -337,6 +337,17 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
             >
               <Download className="w-3.5 h-3.5" />
               Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDayFilter(localYMD());
+                loadInboundCalls();
+              }}
+              className="p-1.5 rounded-lg border border-zinc-200 text-zinc-500 hover:bg-zinc-50 cursor-pointer"
+              title="Refresh records (resets to today)"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
           </div>
         </div>

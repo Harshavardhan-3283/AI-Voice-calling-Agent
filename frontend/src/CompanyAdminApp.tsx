@@ -15,11 +15,13 @@ import {
   FolderOpen,
   LogOut,
   LayoutGrid,
+  Inbox,
 } from 'lucide-react';
 import { AdminDashboardOverviewPage } from './pages/admin/AdminDashboardOverviewPage';
 import { AdminOverallDashboardPage } from './pages/admin/AdminOverallDashboardPage';
 import { MasterClientsPage } from './pages/admin/MasterClientsPage';
 import { MasterCreationsPage } from './pages/admin/MasterCreationsPage';
+import { AdminEnquiriesPage } from './pages/admin/AdminEnquiriesPage';
 import { RevisionBillingPage } from './pages/admin/RevisionBillingPage';
 import { FinanceSetupPage } from './pages/admin/FinanceSetupPage';
 import { IntegrationsPage } from './pages/admin/IntegrationsPage';
@@ -39,6 +41,7 @@ const VALID_ADMIN_PAGES = [
   'overall-dashboard',
   'master-clients',
   'master-creations',
+  'enquiries',
   'revision-billing',
   'finance-setup',
   'forms',
@@ -74,6 +77,28 @@ export function CompanyAdminApp() {
   const [isMasterExpanded, setIsMasterExpanded] = useState<boolean>(true);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
+  const [pendingEnquiriesCount, setPendingEnquiriesCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    let isCancelled = false;
+    const fetchPending = async () => {
+      try {
+        const res = await api.getAdminEnquiries({ status: 'PENDING', page_size: 1 });
+        if (!isCancelled && res && res.statistics) {
+          setPendingEnquiriesCount(res.statistics.pending || 0);
+        }
+      } catch {
+        // silent fallback
+      }
+    };
+    fetchPending();
+    const interval = setInterval(fetchPending, 8000);
+    return () => {
+      isCancelled = true;
+      clearInterval(interval);
+    };
+  }, [loggedIn]);
 
   useEffect(() => {
     let cancelled = false;
@@ -102,6 +127,50 @@ export function CompanyAdminApp() {
       cancelled = true;
     };
   }, []);
+
+  // Invalidate bfcache and handle browser back/forward navigation in admin portal
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      const ok = isAdminAuthenticated();
+      if (event.persisted || !ok) {
+        setLoggedIn(ok);
+        if (!ok) {
+          clearAdminSession();
+        } else {
+          api.adminMe().catch(() => {
+            clearAdminSession();
+            setLoggedIn(false);
+          });
+        }
+      }
+    };
+
+    const handlePopState = () => {
+      if (!isAdminAuthenticated()) {
+        clearAdminSession();
+        setLoggedIn(false);
+      }
+    };
+
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
+
+  const handleAdminLogout = () => {
+    clearAdminSession();
+    try {
+      sessionStorage.clear();
+      window.location.hash = '';
+      window.history.replaceState(null, '', '/');
+    } catch {
+      /* ignore */
+    }
+    setLoggedIn(false);
+  };
 
   const setCurrentPage = (page: string) => {
     setCurrentPageState(page);
@@ -160,6 +229,8 @@ export function CompanyAdminApp() {
             onNavigateToClients={() => setCurrentPage('master-clients')}
           />
         );
+      case 'enquiries':
+        return <AdminEnquiriesPage />;
       case 'revision-billing':
         return <RevisionBillingPage />;
       case 'finance-setup':
@@ -191,6 +262,8 @@ export function CompanyAdminApp() {
         return 'Master → Clients Directory';
       case 'master-creations':
         return 'Master → Master Creations';
+      case 'enquiries':
+        return 'Subscription & Access Enquiries';
       case 'revision-billing':
         return 'Revision & Billing Engine';
       case 'finance-setup':
@@ -215,7 +288,7 @@ export function CompanyAdminApp() {
     );
   }
 
-  if (!loggedIn) {
+  if (!loggedIn || !isAdminAuthenticated()) {
     return (
       <AdminLoginPage
         onLoggedIn={() => {
@@ -394,6 +467,41 @@ export function CompanyAdminApp() {
             )}
           </div>
 
+          {/* Enquiries / Subscription Access Requests */}
+          <button
+            onClick={() => setCurrentPage('enquiries')}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+              currentPage === 'enquiries'
+                ? 'bg-zinc-800 text-white font-semibold'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
+            title={isSidebarCollapsed ? 'Enquiries' : undefined}
+          >
+            <div className="relative shrink-0 flex items-center justify-center">
+              <Inbox
+                className={`w-4 h-4 transition-colors ${
+                  currentPage === 'enquiries' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+                }`}
+              />
+              {isSidebarCollapsed && pendingEnquiriesCount > 0 && (
+                <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-zinc-950 animate-pulse" />
+              )}
+            </div>
+            {!isSidebarCollapsed && (
+              <div className="flex items-center justify-between flex-1 min-w-0">
+                <span className="truncate">Enquiries</span>
+                {pendingEnquiriesCount > 0 && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
+                    {pendingEnquiriesCount}
+                  </span>
+                )}
+              </div>
+            )}
+            {currentPage === 'enquiries' && (
+              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            )}
+          </button>
+
           {/* 4. Revision & Billing (Combined) */}
           <button
             onClick={() => setCurrentPage('revision-billing')}
@@ -519,11 +627,8 @@ export function CompanyAdminApp() {
               <button
                 type="button"
                 title="Sign out"
-                onClick={() => {
-                  clearAdminSession();
-                  setLoggedIn(false);
-                }}
-                className="p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-zinc-800"
+                onClick={handleAdminLogout}
+                className="p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-zinc-800 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
               </button>
@@ -547,6 +652,14 @@ export function CompanyAdminApp() {
                 }`}
               >
                 <Settings className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Sign out"
+                onClick={handleAdminLogout}
+                className="p-1 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 transition cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
@@ -572,11 +685,13 @@ export function CompanyAdminApp() {
         </main>
       </div>
 
-      {/* Call Detail Drawer (if opened from any call preview) */}
-      <CallDetailDrawer
-        callId={selectedCallId}
-        onClose={() => setSelectedCallId(null)}
-      />
+      {/* Call Detail Drawer — only mount when a call is open (avoids unused context hooks) */}
+      {selectedCallId && (
+        <CallDetailDrawer
+          callId={selectedCallId}
+          onClose={() => setSelectedCallId(null)}
+        />
+      )}
     </div>
   );
 }

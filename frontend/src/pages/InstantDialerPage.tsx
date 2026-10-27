@@ -18,6 +18,7 @@ import {
 import { api } from '../services/api';
 import { CallSession } from '../types';
 import { CallStatusBadge, normalizeCallStatus } from '../components/calls/CallStatusBadge';
+import { useCallingSettings, CALLING_SETTINGS_UPDATED_EVENT } from '../context/CallingSettingsContext';
 import {
   getClientOrganizationId,
   formatCallDuration,
@@ -69,6 +70,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   onOptionChange,
 }) => {
   const orgId = getClientOrganizationId();
+  const { autoCallingEnabled, loading: settingsLoading } = useCallingSettings();
   const [activeOption, setActiveOption] = useState<'auto' | 'manual'>(initialOption);
 
   useEffect(() => {
@@ -107,8 +109,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  /** YYYY-MM-DD or 'ALL' for every day */
-  const [dayFilter, setDayFilter] = useState<string>('ALL');
+  /** YYYY-MM-DD or 'ALL' for every day — defaults to Today on load/refresh */
+  const [dayFilter, setDayFilter] = useState<string>(() => localYMD());
   /** Manual tab only: All | Direct form | Bulk Excel */
   const [manualSourceFilter, setManualSourceFilter] = useState<'ALL' | 'DIRECT' | 'BULK'>('ALL');
   const [banner, setBanner] = useState<string | null>(null);
@@ -150,6 +152,16 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   useEffect(() => {
     const t = setTimeout(loadCalls, 200);
     return () => clearTimeout(t);
+  }, [loadCalls]);
+
+  useEffect(() => {
+    const onSettingsUpdate = () => {
+      loadCalls();
+    };
+    window.addEventListener(CALLING_SETTINGS_UPDATED_EVENT, onSettingsUpdate);
+    return () => {
+      window.removeEventListener(CALLING_SETTINGS_UPDATED_EVENT, onSettingsUpdate);
+    };
   }, [loadCalls]);
 
   const filtered = useMemo(() => {
@@ -723,21 +735,15 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       {/* Records table */}
       <div className="bg-white border border-zinc-200/80 rounded-xl shadow-sm overflow-hidden">
         <div className="p-4 border-b border-zinc-100 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0 flex-1">
-            <div className="text-xs font-semibold text-zinc-800 shrink-0">
-              {activeOption === 'auto' ? 'Auto' : 'Manual'} call history
-              <span className="ml-2 text-zinc-400 font-normal">{filtered.length} records</span>
-                  </div>
-            <div className="relative flex-1 min-w-0 max-w-xs">
-              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search…"
-                className="w-full pl-8 pr-3 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50 focus:outline-none focus:border-zinc-900"
-              />
-                    </div>
-                    </div>
+          <div className="relative flex-1 min-w-0 max-w-xs">
+            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search…"
+              className="w-full pl-8 pr-3 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50 focus:outline-none focus:border-zinc-900"
+            />
+          </div>
           <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
             {activeOption === 'manual' && (
               <label className="inline-flex items-center gap-1.5">
@@ -760,9 +766,9 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             <button
               type="button"
               onClick={() => setDayFilter('ALL')}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
                 dayFilter === 'ALL'
-                  ? 'bg-zinc-900 text-white border-zinc-900'
+                  ? 'bg-zinc-900 text-white border-zinc-900 shadow-2xs'
                   : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
               }`}
             >
@@ -799,13 +805,17 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             </button>
             <button
               type="button"
-              onClick={loadCalls}
-              className="p-1.5 rounded-lg border border-zinc-200 text-zinc-500 hover:bg-zinc-50"
+              onClick={() => {
+                setDayFilter(localYMD());
+                loadCalls();
+              }}
+              className="p-1.5 rounded-lg border border-zinc-200 text-zinc-500 hover:bg-zinc-50 cursor-pointer"
+              title="Refresh records (resets to today)"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                </button>
-              </div>
-            </div>
+            </button>
+          </div>
+        </div>
 
         {loading ? (
           <div className="p-12 text-center text-zinc-400 text-xs">Loading Instant Calls…</div>
@@ -896,7 +906,27 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                         const isCalling = call.retry_status === 'CALLING' || retryingCallId === call.id;
                         const isScheduled = call.retry_status === 'SCHEDULED';
                         const isMaxReached = call.retry_status === 'MAX_RETRIES_REACHED';
+                        const isCompleted = call.retry_status === 'COMPLETED';
 
+                        // 1. Loading safety: Never render Call button while settings are resolving
+                        if (settingsLoading) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectCall(call);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                              title="View details"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              View
+                            </button>
+                          );
+                        }
+
+                        // 2. Call in progress
                         if (isCalling) {
                           return (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold animate-pulse">
@@ -906,45 +936,120 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                           );
                         }
 
-                        if (isScheduled) {
+                        // 3. WHEN AUTO-CALLING IS ENABLED: Hide manual Call button completely
+                        if (autoCallingEnabled) {
+                          if (isScheduled) {
+                            return (
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-800 border border-sky-200 font-mono"
+                                  title={`Retry Scheduled for ${
+                                    call.next_retry_at ? new Date(call.next_retry_at).toLocaleTimeString() : 'soon'
+                                  }`}
+                                >
+                                  <Clock className="w-3 h-3 text-sky-600" />
+                                  Retry Scheduled
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSelectCall(call);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                                  title="View details"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  View
+                                </button>
+                              </div>
+                            );
+                          }
+
+                          if (isMaxReached) {
+                            return (
+                              <div className="flex items-center gap-1.5">
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-mono text-zinc-500 bg-zinc-100 border border-zinc-200">
+                                  Retry Limit Reached
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSelectCall(call);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                                  title="View details"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  View
+                                </button>
+                              </div>
+                            );
+                          }
+
+                          if (isCompleted) {
+                            return (
+                              <div className="flex items-center gap-1.5">
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  Completed
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSelectCall(call);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                                  title="View details"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  View
+                                </button>
+                              </div>
+                            );
+                          }
+
+                          if (isRetryable) {
+                            return (
+                              <div className="flex items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-800 border border-sky-200 font-mono">
+                                  <Clock className="w-3 h-3 text-sky-600" />
+                                  Retry Scheduled
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSelectCall(call);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                                  title="View details"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  View
+                                </button>
+                              </div>
+                            );
+                          }
+
                           return (
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-800 border border-sky-200 font-mono"
-                                title={`Retry Scheduled for ${
-                                  call.next_retry_at ? new Date(call.next_retry_at).toLocaleTimeString() : 'soon'
-                                }`}
-                              >
-                                <Clock className="w-3 h-3 text-sky-600" />
-                                Scheduled
-                              </span>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleManualRetry(call);
-                                }}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold transition cursor-pointer"
-                                title="Trigger manual retry now"
-                              >
-                                <Phone className="w-3 h-3" />
-                                Call
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onSelectCall(call);
-                                }}
-                                className="p-1 rounded-md border border-zinc-200 text-zinc-600 hover:bg-zinc-100"
-                                title="View details"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectCall(call);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                              title="View details"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              View
+                            </button>
                           );
                         }
 
+                        // 4. WHEN AUTO-CALLING IS DISABLED: Show manual Call button only for eligible records
                         if (isRetryable && !isMaxReached) {
                           return (
                             <div className="flex items-center gap-1.5">
@@ -954,11 +1059,21 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                                   e.stopPropagation();
                                   handleManualRetry(call);
                                 }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer shadow-2xs"
+                                disabled={retryingCallId === call.id}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-50"
                                 title="Manually retry AI call"
                               >
-                                <Phone className="w-3 h-3" />
-                                Call
+                                {retryingCallId === call.id ? (
+                                  <>
+                                    <RefreshCw className="w-3 h-3 animate-spin" />
+                                    Calling…
+                                  </>
+                                ) : (
+                                  <>
+                                    <Phone className="w-3 h-3" />
+                                    Call
+                                  </>
+                                )}
                               </button>
                               <button
                                 type="button"
@@ -980,7 +1095,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                           return (
                             <div className="flex items-center gap-1.5">
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-mono text-zinc-500 bg-zinc-100 border border-zinc-200">
-                                Max retries
+                                Retry Limit Reached
                               </span>
                               <button
                                 type="button"

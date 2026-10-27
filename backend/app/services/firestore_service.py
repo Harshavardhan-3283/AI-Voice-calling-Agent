@@ -4,7 +4,8 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.firebase import get_firestore_client, get_firebase_status
 from app.models.models import (
     Organization, User, Lead, CallSession, 
-    Appointment, AgentConfig, KnowledgeDocument
+    Appointment, AgentConfig, KnowledgeDocument,
+    SubscriptionEnquiry
 )
 
 logger = logging.getLogger(__name__)
@@ -204,5 +205,37 @@ class FirestoreService:
             stats["status"] = "simulated_sync"
             stats["message"] = str(e)
             return stats
+
+    def sync_enquiry_to_firestore(self, enq: SubscriptionEnquiry) -> bool:
+        """Sync a SubscriptionEnquiry record to Firestore collection subscription_enquiries."""
+        try:
+            db = self.db_firestore or get_firestore_client()
+            data = {
+                "id": enq.id,
+                "organization_id": enq.organization_id,
+                "user_id": enq.user_id,
+                "account_type": enq.account_type,
+                "company_name": enq.company_name,
+                "contact_name": enq.contact_name,
+                "mobile_number": enq.mobile_number,
+                "email_address": enq.email_address,
+                "company_address": enq.company_address,
+                "selected_plan": enq.selected_plan,
+                "subscription_amount": enq.subscription_amount,
+                "billing_period": enq.billing_period,
+                "status": enq.status,
+                "admin_notes": enq.admin_notes,
+                "reviewed_by": enq.reviewed_by,
+                "reviewed_at": enq.reviewed_at.isoformat() if enq.reviewed_at else None,
+                "created_at": enq.created_at.isoformat() if enq.created_at else None,
+                "updated_at": enq.updated_at.isoformat() if enq.updated_at else None,
+            }
+            if db:
+                db.collection("subscription_enquiries").document(enq.id).set(data)
+                logger.info(f"[Firestore] Synced enquiry {enq.id} to subscription_enquiries")
+            return True
+        except Exception as e:
+            logger.warning(f"[Firestore] Failed to sync enquiry {getattr(enq, 'id', 'unknown')}: {e}")
+            return False
 
 firestore_service = FirestoreService()

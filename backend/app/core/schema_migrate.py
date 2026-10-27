@@ -157,9 +157,57 @@ def ensure_retry_schema() -> None:
         logger.exception("[schema] Failed to ensure retry schema")
 
 
+_ORGANIZATION_ENQUIRY_COLUMNS = {
+    "is_access_approved": "ALTER TABLE organizations ADD COLUMN is_access_approved BOOLEAN DEFAULT 1",
+    "subscription_status": "ALTER TABLE organizations ADD COLUMN subscription_status VARCHAR(32) DEFAULT 'ACTIVE'",
+}
+
+_SUBSCRIPTION_ENQUIRY_COLUMNS = {
+    "account_type": "ALTER TABLE subscription_enquiries ADD COLUMN account_type VARCHAR(32) DEFAULT 'COMPANY'",
+    "company_name": "ALTER TABLE subscription_enquiries ADD COLUMN company_name VARCHAR(255)",
+    "contact_name": "ALTER TABLE subscription_enquiries ADD COLUMN contact_name VARCHAR(255)",
+    "mobile_number": "ALTER TABLE subscription_enquiries ADD COLUMN mobile_number VARCHAR(32) DEFAULT ''",
+    "email_address": "ALTER TABLE subscription_enquiries ADD COLUMN email_address VARCHAR(255) DEFAULT ''",
+    "company_address": "ALTER TABLE subscription_enquiries ADD COLUMN company_address TEXT",
+    "selected_plan": "ALTER TABLE subscription_enquiries ADD COLUMN selected_plan VARCHAR(64) DEFAULT 'Growth'",
+    "subscription_amount": "ALTER TABLE subscription_enquiries ADD COLUMN subscription_amount VARCHAR(64) DEFAULT '₹7,999'",
+    "billing_period": "ALTER TABLE subscription_enquiries ADD COLUMN billing_period VARCHAR(32) DEFAULT 'Monthly'",
+    "status": "ALTER TABLE subscription_enquiries ADD COLUMN status VARCHAR(32) DEFAULT 'PENDING'",
+    "admin_notes": "ALTER TABLE subscription_enquiries ADD COLUMN admin_notes TEXT",
+    "reviewed_by": "ALTER TABLE subscription_enquiries ADD COLUMN reviewed_by VARCHAR(128)",
+    "reviewed_at": "ALTER TABLE subscription_enquiries ADD COLUMN reviewed_at DATETIME",
+}
+
+
+def ensure_enquiries_schema() -> None:
+    """Ensure subscription_enquiries table exists and organization/enquiry columns are present."""
+    try:
+        from app.core.database import Base
+        from app.models.models import SubscriptionEnquiry  # noqa: F401
+        Base.metadata.create_all(bind=engine)
+        insp = inspect(engine)
+        tables = insp.get_table_names()
+        with engine.begin() as conn:
+            if "organizations" in tables:
+                org_cols = {c["name"] for c in insp.get_columns("organizations")}
+                for col, ddl in _ORGANIZATION_ENQUIRY_COLUMNS.items():
+                    if col not in org_cols:
+                        conn.execute(text(ddl))
+                        logger.info("[schema] Added organizations.%s", col)
+            if "subscription_enquiries" in tables:
+                enq_cols = {c["name"] for c in insp.get_columns("subscription_enquiries")}
+                for col, ddl in _SUBSCRIPTION_ENQUIRY_COLUMNS.items():
+                    if col not in enq_cols:
+                        conn.execute(text(ddl))
+                        logger.info("[schema] Added subscription_enquiries.%s", col)
+    except Exception:
+        logger.exception("[schema] Failed to ensure enquiries schema")
+
+
 def ensure_all_schema() -> None:
     ensure_auth_schema()
     ensure_integrations_schema()
     ensure_admin_users_schema()
     ensure_projects_schema()
     ensure_retry_schema()
+    ensure_enquiries_schema()

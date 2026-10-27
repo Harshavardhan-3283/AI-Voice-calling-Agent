@@ -1,6 +1,7 @@
 /** Client portal auth session (JWT + must-change-password gate). */
 
 import { setClientOrganizationId } from './clientContext';
+import { signOutFirebase } from './firebase';
 
 const TOKEN_KEY = 'client_access_token';
 const USER_KEY = 'client_auth_user';
@@ -20,6 +21,9 @@ export interface AuthUser {
   client_role_id?: string | null;
   client_role_name?: string | null;
   permissions?: import('../types').TeamPermissions;
+  is_access_approved?: boolean;
+  subscription_status?: string;
+  plan_tier?: string;
 }
 
 export interface LoginResponse {
@@ -67,10 +71,44 @@ export function persistSession(data: LoginResponse): void {
   }
 }
 
-export function clearSession(): void {
+export async function clearSession(): Promise<void> {
   try {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
+    localStorage.removeItem('client_organization_id');
+    localStorage.removeItem('client_project_id');
+    localStorage.removeItem('client_current_page');
+    localStorage.removeItem('client_company_mobile_number');
+    localStorage.removeItem('selected_subscription_plan');
+    localStorage.removeItem('selected_subscription_price');
+
+    // Sweep any residual client-related items from localStorage
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (
+        k &&
+        (k.startsWith('client_') ||
+          k.startsWith('selected_subscription_') ||
+          k === TOKEN_KEY ||
+          k === USER_KEY)
+      ) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    /* ignore */
+  }
+
+  try {
+    sessionStorage.clear();
+  } catch {
+    /* ignore */
+  }
+
+  try {
+    await signOutFirebase();
   } catch {
     /* ignore */
   }

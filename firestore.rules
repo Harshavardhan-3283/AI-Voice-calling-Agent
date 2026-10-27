@@ -60,6 +60,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Subscription access enquiries — client SDK can read own org enquiry; writes via backend
+    match /subscription_enquiries/{id} {
+      allow read: if signedIn() && resource.data.organization_id == clientOrg();
+      allow write: if false; // Admin SDK / backend only
+    }
+
     // Deny everything else from client SDKs (backend Admin SDK bypasses rules)
     match /{document=**} {
       allow read, write: if false;

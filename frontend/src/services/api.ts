@@ -193,6 +193,11 @@ export const api = {
       `${API_BASE}/projects/${projectId}`,
       { method: 'DELETE' }
     ),
+  unarchiveProject: (projectId: string) =>
+    fetchJson<import('../types').ProjectItem>(`${API_BASE}/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'ACTIVE' }),
+    }),
 
   // Auth
   login: (email: string, password: string) =>
@@ -201,7 +206,14 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
 
-  signup: (payload: { name: string; email: string; password: string; business_name?: string; plan?: string }) =>
+  signup: (payload: {
+    name: string;
+    email: string;
+    password: string;
+    business_name?: string;
+    plan?: string;
+    price?: string;
+  }) =>
     fetchJson<import('./authContext').LoginResponse & { selected_plan?: string }>(`${API_BASE}/auth/signup`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -868,6 +880,127 @@ export const api = {
     return fetchJson<{ success: boolean; organization_id: string; period_mode: string; period_key: string; status: string }>(
       `${API_BASE}/company/payment-periods`,
       { method: 'PUT', body: JSON.stringify(payload) }
+    );
+  },
+
+  submitEnquiry: async (payload: {
+    account_type?: 'COMPANY' | 'INDIVIDUAL';
+    entity_type?: 'COMPANY' | 'INDIVIDUAL';
+    company_name?: string;
+    contact_name?: string;
+    mobile_number?: string;
+    mobile?: string;
+    email_address?: string;
+    email?: string;
+    company_address?: string;
+    address?: string;
+    selected_plan?: string;
+    plan_name?: string;
+    plan_tier?: string;
+    subscription_amount?: string;
+    plan_amount?: string;
+    billing_period?: string;
+  }) => {
+    return fetchJson<{ success: boolean; message: string; enquiry_id: string; status: string }>(
+      `${API_BASE}/enquiries`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  getMyEnquiryStatus: async () => {
+    return fetchJson<{
+      is_access_approved: boolean;
+      subscription_status: string;
+      plan_tier: string;
+      enquiry?: {
+        id: string;
+        account_type: string;
+        company_name?: string;
+        contact_name?: string;
+        mobile_number?: string;
+        email_address?: string;
+        company_address?: string;
+        selected_plan: string;
+        subscription_amount: string;
+        billing_period: string;
+        status: string;
+        admin_notes?: string;
+        created_at?: string;
+      };
+    }>(`${API_BASE}/enquiries/my-status`);
+  },
+
+  getAdminEnquiries: async (params?: {
+    status?: string;
+    account_type?: string;
+    plan?: string;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.status && params.status !== 'ALL') sp.append('status', params.status);
+    if (params?.account_type && params.account_type !== 'ALL') sp.append('account_type', params.account_type);
+    if (params?.plan && params.plan !== 'ALL') sp.append('plan', params.plan);
+    if (params?.search) sp.append('search', params.search);
+    if (params?.page) sp.append('page', String(params.page));
+    if (params?.page_size) sp.append('page_size', String(params.page_size));
+
+    return fetchJson<{
+      success: boolean;
+      statistics: {
+        total: number;
+        pending: number;
+        under_review: number;
+        approved: number;
+        rejected: number;
+      };
+      enquiries: Array<{
+        id: string;
+        account_type: string;
+        company_name: string;
+        contact_name: string;
+        display_name: string;
+        mobile_number: string;
+        email_address: string;
+        company_address: string;
+        selected_plan: string;
+        subscription_amount: string;
+        billing_period: string;
+        status: 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED';
+        organization_id?: string;
+        user_id?: string;
+        admin_notes?: string;
+        reviewed_by?: string;
+        reviewed_at?: string;
+        created_at?: string;
+      }>;
+      pagination: {
+        total: number;
+        page: number;
+        page_size: number;
+        total_pages: number;
+      };
+    }>(`${API_BASE}/company/enquiries?${sp.toString()}`);
+  },
+
+  updateAdminEnquiryStatus: async (enquiryId: string, status: string, adminNotes?: string) => {
+    return fetchJson<{ success: boolean; message: string; enquiry_id: string; status: string }>(
+      `${API_BASE}/company/enquiries/${enquiryId}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status, admin_notes: adminNotes }),
+      }
+    );
+  },
+
+  approveAdminEnquiry: async (enquiryId: string) => {
+    return fetchJson<{ success: boolean; message: string; enquiry_id: string; status: string; organization_unlocked: boolean }>(
+      `${API_BASE}/company/enquiries/${enquiryId}/approve`,
+      { method: 'POST' }
     );
   },
 

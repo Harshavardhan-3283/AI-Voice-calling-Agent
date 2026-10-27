@@ -120,3 +120,17 @@ def require_client_org_id(
             detail="Cannot access another client's organization data",
         )
     return token_org
+
+
+def require_approved_access(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Enforces that the user's organization has been approved by an administrator for operational actions."""
+    org = current_user.organization
+    if org and not getattr(org, "is_access_approved", True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Subscription access pending administrator approval. Operational actions are locked until your access request is approved.",
+        )
+    return current_user
+

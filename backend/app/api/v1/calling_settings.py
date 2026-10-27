@@ -93,6 +93,13 @@ def update_calling_settings(
     db.commit()
     db.refresh(settings)
 
+    # Trigger auto-retry schedule or cancellation based on current auto-call setting
+    from app.services.call_queue_service import schedule_eligible_auto_retries, cancel_pending_auto_retries
+    if settings.auto_call_failed_attempts:
+        schedule_eligible_auto_retries(db, org_id)
+    else:
+        cancel_pending_auto_retries(db, org_id)
+
     # Mirror to Cloud Firestore
     fs = get_firestore_client()
     if fs:

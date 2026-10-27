@@ -14,7 +14,7 @@ import {
 import { api } from '../../services/api';
 import type { FollowUpMessageItem, FollowUpSettings } from '../../types';
 
-const emptyTemplates = {
+const defaultTemplates = {
   interested_text: '',
   appointment_text: '',
   site_visit_text: '',
@@ -32,9 +32,8 @@ export const FollowUpSettingsSection: React.FC = () => {
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const [messages, setMessages] = useState<FollowUpMessageItem[]>([]);
 
-  // Local editable fields
+  // Local editable fields (WhatsApp-only)
   const [enabled, setEnabled] = useState(false);
-  const [channel, setChannel] = useState('WHATSAPP');
   const [brochure, setBrochure] = useState('');
   const [website, setWebsite] = useState('');
   const [maps, setMaps] = useState('');
@@ -43,22 +42,15 @@ export const FollowUpSettingsSection: React.FC = () => {
   const [ruleAppointment, setRuleAppointment] = useState(true);
   const [ruleSiteVisit, setRuleSiteVisit] = useState(true);
   const [requireConsent, setRequireConsent] = useState(true);
-  const [templates, setTemplates] = useState<Record<string, string>>(emptyTemplates);
+  const [templates, setTemplates] = useState<Record<string, string>>(defaultTemplates);
   const [waPhoneId, setWaPhoneId] = useState('');
   const [waWabaId, setWaWabaId] = useState('');
   const [waToken, setWaToken] = useState('');
-  const [smsProvider, setSmsProvider] = useState('MSG91');
-  const [smsSender, setSmsSender] = useState('');
-  const [smsAuthKey, setSmsAuthKey] = useState('');
-  const [twilioSid, setTwilioSid] = useState('');
-  const [twilioToken, setTwilioToken] = useState('');
   const [testPhone, setTestPhone] = useState('');
-  const [testChannel, setTestChannel] = useState('WHATSAPP');
 
   const applySettings = (s: FollowUpSettings) => {
     setSettings(s);
     setEnabled(!!s.enabled);
-    setChannel(s.preferred_channel || 'WHATSAPP');
     setBrochure(s.brochure_pdf_url || '');
     setWebsite(s.website_url || '');
     setMaps(s.maps_url || '');
@@ -67,11 +59,9 @@ export const FollowUpSettingsSection: React.FC = () => {
     setRuleAppointment(!!s.rule_appointment_send_confirmation);
     setRuleSiteVisit(!!s.rule_site_visit_send_location);
     setRequireConsent(!!s.require_messaging_consent);
-    setTemplates({ ...emptyTemplates, ...(s.templates || {}) });
+    setTemplates({ ...defaultTemplates, ...(s.templates || {}) });
     setWaPhoneId(s.whatsapp?.phone_number_id || '');
     setWaWabaId(s.whatsapp?.business_account_id || '');
-    setSmsProvider(s.sms?.provider || 'MSG91');
-    setSmsSender(s.sms?.sender_id || '');
     setTestPhone(s.test_phone || '');
   };
 
@@ -81,12 +71,12 @@ export const FollowUpSettingsSection: React.FC = () => {
     try {
       const [s, hist] = await Promise.all([
         api.getFollowUpSettings(),
-        api.getFollowUpMessages(40).catch(() => []),
+        api.getFollowUpMessages(30).catch(() => []),
       ]);
       applySettings(s);
       setMessages(Array.isArray(hist) ? hist : []);
     } catch (err: any) {
-      setError(err?.message || 'Failed to load follow-up settings');
+      setError(err?.message || 'Failed to load WhatsApp follow-up settings');
     } finally {
       setLoading(false);
     }
@@ -104,7 +94,7 @@ export const FollowUpSettingsSection: React.FC = () => {
     try {
       const payload: any = {
         enabled,
-        preferred_channel: channel,
+        preferred_channel: 'WHATSAPP',
         brochure_pdf_url: brochure || null,
         website_url: website || null,
         maps_url: maps || null,
@@ -116,46 +106,45 @@ export const FollowUpSettingsSection: React.FC = () => {
         templates,
         whatsapp_phone_number_id: waPhoneId || null,
         whatsapp_business_account_id: waWabaId || null,
-        sms_provider: smsProvider,
-        sms_sender_id: smsSender || null,
         test_phone: testPhone || null,
       };
       if (waToken.trim()) payload.whatsapp_access_token = waToken.trim();
-      if (smsAuthKey.trim()) payload.sms_auth_key = smsAuthKey.trim();
-      if (twilioSid.trim()) payload.twilio_account_sid = twilioSid.trim();
-      if (twilioToken.trim()) payload.twilio_auth_token = twilioToken.trim();
 
       const res = await api.updateFollowUpSettings(payload);
       applySettings(res.settings);
       setWaToken('');
-      setSmsAuthKey('');
-      setTwilioToken('');
-      setOkMsg(res.message || 'Follow-up settings saved');
+      setOkMsg('WhatsApp follow-up configuration saved successfully.');
+      setTimeout(() => setOkMsg(null), 3000);
     } catch (err: any) {
-      setError(err?.message || 'Save failed');
+      setError(err?.message || 'Failed to save follow-up settings');
     } finally {
       setSaving(false);
     }
   };
 
   const handleTest = async () => {
+    if (!testPhone) {
+      setError('Please provide a phone number with country code (+91...) for the test message');
+      return;
+    }
     setTesting(true);
     setError(null);
     setOkMsg(null);
     try {
       const res = await api.sendFollowUpTest({
-        channel: testChannel,
-        to_phone: testPhone || undefined,
+        channel: 'WHATSAPP',
+        to_phone: testPhone,
         include_pdf: true,
       });
       const lines = (res.results || [])
         .map((r: any) => `${r.channel}: ${r.status}${r.error ? ` (${r.error})` : ''}`)
         .join(' · ');
-      setOkMsg(res.success ? `Test sent — ${lines}` : `Test incomplete — ${lines || res.error}`);
-      const hist = await api.getFollowUpMessages(40);
+      setOkMsg(res.success ? `Test WhatsApp sent! (${lines})` : `Test: ${lines || res.error}`);
+      const hist = await api.getFollowUpMessages(30);
       setMessages(hist);
+      setTimeout(() => setOkMsg(null), 3500);
     } catch (err: any) {
-      setError(err?.message || 'Test send failed');
+      setError(err?.message || 'Failed to send test WhatsApp message');
     } finally {
       setTesting(false);
     }
@@ -170,383 +159,405 @@ export const FollowUpSettingsSection: React.FC = () => {
     return 'bg-amber-50 text-amber-800 border-amber-200';
   };
 
+  const isConnected = Boolean(settings?.whatsapp?.configured);
+
   return (
-    <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-subtle overflow-hidden">
-      <div className="px-5 py-4 border-b border-zinc-100 flex items-start justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
-            <MessageSquare className="w-4 h-4 text-emerald-600" />
-            Post-Call Follow-up
-          </h3>
-          <p className="text-[11px] text-zinc-500 mt-0.5 max-w-xl">
-            Automatically send WhatsApp / SMS after AI calls — brochure, website, maps, and appointment
-            details. Credentials stay on the server.
-          </p>
+    <div className="bg-white rounded-xl border border-zinc-200/80 shadow-subtle overflow-hidden">
+      {/* Header */}
+      <div className="px-4 py-3 border-b border-zinc-100 flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold shadow-2xs">
+            <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 className="text-xs font-bold text-zinc-900 tracking-tight">
+                Post-Call WhatsApp Follow-up
+              </h3>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  isConnected
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-zinc-100 text-zinc-600 border-zinc-200'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    isConnected ? 'bg-emerald-500' : 'bg-zinc-400'
+                  }`}
+                />
+                {isConnected ? 'API Connected' : 'Configuration Required'}
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              Send verified WhatsApp confirmations, brochures, and site visit locations after AI calls
+            </p>
+          </div>
         </div>
+
         <button
           type="button"
           onClick={load}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-[11px] font-semibold"
+          className="p-1.5 text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 rounded-lg transition disabled:opacity-50 cursor-pointer"
+          title="Refresh follow-up settings"
         >
-          <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
 
-      <form onSubmit={handleSave} className="p-5 space-y-5">
+      <form onSubmit={handleSave} className="p-4 space-y-4">
         {error && (
-          <div className="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-[11px] flex items-center gap-2">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-            {error}
+          <div className="p-2.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-900 flex items-center gap-2 text-xs">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+            <span className="font-medium">{error}</span>
           </div>
         )}
+
         {okMsg && (
-          <div className="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-[11px] flex items-center gap-2">
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-            {okMsg}
+          <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 flex items-center gap-2 text-xs animate-in fade-in">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+            <span className="font-medium">{okMsg}</span>
           </div>
         )}
 
         {loading && !settings ? (
-          <p className="text-xs text-zinc-400">Loading follow-up settings…</p>
+          <div className="py-6 text-center text-xs text-zinc-400">Loading follow-up settings…</div>
         ) : (
           <>
-            {/* Master toggle + channel */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-zinc-50 border border-zinc-200">
-              <label className="flex items-center gap-2 text-xs font-semibold text-zinc-800 cursor-pointer">
+            {/* 1. Master Toggle Row */}
+            <div className="p-3 rounded-lg border border-zinc-200/80 bg-zinc-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-zinc-900 text-xs">
+                    Automatic WhatsApp Delivery
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-100 text-emerald-800">
+                    Meta Verified
+                  </span>
+                </div>
+                <p className="text-zinc-600 text-[11px] leading-relaxed">
+                  Dispatches tailored WhatsApp messages to customers immediately after AI conversations conclude.
+                </p>
+              </div>
+
+              <label className="relative inline-flex items-center cursor-pointer shrink-0">
                 <input
                   type="checkbox"
                   checked={enabled}
                   onChange={(e) => setEnabled(e.target.checked)}
-                  className="rounded"
+                  className="sr-only peer"
                 />
-                Enable automatic post-call follow-up
+                <div className="w-9 h-5 bg-zinc-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600" />
               </label>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-zinc-500 font-medium">Channel</span>
-                <select
-                  value={channel}
-                  onChange={(e) => setChannel(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-zinc-900 font-semibold"
-                >
-                  <option value="WHATSAPP">WhatsApp</option>
-                  <option value="SMS">SMS</option>
-                  <option value="BOTH">Both</option>
-                </select>
-              </div>
             </div>
 
-            {/* Content */}
-            <div className="space-y-3">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                Business content
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <label className="block sm:col-span-2">
-                  <span className="flex items-center gap-1 text-zinc-600 font-semibold mb-1">
-                    <FileText className="w-3 h-3" /> Brochure PDF URL (Firebase Storage / HTTPS)
-                  </span>
+            {/* 2. Business Content & Attachments */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h4 className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                  Business Links &amp; Collateral
+                </h4>
+                <span className="text-[10px] text-zinc-400">Embedded in WhatsApp messages</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="font-medium text-zinc-700 flex items-center gap-1.5 text-[11px]">
+                    <FileText className="w-3 h-3 text-emerald-600" />
+                    <span>Brochure PDF URL</span>
+                  </label>
                   <input
                     value={brochure}
                     onChange={(e) => setBrochure(e.target.value)}
-                    placeholder="https://…/brochure.pdf"
-                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-zinc-50 font-mono text-[11px]"
+                    placeholder="https://storage.googleapis.com/.../brochure.pdf"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-zinc-900 font-mono text-[11px] text-zinc-800 transition"
                   />
-                </label>
-                <label className="block">
-                  <span className="flex items-center gap-1 text-zinc-600 font-semibold mb-1">
-                    <Globe className="w-3 h-3" /> Website URL
-                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-medium text-zinc-700 flex items-center gap-1.5 text-[11px]">
+                    <Globe className="w-3 h-3 text-emerald-600" />
+                    <span>Website URL</span>
+                  </label>
                   <input
                     value={website}
                     onChange={(e) => setWebsite(e.target.value)}
-                    placeholder="https://yourbusiness.com"
-                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-zinc-50"
+                    placeholder="https://tradingrealestate.com"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-zinc-900 text-xs text-zinc-800 transition"
                   />
-                </label>
-                <label className="block">
-                  <span className="flex items-center gap-1 text-zinc-600 font-semibold mb-1">
-                    <MapPin className="w-3 h-3" /> Google Maps / site-visit link
-                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-medium text-zinc-700 flex items-center gap-1.5 text-[11px]">
+                    <MapPin className="w-3 h-3 text-emerald-600" />
+                    <span>Google Maps Location Link</span>
+                  </label>
                   <input
                     value={maps}
                     onChange={(e) => setMaps(e.target.value)}
-                    placeholder="https://maps.google.com/?q=…"
-                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-zinc-50"
+                    placeholder="https://maps.google.com/?q=Jubilee+Hills"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-zinc-900 text-xs text-zinc-800 transition"
                   />
-                </label>
-                <label className="block sm:col-span-2">
-                  <span className="text-zinc-600 font-semibold mb-1 block">Site-visit address (text)</span>
+                </div>
+
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="font-medium text-zinc-700 block text-[11px]">
+                    Site Visit Address (Physical Location)
+                  </label>
                   <input
                     value={siteAddress}
                     onChange={(e) => setSiteAddress(e.target.value)}
-                    placeholder="Office / project address"
-                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-zinc-50"
+                    placeholder="Plot 42, Road No 36, Jubilee Hills, Hyderabad"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-zinc-900 text-xs text-zinc-800 transition"
                   />
-                </label>
+                </div>
               </div>
             </div>
 
-            {/* Rules */}
-            <div className="space-y-2">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                Automatic rules
-              </p>
-              <label className="flex items-start gap-2 text-xs text-zinc-800">
-                <input type="checkbox" checked={ruleInterested} onChange={(e) => setRuleInterested(e.target.checked)} className="mt-0.5" />
-                Send brochure + website after an interested / qualified call
-              </label>
-              <label className="flex items-start gap-2 text-xs text-zinc-800">
-                <input type="checkbox" checked={ruleAppointment} onChange={(e) => setRuleAppointment(e.target.checked)} className="mt-0.5" />
-                Send appointment confirmation + location when booked
-              </label>
-              <label className="flex items-start gap-2 text-xs text-zinc-800">
-                <input type="checkbox" checked={ruleSiteVisit} onChange={(e) => setRuleSiteVisit(e.target.checked)} className="mt-0.5" />
-                Send site-visit address when a site visit is arranged
-              </label>
-              <label className="flex items-start gap-2 text-xs text-zinc-800">
-                <input type="checkbox" checked={requireConsent} onChange={(e) => setRequireConsent(e.target.checked)} className="mt-0.5" />
-                Require lead messaging consent (opt-in) before sending
-              </label>
-            </div>
-
-            {/* Templates */}
-            <div className="space-y-2">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                Message templates
-              </p>
-              <p className="text-[10px] text-zinc-400">
-                Placeholders: {'{{name}}'}, {'{{org}}'}, {'{{requirement}}'}, {'{{appointment}}'},{' '}
-                {'{{brochure}}'}, {'{{website}}'}, {'{{maps}}'}
-              </p>
-              {(
-                [
-                  ['interested_text', 'Interested lead message'],
-                  ['appointment_text', 'Appointment confirmation'],
-                  ['site_visit_text', 'Site-visit message'],
-                  ['wa_template_interested', 'WhatsApp approved template name (interested)'],
-                  ['wa_template_appointment', 'WhatsApp approved template name (appointment)'],
-                  ['wa_template_site_visit', 'WhatsApp approved template name (site visit)'],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="block text-xs">
-                  <span className="font-semibold text-zinc-700 mb-1 block">{label}</span>
-                  <textarea
-                    rows={key.startsWith('wa_') ? 1 : 3}
-                    value={templates[key] || ''}
-                    onChange={(e) => setTemplates((t) => ({ ...t, [key]: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-zinc-50 font-mono text-[11px]"
-                  />
-                </label>
-              ))}
-            </div>
-
-            {/* WhatsApp connection */}
-            <div className="space-y-2 p-3 rounded-xl border border-zinc-200 bg-zinc-50/80">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
-                  <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
-                  WhatsApp Business Cloud API
-                </p>
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${
-                    settings?.whatsapp?.configured
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      : 'bg-amber-50 text-amber-800 border-amber-200'
-                  }`}
-                >
-                  {settings?.whatsapp?.configured ? 'Connected' : 'Not connected'}
-                </span>
-              </div>
+            {/* 3. Automatic Trigger Rules */}
+            <div className="space-y-2 pt-1">
+              <h4 className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                Trigger Rules
+              </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                <label className="block">
-                  <span className="text-zinc-600 font-semibold mb-1 block">Phone Number ID</span>
+                <label className="flex items-start gap-2 p-2.5 rounded-lg border border-zinc-200/80 bg-zinc-50/40 hover:bg-zinc-50 transition cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ruleInterested}
+                    onChange={(e) => setRuleInterested(e.target.checked)}
+                    className="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 w-3.5 h-3.5"
+                  />
+                  <div>
+                    <span className="font-semibold text-zinc-800 block text-xs">Brochure on Interest</span>
+                    <span className="text-[10px] text-zinc-500">
+                      Send brochure PDF &amp; website link when call outcome is interested.
+                    </span>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2 p-2.5 rounded-lg border border-zinc-200/80 bg-zinc-50/40 hover:bg-zinc-50 transition cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ruleAppointment}
+                    onChange={(e) => setRuleAppointment(e.target.checked)}
+                    className="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 w-3.5 h-3.5"
+                  />
+                  <div>
+                    <span className="font-semibold text-zinc-800 block text-xs">Appointment Confirmation</span>
+                    <span className="text-[10px] text-zinc-500">
+                      Send calendar confirmation with date, time, and agent notes when booked.
+                    </span>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2 p-2.5 rounded-lg border border-zinc-200/80 bg-zinc-50/40 hover:bg-zinc-50 transition cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ruleSiteVisit}
+                    onChange={(e) => setRuleSiteVisit(e.target.checked)}
+                    className="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 w-3.5 h-3.5"
+                  />
+                  <div>
+                    <span className="font-semibold text-zinc-800 block text-xs">Site Visit Location</span>
+                    <span className="text-[10px] text-zinc-500">
+                      Send physical address and interactive Google Maps pin when a visit is agreed.
+                    </span>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2 p-2.5 rounded-lg border border-zinc-200/80 bg-zinc-50/40 hover:bg-zinc-50 transition cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={requireConsent}
+                    onChange={(e) => setRequireConsent(e.target.checked)}
+                    className="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 w-3.5 h-3.5"
+                  />
+                  <div>
+                    <span className="font-semibold text-zinc-800 block text-xs">Consent Verification</span>
+                    <span className="text-[10px] text-zinc-500">
+                      Require lead consent before dispatching post-call automation.
+                    </span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            {/* 4. WhatsApp Business Cloud API Connection */}
+            <div className="p-3 rounded-lg border border-zinc-200/80 bg-zinc-50/40 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="text-xs font-bold text-zinc-900">
+                    WhatsApp Business Cloud API Credentials
+                  </span>
+                </div>
+                <span className="text-[9px] text-zinc-400 font-mono">Meta Graph API v21.0</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="space-y-1">
+                  <label className="text-zinc-600 font-medium text-[11px]">Phone Number ID</label>
                   <input
                     value={waPhoneId}
                     onChange={(e) => setWaPhoneId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-white font-mono text-[11px]"
+                    placeholder="e.g. 104859123456789"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-[11px] text-zinc-800"
                   />
-                </label>
-                <label className="block">
-                  <span className="text-zinc-600 font-semibold mb-1 block">WABA ID (optional)</span>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-zinc-600 font-medium text-[11px]">WABA Account ID</label>
                   <input
                     value={waWabaId}
                     onChange={(e) => setWaWabaId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-white font-mono text-[11px]"
+                    placeholder="e.g. 209876543210987"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-[11px] text-zinc-800"
                   />
-                </label>
-                <label className="block sm:col-span-2">
-                  <span className="text-zinc-600 font-semibold mb-1 block flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3" />
-                    Access token (write-only
-                    {settings?.whatsapp?.access_token_masked
-                      ? ` · saved ${settings.whatsapp.access_token_masked}`
-                      : ''}
-                    )
-                  </span>
+                </div>
+
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="text-zinc-600 font-medium flex items-center justify-between text-[11px]">
+                    <span className="flex items-center gap-1">
+                      <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                      <span>Permanent Access Token</span>
+                    </span>
+                    {settings?.whatsapp?.access_token_masked && (
+                      <span className="text-[9px] font-mono text-zinc-400">
+                        Saved: {settings.whatsapp.access_token_masked}
+                      </span>
+                    )}
+                  </label>
                   <input
                     type="password"
                     value={waToken}
                     onChange={(e) => setWaToken(e.target.value)}
-                    placeholder="Paste new token to rotate…"
-                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-white font-mono text-[11px]"
+                    placeholder="Paste new token to rotate..."
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-[11px] text-zinc-800"
                   />
-                </label>
+                </div>
               </div>
             </div>
 
-            {/* SMS connection */}
-            <div className="space-y-2 p-3 rounded-xl border border-zinc-200 bg-zinc-50/80">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-bold text-zinc-900">SMS provider</p>
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${
-                    settings?.sms?.configured
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      : 'bg-amber-50 text-amber-800 border-amber-200'
-                  }`}
-                >
-                  {settings?.sms?.configured ? 'Connected' : 'Not connected'}
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                <label className="block">
-                  <span className="text-zinc-600 font-semibold mb-1 block">Provider</span>
-                  <select
-                    value={smsProvider}
-                    onChange={(e) => setSmsProvider(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-white"
-                  >
-                    <option value="MSG91">MSG91 (India / DLT)</option>
-                    <option value="TWILIO">Twilio</option>
-                  </select>
+            {/* 5. Live Test Dispatch */}
+            <div className="p-3 rounded-lg border border-dashed border-zinc-300 bg-white flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
+              <div className="space-y-0.5 flex-1">
+                <label className="text-xs font-bold text-zinc-800">
+                  Send Test WhatsApp Message
                 </label>
-                <label className="block">
-                  <span className="text-zinc-600 font-semibold mb-1 block">Sender ID / From</span>
-                  <input
-                    value={smsSender}
-                    onChange={(e) => setSmsSender(e.target.value)}
-                    placeholder={smsProvider === 'TWILIO' ? '+1…' : 'KARNIP'}
-                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-white font-mono text-[11px]"
-                  />
-                </label>
-                {smsProvider === 'MSG91' ? (
-                  <label className="block sm:col-span-2">
-                    <span className="text-zinc-600 font-semibold mb-1 block">
-                      MSG91 Auth Key (write-only
-                      {settings?.sms?.auth_key_masked ? ` · ${settings.sms.auth_key_masked}` : ''})
-                    </span>
-                    <input
-                      type="password"
-                      value={smsAuthKey}
-                      onChange={(e) => setSmsAuthKey(e.target.value)}
-                      placeholder="Paste auth key…"
-                      className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-white font-mono text-[11px]"
-                    />
-                  </label>
-                ) : (
-                  <>
-                    <label className="block">
-                      <span className="text-zinc-600 font-semibold mb-1 block">Twilio Account SID</span>
-                      <input
-                        value={twilioSid}
-                        onChange={(e) => setTwilioSid(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-white font-mono text-[11px]"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-zinc-600 font-semibold mb-1 block">Twilio Auth Token</span>
-                      <input
-                        type="password"
-                        value={twilioToken}
-                        onChange={(e) => setTwilioToken(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-white font-mono text-[11px]"
-                      />
-                    </label>
-                  </>
-                )}
-              </div>
-              <p className="text-[10px] text-zinc-400">
-                SMS sends text + links only (no PDF attachments). For India, use DLT-approved templates and
-                registered sender IDs.
-              </p>
-            </div>
-
-            {/* Test */}
-            <div className="flex flex-col sm:flex-row sm:items-end gap-2 p-3 rounded-xl border border-dashed border-zinc-300">
-              <label className="block flex-1 text-xs">
-                <span className="font-semibold text-zinc-700 mb-1 block">Test phone (+91…)</span>
+                <p className="text-[10px] text-zinc-500">
+                  Verify WhatsApp Cloud API connection with an immediate test confirmation.
+                </p>
                 <input
                   value={testPhone}
                   onChange={(e) => setTestPhone(e.target.value)}
                   placeholder="+9198XXXXXXXX"
-                  className="w-full px-3 py-2 rounded-xl border border-zinc-200 bg-white"
+                  className="w-full max-w-xs px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-mono"
                 />
-              </label>
-              <select
-                value={testChannel}
-                onChange={(e) => setTestChannel(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-zinc-200 bg-white text-xs font-semibold"
-              >
-                <option value="WHATSAPP">WhatsApp</option>
-                <option value="SMS">SMS</option>
-                <option value="BOTH">Both</option>
-              </select>
+              </div>
+
               <button
                 type="button"
                 onClick={handleTest}
                 disabled={testing}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition disabled:opacity-50 shrink-0 cursor-pointer shadow-xs"
               >
-                <Send className="w-3.5 h-3.5" />
-                {testing ? 'Sending…' : 'Send test'}
+                {testing ? (
+                  <>
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    <span>Dispatching...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-3 h-3" />
+                    <span>Send Test WhatsApp</span>
+                  </>
+                )}
               </button>
             </div>
 
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold transition disabled:opacity-50"
-            >
-              {saving ? 'Saving…' : 'Save follow-up settings'}
-            </button>
+            {/* Footer Save Button */}
+            <div className="flex items-center justify-end pt-2 border-t border-zinc-100">
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition disabled:opacity-50 cursor-pointer shadow-xs"
+              >
+                {saving ? (
+                  <>
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>Save WhatsApp Follow-up</span>
+                  </>
+                )}
+              </button>
+            </div>
           </>
         )}
       </form>
 
-      {/* History */}
-      <div className="border-t border-zinc-100 px-5 py-4">
-        <h4 className="text-xs font-bold text-zinc-900 mb-2">Message history & delivery status</h4>
+      {/* 6. Message History & Delivery Status Table */}
+      <div className="border-t border-zinc-100 px-4 py-3.5 bg-zinc-50/30">
+        <div className="flex items-center justify-between mb-2.5">
+          <div>
+            <h4 className="text-xs font-bold text-zinc-900 tracking-tight">
+              Recent WhatsApp Delivery Log
+            </h4>
+            <p className="text-[10px] text-zinc-500">
+              Real-time delivery receipts from Meta WhatsApp Cloud API
+            </p>
+          </div>
+          <span className="text-[10px] font-mono text-zinc-400">
+            {messages.length} Dispatched
+          </span>
+        </div>
+
         {messages.length === 0 ? (
-          <p className="text-[11px] text-zinc-400">No follow-up messages yet.</p>
+          <div className="py-4 text-center text-xs text-zinc-400 bg-white rounded-lg border border-zinc-200">
+            No WhatsApp messages dispatched yet.
+          </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-zinc-200">
-            <table className="w-full text-[11px] text-left">
-              <thead className="bg-zinc-50 text-zinc-500 uppercase tracking-wider">
+          <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white shadow-2xs">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-zinc-50/80 text-zinc-500 uppercase tracking-wider text-[10px] border-b border-zinc-100">
                 <tr>
-                  <th className="px-3 py-2 font-semibold">When</th>
-                  <th className="px-3 py-2 font-semibold">Channel</th>
-                  <th className="px-3 py-2 font-semibold">Rule</th>
-                  <th className="px-3 py-2 font-semibold">To</th>
+                  <th className="px-3 py-2 font-semibold">Timestamp</th>
+                  <th className="px-3 py-2 font-semibold">Recipient</th>
+                  <th className="px-3 py-2 font-semibold">Trigger Rule</th>
                   <th className="px-3 py-2 font-semibold">Status</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-zinc-100">
                 {messages.map((m) => (
-                  <tr key={m.id} className="border-t border-zinc-100 align-top">
-                    <td className="px-3 py-2 text-zinc-600 whitespace-nowrap">
-                      {m.created_at ? new Date(m.created_at).toLocaleString() : '—'}
+                  <tr key={m.id} className="hover:bg-zinc-50/50 transition">
+                    <td className="px-3 py-2 text-zinc-600 whitespace-nowrap text-[11px]">
+                      {m.created_at ? new Date(m.created_at).toLocaleString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }) : '—'}
                     </td>
-                    <td className="px-3 py-2 font-medium text-zinc-800">{m.channel}</td>
-                    <td className="px-3 py-2 text-zinc-600">{m.rule_type}</td>
-                    <td className="px-3 py-2 font-mono text-zinc-800">{m.to_phone}</td>
+                    <td className="px-3 py-2 font-mono font-medium text-zinc-900 text-[11px]">
+                      {m.to_phone}
+                    </td>
+                    <td className="px-3 py-2 text-zinc-600 text-[11px]">
+                      {m.rule_type?.replace(/_/g, ' ') || 'Post-Call Automation'}
+                    </td>
                     <td className="px-3 py-2">
-                      <span className={`inline-flex px-2 py-0.5 rounded-full border font-semibold ${statusTone(m.status)}`}>
+                      <span
+                        className={`inline-flex px-1.5 py-0.5 rounded-full border text-[9px] font-bold font-mono ${statusTone(
+                          m.status
+                        )}`}
+                      >
                         {m.status}
                       </span>
                       {m.error_detail && (
-                        <p className="text-rose-600 mt-1 max-w-[220px]">{m.error_detail}</p>
+                        <p className="text-rose-600 text-[9px] mt-0.5 max-w-xs">{m.error_detail}</p>
                       )}
                     </td>
                   </tr>
@@ -559,3 +570,5 @@ export const FollowUpSettingsSection: React.FC = () => {
     </div>
   );
 };
+
+export default FollowUpSettingsSection;
