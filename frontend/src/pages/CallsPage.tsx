@@ -25,6 +25,7 @@ import {
   calculateBillAmount,
   formatBillAmount,
 } from '../services/clientContext';
+import { clientHasBilling, getAuthUser } from '../services/authContext';
 
 interface CallsPageProps {
   onSelectCall?: (call: CallSession) => void;
@@ -120,6 +121,9 @@ function monthLastDay(year: number, month: number) {
  */
 export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
   const orgId = getClientOrganizationId();
+  const authUser = getAuthUser();
+  // Subscription plan clients: no ₹ bill / Paid-Pending-Overdue — only minute quotas
+  const hasBilling = clientHasBilling(authUser);
   const [rawCalls, setRawCalls] = useState<CallSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -389,7 +393,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
               <th className="px-4 py-3 font-semibold">Num</th>
               <th className="px-4 py-3 font-semibold">Date &amp; time</th>
               <th className="px-4 py-3 font-semibold">Duration</th>
-              <th className="px-4 py-3 font-semibold">Bill</th>
+              {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
               <th className="px-4 py-3 font-semibold">Status</th>
               <th className="px-4 py-3 font-semibold">Action</th>
             </tr>
@@ -427,9 +431,11 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                     {formatDateTime(call.started_at)}
                   </td>
                   <td className="px-4 py-3 font-mono">{formatCallDuration(call.duration_seconds)}</td>
+                  {hasBilling && (
                   <td className="px-4 py-3 font-mono font-medium">
                     {formatBillAmount(call.duration_seconds)}
                   </td>
+                  )}
                   <td className="px-4 py-3">
                     <CallStatusBadge
                       status={call.status}
@@ -563,7 +569,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                           </span>
             )}
 
-            {(periodMode === 'daily' || (periodMode === 'monthly' && selectedMonth != null)) && (
+            {hasBilling && (periodMode === 'daily' || (periodMode === 'monthly' && selectedMonth != null)) && (
               <label className="flex items-center gap-2 text-xs text-zinc-600">
                 <CreditCard className="w-3.5 h-3.5" />
                 <span className="font-medium">Payment</span>
@@ -666,6 +672,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                 {formatCallDuration(monthStats.secs)}
                     </div>
                     </div>
+            {hasBilling && (
             <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
                 <IndianRupee className="w-3 h-3" /> Bill
@@ -674,6 +681,8 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                 ₹{monthStats.bill.toFixed(2)}
                   </div>
                 </div>
+            )}
+            {hasBilling ? (
             <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Payment</div>
               <div
@@ -689,6 +698,17 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                 {paymentLabel(monthStats.payment)}
                     </div>
                     </div>
+            ) : (
+            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Plan</div>
+              <div className="mt-1 text-sm font-bold text-zinc-950">
+                {authUser?.plan_tier || 'Subscription'} · no billing
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-0.5">
+                {(authUser?.minutes_used ?? 0).toFixed(0)} / {authUser?.included_minutes ?? '—'} min used
+              </div>
+            </div>
+            )}
                     </div>
                     </div>
       )}
@@ -726,9 +746,9 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                   <th className="px-4 py-3 font-semibold">Number</th>
                   <th className="px-4 py-3 font-semibold">Instant</th>
                   <th className="px-4 py-3 font-semibold">Duration</th>
-                  <th className="px-4 py-3 font-semibold">Bill</th>
-                  <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 font-semibold">Payment</th>
+                  {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
+                  {hasBilling && <th className="px-4 py-3 font-semibold">Status</th>}
+                  {hasBilling && <th className="px-4 py-3 font-semibold">Payment</th>}
                   <th className="px-4 py-3 font-semibold">Action</th>
                 </tr>
               </thead>
@@ -740,12 +760,15 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                     <td className="px-4 py-3 font-mono">{row.numberCalls}</td>
                     <td className="px-4 py-3 font-mono">{row.instantCalls}</td>
                     <td className="px-4 py-3 font-mono">{formatCallDuration(row.durationSeconds)}</td>
-                    <td className="px-4 py-3 font-mono font-medium">₹{row.bill.toFixed(2)}</td>
+                    {hasBilling && <td className="px-4 py-3 font-mono font-medium">₹{row.bill.toFixed(2)}</td>}
+                    {hasBilling && (
                     <td className="px-4 py-3">
                       <span className={`inline-flex px-2 py-0.5 rounded-md border text-[10px] font-semibold ${paymentBadgeCls(row.payment)}`}>
                         {paymentLabel(row.payment)}
                       </span>
                     </td>
+                    )}
+                    {hasBilling && (
                     <td className="px-4 py-3">
                       <select
                         value={row.payment}
@@ -757,6 +780,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                         <option value="OVERDUE">Mark overdue</option>
                       </select>
                     </td>
+                    )}
                     <td className="px-4 py-3">
                       <button
                         type="button"
@@ -793,9 +817,9 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                         <th className="px-4 py-3 font-semibold">Number</th>
                         <th className="px-4 py-3 font-semibold">Instant</th>
                         <th className="px-4 py-3 font-semibold">Duration</th>
-                        <th className="px-4 py-3 font-semibold">Bill</th>
-                        <th className="px-4 py-3 font-semibold">Status</th>
-                        <th className="px-4 py-3 font-semibold">Payment</th>
+                        {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
+                        {hasBilling && <th className="px-4 py-3 font-semibold">Status</th>}
+                        {hasBilling && <th className="px-4 py-3 font-semibold">Payment</th>}
                         <th className="px-4 py-3 font-semibold">Action</th>
                       </tr>
                     </thead>
@@ -809,12 +833,15 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                             <td className="px-4 py-3 font-mono">{row.numberCalls}</td>
                             <td className="px-4 py-3 font-mono">{row.instantCalls}</td>
                             <td className="px-4 py-3 font-mono">{formatCallDuration(row.durationSeconds)}</td>
-                            <td className="px-4 py-3 font-mono font-medium">₹{row.bill.toFixed(2)}</td>
+                            {hasBilling && <td className="px-4 py-3 font-mono font-medium">₹{row.bill.toFixed(2)}</td>}
+                            {hasBilling && (
                             <td className="px-4 py-3">
                               <span className={`inline-flex px-2 py-0.5 rounded-md border text-[10px] font-semibold ${paymentBadgeCls(row.payment)}`}>
                                 {paymentLabel(row.payment)}
                               </span>
                             </td>
+                            )}
+                            {hasBilling && (
                             <td className="px-4 py-3">
                               <select
                                 value={row.payment}
@@ -826,6 +853,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                                 <option value="OVERDUE">Mark overdue</option>
                               </select>
                             </td>
+                            )}
                             <td className="px-4 py-3">
                           <button
                                 type="button"

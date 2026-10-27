@@ -57,7 +57,7 @@ class LeadOrchestrator:
         5. Saves multi-turn messages, recording & intelligence directly to SQL and Firestore
         6. Creates Appointment if agreed
         """
-        # Enforce subscription access approval
+        # Enforce subscription access approval + monthly minute quota
         if organization_id:
             org = db_sql.query(Organization).filter(Organization.id == organization_id).first()
             if org and not getattr(org, "is_access_approved", True):
@@ -65,6 +65,10 @@ class LeadOrchestrator:
                     status_code=403,
                     detail="Subscription access pending administrator approval. Operational calling is locked until approved.",
                 )
+            if org:
+                from app.services.plan_quota_service import assert_org_can_place_calls
+
+                assert_org_can_place_calls(db_sql, org)
 
         now = datetime.now(timezone.utc)
         clean_phone = phone.strip()

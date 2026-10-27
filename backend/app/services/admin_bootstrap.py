@@ -18,10 +18,11 @@ _PRIMARY_ADMIN_EMAIL = os.getenv(
 _PRIMARY_ADMIN_PASSWORD = os.getenv("ADMIN_HARSHA_PASSWORD", "Harsha@3283").strip()
 _PRIMARY_ADMIN_NAME = os.getenv("ADMIN_BOOTSTRAP_NAME", "Harsha Vardhan")
 
+# Secondary platform admin — override via env; no product logic depends on this email.
 _PHANI_ADMIN_ID = "adm_phani"
-_PHANI_ADMIN_EMAIL = "phaninarni1912@gmail.com"
+_PHANI_ADMIN_EMAIL = os.getenv("ADMIN_PHANI_EMAIL", "phaninarni1912@gmail.com").strip().lower()
 _PHANI_ADMIN_PASSWORD = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "Phani@1912").strip()
-_PHANI_ADMIN_NAME = "Phani Narni"
+_PHANI_ADMIN_NAME = os.getenv("ADMIN_PHANI_NAME", "Phani Narni")
 
 
 def ensure_admin_passwords() -> None:

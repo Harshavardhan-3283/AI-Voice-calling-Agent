@@ -16,34 +16,34 @@ interface PlanMeta {
 const PLAN_MAP: Record<string, PlanMeta> = {
   starter: {
     name: 'Starter Plan',
-    price: '₹3,999 / month',
-    subtitle: '500 AI calling minutes • Up to 2 projects • Standard support',
+    price: '₹1,999 / month',
+    subtitle: '250 AI calling minutes • No per-minute billing • Standard support',
   },
   growth: {
     name: 'Growth Plan',
-    price: '₹11,999 / month',
-    subtitle: '1,500 AI calling minutes • WhatsApp follow-ups • Up to 10 user accounts',
+    price: '₹7,999 / month',
+    subtitle: '1,000 AI calling minutes • No per-minute billing • WhatsApp follow-ups',
   },
   business: {
     name: 'Business Plan',
     price: '₹19,999 / month',
-    subtitle: '2,500 AI calling minutes • Unlimited projects • Form API keys & website integration',
+    subtitle: '2,500 AI calling minutes • No per-minute billing • Unlimited projects',
   },
   // Backward compatibility aliases
   basic: {
     name: 'Starter Plan',
-    price: '₹3,999 / month',
-    subtitle: '500 AI calling minutes • Up to 2 projects • Standard support',
+    price: '₹1,999 / month',
+    subtitle: '250 AI calling minutes • No per-minute billing • Standard support',
   },
   pro: {
     name: 'Growth Plan',
-    price: '₹11,999 / month',
-    subtitle: '1,500 AI calling minutes • WhatsApp follow-ups • Up to 10 user accounts',
+    price: '₹7,999 / month',
+    subtitle: '1,000 AI calling minutes • No per-minute billing • WhatsApp follow-ups',
   },
   'pay-as-you-go': {
     name: 'Pay as You Go',
-    price: '₹3 / minute',
-    subtitle: 'Pay per minute • No monthly subscription fee',
+    price: 'Per minute',
+    subtitle: 'Admin-created accounts only • Billed per minute • Paid / Pending / Overdue',
   },
 };
 

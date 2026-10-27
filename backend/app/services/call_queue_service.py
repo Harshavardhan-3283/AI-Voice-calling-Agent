@@ -18,6 +18,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, Optional
 
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
@@ -52,6 +53,13 @@ def enqueue_outbound_call(
     max_attempts: int = MAX_ATTEMPTS_DEFAULT,
 ) -> Dict[str, Any]:
     """Insert a QUEUED job. Duplicate idempotency_key returns existing job."""
+    from app.models.models import Organization
+    from app.services.plan_quota_service import assert_org_can_place_calls
+
+    org = db.query(Organization).filter(Organization.id == organization_id).first()
+    if org:
+        assert_org_can_place_calls(db, org)
+
     key = idempotency_key or f"job_{organization_id}_{phone}_{uuid.uuid4().hex}"
     existing = db.query(CallJob).filter(CallJob.idempotency_key == key).first()
     if existing:
@@ -363,6 +371,24 @@ async def process_job(job_id: str) -> None:
             return
         payload = job.payload or {}
         orig_call_id = payload.get("original_call_id")
+
+        # Stop worker if subscription minutes are exhausted
+        try:
+            from app.models.models import Organization
+            from app.services.plan_quota_service import assert_org_can_place_calls
+
+            org = db.query(Organization).filter(Organization.id == job.organization_id).first()
+            if org:
+                assert_org_can_place_calls(db, org)
+        except HTTPException as he:
+            job.status = "FAILED"
+            job.last_error = str(he.detail)
+            job.completed_at = _utcnow()
+            job.updated_at = _utcnow()
+            db.commit()
+            return
+        except Exception:
+            pass
 
         # Recheck Auto-Calling setting immediately before initiating retry
         if payload.get("is_auto_retry"):

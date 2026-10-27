@@ -16,9 +16,9 @@ import { api } from '../../services/api';
 import { getAuthUser } from '../../services/authContext';
 
 const PLAN_RATES: Record<string, { name: string; amount: string }> = {
-  starter: { name: 'Starter', amount: '₹1,999 / month' },
-  growth: { name: 'Growth', amount: '₹7,999 / month' },
-  business: { name: 'Business', amount: '₹19,999 / month' },
+  starter: { name: 'Starter', amount: '₹1,999 / month · 250 min' },
+  growth: { name: 'Growth', amount: '₹7,999 / month · 1,000 min' },
+  business: { name: 'Business', amount: '₹19,999 / month · 2,500 min' },
 };
 
 interface FloatingEnquiryFormProps {

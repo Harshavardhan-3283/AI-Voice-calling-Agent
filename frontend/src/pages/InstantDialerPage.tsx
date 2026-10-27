@@ -25,6 +25,7 @@ import {
   formatDateTime,
   formatBillAmount,
 } from '../services/clientContext';
+import { clientHasBilling, getAuthUser } from '../services/authContext';
 import {
   downloadExcel,
   downloadExcelTemplate,
@@ -70,6 +71,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   onOptionChange,
 }) => {
   const orgId = getClientOrganizationId();
+  const hasBilling = clientHasBilling();
   const { autoCallingEnabled, loading: settingsLoading } = useCallingSettings();
   const [activeOption, setActiveOption] = useState<'auto' | 'manual'>(initialOption);
 
@@ -220,16 +222,19 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   };
 
   const exportInstantCalls = () => {
-    const rows = filtered.map((call) => ({
-      Name: call.lead_name || call.lead?.name || '',
-      Num: call.lead_phone || call.lead?.phone || '',
-      'Date & time': formatDateTime(call.started_at),
-      Duration: formatCallDuration(call.duration_seconds),
-      Bill: formatBillAmount(call.duration_seconds),
-      Status: normalizeCallStatus(call.status, call.outcome, call.duration_seconds),
-      'Call code': call.call_code || '',
-      Source: activeOption === 'auto' ? 'Instant Auto' : 'Instant Manual',
-    }));
+    const rows = filtered.map((call) => {
+      const base: Record<string, string> = {
+        Name: call.lead_name || call.lead?.name || '',
+        Num: call.lead_phone || call.lead?.phone || '',
+        'Date & time': formatDateTime(call.started_at),
+        Duration: formatCallDuration(call.duration_seconds),
+        Status: normalizeCallStatus(call.status, call.outcome, call.duration_seconds),
+        'Call code': call.call_code || '',
+        Source: activeOption === 'auto' ? 'Instant Auto' : 'Instant Manual',
+      };
+      if (hasBilling) base.Bill = formatBillAmount(call.duration_seconds);
+      return base;
+    });
     downloadExcel(
       `Instant_${activeOption === 'auto' ? 'Auto' : 'Manual'}_Calls_${new Date().toISOString().slice(0, 10)}`,
       rows,
@@ -850,7 +855,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   <th className="px-4 py-3 font-semibold">Num</th>
                   <th className="px-4 py-3 font-semibold">Date &amp; time</th>
                   <th className="px-4 py-3 font-semibold">Duration</th>
-                  <th className="px-4 py-3 font-semibold">Bill</th>
+                  {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold">Action</th>
                   </tr>
@@ -884,9 +889,11 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                     <td className="px-4 py-3 font-mono text-zinc-700">
                       {formatCallDuration(call.duration_seconds)}
                     </td>
+                    {hasBilling && (
                     <td className="px-4 py-3 font-mono font-medium text-zinc-900">
                       {formatBillAmount(call.duration_seconds)}
                     </td>
+                    )}
                     <td className="px-4 py-3">
                       <CallStatusBadge
                         status={call.status}

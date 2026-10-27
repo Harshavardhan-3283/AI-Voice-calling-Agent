@@ -58,7 +58,31 @@ def _user_payload(user: User, org: Optional[Organization] = None, db: Optional[S
         "is_access_approved": getattr(org, "is_access_approved", True) if org else True,
         "subscription_status": getattr(org, "subscription_status", "ACTIVE") if org else "ACTIVE",
         "plan_tier": getattr(org, "plan_tier", "GROWTH") if org else "GROWTH",
+        "billing_mode": getattr(org, "billing_mode", "PAYG") if org else "PAYG",
+        "included_minutes": getattr(org, "included_minutes", None) if org else None,
+        "rate_per_minute": float(getattr(org, "rate_per_minute", 0) or 0) if org else 0,
+        "has_billing": True,
+        "is_payg": True,
+        "is_subscription": False,
+        "minutes_used": 0,
+        "minutes_remaining": None,
+        "quota_exhausted": False,
     }
+    if db is not None and org is not None:
+        from app.services.plan_quota_service import quota_snapshot
+
+        snap = quota_snapshot(db, org)
+        payload.update({
+            "billing_mode": snap["billing_mode"],
+            "included_minutes": snap["included_minutes"],
+            "rate_per_minute": snap["rate_per_minute"],
+            "has_billing": snap["has_billing"],
+            "is_payg": snap["is_payg"],
+            "is_subscription": snap["is_subscription"],
+            "minutes_used": snap["minutes_used"],
+            "minutes_remaining": snap["minutes_remaining"],
+            "quota_exhausted": snap["quota_exhausted"],
+        })
     if db is not None:
         from app.services.team_service import is_super_admin, resolve_permissions
 
@@ -133,31 +157,25 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, A
     slug_base = display_name.lower().replace(" ", "-").replace(".", "")
     slug = f"{slug_base[:30]}-{uuid.uuid4().hex[:4]}"
 
-    # Map landing plan parameter (starter, growth, business, basic, pro) to organization tier & rate
+    # Landing subscription plans → quota minutes, NO per-minute billing
+    from app.services.plan_quota_service import PLAN_INCLUDED_MINUTES, apply_subscription_plan
+
     plan_key = (payload.plan or "growth").lower().strip()
     if plan_key in ("business", "enterprise"):
         plan_tier = "BUSINESS"
-        monthly_budget = 19999.0
-        rate = 3.00
         concurrency = 20
-        quota = 2500
         default_price = "₹19,999"
     elif plan_key in ("starter", "basic"):
         plan_tier = "STARTER"
-        monthly_budget = 1999.0
-        rate = 4.00
         concurrency = 5
-        quota = 250
         default_price = "₹1,999"
     else:  # growth
         plan_tier = "GROWTH"
-        monthly_budget = 7999.0
-        rate = 3.50
         concurrency = 10
-        quota = 1000
         default_price = "₹7,999"
 
     trusted_amount = payload.price.strip() if payload.price else default_price
+    included = int(PLAN_INCLUDED_MINUTES.get(plan_tier, 1000))
 
     new_org = Organization(
         id=client_id,
@@ -167,11 +185,10 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, A
         industry="General Business",
         business_type="General Business",
         plan_tier=plan_tier,
-        rate_per_minute=rate,
-        monthly_budget_inr=monthly_budget,
-        daily_call_quota=quota,
+        monthly_budget_inr=0.0,
+        daily_call_quota=included,
         concurrency_limit=concurrency,
-        billing_status="PENDING",
+        billing_status="ACTIVE",
         status="ACTIVE",
         is_access_approved=False,  # Restricted state pending admin approval
         subscription_status="PENDING_APPROVAL",
@@ -179,6 +196,7 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, A
         contact_email=email,
         created_at=now,
     )
+    apply_subscription_plan(new_org, plan_tier)
     db.add(new_org)
 
     new_user = User(
@@ -390,15 +408,21 @@ def admin_login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[st
     if not valid:
         # Resilient self-healing for platform bootstrap super-admins
         import os
-        harsha_pwd = os.getenv("ADMIN_HARSHA_PASSWORD", "Harsha@3283").strip()
-        phani_pwd = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "Phani@1912").strip()
-        is_harsha_admin = admin.email.lower() in ("kondasaniharshavardhan@gmail.com", "harsha@agent.com") or admin.id == "adm_harsha"
-        is_phani_admin = admin.email.lower() == "phaninarni1912@gmail.com" or admin.id == "adm_phani"
+        # Optional bootstrap password heal for env-configured platform admins only
+        harsha_pwd = os.getenv("ADMIN_HARSHA_PASSWORD", "").strip()
+        phani_pwd = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "").strip()
+        harsha_email = os.getenv("ADMIN_BOOTSTRAP_EMAIL", "kondasaniharshavardhan@gmail.com").strip().lower()
+        phani_email = os.getenv("ADMIN_PHANI_EMAIL", "phaninarni1912@gmail.com").strip().lower()
+        is_harsha_admin = admin.email.lower() in (harsha_email, "harsha@agent.com") or admin.id == "adm_harsha"
+        is_phani_admin = admin.email.lower() == phani_email or admin.id == "adm_phani"
 
-        if (is_harsha_admin and pwd in (harsha_pwd, phani_pwd)) or (is_phani_admin and pwd in (phani_pwd, harsha_pwd)):
-            valid = True
-            admin.password_hash = hash_password(pwd)
-            db.commit()
+        if harsha_pwd or phani_pwd:
+            if (is_harsha_admin and pwd in (harsha_pwd, phani_pwd)) or (
+                is_phani_admin and pwd in (phani_pwd, harsha_pwd)
+            ):
+                valid = True
+                admin.password_hash = hash_password(pwd)
+                db.commit()
 
     if not valid:
         raise HTTPException(

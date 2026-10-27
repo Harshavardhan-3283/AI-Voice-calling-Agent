@@ -333,6 +333,9 @@ def create_master_client(
     one_time_password = (payload.initial_password or "").strip() or generate_one_time_password(12)
     calling_number = (payload.ai_calling_number or "").strip() or None
 
+    # Master Creations = Pay-as-you-go clients (per-minute billing + payment status)
+    from app.services.plan_quota_service import apply_payg_plan
+
     new_org = Organization(
         id=client_id,
         name=display_name,
@@ -341,20 +344,21 @@ def create_master_client(
         industry=payload.business_type or "Luxury Real Estate",
         business_type=payload.business_type or "Luxury Real Estate",
         address=payload.address,
-        plan_tier="GROWTH",
         selected_rate_id=linked_rate_id,
-        rate_per_minute=effective_rate,
         monthly_budget_inr=payload.monthly_budget_inr or 25000.0,
         daily_call_quota=payload.daily_call_quota or 500,
         concurrency_limit=payload.concurrency_limit or 5,
         billing_status=payload.billing_status or "ACTIVE",
         status=payload.status or "ACTIVE",
+        is_access_approved=True,
+        subscription_status="ACTIVE",
         contact_name=payload.name,
         contact_email=payload.email,
         contact_phone=payload.phone,
         receiving_phone_number=calling_number,
         created_at=now
     )
+    apply_payg_plan(new_org, effective_rate)
     db.add(new_org)
 
     new_user = User(
@@ -2786,9 +2790,13 @@ def approve_admin_subscription_enquiry(
     if enq.organization_id:
         org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
         if org:
+            from app.services.plan_quota_service import apply_subscription_plan
+
             org.is_access_approved = True
             org.subscription_status = "ACTIVE"
             org.billing_status = "ACTIVE"
+            # Keep / restore subscription quota mode (never enable PAYG billing for plan signups)
+            apply_subscription_plan(org, org.plan_tier or enq.selected_plan or "GROWTH")
             org_unlocked = True
 
     db.commit()

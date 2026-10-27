@@ -6,6 +6,7 @@ import {
   KeyRound,
   LogOut,
 } from 'lucide-react';
+import { getAuthUser, isSubscriptionClient } from '../../services/authContext';
 
 interface HeaderProps {
   currentPage?: string;
@@ -39,6 +40,12 @@ export const Header: React.FC<HeaderProps> = ({
   const m = Math.floor(secs / 60);
   const s = secs % 60;
   const compact = `${m}m ${s.toString().padStart(2, '0')}s`;
+  const authUser = getAuthUser();
+  const isSubscription = isSubscriptionClient(authUser);
+  const included = Number(authUser?.included_minutes || 0);
+  const used = Number(authUser?.minutes_used || 0);
+  const remaining = authUser?.minutes_remaining;
+  const quotaExhausted = Boolean(authUser?.quota_exhausted);
 
   // Initials for avatar
   const initials = (() => {
@@ -73,10 +80,28 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Left: Empty spacer */}
       <div className="flex-1" />
 
-      {/* Middle: Calling min */}
+      {/* Middle: Calling minutes — subscription shows quota, PAYG shows usage only */}
       <div className="flex items-center justify-center gap-1.5 text-sm text-zinc-800 select-none">
-        <span className="font-medium text-zinc-600">Calling min:</span>
-        <span className="font-bold font-mono text-zinc-950">{compact}</span>
+        {isSubscription && included > 0 ? (
+          <>
+            <span className="font-medium text-zinc-600">Plan minutes:</span>
+            <span className={`font-bold font-mono ${quotaExhausted ? 'text-rose-600' : 'text-zinc-950'}`}>
+              {used.toFixed(0)} / {included}
+            </span>
+            {quotaExhausted ? (
+              <span className="text-[10px] font-semibold text-rose-600 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
+                Exhausted — calling paused
+              </span>
+            ) : remaining != null ? (
+              <span className="text-[10px] text-zinc-500">{remaining.toFixed(0)} left</span>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <span className="font-medium text-zinc-600">Calling min:</span>
+            <span className="font-bold font-mono text-zinc-950">{compact}</span>
+          </>
+        )}
       </div>
 
       {/* Right: User Profile & Arrow Dropdown */}

@@ -166,6 +166,8 @@ def ensure_retry_schema() -> None:
 _ORGANIZATION_ENQUIRY_COLUMNS = {
     "is_access_approved": "ALTER TABLE organizations ADD COLUMN is_access_approved BOOLEAN DEFAULT 1",
     "subscription_status": "ALTER TABLE organizations ADD COLUMN subscription_status VARCHAR(32) DEFAULT 'ACTIVE'",
+    "billing_mode": "ALTER TABLE organizations ADD COLUMN billing_mode VARCHAR(32) DEFAULT 'PAYG'",
+    "included_minutes": "ALTER TABLE organizations ADD COLUMN included_minutes INTEGER",
 }
 
 _SUBSCRIPTION_ENQUIRY_COLUMNS = {
@@ -185,6 +187,105 @@ _SUBSCRIPTION_ENQUIRY_COLUMNS = {
 }
 
 
+def _backfill_subscription_billing_modes(conn) -> None:
+    """Keep PAYG (admin Master Creations) vs SUBSCRIPTION (self-signup) correct.
+
+    Never convert an org to SUBSCRIPTION just because plan_tier is GROWTH/STARTER —
+    admin-created clients often used those labels while still billed per minute.
+    """
+    try:
+        from app.services.plan_quota_service import PLAN_INCLUDED_MINUTES
+
+        # 1) Master Creations / rate-linked orgs → always PAYG with restored rate
+        conn.execute(
+            text(
+                """
+                UPDATE organizations
+                SET billing_mode = 'PAYG',
+                    included_minutes = NULL,
+                    plan_tier = 'PAY_AS_YOU_GO',
+                    rate_per_minute = COALESCE(
+                        (SELECT client_rate FROM finance_rates
+                         WHERE finance_rates.id = organizations.selected_rate_id),
+                        CASE WHEN rate_per_minute IS NULL OR rate_per_minute <= 0
+                             THEN 4.5 ELSE rate_per_minute END
+                    )
+                WHERE selected_rate_id IS NOT NULL
+                   OR UPPER(REPLACE(COALESCE(plan_tier, ''), '-', '_')) IN
+                      ('PAY_AS_YOU_GO', 'PAYG', 'PAY_AS_YOUGO')
+                """
+            )
+        )
+
+        # 2) Orgs that are NOT from a subscription enquiry and were wrongly stamped
+        #    SUBSCRIPTION → restore PAYG (admin / seed clients).
+        #    Signup clients stay SUBSCRIPTION via enquiry email / company match below.
+        conn.execute(
+            text(
+                """
+                UPDATE organizations
+                SET billing_mode = 'PAYG',
+                    included_minutes = NULL,
+                    plan_tier = 'PAY_AS_YOU_GO',
+                    rate_per_minute = CASE
+                        WHEN rate_per_minute IS NULL OR rate_per_minute <= 0 THEN 4.5
+                        ELSE rate_per_minute END
+                WHERE COALESCE(billing_mode, '') = 'SUBSCRIPTION'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM subscription_enquiries se
+                    WHERE lower(COALESCE(se.email_address, '')) =
+                          lower(COALESCE(organizations.contact_email, ''))
+                       OR lower(COALESCE(se.company_name, '')) =
+                          lower(COALESCE(organizations.name, ''))
+                  )
+                """
+            )
+        )
+
+        # 3) True signup enquiries → SUBSCRIPTION + included minutes
+        for tier, minutes in PLAN_INCLUDED_MINUTES.items():
+            conn.execute(
+                text(
+                    """
+                    UPDATE organizations
+                    SET billing_mode = 'SUBSCRIPTION',
+                        included_minutes = :mins,
+                        rate_per_minute = 0
+                    WHERE EXISTS (
+                        SELECT 1 FROM subscription_enquiries se
+                        WHERE (
+                            lower(COALESCE(se.email_address, '')) =
+                              lower(COALESCE(organizations.contact_email, ''))
+                            OR lower(COALESCE(se.company_name, '')) =
+                              lower(COALESCE(organizations.name, ''))
+                        )
+                        AND UPPER(REPLACE(COALESCE(se.selected_plan, ''), '-', '_')) LIKE :tier_like
+                    )
+                    """
+                ),
+                {"mins": minutes, "tier_like": f"%{tier}%"},
+            )
+
+        # 4) Already-SUBSCRIPTION orgs: fill missing included_minutes from plan_tier
+        for tier, minutes in PLAN_INCLUDED_MINUTES.items():
+            conn.execute(
+                text(
+                    """
+                    UPDATE organizations
+                    SET included_minutes = :mins
+                    WHERE COALESCE(billing_mode, '') = 'SUBSCRIPTION'
+                      AND (included_minutes IS NULL OR included_minutes <= 0)
+                      AND UPPER(REPLACE(COALESCE(plan_tier, ''), '-', '_')) = :tier
+                    """
+                ),
+                {"mins": minutes, "tier": tier},
+            )
+
+        logger.info("[schema] Synced organization billing_mode (PAYG vs SUBSCRIPTION)")
+    except Exception:
+        logger.exception("[schema] Subscription billing backfill failed (non-fatal)")
+
+
 def ensure_enquiries_schema() -> None:
     """Ensure subscription_enquiries table exists and organization/enquiry columns are present."""
     try:
@@ -200,6 +301,7 @@ def ensure_enquiries_schema() -> None:
                     if col not in org_cols:
                         conn.execute(text(ddl))
                         logger.info("[schema] Added organizations.%s", col)
+                _backfill_subscription_billing_modes(conn)
             if "subscription_enquiries" in tables:
                 enq_cols = {c["name"] for c in insp.get_columns("subscription_enquiries")}
                 for col, ddl in _SUBSCRIPTION_ENQUIRY_COLUMNS.items():

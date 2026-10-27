@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+﻿import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   CalendarCheck,
   RefreshCw,
@@ -20,6 +20,7 @@ import {
   formatDateTime,
   formatBillAmount,
 } from '../services/clientContext';
+import { clientHasBilling } from '../services/authContext';
 import { downloadExcel } from '../utils/excel';
 
 interface AppointmentsPageProps {
@@ -61,10 +62,11 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
   onDurationChange,
 }) => {
   const orgId = getClientOrganizationId();
+  const hasBilling = clientHasBilling();
   const [currentTab, setCurrentTab] = useState<'number' | 'instant'>(activeTab);
   const [instantSubFilter, setInstantSubFilter] = useState<'ALL' | 'AUTO' | 'MANUAL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  /** YYYY-MM-DD or 'ALL' — defaults to Today on load/refresh */
+  /** YYYY-MM-DD or 'ALL' â€” defaults to Today on load/refresh */
   const [dayFilter, setDayFilter] = useState<string>(() => localYMD());
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -153,31 +155,37 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
   const exportAppointments = () => {
     const stamp = new Date().toISOString().slice(0, 10);
     if (currentTab === 'number') {
-      const rows = filtered.map((apt) => ({
-        Num: apt.lead_phone || '',
-        'Call date & time': formatDateTime(apt.scheduled_at || apt.created_at),
-        Duration: formatCallDuration(apt.call_duration_seconds),
-        Bill: formatBillAmount(apt.call_duration_seconds),
-        Status: statusLabel(apt),
-        Source: 'Number Call',
-      }));
+      const rows = filtered.map((apt) => {
+        const base: Record<string, string> = {
+          Num: apt.lead_phone || '',
+          'Call date & time': formatDateTime(apt.scheduled_at || apt.created_at),
+          Duration: formatCallDuration(apt.call_duration_seconds),
+          Status: statusLabel(apt),
+          Source: 'Number Call',
+        };
+        if (hasBilling) base.Bill = formatBillAmount(apt.call_duration_seconds);
+        return base;
+      });
       downloadExcel(`Appointments_Number_Calls_${stamp}`, rows, 'Appointments');
       return;
     }
-    const rows = filtered.map((apt) => ({
-      Name: apt.lead_name || '',
-      Num: apt.lead_phone || '',
-      'Date & time': formatDateTime(apt.scheduled_at || apt.created_at),
-      Duration: formatCallDuration(apt.call_duration_seconds),
-      Bill: formatBillAmount(apt.call_duration_seconds),
-      Status: statusLabel(apt),
-      Source:
-        apt.call_flow_source === 'INSTANT_AUTO'
-          ? 'Instant Auto'
-          : apt.call_flow_source === 'INSTANT_MANUAL'
-            ? 'Instant Manual'
-            : 'Instant Call',
-    }));
+    const rows = filtered.map((apt) => {
+      const base: Record<string, string> = {
+        Name: apt.lead_name || '',
+        Num: apt.lead_phone || '',
+        'Date & time': formatDateTime(apt.scheduled_at || apt.created_at),
+        Duration: formatCallDuration(apt.call_duration_seconds),
+        Status: statusLabel(apt),
+        Source:
+          apt.call_flow_source === 'INSTANT_AUTO'
+            ? 'Instant Auto'
+            : apt.call_flow_source === 'INSTANT_MANUAL'
+              ? 'Instant Manual'
+              : 'Instant Call',
+      };
+      if (hasBilling) base.Bill = formatBillAmount(apt.call_duration_seconds);
+      return base;
+    });
     downloadExcel(`Appointments_Instant_Call_${stamp}`, rows, 'Appointments');
   };
 
@@ -227,8 +235,8 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
             type="text"
             placeholder={
               currentTab === 'number'
-                ? 'Search caller phone…'
-                : 'Search lead name, phone…'
+                ? 'Search caller phoneâ€¦'
+                : 'Search lead name, phoneâ€¦'
             }
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -306,7 +314,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
 
       <div className="bg-white border border-zinc-200/80 rounded-xl shadow-sm overflow-hidden">
         {loading ? (
-          <div className="p-12 text-center text-zinc-400 text-xs">Loading appointments…</div>
+          <div className="p-12 text-center text-zinc-400 text-xs">Loading appointmentsâ€¦</div>
         ) : error ? (
           <div className="p-12 text-center text-xs text-red-600 flex flex-col items-center gap-2">
             <AlertCircle className="w-5 h-5" />
@@ -334,7 +342,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                   <th className="px-4 py-3 font-semibold">Num</th>
                   <th className="px-4 py-3 font-semibold">Call date &amp; time</th>
                   <th className="px-4 py-3 font-semibold">Duration</th>
-                  <th className="px-4 py-3 font-semibold">Bill</th>
+                  {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold">Action</th>
                 </tr>
@@ -347,7 +355,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                     onClick={() => openLinkedCall(apt)}
                   >
                     <td className="px-4 py-3 font-mono font-semibold text-zinc-900">
-                      {apt.lead_phone || '—'}
+                      {apt.lead_phone || 'â€”'}
                     </td>
                     <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
                       {formatDateTime(apt.scheduled_at || apt.created_at)}
@@ -355,9 +363,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                     <td className="px-4 py-3 font-mono text-zinc-700">
                       {formatCallDuration(apt.call_duration_seconds)}
                     </td>
-                    <td className="px-4 py-3 font-mono font-medium text-zinc-900">
-                      {formatBillAmount(apt.call_duration_seconds)}
-                    </td>
+                    {hasBilling && (<td className="px-4 py-3 font-mono font-medium text-zinc-900">{formatBillAmount(apt.call_duration_seconds)}</td>)}
                     <td className="px-4 py-3">
                       <CallStatusBadge
                         status={statusLabel(apt)}
@@ -394,7 +400,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                   <th className="px-4 py-3 font-semibold">Num</th>
                   <th className="px-4 py-3 font-semibold">Date &amp; time</th>
                   <th className="px-4 py-3 font-semibold">Duration</th>
-                  <th className="px-4 py-3 font-semibold">Bill</th>
+                  {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold">Action</th>
                 </tr>
@@ -407,10 +413,10 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                     onClick={() => openLinkedCall(apt)}
                   >
                     <td className="px-4 py-3 font-medium text-zinc-900">
-                      {apt.lead_name || '—'}
+                      {apt.lead_name || 'â€”'}
                     </td>
                     <td className="px-4 py-3 font-mono font-semibold text-zinc-900">
-                      {apt.lead_phone || '—'}
+                      {apt.lead_phone || 'â€”'}
                     </td>
                     <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
                       {formatDateTime(apt.scheduled_at || apt.created_at)}
@@ -418,9 +424,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                     <td className="px-4 py-3 font-mono text-zinc-700">
                       {formatCallDuration(apt.call_duration_seconds)}
                     </td>
-                    <td className="px-4 py-3 font-mono font-medium text-zinc-900">
-                      {formatBillAmount(apt.call_duration_seconds)}
-                    </td>
+                    {hasBilling && (<td className="px-4 py-3 font-mono font-medium text-zinc-900">{formatBillAmount(apt.call_duration_seconds)}</td>)}
                     <td className="px-4 py-3">
                       <CallStatusBadge
                         status={statusLabel(apt)}

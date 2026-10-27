@@ -16,6 +16,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { clientHasBilling, getAuthUser } from '../services/authContext';
 import {
   OverallDashboardResponse,
   OverallDashboardProject,
@@ -29,6 +30,8 @@ interface OverallDashboardPageProps {
 export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
   onNavigateToProjects: _onNavigateToProjects,
 }) => {
+  const authUser = getAuthUser();
+  const hasBilling = clientHasBilling(authUser);
   const [data, setData] = useState<OverallDashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -122,7 +125,9 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
             </span>
           </div>
           <p className="text-xs text-zinc-600 mt-0.5">
-            Consolidated project records, call volume breakdown, and monthly &amp; yearly billing details.
+            {hasBilling
+              ? 'Consolidated project records, call volume breakdown, and monthly & yearly billing details.'
+              : 'Consolidated project records and call volume. Plan minutes only — no per-minute billing.'}
           </p>
         </div>
 
@@ -162,7 +167,8 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
             </select>
           </div>
 
-          {/* Status Filter (Dropdown) */}
+          {/* Status Filter — PAYG payment status only */}
+          {hasBilling && (
           <div className="flex items-center gap-1.5">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
               <Filter className="w-3 h-3 text-zinc-400" />
@@ -178,6 +184,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
               <option value="DUE">Due</option>
             </select>
           </div>
+          )}
         </div>
 
         {/* View Mode Switcher Toggle */}
@@ -263,7 +270,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-lg font-bold text-zinc-950 font-mono">{stats.total_duration}</span>
             <span className="text-[11px] text-zinc-500 font-medium">
-              ({Math.round(stats.total_duration_seconds / 60)} billable mins)
+              ({Math.round(stats.total_duration_seconds / 60)} {hasBilling ? 'billable' : 'calling'} mins)
             </span>
           </div>
           <div className="mt-2.5 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
@@ -272,7 +279,8 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           </div>
         </div>
 
-        {/* Card 3: Total Bill */}
+        {/* Card 3: Bill (PAYG) or Plan minutes (subscription) */}
+        {hasBilling ? (
         <div className="bg-white rounded-xl border border-zinc-200/80 p-3.5 shadow-sm hover:border-zinc-300 transition">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Total Billed</span>
@@ -291,8 +299,29 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
             </span>
           </div>
         </div>
+        ) : (
+        <div className="bg-white rounded-xl border border-zinc-200/80 p-3.5 shadow-sm hover:border-zinc-300 transition">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Plan Minutes</span>
+            <div className="w-7 h-7 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-700">
+              <Clock className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-lg font-bold text-zinc-950 font-mono">
+              {(authUser?.minutes_used ?? 0).toFixed(0)} / {authUser?.included_minutes ?? '—'}
+            </span>
+            <span className="text-[11px] text-zinc-500 font-medium">this month</span>
+          </div>
+          <div className="mt-2.5 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
+            <span>{authUser?.plan_tier || 'Subscription'}</span>
+            <span className="font-semibold text-zinc-800">No per-minute billing</span>
+          </div>
+        </div>
+        )}
 
-        {/* Card 4: Paid vs Pending */}
+        {/* Card 4: Settlement (PAYG only) */}
+        {hasBilling ? (
         <div className="bg-white rounded-xl border border-zinc-200/80 p-3.5 shadow-sm hover:border-zinc-300 transition">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Settlement Overview</span>
@@ -317,6 +346,30 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
             </span>
           </div>
         </div>
+        ) : (
+        <div className="bg-white rounded-xl border border-zinc-200/80 p-3.5 shadow-sm hover:border-zinc-300 transition">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Minutes Left</span>
+            <div className="w-7 h-7 rounded-lg bg-zinc-100 flex items-center justify-center text-zinc-700">
+              <Zap className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className={`text-lg font-bold font-mono ${authUser?.quota_exhausted ? 'text-rose-600' : 'text-zinc-950'}`}>
+              {authUser?.minutes_remaining != null
+                ? Number(authUser.minutes_remaining).toFixed(0)
+                : Math.max(0, Number(authUser?.included_minutes || 0) - Number(authUser?.minutes_used || 0)).toFixed(0)}
+            </span>
+            <span className="text-[11px] text-zinc-500 font-medium">remaining</span>
+          </div>
+          <div className="mt-2.5 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
+            <span>Calling</span>
+            <span className={`font-semibold ${authUser?.quota_exhausted ? 'text-rose-600' : 'text-emerald-700'}`}>
+              {authUser?.quota_exhausted ? 'Paused — quota exhausted' : 'Active'}
+            </span>
+          </div>
+        </div>
+        )}
       </div>
 
       {/* Main Records Table Section */}
@@ -326,7 +379,13 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           <div>
             <h2 className="text-xs font-bold text-zinc-950 flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5 text-zinc-500" />
-              {viewMode === 'monthly' ? 'Monthly Billing & Usage Records' : 'Yearly Billing & Usage Records'}
+              {viewMode === 'monthly'
+                ? hasBilling
+                  ? 'Monthly Billing & Usage Records'
+                  : 'Monthly Usage Records'
+                : hasBilling
+                  ? 'Yearly Billing & Usage Records'
+                  : 'Yearly Usage Records'}
             </h2>
             <p className="text-[11px] text-zinc-500 mt-0.5">
               {selectedProjectId === 'ALL'
@@ -362,16 +421,16 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
                   <th className="py-2.5 px-3 text-center">Number</th>
                   <th className="py-2.5 px-3 text-center">Instant</th>
                   <th className="py-2.5 px-3 text-right">Duration</th>
-                  <th className="py-2.5 px-3 text-right">Bill</th>
-                  <th className="py-2.5 px-3 text-center">Status</th>
-                  <th className="py-2.5 px-3">Payment</th>
+                  {hasBilling && <th className="py-2.5 px-3 text-right">Bill</th>}
+                  {hasBilling && <th className="py-2.5 px-3 text-center">Status</th>}
+                  {hasBilling && <th className="py-2.5 px-3">Payment</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 text-xs">
                 {(data?.monthly_records || []).length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-zinc-500 text-xs">
-                      No monthly billing records found for the selected filters.
+                    <td colSpan={hasBilling ? 8 : 5} className="py-10 text-center text-zinc-500 text-xs">
+                      No monthly usage records found for the selected filters.
                     </td>
                   </tr>
                 ) : (
@@ -400,15 +459,21 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
                       <td className="py-2.5 px-3 text-right font-medium text-zinc-700 font-mono">
                         {row.duration}
                       </td>
+                      {hasBilling && (
                       <td className="py-2.5 px-3 text-right font-bold text-zinc-950 font-mono">
                         {formatCurrency(row.bill)}
                       </td>
+                      )}
+                      {hasBilling && (
                       <td className="py-2.5 px-3 text-center">
                         {renderStatusBadge(row.status)}
                       </td>
+                      )}
+                      {hasBilling && (
                       <td className="py-2.5 px-3 font-medium text-zinc-600">
                         {row.payment || '—'}
                       </td>
+                      )}
                     </tr>
                   ))
                 )}
@@ -428,17 +493,17 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
                   <th className="py-2.5 px-3 text-center">Number</th>
                   <th className="py-2.5 px-3 text-center">Instant</th>
                   <th className="py-2.5 px-3 text-right">Duration</th>
-                  <th className="py-2.5 px-3 text-right">Bill</th>
-                  <th className="py-2.5 px-3 text-center">Status</th>
-                  <th className="py-2.5 px-3">Payment</th>
+                  {hasBilling && <th className="py-2.5 px-3 text-right">Bill</th>}
+                  {hasBilling && <th className="py-2.5 px-3 text-center">Status</th>}
+                  {hasBilling && <th className="py-2.5 px-3">Payment</th>}
                   <th className="py-2.5 px-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 text-xs">
                 {(data?.yearly_records || []).length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-10 text-center text-zinc-500 text-xs">
-                      No yearly billing records found for the selected filters.
+                    <td colSpan={hasBilling ? 9 : 6} className="py-10 text-center text-zinc-500 text-xs">
+                      No yearly usage records found for the selected filters.
                     </td>
                   </tr>
                 ) : (
@@ -467,15 +532,21 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
                       <td className="py-2.5 px-3 text-right font-medium text-zinc-700 font-mono">
                         {row.duration}
                       </td>
+                      {hasBilling && (
                       <td className="py-2.5 px-3 text-right font-bold text-zinc-950 font-mono">
                         {formatCurrency(row.bill)}
                       </td>
+                      )}
+                      {hasBilling && (
                       <td className="py-2.5 px-3 text-center">
                         {renderStatusBadge(row.status)}
                       </td>
+                      )}
+                      {hasBilling && (
                       <td className="py-2.5 px-3 font-medium text-zinc-600">
                         {row.payment || '—'}
                       </td>
+                      )}
                       <td className="py-2.5 px-3 text-right">
                         <button
                           type="button"

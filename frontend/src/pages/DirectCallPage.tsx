@@ -21,6 +21,7 @@ import {
   formatDateTime,
   formatBillAmount,
 } from '../services/clientContext';
+import { clientHasBilling } from '../services/authContext';
 import { downloadExcel } from '../utils/excel';
 
 interface DirectCallPageProps {
@@ -56,6 +57,7 @@ function callDay(iso?: string): string {
  */
 export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) => {
   const orgId = getClientOrganizationId();
+  const hasBilling = clientHasBilling();
   const [companyNumber, setCompanyNumber] = useState('');
   const [draftNumber, setDraftNumber] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -162,15 +164,18 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
   }, [calls, statusFilter, dayFilter]);
 
   const exportNumberCalls = () => {
-    const rows = filtered.map((call) => ({
-      Num: call.lead_phone || call.lead?.phone || '',
-      'Call date & time': formatDateTime(call.started_at),
-      Duration: formatCallDuration(call.duration_seconds),
-      Bill: formatBillAmount(call.duration_seconds),
-      Status: normalizeCallStatus(call.status, call.outcome, call.duration_seconds),
-      'Call code': call.call_code || '',
-      DID: call.called_number || companyNumber || '',
-    }));
+    const rows = filtered.map((call) => {
+      const base: Record<string, string> = {
+        Num: call.lead_phone || call.lead?.phone || '',
+        'Call date & time': formatDateTime(call.started_at),
+        Duration: formatCallDuration(call.duration_seconds),
+        Status: normalizeCallStatus(call.status, call.outcome, call.duration_seconds),
+        'Call code': call.call_code || '',
+        DID: call.called_number || companyNumber || '',
+      };
+      if (hasBilling) base.Bill = formatBillAmount(call.duration_seconds);
+      return base;
+    });
     downloadExcel(
       `Number_Calls_${new Date().toISOString().slice(0, 10)}`,
       rows,
@@ -376,7 +381,7 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
                   <th className="px-4 py-3 font-semibold">Num</th>
                   <th className="px-4 py-3 font-semibold">Call date &amp; time</th>
                   <th className="px-4 py-3 font-semibold">Duration</th>
-                  <th className="px-4 py-3 font-semibold">Bill</th>
+                  {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold">Action</th>
                 </tr>
@@ -397,9 +402,11 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
                     <td className="px-4 py-3 font-mono text-zinc-700">
                       {formatCallDuration(call.duration_seconds)}
                     </td>
+                    {hasBilling && (
                     <td className="px-4 py-3 font-mono font-medium text-zinc-900">
                       {formatBillAmount(call.duration_seconds)}
                     </td>
+                    )}
                     <td className="px-4 py-3">
                       <CallStatusBadge
                         status={call.status}

@@ -62,13 +62,17 @@ class Organization(Base):
     industry = Column(String(128), default="General Business")
     business_type = Column(String(128), default="Luxury Real Estate")
     address = Column(Text, nullable=True)
-    plan_tier = Column(String(32), default="GROWTH")  # ENTERPRISE, GROWTH, STARTER
+    plan_tier = Column(String(32), default="GROWTH")  # STARTER, GROWTH, BUSINESS, PAY_AS_YOU_GO
+    # SUBSCRIPTION = fixed monthly minutes, no ₹ billing / payment status
+    # PAYG = admin-created pay-as-you-go with per-minute billing + Paid/Pending/Overdue
+    billing_mode = Column(String(32), default="PAYG")
     selected_rate_id = Column(String(64), nullable=True)
-    rate_per_minute = Column(Float, default=4.50)  # In INR ₹
+    rate_per_minute = Column(Float, default=4.50)  # In INR ₹ — used only for PAYG
+    included_minutes = Column(Integer, nullable=True)  # Monthly calling minutes for SUBSCRIPTION plans
     monthly_budget_inr = Column(Float, default=15000.0)
     daily_call_quota = Column(Integer, default=500)
     concurrency_limit = Column(Integer, default=5)
-    billing_status = Column(String(32), default="ACTIVE")  # ACTIVE, PENDING, SUSPENDED
+    billing_status = Column(String(32), default="ACTIVE")  # ACTIVE, PENDING, SUSPENDED (account-level, not invoice)
     status = Column(String(32), default="ACTIVE")  # ACTIVE, DEACTIVATED
     contact_name = Column(String(255), nullable=True)
     contact_email = Column(String(255), nullable=True)
