@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 -- ------------------------------------------------------------------------------
 -- TABLE: finance_rates (LEGACY — Finance Setup UI removed)
 -- Master Creations now writes rate_per_minute on organizations directly.
--- Kept only for historical rate-catalog rows; not used by new onboarding.
+-- Kept only for historical rate-catalog rows (not used by new onboarding).
 -- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS finance_rates (
 	id VARCHAR(64) NOT NULL, 
@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS organizations (
 
 -- NOTE: business_type and selected_rate_id were removed from organizations.
 -- Rate is entered at Master Creations into rate_per_minute.
--- Finance Setup UI removed; finance_rates is legacy catalog only (optional).
+-- Finance Setup UI removed. finance_rates is legacy catalog only (optional).
 
 
 -- ------------------------------------------------------------------------------
@@ -511,7 +511,7 @@ CREATE TABLE IF NOT EXISTS leads (
 	phone VARCHAR(32) NOT NULL, 
 	email VARCHAR(255), 
 	company VARCHAR(255), 
-	requirement VARCHAR(512), 
+	requirement TEXT, 
 	source VARCHAR(64), 
 	status VARCHAR(64), 
 	preferred_language VARCHAR(32), 

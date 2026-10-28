@@ -157,7 +157,7 @@ class Lead(Base):
     phone = Column(String(32), nullable=False)
     email = Column(String(255), nullable=True)
     company = Column(String(255), nullable=True)
-    requirement = Column(String(512), nullable=True)
+    requirement = Column(Text, nullable=True)
     source = Column(String(64), default="Website Form")  # Website Form, Google Ads, Meta Ads, Referral, CSV Import
     status = Column(String(64), default="NEW")  # NEW, CONTACTED, INTERESTED, QUALIFIED, APPOINTMENT_BOOKED, NOT_INTERESTED, CONVERTED, UNREACHABLE
     preferred_language = Column(String(32), nullable=True)

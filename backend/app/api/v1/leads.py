@@ -309,6 +309,34 @@ async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, 
     call_id = f"call_{int(time.time())}_{uuid.uuid4().hex[:8]}"
     app_id = f"app_{int(time.time())}_{uuid.uuid4().hex[:6]}"
 
+    chosen_lang = payload.preferred_language or payload.language or payload.language_mode or lead.preferred_language
+    if chosen_lang:
+        lead.preferred_language = chosen_lang
+
+    # Insert CallSession before Application (FK call_sessions.id).
+    call = CallSession(
+        id=call_id,
+        call_code=f"MAN-{int(time.time()) % 9000 + 1000}-{uuid.uuid4().hex[:4].upper()}",
+        organization_id=org_id,
+        lead_id=lead.id,
+        direction="OUTBOUND",
+        call_source=call_source,
+        platform_source=payload.platform_source or "Manual Dialer",
+        form_submission_id=app_id,
+        idempotency_key=idem or None,
+        language=chosen_lang or "te-IN",
+        started_at=now,
+        duration_seconds=0,
+        customer_speaking_seconds=0,
+        ai_speaking_seconds=0,
+        status="QUEUED",
+        outcome="PENDING",
+        ai_participated=True,
+        created_at=now,
+    )
+    db.add(call)
+    db.flush()
+
     app = Application(
         id=app_id,
         organization_id=org_id,
@@ -332,33 +360,14 @@ async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, 
         created_at=now,
     )
     db.add(app)
-
-    chosen_lang = payload.preferred_language or payload.language or payload.language_mode or lead.preferred_language
-    if chosen_lang:
-        lead.preferred_language = chosen_lang
-
-    call = CallSession(
-        id=call_id,
-        call_code=f"MAN-{int(time.time()) % 9000 + 1000}-{uuid.uuid4().hex[:4].upper()}",
-        organization_id=org_id,
-        lead_id=lead.id,
-        direction="OUTBOUND",
-        call_source=call_source,
-        platform_source=payload.platform_source or "Manual Dialer",
-        form_submission_id=app_id,
-        idempotency_key=idem or None,
-        language=chosen_lang or "te-IN",
-        started_at=now,
-        duration_seconds=0,
-        customer_speaking_seconds=0,
-        ai_speaking_seconds=0,
-        status="QUEUED",
-        outcome="PENDING",
-        ai_participated=True,
-        created_at=now,
-    )
-    db.add(call)
-    db.commit()
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not save instant call: {type(exc).__name__}",
+        ) from exc
 
     org = db.query(Organization).filter(Organization.id == org_id).first()
     agent_cfg = (
@@ -370,6 +379,19 @@ async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, 
     concept = (agent_cfg.system_instructions if agent_cfg else "") or ""
     company_name = org.name if org else None
     resolved_lang = chosen_lang or (agent_cfg.language if agent_cfg else "te-IN")
+    # Voice InstantCallSchema: project_name max 255 — never send the full enquiry essay here.
+    short_project = (
+        (payload.city or "").strip()
+        or (org.industry if org else "")
+        or "Enquiry"
+    )[:255]
+    enquiry = (payload.lead_context or "").strip()
+    if enquiry:
+        concept = (
+            f"{concept}\n\nLead enquiry context:\n{enquiry}".strip()
+            if concept
+            else f"Lead enquiry context:\n{enquiry}"
+        )[:8000]
 
     result = await voice_service.create_instant_call({
         "crm_call_id": call.id,
@@ -377,7 +399,7 @@ async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, 
         "org_id": org_id,
         "name": payload.name.strip(),
         "phone": phone,
-        "project_name": payload.lead_context or payload.city or (org.industry if org else None),
+        "project_name": short_project,
         "company_name": company_name,
         "concept": concept or None,
         "language_mode": resolved_lang,
@@ -396,6 +418,7 @@ async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, 
         return {"success": True, "call_id": call.id, "voice_call_id": call.voice_call_id, "status": call.status, "outcome": call.outcome}
 
     reason = result.data.get("reason")
+    message = result.error or result.data.get("message") or "Voice service unavailable"
     if result.status_code in (409, 422) and reason:
         call.status = "BLOCKED"
         call.outcome = f"BLOCKED_{str(reason).upper()}"
@@ -403,11 +426,22 @@ async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, 
         db.commit()
         raise HTTPException(status_code=422, detail=voice_service.blocked_message(str(reason)))
 
+    # Unknown org / not linked on the voice platform
+    if result.status_code == 404 or "Unknown organization" in str(message):
+        call.status = "FAILED"
+        call.outcome = "VOICE_ORG_NOT_LINKED"
+        call.ended_at = datetime.now(timezone.utc)
+        db.commit()
+        raise HTTPException(
+            status_code=502,
+            detail="This CRM organization is not linked to the voice platform. Ask an admin to run crm-link.",
+        )
+
     call.status = "FAILED"
     call.outcome = "VOICE_SERVICE_UNAVAILABLE"
     call.ended_at = datetime.now(timezone.utc)
     db.commit()
-    raise HTTPException(status_code=502, detail="Voice service unavailable")
+    raise HTTPException(status_code=502, detail=str(message)[:300] or "Voice service unavailable")
 
 @router.post("/instant-call")
 async def trigger_instant_lead_call(

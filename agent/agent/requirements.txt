@@ -1,4 +1,5 @@
 python-dotenv>=1.0.0
+tzdata>=2024.1; platform_system == "Windows"
 livekit-agents>=1.1.0
 livekit-plugins-sarvam>=1.1.0
 livekit-plugins-openai>=1.1.0

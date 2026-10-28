@@ -731,7 +731,7 @@ export const api = {
   },
 
   saveMyTrainingConcept: async (
-    concept: string,
+    concept: string | undefined,
     profile?: {
       agent_name?: string;
       project_name?: string;
@@ -743,11 +743,16 @@ export const api = {
       collect_fields?: import('../types').LeadCollectField[];
     }
   ) => {
+    const body: Record<string, unknown> = { ...(profile || {}) };
+    // Omit concept entirely when step3 is not granted (undefined).
+    if (typeof concept === 'string') {
+      body.concept = concept;
+    }
     return await fetchJson<
       import('../types').TrainingRoomCompany & { success: boolean; message: string }
     >(withProject(`${API_BASE}/agent/training`), {
       method: 'PUT',
-      body: JSON.stringify({ concept, ...(profile || {}) }),
+      body: JSON.stringify(body),
     });
   },
 

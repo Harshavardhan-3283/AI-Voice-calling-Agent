@@ -228,13 +228,14 @@ export const TrainingRoomPage = () => {
     if (canAccessTrainingStep('step2', authUser)) {
       payload.collect_fields = collectFields;
     }
+    // Never fall back to `concept` when step3 is off — that triggers a 403 on save.
     const conceptToSave = canAccessTrainingStep('step3', authUser) ? concept : undefined;
 
     setSaving(true);
     setError('');
     setSavedMsg('');
     try {
-      const res = await api.saveMyTrainingConcept(conceptToSave ?? concept, payload);
+      const res = await api.saveMyTrainingConcept(conceptToSave, payload);
       setInfo(res);
       setSnapshot(currentSnapshot);
       setSavedMsg(res.message || 'Training profile saved successfully.');
