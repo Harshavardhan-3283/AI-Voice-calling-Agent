@@ -215,7 +215,7 @@ def get_call_details(
     if call.voice_call_id and not final_snapshot:
         from app.services import voice_service_client as voice_service
 
-        voice_result = voice_service.get_call(call.voice_call_id)
+        voice_result = voice_service.get_call(call.voice_call_id, org_id=call.organization_id)
         if voice_result.ok:
             voice_final = bool(voice_result.data.get("final")) or str(voice_result.data.get("status", "")).lower() in _FINAL_VOICE_STATUSES
             _sync_voice_snapshot(db, call, voice_result.data)
@@ -417,7 +417,9 @@ def get_secure_recording_url(
         # browser sees neither VOICE_SERVICE_KEY nor VOICE_API_URL.
         from app.services import voice_service_client as voice_service
 
-        result, content, headers = voice_service.get_recording(call.voice_call_id, request.headers.get("range"))
+        result, content, headers = voice_service.get_recording(
+            call.voice_call_id, request.headers.get("range"), org_id=call.organization_id
+        )
         if not result.ok:
             if result.status_code == 404:
                 raise HTTPException(status_code=404, detail="No recording found for this call")
