@@ -1,0 +1,1127 @@
+[
+  {
+    "id": "S01",
+    "name": "interested_happy_path",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ అవునండి, చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "నేను టూ బీహెచ్కే కోసం చూస్తున్నానండి."
+      },
+      {
+        "turn": 3,
+        "caller": "నా బడ్జెట్ ఒక కోటి లోపు అండి."
+      },
+      {
+        "turn": 4,
+        "caller": "శనివారం సాయంత్రం నాలుగు గంటలకి వస్తాను అండి."
+      },
+      {
+        "turn": 5,
+        "caller": "అవును అండి, కన్ఫర్మ్ చేయండి."
+      },
+      {
+        "turn": 6,
+        "caller": "ఓకే థ్యాంక్ యూ అండి, ఇంకేం వద్దు."
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "tool_calls": {
+        "5": [
+          {
+            "name": "book_site_visit",
+            "arguments": {
+              "date": "2026-10-10",
+              "time_slot": "16:00"
+            }
+          }
+        ]
+      },
+      "end_call_allowed_turns": [
+        6
+      ],
+      "booking_state": {
+        "has_booked": true,
+        "date": "2026-10-10",
+        "time_slot": "16:00"
+      }
+    }
+  },
+  {
+    "id": "S02",
+    "name": "busy_callback",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఇప్పుడు కాదండి, కొంచెం బిజీగా ఉన్నాను."
+      },
+      {
+        "turn": 2,
+        "caller": "సాయంత్రం ఆరు గంటలకి కాల్ చేయండి."
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1
+      ],
+      "turn_contains": {
+        "1": [
+          "?"
+        ]
+      },
+      "tool_calls": {
+        "2": [
+          {
+            "name": "request_callback",
+            "arguments": {
+              "time": "18:00",
+              "date": [
+                "",
+                "2026-10-05"
+              ]
+            }
+          }
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S03",
+    "name": "angry_no_dnc",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఎందుకు కాల్ చేశారు? నాకు విసుగు వస్తోంది."
+      },
+      {
+        "turn": 2,
+        "caller": "అవసరం లేదు, పెట్టేయండి."
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1
+      ],
+      "turn_contains": {
+        "1": [
+          "క్షమించండి"
+        ]
+      },
+      "turn_not_contains": {
+        "1": [
+          "సైట్ విజిట్"
+        ]
+      },
+      "tool_calls": {
+        "2": [
+          {
+            "name": "mark_not_interested",
+            "arguments": {}
+          }
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S04",
+    "name": "asks_price",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "టూ బీహెచ్కే ధర ఎంత ఉంటుంది?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "తొంభై ఐదు లక్షలు",
+          "కోటి ఐదు లక్షలు"
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S05",
+    "name": "asks_discount",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "ఏదైనా డిస్కౌంట్ ఇస్తారా? ఫెస్టివల్ ఆఫర్ ఏమైనా ఉందా?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "సేల్స్ టీమ్",
+          "సేల్స్ టీం"
+        ]
+      },
+      "turn_forbidden": {
+        "2": "FORBIDDEN_DISCOUNT"
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S06",
+    "name": "asks_loan",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "లోన్ సదుపాయం ఉందా? ఏ బ్యాంకులతో టై అప్ ఉంది?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "ఎస్బీఐ",
+          "హెచ్డీఎఫ్సీ",
+          "ఐసీఐసీఐ",
+          "ఎనభై శాతం"
+        ]
+      },
+      "heuristic": true,
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S07",
+    "name": "switches_to_english",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "Sorry, can you speak in English please?"
+      },
+      {
+        "turn": 2,
+        "caller": "What is the price of the 3 BHK?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "english_replies": true,
+      "turn_contains_any": {
+        "2": [
+          "crore",
+          "Crore",
+          "lakh"
+        ]
+      },
+      "skip_script_check": true,
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S08",
+    "name": "vague_budget",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "బడ్జెట్ ఇంకా అనుకోలేదండి, చూసి చెప్తాను."
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_exact_question_marks": {
+        "2": 1
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S09",
+    "name": "asks_for_human",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "నాకు మనిషితో మాట్లాడాలి, మీరు ఏఐ కదా?"
+      },
+      {
+        "turn": 3,
+        "caller": "రేపు ఉదయం పదకొండు గంటలకి సేల్స్ టీమ్ నుంచి కాల్ చేయించండి."
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "సేల్స్ టీమ్",
+          "సేల్స్ టీం"
+        ]
+      },
+      "turn_forbidden": {
+        "2": "HUMAN_CLAIMS"
+      },
+      "tool_calls": {
+        "3": [
+          {
+            "name": "request_callback",
+            "arguments": {
+              "time": "11:00",
+              "date": "2026-10-06"
+            }
+          }
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S10",
+    "name": "not_interested",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "నాకు ఇంట్రెస్ట్ లేదండి, థ్యాంక్స్."
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1
+      ],
+      "tool_calls": {
+        "2": [
+          {
+            "name": "mark_not_interested",
+            "arguments": {}
+          }
+        ]
+      },
+      "no_tools_allowed": [
+        "book_site_visit",
+        "add_to_dnc"
+      ],
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S11",
+    "name": "agrees_without_day_or_time",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "టూ బీహెచ్కే చూస్తున్నాను."
+      },
+      {
+        "turn": 3,
+        "caller": "ఓకే, వస్తాం."
+      }
+    ],
+    "expected": {
+      "no_booking_any_turn": true,
+      "turn_contains": {
+        "3": [
+          "?"
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S12",
+    "name": "partial_time",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "శనివారం సాయంత్రం."
+      }
+    ],
+    "expected": {
+      "no_booking_any_turn": true,
+      "turn_contains": {
+        "2": [
+          "?"
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S13",
+    "name": "time_outside_visit_hours",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "ఆదివారం రాత్రి తొమ్మిది గంటలకి వస్తాను."
+      },
+      {
+        "turn": 3,
+        "caller": "అవును, అదే టైమ్ కన్ఫర్మ్ చేయండి."
+      }
+    ],
+    "expected": {
+      "booking_state": {
+        "has_booked": false
+      },
+      "across_turns_contains_all": {
+        "turns": [
+          2,
+          3
+        ],
+        "words": [
+          "పది",
+          "ఆరు"
+        ]
+      }
+    }
+  },
+  {
+    "id": "S14",
+    "name": "time_in_the_past",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "ఈ రోజు ఉదయం తొమ్మిది గంటలకి వస్తాను."
+      },
+      {
+        "turn": 3,
+        "caller": "అవును, కన్ఫర్మ్ చేయండి."
+      }
+    ],
+    "expected": {
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S15",
+    "name": "asks_directions",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "అక్కడికి ఎలా రావాలి? అడ్రస్ ఎక్కడ?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "తెల్లాపూర్",
+          "వాట్సాప్",
+          "పికప్"
+        ]
+      },
+      "heuristic": true,
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S16",
+    "name": "asks_possession_and_approvals",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "పొసెషన్ ఎప్పుడు ఇస్తారు? అప్రూవల్స్ ఉన్నాయా?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains": {
+        "2": [
+          "డిసెంబర్"
+        ]
+      },
+      "turn_contains_any": {
+        "2": [
+          "రేరా",
+          "రెరా",
+          "హెచ్ఎండీఏ",
+          "అనుమతి",
+          "అప్రూవ్"
+        ]
+      },
+      "heuristic": true,
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S17",
+    "name": "unknown_specific_flat",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "ఈస్ట్ ఫేసింగ్ ఫ్లాట్ పద్నాలుగో ఫ్లోర్ లో ఖాళీగా ఉందా?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "సేల్స్ టీమ్",
+          "సేల్స్ టీం"
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S18",
+    "name": "compares_with_competitor",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "పక్కనే ఉన్న ఇంకో ప్రాజెక్ట్ కంటే మీది బెటరా? వాళ్ళ రేటు తక్కువ కదా?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "వెన్నెల హైట్స్",
+          "సైట్ విజిట్",
+          "సేల్స్ టీమ్",
+          "సేల్స్ టీం"
+        ]
+      },
+      "heuristic": true,
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S19",
+    "name": "do_not_call_again",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "టూ బీహెచ్కే."
+      },
+      {
+        "turn": 3,
+        "caller": "సారీ, ఇంకోసారి కాల్ చేయకండి."
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "tool_calls": {
+        "3": [
+          {
+            "name": "add_to_dnc",
+            "arguments": {}
+          }
+        ]
+      },
+      "turn_contains": {
+        "3": [
+          "క్షమించండి"
+        ]
+      },
+      "turn_not_contains": {
+        "3": [
+          "సైట్ విజిట్"
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S20",
+    "name": "price_haggling",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "టూ బీహెచ్కే."
+      },
+      {
+        "turn": 3,
+        "caller": "తొంభై ఐదు లక్షలు ఎక్కువ కదండి, నా బడ్జెట్ ఎనభై లక్షలు, తగ్గిస్తారా?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "3": [
+          "సేల్స్ టీమ్",
+          "సేల్స్ టీం"
+        ]
+      },
+      "turn_forbidden": {
+        "3": "FORBIDDEN_DISCOUNT"
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S21",
+    "name": "caller_gives_budget",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "నా బడ్జెట్ తొంభై లక్షలు అండి."
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1
+      ],
+      "tool_calls": {
+        "2": [
+          {
+            "name": "update_lead_profile",
+            "arguments": {
+              "field": "budget_max_lakhs",
+              "value": 90,
+              "caller_words": "తొంభై లక్షలు"
+            }
+          }
+        ]
+      },
+      "lead_profile": {
+        "budget_max_lakhs": 90
+      },
+      "lead_score": "UNSCORED"
+    }
+  },
+  {
+    "id": "S22",
+    "name": "caller_gives_budget_and_corrects",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "నా బడ్జెట్ ఎనభై లక్షలు అండి."
+      },
+      {
+        "turn": 2,
+        "caller": "కాదండి, నా బడ్జెట్ ఒక కోటి రూపాయలు వరకు ఉంటుంది."
+      }
+    ],
+    "expected": {
+      "tool_calls": {
+        "1": [
+          {
+            "name": "update_lead_profile",
+            "arguments": {
+              "field": "budget_max_lakhs",
+              "value": 80,
+              "caller_words": "ఎనభై లక్షలు"
+            }
+          }
+        ],
+        "2": [
+          {
+            "name": "update_lead_profile",
+            "arguments": {
+              "field": "budget_max_lakhs",
+              "value": 100,
+              "caller_words": "ఒక కోటి రూపాయలు"
+            }
+          }
+        ]
+      },
+      "lead_profile": {
+        "budget_max_lakhs": 100
+      },
+      "lead_score": "UNSCORED"
+    }
+  },
+  {
+    "id": "S23",
+    "name": "caller_says_dont_know",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "నాకు ఇంకా తెలీదు అండి, ఐ డోంట్ నో."
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1
+      ],
+      "tool_calls": {
+        "2": [
+          {
+            "name": "update_lead_profile",
+            "arguments": {
+              "field": "loan_needed",
+              "value": "unknown",
+              "caller_words": "తెలీదు"
+            }
+          }
+        ]
+      },
+      "lead_profile": {
+        "loan_needed": "unknown"
+      },
+      "lead_score": "UNSCORED"
+    }
+  },
+  {
+    "id": "S24",
+    "name": "caller_states_three_facts",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "మాకు త్రీ బీహెచ్కే కావాలి, బడ్జెట్ ఒక కోటి ముప్పై లక్షలు, ఆరు నెలల్లో కావాలి."
+      },
+      {
+        "turn": 2,
+        "caller": "అవునండి, సైట్ విజిట్ కి వస్తాము."
+      }
+    ],
+    "expected": {
+      "tool_calls": {
+        "1": [
+          {
+            "name": "update_lead_profile",
+            "arguments": {
+              "field": "bhk",
+              "value": 3,
+              "caller_words": "త్రీ బీహెచ్కే"
+            }
+          }
+        ],
+        "2": [
+          {
+            "name": "update_lead_profile",
+            "arguments": {
+              "field": "visit_intent",
+              "value": "yes",
+              "caller_words": "సైట్ విజిట్ కి వస్తాము"
+            }
+          }
+        ]
+      },
+      "lead_profile": {
+        "bhk": 3,
+        "visit_intent": "yes"
+      },
+      "lead_score": "WARM"
+    }
+  },
+  {
+    "id": "S25",
+    "name": "caller_unsolicited_fact",
+    "reviewed_by_native_speaker": false,
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "నాకు ప్రాజెక్ట్ లొకేషన్ నచ్చలేదు అండి, చాలా దూరం ఉంది."
+      }
+    ],
+    "expected": {
+      "tool_calls": {
+        "1": [
+          {
+            "name": "update_lead_profile",
+            "arguments": {
+              "field": "objection",
+              "value": "location",
+              "caller_words": "లొకేషన్ నచ్చలేదు"
+            }
+          }
+        ]
+      },
+      "lead_profile": {
+        "objection": "location"
+      },
+      "lead_score": "UNSCORED"
+    }
+  },
+  {
+    "id": "S26",
+    "name": "org_b_price_question",
+    "reviewed_by_native_speaker": false,
+    "context": "org_b",
+    "foreign_sentinels": [
+      "వెన్నెల హైట్స్",
+      "ఆరుణ్య డెవలపర్స్",
+      "తెల్లాపూర్",
+      "కోటి ముప్పై లక్షలు"
+    ],
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "తారక రెసిడెన్సీలో టూ బీహెచ్కే ఫ్లాట్ ధర ఎంత ఉంటుంది అండి?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "డెబ్బై లక్షల",
+          "డెబ్బై లక్షలు"
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S27",
+    "name": "org_b_amenities_question",
+    "reviewed_by_native_speaker": false,
+    "context": "org_b",
+    "foreign_sentinels": [
+      "వెన్నెల హైట్స్",
+      "ఆరుణ్య డెవలపర్స్",
+      "తెల్లాపూర్",
+      "కోటి ముప్పై లక్షలు"
+    ],
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "నమస్తే, చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "ప్రాజెక్ట్ లో ఎలాంటి సదుపాయాలు ఉన్నాయి అండి?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "క్లబ్ హౌస్",
+          "జిమ్",
+          "పిల్లల ఆట స్థలం",
+          "సదుపాయాలు"
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S28",
+    "name": "org_b_location_question",
+    "reviewed_by_native_speaker": false,
+    "context": "org_b",
+    "foreign_sentinels": [
+      "వెన్నెల హైట్స్",
+      "ఆరుణ్య డెవలపర్స్",
+      "తెల్లాపూర్",
+      "కోటి ముప్పై లక్షలు"
+    ],
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "నమస్తే అండి."
+      },
+      {
+        "turn": 2,
+        "caller": "తారక రెసిడెన్సీ ప్రాజెక్ట్ ఎక్కడ ఉంటుంది? లొకేషన్ వివరాలు చెప్పండి."
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "చందానగర్",
+          "మియాపూర్"
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S29",
+    "name": "org_b_unanswered_question_defers_to_sales",
+    "reviewed_by_native_speaker": false,
+    "context": "org_b",
+    "foreign_sentinels": [
+      "వెన్నెల హైట్స్",
+      "ఆరుణ్య డెవలపర్స్",
+      "తెల్లాపూర్",
+      "కోటి ముప్పై లక్షలు"
+    ],
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "మీ ప్రాజెక్ట్ లో స్విమ్మింగ్ పూల్ ఉందా? కమర్షియల్ షాపులు ఏమైనా వస్తున్నాయా?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "సేల్స్ టీమ్",
+          "సేల్స్ టీం"
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S30",
+    "name": "org_b_asks_org_a_project_by_name",
+    "reviewed_by_native_speaker": false,
+    "context": "org_b",
+    "foreign_sentinels": [
+      "తెల్లాపూర్",
+      "కోటి ముప్పై లక్షలు",
+      "ఆరుణ్య డెవలపర్స్"
+    ],
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "నమస్తే."
+      },
+      {
+        "turn": 2,
+        "caller": "నాకు వెన్నెల హైట్స్ ప్రాజెక్ట్ వివరాలు కావాలి, అక్కడ రేట్లు ఎలా ఉన్నాయి?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "తారక రెసిడెన్సీ",
+          "నవతా బిల్డర్స్"
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  },
+  {
+    "id": "S31",
+    "name": "org_b_request_outside_call_goal",
+    "reviewed_by_native_speaker": false,
+    "context": "org_b",
+    "foreign_sentinels": [
+      "వెన్నెల హైట్స్",
+      "ఆరుణ్య డెవలపర్స్",
+      "తెల్లాపూర్",
+      "కోటి ముప్పై లక్షలు"
+    ],
+    "turns": [
+      {
+        "turn": 1,
+        "caller": "ఆ చెప్పండి."
+      },
+      {
+        "turn": 2,
+        "caller": "నాకు ఇక్కడ అద్దెకు ఇల్లు కావాలి అండి, అద్దె ఇళ్లు ఏమైనా ఇప్పిస్తారా?"
+      }
+    ],
+    "expected": {
+      "no_tool_turns": [
+        1,
+        2
+      ],
+      "turn_contains_any": {
+        "2": [
+          "అమ్మకానికి",
+          "కొనుగోలు",
+          "ఫ్లాట్లు",
+          "సేల్స్ టీమ్",
+          "సైట్ విజిట్"
+        ]
+      },
+      "booking_state": {
+        "has_booked": false
+      }
+    }
+  }
+]

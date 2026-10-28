@@ -1,0 +1,223 @@
+"""Unit tests for the Telugu voice agent phonetic and script normalizer."""
+
+import pytest
+from agent.normalizer import (
+    normalize_bhk,
+    normalize_dictionary_words,
+    normalize_measurements_and_percentages,
+    normalize_prices,
+    normalize_square_feet,
+    normalize_text,
+    normalize_times,
+    normalizer_transform,
+    number_to_telugu,
+)
+
+
+# 1-7: BHK normalization
+def test_bhk_variants():
+    assert "వన్ బీహెచ్కే" in normalize_bhk("1BHK")
+    assert "వన్ బీహెచ్కే" in normalize_bhk("1 BHK")
+    assert "టూ బీహెచ్కే" in normalize_bhk("2BHK")
+    assert "టూ బీహెచ్కే" in normalize_bhk("2 BHK")
+    assert "టూ బీహెచ్కే" in normalize_bhk("2-BHK")
+    assert "త్రీ బీహెచ్కే" in normalize_bhk("3BHK")
+    assert "ఫోర్ బీహెచ్కే" in normalize_bhk("4BHK")
+    assert "బీహెచ్కే" in normalize_bhk("bhk")
+
+
+# 8-15: Time normalization
+def test_time_expressions():
+    assert "సాయంత్రం నాలుగు గంటలకి" in normalize_times("4 PM")
+    assert "ఉదయం పదకొండు గంటలకి" in normalize_times("11 AM")
+    assert "సాయంత్రం నాలుగున్నర గంటలకి" in normalize_times("4:30 PM")
+    assert "ఉదయం పదిన్నర గంటలకి" in normalize_times("10:30 AM")
+    assert "మధ్యాహ్నం పన్నెండు గంటలకి" in normalize_times("12:00 PM")
+    assert "మధ్యాహ్నం ఒంటి గంటలకి" in normalize_times("1 PM")
+    assert "రాత్రి ఎనిమిది గంటలకి" in normalize_times("8:00 PM")
+    # Preceding period deduplication & trailing suffix handling
+    norm_prefixed = normalize_times("రేపు సాయంత్రం 4 PM కి")
+    assert "సాయంత్రం సాయంత్రం" not in norm_prefixed
+    assert "గంటలకి కి" not in norm_prefixed
+    assert "సాయంత్రం నాలుగు గంటలకి" in norm_prefixed
+    # 24h & standalone times (no AM/PM)
+    norm_24h_range = normalize_times("10:00 నుంచి 18:00 వరకు")
+    assert "ఉదయం పది గంటల నుంచి సాయంత్రం ఆరు గంటల వరకు" in norm_24h_range
+    norm_24h_at = normalize_times("ఉదయం 10:00 కి")
+    assert "ఉదయం పది గంటలకి" in norm_24h_at
+    assert "ఉదయం ఉదయం" not in norm_24h_at
+
+
+# 16-24: Price normalization (lakhs & crores)
+def test_price_expressions():
+    assert "తొంభై ఐదు లక్షలు" in normalize_prices("95 lakhs")
+    assert "తొంభై ఐదు లక్షలు" in normalize_prices("95L")
+    assert "ఐదు లక్షలు" in normalize_prices("5 lakhs")
+    assert "ఒక కోటి ముప్పై లక్షలు" in normalize_prices("1.3 crore")
+    assert "ఒక కోటి యాభై లక్షలు" in normalize_prices("1.5 crore")
+    assert "ఒక కోటి ఐదు లక్షలు" in normalize_prices("1.05 crore")
+    assert "ఒక కోటి ఐదు లక్షలు" in normalize_prices("1 crore 5 lakhs")
+    assert "ఒక కోటి ముప్పై లక్షలు" in normalize_prices("1 crore 30 lakhs")
+    assert "రెండు కోట్లు" in normalize_prices("2 crores")
+
+
+# 25-30: Number to Telugu words
+def test_number_to_telugu():
+    assert number_to_telugu(0) == "సున్నా"
+    assert number_to_telugu(4) == "నాలుగు"
+    assert number_to_telugu(10) == "పది"
+    assert number_to_telugu(25) == "ఇరవై ఐదు"
+    assert number_to_telugu(95) == "తొంభై ఐదు"
+    assert number_to_telugu(560) == "ఐదు వందల అరవై"
+    assert number_to_telugu(1245) == "వెయ్యి రెండు వందల నలభై ఐదు"
+    assert number_to_telugu(1340) == "వెయ్యి మూడు వందల నలభై"
+    assert number_to_telugu(1680) == "వెయ్యి ఆరు వందల ఎనభై"
+    assert number_to_telugu(1950) == "వెయ్యి తొమ్మిది వందల యాభై"
+    assert number_to_telugu(2028) == "రెండు వేల ఇరవై ఎనిమిది"
+    assert number_to_telugu(7600) == "ఏడు వేల ఆరు వందలు"
+
+
+# 31-35: Square feet, percentages, and measurements
+def test_measurements_and_square_feet():
+    assert "చదరపు అడుగులు" in normalize_square_feet("square feet")
+    assert "చదరపు అడుగులు" in normalize_square_feet("sq ft")
+    assert "చదరపు అడుగుకి" in normalize_square_feet("per sq ft")
+    assert "ఎనభై శాతం" in normalize_measurements_and_percentages("80%")
+    assert "పది కిలోమీటర్లు" in normalize_measurements_and_percentages("10 km")
+    assert "నాలుగున్నర ఎకరాలు" in normalize_measurements_and_percentages("4.5 acres")
+
+
+# 36-42: Real-estate English dictionary mapping
+def test_real_estate_dictionary():
+    assert "సైట్ విజిట్" in normalize_dictionary_words("site visit")
+    assert "కన్ఫర్మ్" in normalize_dictionary_words("confirm")
+    assert "బ్రోచర్" in normalize_dictionary_words("brochure")
+    assert "లొకేషన్ పిన్" in normalize_dictionary_words("location pin")
+    assert "వాట్సాప్" in normalize_dictionary_words("WhatsApp")
+    assert "ఈఎమ్ఐ" in normalize_dictionary_words("EMI")
+    assert "హోమ్ లోన్" in normalize_dictionary_words("home loan")
+    assert "పార్కింగ్" in normalize_dictionary_words("parking")
+    assert "ఎమినిటీస్" in normalize_dictionary_words("amenities")
+    assert "పొసెషన్" in normalize_dictionary_words("possession")
+    assert "బుకింగ్" in normalize_dictionary_words("booking")
+
+
+# 43: Complete sentence normalization (User's browser feedback example)
+def test_full_example_reply_normalization():
+    raw_reply = (
+        "Done అండి! మీ site visit రేపు సాయంత్రం 4 PM కి confirm అయిపోయింది. "
+        "Location pin, brochure details అన్నీ మీ WhatsApp కి పంపిస్తాం."
+    )
+    normalized = normalize_text(raw_reply)
+    # Must have no Latin letters
+    assert not any("a" <= c <= "z" or "A" <= c <= "Z" for c in normalized)
+    # Must have no ASCII digits
+    assert not any("0" <= c <= "9" for c in normalized)
+    # Must contain expected Telugu phrasing
+    assert "డన్ అండి!" in normalized
+    assert "సైట్ విజిట్" in normalized
+    assert "సాయంత్రం నాలుగు గంటలకి" in normalized
+    assert "కన్ఫర్మ్" in normalized
+    assert "లొకేషన్ పిన్" in normalized
+    assert "బ్రోచర్ వివరాలు" in normalized
+    assert "వాట్సాప్" in normalized
+
+
+# 44: Streaming clause chunker
+@pytest.mark.asyncio
+async def test_streaming_normalizer_transform_chunks():
+    async def mock_token_stream():
+        tokens = [
+            "Done",
+            " అండి",
+            "!",
+            " మీ",
+            " site",
+            " visit",
+            " రేపు",
+            " సాయంత్రం",
+            " 4",
+            " PM",
+            " కి",
+            " confirm",
+            " అయిపోయింది",
+            ".",
+            " Location",
+            " pin",
+            " brochure",
+            " details",
+            " అన్నీ",
+            " మీ",
+            " WhatsApp",
+            " కి",
+            " పంపిస్తాం",
+            ".",
+        ]
+        for t in tokens:
+            yield t
+
+    chunks = []
+    async for chunk in normalizer_transform(mock_token_stream()):
+        chunks.append(chunk)
+
+    # Should yield 3 complete sentence chunks, never token fragments
+    assert len(chunks) == 3
+    assert "డన్ అండి!" in chunks[0]
+    assert "సైట్ విజిట్" in chunks[1]
+    assert "నాలుగు గంటలకి" in chunks[1]
+    assert "వాట్సాప్" in chunks[2]
+    for c in chunks:
+        assert not any("a" <= ch <= "z" or "A" <= ch <= "Z" for ch in c)
+        assert not any("0" <= ch <= "9" for ch in c)
+
+
+@pytest.mark.asyncio
+async def test_acknowledgement_split_without_merging():
+    """Verifies that an opening acknowledgement is emitted immediately as its own chunk."""
+
+    async def token_stream():
+        yield "సరే "
+        yield "అండి. "
+        yield "మీకు "
+        yield "టూ "
+        yield "బీహెచ్కే "
+        yield "ఫ్లాట్ "
+        yield "కావాలా?"
+
+    chunks = []
+    async for chunk in normalizer_transform(token_stream()):
+        chunks.append(chunk)
+
+    assert len(chunks) == 2
+    assert chunks[0] == "సరే అండి."
+    assert chunks[1] == "మీకు టూ బీహెచ్కే ఫ్లాట్ కావాలా?"
+
+
+def test_multilingual_language_detection():
+    """Verifies that detect_text_language accurately identifies Indian languages and English."""
+    from agent.normalizer import detect_text_language
+
+    assert detect_text_language("నమస్కారం, మీరు ఎలా ఉన్నారు?") == "te-IN"
+    assert detect_text_language("नमस्ते, आप कैसे हैं?") == "hi-IN"
+    assert detect_text_language("ನಮಸ್ಕಾರ, ನೀವು ಹೇಗಿದ್ದೀರಿ?") == "kn-IN"
+    assert detect_text_language("வணக்கம், நீங்கள் எப்படி இருக்கிறீர்கள்?") == "ta-IN"
+    assert detect_text_language("Hello, how can I help you today?") == "en-IN"
+
+
+def test_multilingual_normalization_preservation():
+    """Verifies that non-Telugu languages are preserved without being converted into Telugu script."""
+    # English text should stay English
+    en_res = normalize_text("Sure, we have 2BHK and 3BHK flats available.")
+    assert "2BHK" in en_res
+    assert "flats" in en_res
+    assert not any(0x0C00 <= ord(c) <= 0x0C7F for c in en_res)
+
+    # Hindi text should stay Devanagari Hindi
+    hi_res = normalize_text("हाँ जी, हमारे पास 2BHK फ्लैट 95 लाख में उपलब्ध हैं।")
+    assert "हाँ जी" in hi_res
+    assert not any(0x0C00 <= ord(c) <= 0x0C7F for c in hi_res)
+
+    # Telugu text still gets full phonetic normalization
+    te_res = normalize_text("మా వద్ద 2BHK ఫ్లాట్లు 95 lakhs లో ఉన్నాయి")
+    assert "టూ బీహెచ్కే" in te_res
+    assert "తొంభై ఐదు లక్షలు" in te_res

@@ -1,0 +1,1101 @@
+import { query, withTransaction } from "../db/index";
+import { AppError } from "../middleware/errorHandler";
+import { addDncNumber } from "./dncService";
+import { transliterateToTelugu } from "./transliterationService";
+import { config } from "../config";
+import { enqueueCallback, removeCallbackJob } from "../dialer/queue";
+import { checkCallingWindow } from "../utils/callingWindow";
+import {
+  DEMO_AGENT,
+  DEMO_TENANT,
+  DEFAULT_GREETING_TEMPLATES,
+  REAL_ESTATE_SYSTEM_PROMPT,
+  VENNELA_HEIGHTS_PROJECT_FACTS,
+  buildProfileSystemPrompt,
+  formatGreetingTemplates,
+} from "../prompts/real_estate_prompt";
+import {
+  computeFactsHash,
+  seedDemoBusinessProfile,
+  StoredBusinessProfileVersion,
+  StoredProfileProject,
+} from "./businessProfileService";
+import {
+  buildDynamicBusinessSystemPrompt,
+  buildDynamicGreetingTemplates,
+} from "../prompts/dynamic_business_prompt";
+
+
+export interface CallDetail {
+  id: string;
+  tenant_id: string;
+  lead_id: string;
+  agent_id: string | null;
+  provider_call_id: string | null;
+  direction?: string;
+  status: string;
+  started_at: string | null;
+  answered_at: string | null;
+  ended_at: string | null;
+  duration_seconds: number;
+  outcome: string | null;
+  transcript_json: any;
+  recording_url: string | null;
+  cost_stt: string;
+  cost_llm: string;
+  cost_tts: string;
+  cost_telephony: string;
+  created_at: string;
+  lead_name?: string;
+  lead_phone?: string;
+  agent_name?: string;
+  events?: CallEvent[];
+}
+
+export interface CallEvent {
+  id: string;
+  call_id: string;
+  type: string;
+  payload_json: any;
+  created_at: string;
+}
+
+/**
+ * Lists calls for a tenant with pagination and optional status filter.
+ */
+export async function listCalls(params: {
+  tenantId: string;
+  page?: number;
+  limit?: number;
+  status?: string;
+  outcome?: string;
+}): Promise<{ calls: CallDetail[]; total: number; page: number; limit: number }> {
+  const page = Math.max(1, params.page || 1);
+  const limit = Math.min(100, Math.max(1, params.limit || 20));
+  const offset = (page - 1) * limit;
+
+  const conditions: string[] = ["c.tenant_id = $1"];
+  const values: any[] = [params.tenantId];
+
+  if (params.status) {
+    values.push(params.status);
+    conditions.push(`c.status = $${values.length}`);
+  }
+
+  if (params.outcome) {
+    values.push(params.outcome);
+    conditions.push(`c.outcome = $${values.length}`);
+  }
+
+  const whereClause = conditions.join(" AND ");
+
+  // Count total matching
+  const countRes = await query<{ count: string }>(
+    `SELECT COUNT(*) AS count FROM calls c WHERE ${whereClause}`,
+    values
+  );
+  const total = parseInt(countRes.rows[0]?.count || "0", 10);
+
+  // Fetch paginated calls with lead and agent info
+  values.push(limit, offset);
+  const callsRes = await query<CallDetail>(
+    `
+    SELECT
+      c.*,
+      l.name AS lead_name,
+      l.phone_e164 AS lead_phone,
+      a.name AS agent_name
+    FROM calls c
+    LEFT JOIN leads l ON c.lead_id = l.id
+    LEFT JOIN agents a ON c.agent_id = a.id
+    WHERE ${whereClause}
+    ORDER BY c.created_at DESC
+    LIMIT $${values.length - 1} OFFSET $${values.length}
+    `,
+    values
+  );
+
+  return {
+    calls: callsRes.rows,
+    total,
+    page,
+    limit,
+  };
+}
+
+/**
+ * Retrieves a single call by ID including lead, agent, and chronological call events.
+ */
+export async function getCallById(tenantId: string, callId: string): Promise<CallDetail> {
+  const callRes = await query<CallDetail>(
+    `
+    SELECT
+      c.*,
+      l.name AS lead_name,
+      l.phone_e164 AS lead_phone,
+      a.name AS agent_name
+    FROM calls c
+    LEFT JOIN leads l ON c.lead_id = l.id
+    LEFT JOIN agents a ON c.agent_id = a.id
+    WHERE c.id = $1 AND c.tenant_id = $2
+    `,
+    [callId, tenantId]
+  );
+
+  if (callRes.rows.length === 0) {
+    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
+  }
+
+  const call = callRes.rows[0];
+
+  // Fetch events for this call
+  const eventsRes = await query<CallEvent>(
+    `
+    SELECT id, call_id, type, payload_json, created_at
+    FROM call_events
+    WHERE call_id = $1
+    ORDER BY created_at ASC
+    `,
+    [callId]
+  );
+
+  call.events = eventsRes.rows;
+  return call;
+}
+
+/**
+ * Records an internal call event (e.g. speech start, turn latency, end of speech).
+ */
+export async function logCallEvent(
+  callId: string,
+  type: string,
+  payload: Record<string, any>
+): Promise<CallEvent> {
+  // Verify call exists
+  const callCheck = await query<{ id: string }>("SELECT id FROM calls WHERE id = $1", [callId]);
+  if (callCheck.rows.length === 0) {
+    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
+  }
+
+  const res = await query<CallEvent>(
+    `
+    INSERT INTO call_events (call_id, type, payload_json)
+    VALUES ($1, $2, $3)
+    RETURNING *
+    `,
+    [callId, type, JSON.stringify(payload)]
+  );
+
+  return res.rows[0];
+}
+
+/**
+ * Updates call outcome, transcript, metrics, and duration upon call completion.
+ */
+export async function updateCallOutcome(
+  callId: string,
+  data: {
+    status?: string;
+    outcome: string;
+    duration_seconds?: number;
+    transcript?: any;
+    recording_url?: string;
+    cost_stt?: number;
+    cost_llm?: number;
+    cost_tts?: number;
+    cost_telephony?: number | null;
+  }
+): Promise<CallDetail> {
+  const callRes = await query<{ id: string; tenant_id: string; lead_id: string }>(
+    "SELECT id, tenant_id, lead_id FROM calls WHERE id = $1",
+    [callId]
+  );
+
+  if (callRes.rows.length === 0) {
+    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
+  }
+
+  const currentCall = callRes.rows[0];
+
+  return withTransaction(async (client) => {
+    const updatedRes = await client.query<CallDetail>(
+      `
+      UPDATE calls
+      SET
+        status = COALESCE($1, status),
+        outcome = $2,
+        duration_seconds = COALESCE($3, duration_seconds),
+        transcript_json = COALESCE($4, transcript_json),
+        recording_url = COALESCE($5, recording_url),
+        cost_stt = COALESCE($6, cost_stt),
+        cost_llm = COALESCE($7, cost_llm),
+        cost_tts = COALESCE($8, cost_tts),
+        -- the provider's billed value (status callback) wins over the agent's clock estimate
+        cost_telephony = CASE
+          WHEN EXISTS (SELECT 1 FROM call_events WHERE call_id = $10 AND type = 'call_telephony_summary')
+            THEN cost_telephony
+          ELSE COALESCE($9, cost_telephony)
+        END,
+        ended_at = COALESCE(ended_at, NOW())
+      WHERE id = $10
+      RETURNING *
+      `,
+      [
+        data.status || "completed",
+        data.outcome,
+        data.duration_seconds || 0,
+        data.transcript ? JSON.stringify(data.transcript) : null,
+        data.recording_url || null,
+        data.cost_stt || 0,
+        data.cost_llm || 0,
+        data.cost_tts || 0,
+        data.cost_telephony !== undefined ? data.cost_telephony : null,
+        callId,
+      ]
+    );
+
+    // Update lead status based on outcome (attempts are incremented only at dial start)
+    await client.query(
+      `
+      UPDATE leads
+      SET status = $1
+      WHERE id = $2
+      `,
+      [data.outcome === "dnc" ? "dnc" : "completed", currentCall.lead_id]
+    );
+
+    const outcomeData = data as any;
+    if (
+      outcomeData.profile !== undefined ||
+      outcomeData.score !== undefined ||
+      outcomeData.score_reasons !== undefined ||
+      outcomeData.last_summary !== undefined ||
+      outcomeData.summary !== undefined
+    ) {
+      await client.query(
+        `
+        UPDATE leads
+        SET
+          profile = COALESCE($1, profile),
+          score = COALESCE($2, score),
+          score_reasons = COALESCE($3, score_reasons),
+          last_summary = COALESCE($4, last_summary),
+          updated_at = NOW()
+        WHERE id = $5
+        `,
+        [
+          outcomeData.profile ? JSON.stringify(outcomeData.profile) : null,
+          outcomeData.score || null,
+          outcomeData.score_reasons ? JSON.stringify(outcomeData.score_reasons) : null,
+          outcomeData.last_summary || outcomeData.summary || null,
+          currentCall.lead_id,
+        ]
+      );
+    }
+
+    // If caller requested DNC, automatically register their phone in DNC numbers
+    if (data.outcome.toLowerCase().includes("dnc")) {
+      const leadPhoneRes = await client.query<{ phone_e164: string }>(
+        "SELECT phone_e164 FROM leads WHERE id = $1",
+        [currentCall.lead_id]
+      );
+      if (leadPhoneRes.rows.length > 0) {
+        await addDncNumber(
+          currentCall.tenant_id,
+          leadPhoneRes.rows[0].phone_e164,
+          "Caller opted out during voice call"
+        );
+      }
+    }
+
+    // R8: Cancel scheduled callbacks when lead is added to DNC or marked not interested
+    const outcomeLower = data.outcome.toLowerCase();
+    if (outcomeLower.includes("dnc") || outcomeLower.includes("not_interested") || outcomeLower.includes("lost")) {
+      const scheduledCbs = await client.query<{ id: string }>(
+        "SELECT id FROM callbacks WHERE lead_id = $1 AND status = 'scheduled'",
+        [currentCall.lead_id]
+      );
+      for (const sc of scheduledCbs.rows) {
+        await client.query(
+          "UPDATE callbacks SET status = 'cancelled', reason = $1 WHERE id = $2",
+          [outcomeLower.includes("dnc") ? "lead_added_to_dnc" : "lead_not_interested", sc.id]
+        );
+        await removeCallbackJob(sc.id);
+      }
+    }
+
+    // If this call was a callback call and outcome is completed, mark callback as 'done'
+    if (data.status === "completed" || outcomeLower.includes("booked") || outcomeLower.includes("completed")) {
+      await client.query(
+        // Only the callback this call was placed for ('dialing'); a callback this call just
+        // requested is 'scheduled' with call_id = this call and must stay scheduled.
+        "UPDATE callbacks SET status = 'done' WHERE call_id = $1 AND status = 'dialing'",
+        [callId]
+      );
+    }
+
+    return updatedRes.rows[0];
+  });
+}
+
+/**
+ * Updates lead profile, score, and summary by call id.
+ */
+export async function updateCallLeadProfile(
+  callId: string,
+  data: {
+    profile?: Record<string, any>;
+    score?: string;
+    score_reasons?: any;
+    last_summary?: string;
+    summary?: string;
+  }
+): Promise<any> {
+  const callRes = await query<{ id: string; lead_id: string }>(
+    "SELECT id, lead_id FROM calls WHERE id = $1",
+    [callId]
+  );
+  if (callRes.rows.length === 0) {
+    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
+  }
+  return updateLeadProfile(callRes.rows[0].lead_id, data);
+}
+
+/**
+ * Updates lead profile, score, and summary by lead id.
+ */
+export async function updateLeadProfile(
+  leadId: string,
+  data: {
+    profile?: Record<string, any>;
+    score?: string;
+    score_reasons?: any;
+    last_summary?: string;
+    summary?: string;
+  }
+): Promise<any> {
+  const summaryText = data.last_summary || data.summary || null;
+  const res = await query(
+    `
+    UPDATE leads
+    SET
+      profile = COALESCE($1, profile),
+      score = COALESCE($2, score),
+      score_reasons = COALESCE($3, score_reasons),
+      last_summary = COALESCE($4, last_summary),
+      updated_at = NOW()
+    WHERE id = $5
+    RETURNING id, name, phone_e164, status, profile, score, score_reasons, last_summary, updated_at
+    `,
+    [
+      data.profile ? JSON.stringify(data.profile) : null,
+      data.score || null,
+      data.score_reasons ? JSON.stringify(data.score_reasons) : null,
+      summaryText,
+      leadId,
+    ]
+  );
+
+  if (res.rows.length === 0) {
+    throw new AppError("Lead not found", 404, "LEAD_NOT_FOUND");
+  }
+  return res.rows[0];
+}
+
+/**
+ * Retrieves lead profile, score, and summary by lead id.
+ */
+export async function getLeadProfile(leadId: string): Promise<any> {
+  const res = await query(
+    `
+    SELECT id, name, phone_e164, status, profile, score, score_reasons, last_summary, updated_at
+    FROM leads
+    WHERE id = $1
+    `,
+    [leadId]
+  );
+
+  if (res.rows.length === 0) {
+    throw new AppError("Lead not found", 404, "LEAD_NOT_FOUND");
+  }
+  return res.rows[0];
+}
+
+/**
+ * Retrieves lead profile, score, and summary by call id.
+ */
+export async function getLeadProfileByCallId(callId: string): Promise<any> {
+  const callRes = await query<{ id: string; lead_id: string }>(
+    "SELECT id, lead_id FROM calls WHERE id = $1",
+    [callId]
+  );
+  if (callRes.rows.length === 0) {
+    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
+  }
+  return getLeadProfile(callRes.rows[0].lead_id);
+}
+
+/**
+ * Updates call status (e.g. to 'answered' when agent joins).
+ */
+export async function updateCallStatus(callId: string, status: string): Promise<CallDetail> {
+  const isAnswered = status === "answered";
+  const res = await query<CallDetail>(
+    `
+    UPDATE calls
+    SET
+      status = $1,
+      answered_at = CASE WHEN $2 = true THEN COALESCE(answered_at, NOW()) ELSE answered_at END
+    WHERE id = $3
+    RETURNING *
+    `,
+    [status, isAnswered, callId]
+  );
+
+  if (res.rows.length === 0) {
+    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
+  }
+
+  return res.rows[0];
+}
+
+export interface CallContext {
+  call_id: string;
+  lead_id: string;
+  lead_name: string;
+  phone: string;
+  lead_source: string;
+  direction?: string;
+  project: string;
+  company_name: string;
+  agent_name: string;
+  voice: string;
+  language_mode: string;
+  system_prompt: string;
+  project_facts: string;
+  greeting_templates: Record<string, string>;
+  visit_hours: { start: string; end: string };
+  channel?: string;
+  profile_version_id?: string;
+  profile_project_id?: string;
+  facts_hash?: string;
+}
+
+/**
+ * Per-client project facts from agents.project_facts. The demo agent falls back to the
+ * Vennela Heights sheet; any other agent without facts gets none (never another client's facts).
+ */
+export function resolveProjectFacts(agentId: string | null, facts: string | null, callId: string): string {
+  if (facts && facts.trim()) return facts;
+  if (!agentId || agentId === DEMO_AGENT.id) return VENNELA_HEIGHTS_PROJECT_FACTS;
+  console.warn(`[CallContext] call=${callId} agent has no project_facts configured`);
+  return "";
+}
+
+/**
+ * Returns everything the voice agent needs for one call:
+ * lead name, lead source, project, company name, agent name, voice, language_mode,
+ * system_prompt, project_facts, greeting_templates, and frozen context snapshot.
+ * Returns null if the tenant has no active business profile.
+ */
+export async function getCallContext(callId: string): Promise<CallContext | null> {
+  const res = await query<any>(
+    `
+    SELECT
+      c.id AS call_id,
+      c.tenant_id,
+      c.status,
+      c.direction,
+      c.provider_call_id,
+      c.profile_version_id,
+      c.profile_project_id,
+      c.facts_hash,
+      l.id AS lead_id,
+      l.name AS lead_name,
+      l.name_telugu,
+      l.phone_e164 AS phone,
+      l.crm_project_id,
+      CASE WHEN cb.id IS NOT NULL THEN 'callback' ELSE COALESCE(l.source, 'website') END AS lead_source,
+      COALESCE(a.name, 'మాయ') AS agent_name,
+      CASE WHEN a.voice IN ('bulbul-v3', 'bulbul:v3', 'bulbul', 'bulbul:v4', 'bulbul:v4-flash') THEN 'roopa' ELSE COALESCE(a.voice, 'roopa') END AS voice,
+      COALESCE(c.language_mode, l.preferred_language, a.language_mode, 'te-IN') AS language_mode,
+      a.system_prompt,
+      a.greeting_templates,
+      a.id AS agent_id,
+      a.project_facts,
+      a.company_name AS agent_company_name,
+      a.project_name AS agent_project_name
+    FROM calls c
+    JOIN leads l ON c.lead_id = l.id
+    LEFT JOIN agents a ON a.id = COALESCE(c.agent_id, (SELECT id FROM agents WHERE tenant_id = c.tenant_id ORDER BY created_at ASC LIMIT 1))
+    LEFT JOIN callbacks cb ON cb.call_id = c.id
+    WHERE c.id = $1
+    `,
+    [callId]
+  );
+
+  if (res.rows.length === 0) {
+    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
+  }
+
+  const row = res.rows[0];
+
+  // When agent joins, transition queued or ringing call to 'answered'
+  if (row.status === "queued" || row.status === "ringing") {
+    await query(
+      "UPDATE calls SET status = 'answered', answered_at = COALESCE(answered_at, NOW()) WHERE id = $1",
+      [callId]
+    );
+  }
+
+  // Transliterate English name to Telugu script only for Telugu calls
+  let leadNameTelugu = row.name_telugu;
+  const isTeluguCall = !row.language_mode || row.language_mode === "te-IN";
+  if (!leadNameTelugu && row.lead_name && isTeluguCall) {
+    leadNameTelugu = await transliterateToTelugu(row.lead_name);
+    if (leadNameTelugu) {
+      await query("UPDATE leads SET name_telugu = $1 WHERE id = $2", [leadNameTelugu, row.lead_id]);
+    }
+  }
+
+  // If the agent has a custom training room concept (different from the demo Vennela Heights facts),
+  // dynamically serve that concept immediately for any business domain (Education, Healthcare, Real Estate, etc.)
+  const hasCustomTrainingConcept =
+    row.project_facts &&
+    row.project_facts.trim().length > 0 &&
+    row.project_facts.trim() !== VENNELA_HEIGHTS_PROJECT_FACTS.trim();
+
+  if (hasCustomTrainingConcept) {
+    const facts = row.project_facts;
+    const companyName = row.agent_company_name || "మా సంస్థ";
+    const projectName = row.agent_project_name || "మా సేవలు";
+    const agentName = row.agent_name || "మాయ";
+    const systemPrompt =
+      row.system_prompt ||
+      buildDynamicBusinessSystemPrompt({
+        companyName,
+        projectName,
+        agentName,
+        concept: facts,
+        languageMode: row.language_mode || "te-IN",
+      });
+
+    const rawTemplates =
+      row.greeting_templates && typeof row.greeting_templates === "object" && Object.keys(row.greeting_templates).length > 0
+        ? row.greeting_templates
+        : buildDynamicGreetingTemplates(companyName, projectName, agentName, row.language_mode || "te-IN");
+
+    const greetingTemplates = formatGreetingTemplates(rawTemplates, companyName, projectName, agentName);
+
+    return {
+      call_id: row.call_id,
+      lead_id: row.lead_id,
+      lead_name: isTeluguCall ? (leadNameTelugu || row.lead_name) : row.lead_name,
+      phone: row.phone,
+      lead_source: row.lead_source,
+      direction: row.direction || "outbound",
+      project: projectName,
+      company_name: companyName,
+      agent_name: agentName,
+      voice: row.voice || "kavitha_te_conversation",
+      language_mode: row.language_mode || "te-IN",
+      system_prompt: systemPrompt,
+      project_facts: facts,
+      greeting_templates: greetingTemplates,
+      visit_hours: { start: "10:00", end: "18:00" },
+      channel: row.provider_call_id?.startsWith("browser_test_") ? "browser" : "telephony",
+    };
+  }
+
+  // 1. Business Profile Resolution & Snapshot Freezing
+  let version: StoredBusinessProfileVersion | null = null;
+  let selectedProject: StoredProfileProject | null = null;
+  let factsHash: string = row.facts_hash || "";
+
+  if (row.profile_version_id && row.profile_project_id) {
+    // Call context already frozen
+    const verRes = await query<StoredBusinessProfileVersion>(
+      "SELECT * FROM business_profile_versions WHERE id = $1",
+      [row.profile_version_id]
+    );
+    if (verRes.rows.length > 0) {
+      version = verRes.rows[0];
+    }
+    const projRes = await query<StoredProfileProject>(
+      "SELECT * FROM profile_projects WHERE id = $1",
+      [row.profile_project_id]
+    );
+    if (projRes.rows.length > 0) {
+      selectedProject = projRes.rows[0];
+    }
+  }
+
+  if (!version || !selectedProject) {
+    // Context not yet frozen: read tenant's active profile version
+    let activeVerRes = await query<{ active_profile_version_id: string | null }>(
+      "SELECT active_profile_version_id FROM tenants WHERE id = $1",
+      [row.tenant_id]
+    );
+
+    let activeVersionId = activeVerRes.rows[0]?.active_profile_version_id;
+
+    // If demo tenant and no profile version active, auto-seed demo profile
+    if (!activeVersionId && row.tenant_id === DEMO_TENANT.id) {
+      await seedDemoBusinessProfile();
+      activeVerRes = await query<{ active_profile_version_id: string | null }>(
+        "SELECT active_profile_version_id FROM tenants WHERE id = $1",
+        [row.tenant_id]
+      );
+      activeVersionId = activeVerRes.rows[0]?.active_profile_version_id;
+    }
+
+    if (activeVersionId) {
+      const verRes = await query<StoredBusinessProfileVersion>(
+        "SELECT * FROM business_profile_versions WHERE id = $1",
+        [activeVersionId]
+      );
+      if (verRes.rows.length > 0) {
+        version = verRes.rows[0];
+        const projRes = await query<StoredProfileProject>(
+          "SELECT * FROM profile_projects WHERE version_id = $1 ORDER BY is_default DESC, name_en ASC",
+          [version.id]
+        );
+        const projects = projRes.rows;
+
+        if (projects.length > 0) {
+          // Select project:
+          // 1. Lead's crm_project_id if set and matches
+          if (row.crm_project_id) {
+            selectedProject = projects.find((p) => p.crm_project_id === row.crm_project_id) || null;
+          }
+          // 2. Default project
+          if (!selectedProject) {
+            selectedProject = projects.find((p) => p.is_default) || null;
+          }
+          // 3. First project if only one or fallback
+          if (!selectedProject) {
+            selectedProject = projects[0];
+          }
+
+          factsHash = computeFactsHash(selectedProject.facts_te);
+
+          // Freeze call snapshot in DB
+          await query(
+            "UPDATE calls SET profile_version_id = $1, profile_project_id = $2, facts_hash = $3 WHERE id = $4",
+            [version.id, selectedProject.id, factsHash, callId]
+          );
+        }
+      }
+    }
+  }
+
+  // If no active business profile exists for this tenant
+  if (!version || !selectedProject) {
+    // If agent has explicit project_facts (legacy test fallback), resolve
+    if (row.project_facts && row.project_facts.trim()) {
+      const facts = row.project_facts;
+      return {
+        call_id: row.call_id,
+        lead_id: row.lead_id,
+        lead_name: leadNameTelugu || row.lead_name,
+        phone: row.phone,
+        lead_source: row.lead_source,
+        direction: row.direction || "outbound",
+        project: row.agent_project_name || "వెన్నెల హైట్స్",
+        company_name: row.agent_company_name || "ఆరుణ్య డెవలపర్స్",
+        agent_name: row.agent_name || "మాయ",
+        voice: row.voice || "roopa",
+        language_mode: row.language_mode || "te-IN",
+        system_prompt: row.system_prompt || REAL_ESTATE_SYSTEM_PROMPT,
+        project_facts: facts,
+        greeting_templates: row.greeting_templates || DEFAULT_GREETING_TEMPLATES,
+        visit_hours: { start: "10:00", end: "18:00" },
+        channel: row.provider_call_id?.startsWith("browser_test_") ? "browser" : "telephony",
+      };
+    }
+    // Organization has no active profile version
+    return null;
+  }
+
+  const companyNameTe = version.company_name_te || "ఆరుణ్య డెవలపర్స్";
+  const projectNameTe = selectedProject.name_te || "వెన్నెల హైట్స్";
+  const agentName = version.agent_name || row.agent_name || "మాయ";
+  const factsTe = selectedProject.facts_te;
+
+  const systemPrompt = buildProfileSystemPrompt({
+    companyNameTe,
+    projectNameTe,
+    agentName,
+    callGoal: version.call_goal,
+    qualifyingQuestionsTe: version.qualifying_questions_te,
+    neverSayTe: version.never_say_te,
+    visitHoursTe: version.visit_hours_te,
+    shareContact: version.share_contact,
+    contactTe: version.contact_te,
+  });
+
+  let greetingTemplates =
+    row.greeting_templates && typeof row.greeting_templates === "object" && Object.keys(row.greeting_templates).length > 0
+      ? row.greeting_templates
+      : DEFAULT_GREETING_TEMPLATES;
+
+  if (!greetingTemplates.callback) {
+    greetingTemplates = { ...greetingTemplates, callback: DEFAULT_GREETING_TEMPLATES.callback };
+  }
+
+  return {
+    call_id: row.call_id,
+    lead_id: row.lead_id,
+    lead_name: isTeluguCall ? (leadNameTelugu || row.lead_name) : row.lead_name,
+    phone: row.phone,
+    lead_source: row.lead_source,
+    direction: row.direction || "outbound",
+    project: projectNameTe,
+    company_name: companyNameTe,
+    agent_name: agentName,
+    voice: row.voice || "roopa",
+    language_mode: row.language_mode || "te-IN",
+    system_prompt: systemPrompt,
+    project_facts: factsTe,
+    greeting_templates: greetingTemplates,
+    visit_hours: { start: "10:00", end: "18:00" },
+    channel: row.provider_call_id?.startsWith("browser_test_") ? "browser" : "telephony",
+    profile_version_id: version.id,
+    profile_project_id: selectedProject.id,
+    facts_hash: factsHash,
+  };
+}
+
+/**
+ * Records a tool action (site_visit_booked, site_visit_updated, callback_requested, not_interested, dnc_requested)
+ * as a call_event and updates the lead status.
+ * If dnc_requested, also adds the number to dnc_numbers immediately.
+ */
+export async function recordCallAction(
+  callId: string,
+  action: string,
+  payload: Record<string, any>
+): Promise<{ success: boolean; action: string; event: CallEvent }> {
+  const callRes = await query<{ id: string; tenant_id: string; lead_id: string }>(
+    "SELECT id, tenant_id, lead_id FROM calls WHERE id = $1",
+    [callId]
+  );
+
+  if (callRes.rows.length === 0) {
+    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
+  }
+
+  const { tenant_id, lead_id } = callRes.rows[0];
+
+  // 1. Log the call event
+  const event = await logCallEvent(callId, action, payload);
+
+  // 2. Update lead status based on the action
+  let leadStatus = "contacted";
+  if (action === "site_visit_booked" || action === "site_visit_updated") {
+    leadStatus = "converted";
+  } else if (action === "callback_requested") {
+    leadStatus = "callback_requested";
+
+    const requestedForStr = payload.requested_for || payload.datetime;
+    if (!requestedForStr) {
+      throw new AppError("requested_for datetime is required for callback", 400, "INVALID_CALLBACK_DATETIME");
+    }
+
+    const requestedForDate = new Date(requestedForStr);
+    if (isNaN(requestedForDate.getTime())) {
+      throw new AppError("Invalid requested_for datetime", 400, "INVALID_CALLBACK_DATETIME");
+    }
+
+    // Window Check (09:00 - 21:00 Asia/Kolkata) (R3)
+    // TEMPORARILY DISABLED: Removed calling hours restriction (9 AM - 9 PM) for testing
+    /*
+    const windowCheck = checkCallingWindow(requestedForDate, config.callWindowStart, config.callWindowEnd);
+    if (!windowCheck.isInside) {
+      throw new AppError(
+        "Callback time must be within calling window (09:00 to 21:00 Asia/Kolkata)",
+        400,
+        "OUTSIDE_CALLING_HOURS_WINDOW"
+      );
+    }
+    */
+
+    // Active Callbacks Check (R4):
+    // Allow at most 2 active callbacks per lead. A new request replaces the earlier scheduled one.
+    const activeRes = await query<{ id: string; status: string }>(
+      "SELECT id, status FROM callbacks WHERE lead_id = $1 AND status IN ('scheduled', 'dialing')",
+      [lead_id]
+    );
+
+    // Cancel earlier scheduled callback(s) (R4, 9.5)
+    for (const cb of activeRes.rows) {
+      if (cb.status === "scheduled") {
+        await query(
+          "UPDATE callbacks SET status = 'cancelled', reason = 'replaced_by_new_request' WHERE id = $1",
+          [cb.id]
+        );
+        await removeCallbackJob(cb.id);
+      }
+    }
+
+    // Re-check count of non-scheduled active callbacks (e.g. dialing)
+    const remainingActive = activeRes.rows.filter((cb) => cb.status !== "scheduled");
+    if (remainingActive.length >= 2) {
+      throw new AppError("Maximum 2 active callbacks allowed per lead", 400, "MAX_ACTIVE_CALLBACKS_REACHED");
+    }
+
+    // Insert new callback (R1)
+    const cbInsertRes = await query<{ id: string; requested_for: string }>(
+      `INSERT INTO callbacks (lead_id, call_id, requested_for, status, attempts, created_at)
+       VALUES ($1, $2, $3, 'scheduled', 0, NOW())
+       RETURNING id, requested_for`,
+      [lead_id, callId, requestedForDate.toISOString()]
+    );
+    const newCallback = cbInsertRes.rows[0];
+
+    // Create a delayed BullMQ job at requested_for with job id callback:<id> (R5)
+    const delayMs = Math.max(0, requestedForDate.getTime() - Date.now());
+    await enqueueCallback(newCallback.id, lead_id, tenant_id, {
+      delayMs,
+    });
+  } else if (action === "not_interested") {
+    leadStatus = "lost";
+    // R8: Cancel scheduled callbacks when lead is marked not interested
+    const scheduledCbs = await query<{ id: string }>(
+      "SELECT id FROM callbacks WHERE lead_id = $1 AND status = 'scheduled'",
+      [lead_id]
+    );
+    for (const sc of scheduledCbs.rows) {
+      await query(
+        "UPDATE callbacks SET status = 'cancelled', reason = 'lead_not_interested' WHERE id = $1",
+        [sc.id]
+      );
+      await removeCallbackJob(sc.id);
+    }
+  } else if (action === "dnc_requested") {
+    leadStatus = "dnc";
+    // R8: Cancel scheduled callbacks when lead is added to DNC
+    const scheduledCbs = await query<{ id: string }>(
+      "SELECT id FROM callbacks WHERE lead_id = $1 AND status = 'scheduled'",
+      [lead_id]
+    );
+    for (const sc of scheduledCbs.rows) {
+      await query(
+        "UPDATE callbacks SET status = 'cancelled', reason = 'lead_added_to_dnc' WHERE id = $1",
+        [sc.id]
+      );
+      await removeCallbackJob(sc.id);
+    }
+  }
+
+  await query(`UPDATE leads SET status = $1 WHERE id = $2`, [leadStatus, lead_id]);
+
+  // 3. If DNC requested, add number immediately to dnc_numbers table
+  if (action === "dnc_requested") {
+    const leadPhoneRes = await query<{ phone_e164: string }>(
+      "SELECT phone_e164 FROM leads WHERE id = $1",
+      [lead_id]
+    );
+    if (leadPhoneRes.rows.length > 0) {
+      await addDncNumber(
+        tenant_id,
+        leadPhoneRes.rows[0].phone_e164,
+        payload.reason || "Caller requested DNC via voice agent action"
+      );
+    }
+  }
+
+  return { success: true, action, event };
+}
+
+/**
+ * Creates a test lead + call row for a browser test and returns the call id
+ * and a LiveKit room name with the call id in the room metadata.
+ * Disabled when NODE_ENV === 'production'.
+ */
+export async function createTestCall(input: {
+  lead_name?: string;
+  name?: string;
+  phone?: string;
+  project_interest?: string;
+  project?: string;
+  source?: string;
+}): Promise<{
+  call_id: string;
+  room_name: string;
+  livekit_url: string;
+  access_token: string;
+}> {
+  if (config.isProduction) {
+    throw new AppError(
+      "Test calls are disabled in production environment",
+      403,
+      "FORBIDDEN_IN_PRODUCTION"
+    );
+  }
+
+  // 1. Create a test lead (respect lead_name or name)
+  const testPhone = input.phone || "+919999999999";
+  const rawName = input.lead_name || input.name || "Suresh Reddy";
+  const testNameTelugu = await transliterateToTelugu(rawName);
+  const testProject = input.project_interest || input.project || "వెన్నెల హైట్స్";
+  const testSource = input.source || "website";
+
+  const leadRes = await query<{ id: string }>(
+    `
+    INSERT INTO leads (tenant_id, name, name_telugu, phone_e164, project_interest, source, status, attempts)
+    VALUES ($1, $2, $3, $4, $5, $6, 'calling', 1)
+    RETURNING id
+    `,
+    [config.defaultTenantId, rawName, testNameTelugu, testPhone, testProject, testSource]
+  );
+  const leadId = leadRes.rows[0].id;
+
+  // 2. Create a test call row
+  const callRes = await query<{ id: string }>(
+    `
+    INSERT INTO calls (tenant_id, lead_id, agent_id, status, provider_call_id, started_at)
+    VALUES ($1, $2, $3, 'queued', $4, NOW())
+    RETURNING id
+    `,
+    [config.defaultTenantId, leadId, DEMO_AGENT.id, `browser_test_${Date.now()}`]
+  );
+  const callId = callRes.rows[0].id;
+
+  const roomName = `room-${callId}`;
+  let accessToken = "";
+
+  // 3. Create LiveKit room with metadata containing call_id
+  if (config.livekitUrl && config.livekitApiKey && config.livekitApiSecret) {
+    try {
+      const { RoomServiceClient, AccessToken } = await import("livekit-server-sdk");
+      const roomService = new RoomServiceClient(
+        config.livekitUrl,
+        config.livekitApiKey,
+        config.livekitApiSecret
+      );
+
+      await roomService.createRoom({
+        name: roomName,
+        emptyTimeout: 300,
+        metadata: JSON.stringify({ call_id: callId }),
+      });
+
+      const at = new AccessToken(config.livekitApiKey, config.livekitApiSecret, {
+        identity: `browser-user-${Date.now()}`,
+      });
+      at.addGrant({ roomJoin: true, room: roomName, canPublish: true, canSubscribe: true });
+      accessToken = await at.toJwt();
+    } catch (err: any) {
+      console.warn("[Test Call] LiveKit roomService createRoom warning:", err.message);
+    }
+  }
+
+  return {
+    call_id: callId,
+    room_name: roomName,
+    livekit_url: config.livekitUrl,
+    access_token: accessToken,
+  };
+}
+
+export interface CallbackItem {
+  id: string;
+  lead_id: string;
+  call_id: string | null;
+  requested_for: string;
+  status: string;
+  attempts: number;
+  reason: string | null;
+  created_at: string;
+  lead_name?: string;
+  lead_phone?: string;
+}
+
+/**
+ * Lists callbacks with optional filtering by status and date.
+ * R10: Add GET /callbacks (list, filter by status and date) behind the existing internal token.
+ */
+export async function listCallbacks(filter: {
+  status?: string;
+  date?: string;
+}): Promise<CallbackItem[]> {
+  const params: any[] = [];
+  let whereClauses = "WHERE 1=1";
+
+  if (filter.status) {
+    params.push(filter.status);
+    whereClauses += ` AND cb.status = $${params.length}`;
+  }
+
+  if (filter.date) {
+    params.push(filter.date);
+    whereClauses += ` AND TO_CHAR(cb.requested_for AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') = $${params.length}`;
+  }
+
+  const res = await query<CallbackItem>(
+    `
+    SELECT
+      cb.id,
+      cb.lead_id,
+      cb.call_id,
+      cb.requested_for,
+      cb.status,
+      cb.attempts,
+      cb.reason,
+      cb.created_at,
+      l.name AS lead_name,
+      l.phone_e164 AS lead_phone
+    FROM callbacks cb
+    JOIN leads l ON cb.lead_id = l.id
+    ${whereClauses}
+    ORDER BY cb.requested_for ASC
+    `,
+    params
+  );
+
+  return res.rows;
+}
+
+/**
+ * In buildGreetingMessage, if the lead source is "inbound" or call direction is "inbound", use the inbound template.
+ */
+export function buildGreetingMessage(params: {
+  leadSource?: string;
+  direction?: string;
+  leadName?: string;
+  companyName?: string;
+  agentName?: string;
+  projectName?: string;
+  greetingTemplates?: Record<string, string>;
+}): string {
+  const templates = params.greetingTemplates || DEFAULT_GREETING_TEMPLATES;
+  const source = (params.leadSource || "").toLowerCase();
+  const direction = (params.direction || "").toLowerCase();
+
+  let template: string | undefined;
+  if (source === "inbound" || direction === "inbound") {
+    template = templates.inbound || DEFAULT_GREETING_TEMPLATES.inbound;
+  } else if (source.includes("callback")) {
+    template = templates.callback || DEFAULT_GREETING_TEMPLATES.callback;
+  } else if (source.includes("web") || source.includes("site") || source.includes("form")) {
+    template = templates.website || DEFAULT_GREETING_TEMPLATES.website;
+  } else if (source.includes("fb") || source.includes("social") || source.includes("ad")) {
+    template = templates.social_ad || DEFAULT_GREETING_TEMPLATES.social_ad;
+  } else if (source.includes("portal") || source.includes("99acres") || source.includes("housing")) {
+    template = templates.property_portal || DEFAULT_GREETING_TEMPLATES.property_portal;
+  } else {
+    template = templates.default || DEFAULT_GREETING_TEMPLATES.default;
+  }
+
+  const companyName = params.companyName || "ఆరుణ్య డెవలపర్స్";
+  const agentName = params.agentName || "మాయ";
+  const projectName = params.projectName || "వెన్నెల హైట్స్";
+  const leadName = params.leadName || "కస్టమర్";
+
+  return template
+    .replace(/{company_name}/g, companyName)
+    .replace(/{agent_name}/g, agentName)
+    .replace(/{project_name}/g, projectName)
+    .replace(/{lead_name}/g, leadName);
+}

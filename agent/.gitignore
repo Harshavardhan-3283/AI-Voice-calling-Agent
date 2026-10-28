@@ -1,0 +1,54 @@
+# Environment files
+.env
+*.env.local
+
+# Node.js
+node_modules/
+dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.ruff_cache/
+.pytest_cache/
+
+# OS and IDE files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Audio artifacts
+voice_samples/
+recordings/
+
+# Local databases and backups
+*.db
+*.sqlite
+*.sqlite3
+backups/
+
+# Agent and skill caches
+.agents/
+skills-lock.json
+
+
+# Logs
+logs/
+*.log
+agent/logs/
+
+agent/cache/
+agent/evals/results/
+results/
+agent/listening_pack/
+listening_pack/
+agent/failed_profiles/
+agent/sim_output/

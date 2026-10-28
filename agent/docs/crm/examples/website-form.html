@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vennela Heights — Schedule an Instant AI Callback</title>
+  <style>
+    :root {
+      --primary: #1E3A8A;
+      --primary-hover: #1E40AF;
+      --bg: #F8FAFC;
+      --card-bg: #FFFFFF;
+      --text: #0F172A;
+      --muted: #64748B;
+      --border: #E2E8F0;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    }
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      padding: 24px;
+    }
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      max-width: 480px;
+      width: 100%;
+      padding: 32px;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+    }
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      background: #EFF6FF;
+      color: #2563EB;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      margin-bottom: 12px;
+    }
+    h1 {
+      font-size: 24px;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 8px;
+    }
+    p.desc {
+      font-size: 14px;
+      color: var(--muted);
+      margin-bottom: 24px;
+      line-height: 1.5;
+    }
+    .form-group {
+      margin-bottom: 16px;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: var(--text);
+    }
+    input[type="text"],
+    input[type="tel"],
+    input[type="email"],
+    select {
+      width: 100%;
+      padding: 10px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 15px;
+      background: #FFFFFF;
+      transition: border-color 0.15s ease;
+    }
+    input:focus, select:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.1);
+    }
+    .consent-group {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin-top: 18px;
+      margin-bottom: 20px;
+    }
+    .consent-group input[type="checkbox"] {
+      margin-top: 3px;
+      cursor: pointer;
+    }
+    .consent-group label {
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--muted);
+      line-height: 1.4;
+      cursor: pointer;
+    }
+    button.submit-btn {
+      width: 100%;
+      background: var(--primary);
+      color: #FFFFFF;
+      border: none;
+      border-radius: 8px;
+      padding: 12px 20px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+    button.submit-btn:hover {
+      background: var(--primary-hover);
+    }
+    button.submit-btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .security-note {
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+      margin-top: 16px;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="card">
+    <div class="badge">Vennela Heights</div>
+    <h1>Inquire & Get Instant Call</h1>
+    <p class="desc">
+      Submit your inquiry below. Our Telugu AI voice assistant Maya will call you in under 30 seconds with complete floor plans and pricing.
+    </p>
+
+    <!--
+      data-lead-form tells lead-form.js to automatically attach to this form.
+      Replace data-api-key with your organization's publishable key (plk_pub_...).
+      Never put secret keys (plk_live_...) in HTML.
+    -->
+    <form
+      data-lead-form
+      data-api-key="plk_pub_sample_vennela_key_001"
+      data-api-url="http://localhost:8000/api/v1/public/leads"
+      data-lang="en"
+    >
+      <div class="form-group">
+        <label for="name">Your Name *</label>
+        <input type="text" id="name" name="name" placeholder="e.g. Suresh Kumar" required />
+      </div>
+
+      <div class="form-group">
+        <label for="phone">Indian Mobile Number *</label>
+        <input type="tel" id="phone" name="phone" placeholder="10-digit number (e.g. 9876543210)" required />
+      </div>
+
+      <div class="form-group">
+        <label for="project">Project Interested In</label>
+        <select id="project" name="project_name">
+          <option value="Vennela Heights Phase 1">Vennela Heights Phase 1 (G+9 Floors)</option>
+          <option value="Vennela Luxury Villas">Vennela Luxury Villas (Kompally)</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="requirement">Requirement</label>
+        <input type="text" id="requirement" name="requirement" placeholder="e.g. 3BHK East Facing, 1650 sq.ft." />
+      </div>
+
+      <div class="consent-group">
+        <input type="checkbox" id="consent_given" name="consent_given" required checked />
+        <label for="consent_given">
+          I consent to receive an automated AI telephone call from Vennela Heights regarding pricing, floor plans, and site visits as per the calling regulations.
+        </label>
+      </div>
+
+      <button type="submit" class="submit-btn">Request Instant Call</button>
+      <p class="security-note">🔒 Honeypot bot protection & cryptographic consent proof enabled.</p>
+    </form>
+  </div>
+
+  <!-- Embed script hosted by CRM backend -->
+  <script src="http://localhost:8000/embed/lead-form.js"></script>
+
+  <script>
+    // Optional callback hook after successful lead submission
+    window.onLeadSubmitted = function(data) {
+      console.log("Lead captured successfully:", data);
+    };
+  </script>
+</body>
+</html>

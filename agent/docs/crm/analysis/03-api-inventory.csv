@@ -1,0 +1,92 @@
+method,path,handler,function,auth,request_fields,response_shape,caller,paginated
+GET,/api/v1/follow-up/settings,backend/app/api/v1/follow_up.py:53,get_follow_up_settings,None,Query Params,JSON Object / Dict,Frontend Client,No
+PUT,/api/v1/follow-up/settings,backend/app/api/v1/follow_up.py:62,update_follow_up_settings,None,JSON Body,JSON Object / Dict,Frontend Client,No
+POST,/api/v1/follow-up/test,backend/app/api/v1/follow_up.py:95,send_test_follow_up,None,JSON Body,JSON Object / Dict,Frontend Client,No
+GET,/api/v1/follow-up/messages,backend/app/api/v1/follow_up.py:113,list_follow_up_messages,None,Query Params,JSON Object / Dict,Frontend Client,Yes
+GET,/api/v1/follow-up/webhooks/whatsapp,backend/app/api/v1/follow_up.py:131,whatsapp_webhook_verify,Webhook Secret / Open,Query Params,JSON Object / Dict,External Webhook / Carrier,No
+POST,/api/v1/follow-up/webhooks/whatsapp,backend/app/api/v1/follow_up.py:144,whatsapp_webhook_events,Webhook Secret / Open,Query/Path Params,JSON Object / Dict,External Webhook / Carrier,No
+POST,/api/v1/follow-up/webhooks/sms/{provider},backend/app/api/v1/follow_up.py:185,sms_delivery_webhook,Webhook Secret / Open,Query/Path Params,JSON Object / Dict,External Webhook / Carrier,No
+POST,/api/v1/auth/login,backend/app/api/v1/auth.py:47,login,None,JSON Body,JSON Object / Dict,Frontend Client,No
+POST,/api/v1/auth/change-password,backend/app/api/v1/auth.py:85,change_password,None,JSON Body,JSON Object / Dict,Frontend Client,No
+GET,/api/v1/auth/me,backend/app/api/v1/auth.py:134,me,None,Query Params,JSON Object / Dict,Frontend Client,No
+GET,/api/v1/auth/profile,backend/app/api/v1/auth.py:143,get_client_profile,None,Query Params,JSON Object / Dict,Frontend Client,No
+POST,/api/v1/auth/admin/login,backend/app/api/v1/auth.py:190,admin_login,None,JSON Body,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/auth/admin/me,backend/app/api/v1/auth.py:224,admin_me,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+POST,/api/v1/auth/admin/change-password,backend/app/api/v1/auth.py:229,admin_change_password,None,JSON Body,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/email-status,backend/app/api/v1/company.py:122,get_onboarding_email_status,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+POST,/api/v1/company/email-test,backend/app/api/v1/company.py:128,send_onboarding_test_email,Admin JWT,JSON Body,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/overview,backend/app/api/v1/company.py:152,get_company_overview,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/clients,backend/app/api/v1/company.py:218,list_master_clients,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+POST,/api/v1/company/clients,backend/app/api/v1/company.py:296,create_master_client,Admin JWT,JSON Body,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/training-room,backend/app/api/v1/company.py:476,list_training_room,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/training-room/{org_id},backend/app/api/v1/company.py:516,get_training_concept,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+PUT,/api/v1/company/training-room/{org_id},backend/app/api/v1/company.py:548,save_training_concept,Admin JWT,Query/Path Params,JSON Object / Dict,Frontend Admin,No
+PATCH,/api/v1/company/clients/{org_id}/status,backend/app/api/v1/company.py:610,update_client_account_status,Admin JWT,Query/Path Params,JSON Object / Dict,Frontend Admin,No
+PATCH,/api/v1/company/clients/{org_id},backend/app/api/v1/company.py:656,update_client_details,Admin JWT,Query/Path Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/clients/{org_id}/details,backend/app/api/v1/company.py:749,get_client_full_details,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/revision-billing,backend/app/api/v1/company.py:856,get_combined_revision_billing,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/revision,backend/app/api/v1/company.py:1088,get_revision_data,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/billing,backend/app/api/v1/company.py:1100,get_billing_overview,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+POST,/api/v1/company/invoices/generate,backend/app/api/v1/company.py:1181,generate_client_invoice,Admin JWT,JSON Body,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/invoices,backend/app/api/v1/company.py:1255,list_invoices,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/finance/rates,backend/app/api/v1/company.py:1294,get_finance_rates,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+POST,/api/v1/company/finance/rates,backend/app/api/v1/company.py:1327,create_finance_rate,Admin JWT,JSON Body,JSON Object / Dict,Frontend Admin,No
+PATCH,/api/v1/company/finance/rates/{rate_id},backend/app/api/v1/company.py:1384,update_finance_rate,Admin JWT,Query/Path Params,JSON Object / Dict,Frontend Admin,No
+PATCH,/api/v1/company/finance/rates/{rate_id}/status,backend/app/api/v1/company.py:1430,update_finance_rate_status,Admin JWT,Query/Path Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/finance/margin-analysis,backend/app/api/v1/company.py:1469,get_finance_margin_analysis,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/integrations,backend/app/api/v1/company.py:1875,list_integrations,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+POST,/api/v1/company/integrations/{integration_id}/test,backend/app/api/v1/company.py:1886,test_integration_connection,Admin JWT,Query/Path Params,JSON Object / Dict,Frontend Admin,No
+PATCH,/api/v1/company/integrations/{integration_id},backend/app/api/v1/company.py:1911,update_integration,Admin JWT,Query/Path Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/audit-logs,backend/app/api/v1/company.py:1981,list_audit_logs,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/settings,backend/app/api/v1/company.py:2014,get_admin_settings,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+POST,/api/v1/company/settings/admin-users,backend/app/api/v1/company.py:2090,create_admin_user,Admin JWT,JSON Body,JSON Object / Dict,Frontend Admin,No
+PATCH,/api/v1/company/settings/admin-users/{admin_id}/status,backend/app/api/v1/company.py:2131,update_admin_user_status,Admin JWT,Query/Path Params,JSON Object / Dict,Frontend Admin,No
+PATCH,/api/v1/company/invoices/{invoice_id}/status,backend/app/api/v1/company.py:2167,update_invoice_status,Admin JWT,Query/Path Params,JSON Object / Dict,Frontend Admin,No
+PUT,/api/v1/company/settings/company,backend/app/api/v1/company.py:2203,update_company_profile,Admin JWT,JSON Body,JSON Object / Dict,Frontend Admin,No
+PUT,/api/v1/company/settings/security,backend/app/api/v1/company.py:2225,update_security_settings,Admin JWT,JSON Body,JSON Object / Dict,Frontend Admin,No
+PUT,/api/v1/company/settings/notifications,backend/app/api/v1/company.py:2247,update_notification_settings,Admin JWT,JSON Body,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/clients/{org_id}/calls,backend/app/api/v1/company.py:2274,list_client_calls_admin,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/payment-periods,backend/app/api/v1/company.py:2350,list_payment_periods,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+PUT,/api/v1/company/payment-periods,backend/app/api/v1/company.py:2373,upsert_payment_period,Admin JWT,JSON Body,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/company/queue/status,backend/app/api/v1/company.py:2437,company_queue_status,Admin JWT,Query Params,JSON Object / Dict,Frontend Admin,No
+POST,/api/v1/company/system/backup,backend/app/api/v1/company.py:2450,create_sqlite_backup,Admin JWT,Query/Path Params,JSON Object / Dict,Frontend Admin,No
+GET,/api/v1/applications/api-key/info,backend/app/api/v1/applications.py:86,get_client_api_key_info,API Key,Query Params,JSON Object / Dict,Frontend Client,No
+POST,/api/v1/applications/api-key/regenerate,backend/app/api/v1/applications.py:155,regenerate_api_key,API Key,Query/Path Params,JSON Object / Dict,Frontend Client,No
+GET,/api/v1/applications/{application_id},backend/app/api/v1/applications.py:177,get_application_details,None,Query Params,JSON Object / Dict,Frontend Client,No
+POST,/api/v1/applications/submit,backend/app/api/v1/applications.py:255,submit_website_form,None,JSON Body,JSON Object / Dict,Public Website Form,No
+POST,/api/v1/applications/simulate,backend/app/api/v1/applications.py:410,simulate_incoming_website_form,None,Query/Path Params,JSON Object / Dict,Frontend Client,No
+PUT,/api/v1/appointments/{apt_id},backend/app/api/v1/appointments.py:131,update_appointment,None,Query/Path Params,AppointmentOut,Frontend Client,No
+GET,/api/v1/firebase/status,backend/app/api/v1/firebase_routes.py:11,get_status,None,Query Params,JSON Object / Dict,Frontend Client,No
+POST,/api/v1/firebase/test-connection,backend/app/api/v1/firebase_routes.py:16,test_connection,None,JSON Body,JSON Object / Dict,Frontend Client,No
+POST,/api/v1/firebase/sync,backend/app/api/v1/firebase_routes.py:28,sync_data,None,Query/Path Params,JSON Object / Dict,Frontend Client,No
+POST,/api/v1/campaigns/create,backend/app/api/v1/campaigns.py:68,create_campaign,None,Query/Path Params,JSON Object / Dict,Frontend Client,No
+POST,/api/v1/campaigns/{campaign_id}/start,backend/app/api/v1/campaigns.py:138,start_campaign,None,Query/Path Params,JSON Object / Dict,Frontend Client,No
+POST,/api/v1/campaigns/{campaign_id}/pause,backend/app/api/v1/campaigns.py:155,pause_campaign,None,Query/Path Params,JSON Object / Dict,Frontend Client,No
+GET,/api/v1/leads/{lead_id},backend/app/api/v1/leads.py:78,get_lead,None,Query Params,LeadOut,Frontend Client,No
+GET,/api/v1/leads/{lead_id}/timeline,backend/app/api/v1/leads.py:100,get_lead_timeline,None,Query Params,LeadTimelineOut,Frontend Client,No
+POST,/api/v1/leads/instant-call,backend/app/api/v1/leads.py:186,trigger_instant_lead_call,None,JSON Body,JSON Object / Dict,Frontend Client,No
+POST,/api/v1/leads/bulk-import,backend/app/api/v1/leads.py:237,bulk_import_leads,None,JSON Body,JSON Object / Dict,Frontend Client,No
+GET,/api/v1/storage/recordings/{recording_id}/stream,backend/app/api/v1/storage.py:65,stream_audio_recording,None,Query Params,JSON Object / Dict,Browser Audio Player,No
+GET,/api/v1/storage/recordings/{recording_id}/download,backend/app/api/v1/storage.py:84,download_audio_recording,None,Query Params,JSON Object / Dict,Browser Audio Player,No
+GET,/api/v1/agent/config,backend/app/api/v1/agent.py:13,get_agent_config,None,Query Params,AgentConfigOut,Frontend Client,No
+PUT,/api/v1/agent/config,backend/app/api/v1/agent.py:28,update_agent_config,None,JSON Body,AgentConfigOut,Frontend Client,No
+GET,/api/v1/agent/knowledge,backend/app/api/v1/agent.py:63,list_knowledge_documents,None,Query Params,List[KnowledgeDocumentOut],Frontend Client,No
+POST,/api/v1/agent/knowledge,backend/app/api/v1/agent.py:76,add_knowledge_document,None,JSON Body,KnowledgeDocumentOut,Frontend Client,No
+GET,/api/v1/settings/organization,backend/app/api/v1/settings.py:14,get_organization,None,Query Params,OrganizationOut,Frontend Client,No
+GET,/api/v1/settings/users,backend/app/api/v1/settings.py:25,get_users,None,Query Params,List[UserOut],Frontend Client,No
+GET,/api/v1/settings/audit-logs,backend/app/api/v1/settings.py:34,get_audit_logs,None,Query Params,JSON Object / Dict,Frontend Client,No
+GET,/api/v1/settings/payment-periods,backend/app/api/v1/settings.py:59,list_my_payment_periods,None,Query Params,JSON Object / Dict,Frontend Client,No
+GET,/api/v1/analytics/overview,backend/app/api/v1/analytics.py:11,get_dashboard_overview,None,Query Params,DashboardMetricsOut,Frontend Client,No
+GET,/api/v1/analytics/ai-performance,backend/app/api/v1/analytics.py:23,get_ai_performance,None,Query Params,AIPerformanceOut,Frontend Client,No
+POST,/api/v1/webhooks/telephony,backend/app/api/v1/webhooks.py:67,telephony_webhook,Webhook Secret / Open,Query/Path Params,JSON Object / Dict,External Webhook / Carrier,No
+POST,/api/v1/webhooks/telephony/inbound-simulate,backend/app/api/v1/webhooks.py:183,simulate_inbound_number_call,Webhook Secret / Open,JSON Body,JSON Object / Dict,External Webhook / Carrier,No
+GET,/api/v1/webhooks/telephony/receiving-number,backend/app/api/v1/webhooks.py:233,get_receiving_number,Webhook Secret / Open,Query Params,JSON Object / Dict,External Webhook / Carrier,No
+PUT,/api/v1/webhooks/telephony/receiving-number,backend/app/api/v1/webhooks.py:254,update_receiving_number,Webhook Secret / Open,JSON Body,JSON Object / Dict,External Webhook / Carrier,No
+POST,/api/v1/webhooks/ai,backend/app/api/v1/webhooks.py:288,ai_event_webhook,Webhook Secret / Open,Query/Path Params,JSON Object / Dict,External Webhook / Carrier,No
+GET,/api/v1/calls/{call_id},backend/app/api/v1/calls.py:109,get_call_details,None,Query Params,CallSessionDetailOut,Frontend Client,No
+GET,/api/v1/calls/{call_id}/recording,backend/app/api/v1/calls.py:164,get_secure_recording_url,None,Query Params,SignedRecordingUrlOut,Frontend Client,No
+GET,/api/v1/calls/{call_id}/transcript,backend/app/api/v1/calls.py:190,get_call_transcript,None,Query Params,List[ConversationMessageOut],Frontend Client,No
+GET,/api/v1/integrations/status,backend/app/api/v1/integrations.py:17,get_all_integrations_status,None,Query Params,JSON Object / Dict,Frontend Client,No
+POST,/api/v1/integrations/test/{service_name},backend/app/api/v1/integrations.py:74,test_specific_service,None,Query/Path Params,JSON Object / Dict,Frontend Client,No
+WEBSOCKET,/ws/live-calls,backend/app/api/websocket.py:49,websocket_endpoint,None,Query/Path Params,JSON Object / Dict,Frontend Client & Admin (WS),No
+GET,/health,backend/app/main.py:87,health_check,None,Query Params,JSON Object / Dict,Frontend Client,No

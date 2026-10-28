@@ -1,0 +1,709 @@
+"""Function tools exposed to the LLM agent during a call.
+
+Every tool call is dispatched to the /api backend via /internal/calls/:id/actions
+to record the action event and update the lead state in Postgres.
+"""
+
+import asyncio
+import logging
+import os
+import re
+from datetime import datetime, time, timedelta
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+from livekit.agents import function_tool
+
+from .api_client import ApiClient
+from .lead_scoring import check_caller_evidence, validate_profile_field_and_value
+
+logger = logging.getLogger("voice_agent.tools")
+
+
+def get_site_visit_confirmation_line() -> str:
+    """Returns the site visit confirmation line based on WHATSAPP_FOLLOWUP_ENABLED env var."""
+    val = os.environ.get("WHATSAPP_FOLLOWUP_ENABLED", "").lower().strip()
+    if val in ("true", "1", "yes"):
+        return "లొకేషన్ వివరాలు మీ వాట్సాప్‌కి పంపుతాము."
+    return "లొకేషన్ వివరాలను సేల్స్ టీమ్ మీకు చెబుతారు అండి."
+
+
+def normalize_done_text(text: str) -> str:
+    """Normalizes text for caller completion check by removing punctuation, ZWJ/ZWNJ and collapsing spaces."""
+    if not text:
+        return ""
+    # Strip zero-width non-joiners and joiners
+    cleaned = text.replace("\u200c", "").replace("\u200d", "")
+    # Strip common punctuation (Latin & Telugu: dots, commas, ?, !, danda, quotes, hyphens)
+    cleaned = re.sub(r"[.,?!:;\"'|।\-_/\\`~@#$%^&*()+=<>{}\[\]]", " ", cleaned)
+    # Collapse multiple whitespace
+    cleaned = re.sub(r"\s+", " ", cleaned).strip().lower()
+    return cleaned
+
+
+DONE_PHRASES = (
+    # Telugu spellings
+    "థ్యాంక్ యూ",
+    "థ్యాంక్యు",
+    "థాంక్యూ",
+    "థాంక్యు",
+    "థ్యాంక్స్",
+    "థాంక్స్",
+    "ధన్యవాదాలు",
+    "బై",
+    "బాయ్",
+    "గుడ్ బై",
+    "గుడ్ బాయ్",
+    "అంతే",
+    "అంతేనండి",
+    "ఇంకేం లేదు",
+    "ఇంకేమీ లేదు",
+    "ఏమీ లేదు",
+    "ఏం లేదు",
+    "సరే అండి బై",
+    "సరే బై",
+    "చాలు",
+    "చాలండి",
+    "లేదండి చాలు",
+    # Latin script
+    "thank you",
+    "thanks",
+    "thanku",
+    "thx",
+    "bye",
+    "goodbye",
+    "good bye",
+    "nothing else",
+    "done",
+    "okay bye",
+    "ok bye",
+    "sare andi bye",
+    "sare bye",
+    "thats all",
+    "that's all",
+    "all done",
+    "conversation_complete",
+    "caller_done",
+)
+
+
+def is_caller_done_phrase(text: str) -> bool:
+    """Check if normalized text contains any recognized done phrase."""
+    norm = normalize_done_text(text)
+    if not norm:
+        return False
+    return any(normalize_done_text(p) in norm for p in DONE_PHRASES)
+
+
+def parse_booking_datetime(date: str, time_slot: str) -> Optional[datetime]:
+    """Parses date (YYYY-MM-DD) and time_slot (HH:MM 24h) into a timezone-aware datetime (Asia/Kolkata)."""
+    d_str = (date or "").strip()
+    t_str = (time_slot or "").strip()
+    if not d_str or not t_str:
+        return None
+
+    try:
+        parsed_d = datetime.strptime(d_str, "%Y-%m-%d").date()
+    except Exception:
+        return None
+
+    parsed_t = None
+    for fmt in ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M%p", "%I %p"):
+        try:
+            parsed_t = datetime.strptime(t_str, fmt).time()
+            break
+        except ValueError:
+            continue
+
+    if parsed_t is None:
+        return None
+
+    tz = ZoneInfo("Asia/Kolkata")
+    return datetime.combine(parsed_d, parsed_t, tzinfo=tz)
+
+
+def validate_booking_datetime(
+    date: str,
+    time_slot: str,
+    visit_hours: Tuple[str, str] = ("10:00", "18:00"),
+    now: Optional[datetime] = None,
+) -> Tuple[bool, Optional[str]]:
+    """Validates booking date (YYYY-MM-DD) and time (HH:MM 24h).
+
+    Rejection rules:
+    - Date must parse as YYYY-MM-DD
+    - Time must parse as HH:MM 24-hour
+    - Must not be in the past
+    - Time must fall within configured visit hours (default 10:00 - 18:00 IST)
+
+    Returns:
+        (True, None) if valid.
+        (False, error_message_for_llm) if invalid.
+    """
+    d_str = (date or "").strip()
+    t_str = (time_slot or "").strip()
+
+    # 1. Date must parse
+    try:
+        parsed_d = datetime.strptime(d_str, "%Y-%m-%d").date()
+    except Exception:
+        return (
+            False,
+            "తేదీ సరిగ్గా లేదు. దయచేసి YYYY-MM-DD ఫార్మాట్‌లో సరైన తేదీని (ఉదాహరణకు 2026-10-02) చెప్పండి.",
+        )
+
+    # 2. Time must parse
+    parsed_t = None
+    for fmt in ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M%p", "%I %p"):
+        try:
+            parsed_t = datetime.strptime(t_str, fmt).time()
+            break
+        except ValueError:
+            continue
+
+    if parsed_t is None:
+        return (
+            False,
+            "సమయం సరిగ్గా లేదు. దయచేసి 24-గంటల HH:MM ఫార్మాట్‌లో సమయాన్ని (ఉదాహరణకు 11:00 లేదా 16:00) చెప్పండి.",
+        )
+
+    tz = ZoneInfo("Asia/Kolkata")
+    if now is None:
+        now = datetime.now(tz)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=tz)
+
+    booking_dt = datetime.combine(parsed_d, parsed_t, tzinfo=tz)
+
+    # 3. Reject visits in the past
+    if booking_dt < now:
+        return (
+            False,
+            f"మీరు కోరిన సమయం ({parsed_d.isoformat()} {parsed_t.strftime('%H:%M')}) గడిచిపోయింది. "
+            f"దయచేసి భవిష్యత్తులోని తేదీ మరియు సమయాన్ని సూచించండి.",
+        )
+
+    # 4. Reject times outside site visit hours (default 10:00 - 18:00)
+    try:
+        start_t = datetime.strptime(visit_hours[0], "%H:%M").time()
+        end_t = datetime.strptime(visit_hours[1], "%H:%M").time()
+    except Exception:
+        start_t = time(10, 0)
+        end_t = time(18, 0)
+
+    if parsed_t < start_t or parsed_t > end_t:
+        return (
+            False,
+            f"సైట్ విజిట్ సమయం కేవలం ఉదయం {visit_hours[0]} నుంచి సాయంత్రం {visit_hours[1]} వరకు మాత్రమే అందుబాటులో ఉంటుంది "
+            f"(మీరు కోరిన సమయం: {parsed_t.strftime('%H:%M')}). కస్టమర్‌కి ఈ విషయం చెప్పి, "
+            f"ఉదయం {visit_hours[0]} నుంచి సాయంత్రం {visit_hours[1]} మధ్యలో వేరే సమయాన్ని ఎంచుకోమని అడగండి.",
+        )
+
+    return True, None
+
+
+def validate_callback_datetime(
+    preferred_time: str,
+    preferred_date: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> Tuple[bool, Optional[str], Optional[datetime]]:
+    """Validates and converts preferred_time (HH:MM 24h) and preferred_date (YYYY-MM-DD optional)
+    to an absolute datetime in Asia/Kolkata timezone.
+
+    Rules:
+    - R2: If no date is given, use today if the time is later than now plus 5 minutes, otherwise tomorrow.
+    - R3: Reject a time outside the window (09:00 to 21:00 Asia/Kolkata), or a time in the past,
+      and tell the model to ask the caller for another time. Do not schedule it.
+    - 9.1: Caller says 'call me at 11 PM' -> rejected (outside window).
+    - 9.2: Caller says 'call me in 3 minutes' -> rejected (less than 5 minutes from now).
+    - 9.6: Callback time falls on calling window edge (21:00) -> rejected.
+    """
+    t_str = (preferred_time or "").strip()
+    if not t_str:
+        return False, "దయచేసి మీరు ఏ సమయానికి మాట్లాడగలరో సమయాన్ని చెప్పండి.", None
+
+    parsed_t = None
+    for fmt in ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M%p", "%I %p"):
+        try:
+            parsed_t = datetime.strptime(t_str, fmt).time()
+            break
+        except ValueError:
+            continue
+
+    if parsed_t is None:
+        return (
+            False,
+            "సమయం సరిగ్గా లేదు. దయచేసి ఉదయం 9 నుంచి రాత్రి 9 గంటల మధ్య సరైన సమయాన్ని (ఉదాహరణకు 17:00) చెప్పండి.",
+            None,
+        )
+
+    # Calling hours window: 09:00 to 21:00 Asia/Kolkata.
+    # 21:00 is on the edge and must be rejected (edge case 9.6).
+    start_time = time(9, 0)
+    end_time = time(21, 0)
+
+    if parsed_t < start_time or parsed_t >= end_time:
+        return (
+            False,
+            "మా కాలింగ్ సమయం ఉదయం 9:00 నుంచి రాత్రి 9:00 వరకు మాత్రమే ఉంటుంది. దయచేసి ఈ సమయం లోపల వేరే సమయాన్ని చెప్పండి.",
+            None,
+        )
+
+    tz = ZoneInfo("Asia/Kolkata")
+    if now is None:
+        now = datetime.now(tz)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=tz)
+    else:
+        now = now.astimezone(tz)
+
+    d_str = (preferred_date or "").strip()
+    if d_str:
+        try:
+            parsed_d = datetime.strptime(d_str, "%Y-%m-%d").date()
+        except Exception:
+            return (
+                False,
+                "తేదీ సరిగ్గా లేదు. దయచేసి YYYY-MM-DD ఫార్మాట్‌లో సరైన తేదీని చెప్పండి.",
+                None,
+            )
+
+        requested_dt = datetime.combine(parsed_d, parsed_t, tzinfo=tz)
+
+        # Reject times in the past
+        if requested_dt < now:
+            return (
+                False,
+                "ఆ సమయం గడిచిపోయింది. దయచేసి భవిష్యత్తు సమయాన్ని చెప్పండి.",
+                None,
+            )
+
+        # Reject times less than 5 minutes from now
+        if requested_dt < now + timedelta(minutes=5):
+            return (
+                False,
+                "కనీసం 5 నిమిషాల తర్వాత సమయాన్ని ఎంచుకోండి. దయచేసి కొంచెం లేట్ గా వేరే సమయాన్ని చెప్పండి.",
+                None,
+            )
+
+        return True, None, requested_dt
+
+    # If no date is given:
+    today_d = now.date()
+    today_dt = datetime.combine(today_d, parsed_t, tzinfo=tz)
+
+    # Edge case 9.2: Caller says "call me in 3 minutes"
+    if now <= today_dt < now + timedelta(minutes=5):
+        return (
+            False,
+            "కనీసం 5 నిమిషాల తర్వాత సమయాన్ని ఎంచుకోండి. దయచేసి కొంచెం లేట్ గా వేరే సమయాన్ని చెప్పండి.",
+            None,
+        )
+
+    if today_dt >= now + timedelta(minutes=5):
+        requested_dt = today_dt
+    else:
+        requested_dt = today_dt + timedelta(days=1)
+
+    return True, None, requested_dt
+
+
+class CallToolsContext:
+    """Encapsulates tool state for a single call session."""
+
+    def __init__(
+        self,
+        call_id: str,
+        api_client: ApiClient,
+        on_end_call_requested: Optional[Callable[[str], Any]] = None,
+        on_tool_started: Optional[Callable[[str], Any]] = None,
+        visit_hours: Tuple[str, str] = ("10:00", "18:00"),
+        now_fn: Optional[Callable[[], datetime]] = None,
+    ):
+        self.call_id = call_id
+        self.api_client = api_client
+        self.on_end_call_requested = on_end_call_requested
+        self.on_tool_started = on_tool_started
+        self.visit_hours = visit_hours
+        self.now_fn = now_fn or (lambda: datetime.now(ZoneInfo("Asia/Kolkata")))
+
+        self.tools_called_in_turn: List[str] = []
+        self.last_caller_text: str = ""
+        self.caller_said_done: bool = False
+        self.terminal_flow_active: bool = False
+        self.marked_not_interested: bool = False
+        self.added_to_dnc: bool = False
+        self.caller_turn_history: List[str] = []
+        self.current_turn_number: int = 0
+        self.profile_updates_in_round: int = 0
+        self.lead_profile: Dict[str, Any] = {
+            "history": [],
+        }
+        self.booking_state: Dict[str, Any] = {
+            "has_booked": False,
+            "date": None,
+            "time_slot": None,
+            "datetime": None,
+        }
+        self.callback_state: Dict[str, Any] = {
+            "has_callback": False,
+            "date": None,
+            "time": None,
+            "datetime": None,
+        }
+
+    def get_tool_summary_state(self) -> Dict[str, Any]:
+        """Returns the real state of booked visit, callback, and lead profile."""
+        return {
+            "booking_state": dict(self.booking_state),
+            "callback_state": dict(self.callback_state),
+            "lead_profile": dict(self.lead_profile),
+        }
+
+    def on_new_caller_utterance(self, text: str = "") -> None:
+        """Called when a new caller turn arrives."""
+        self.tools_called_in_turn.clear()
+        self.last_caller_text = text or ""
+        self.caller_said_done = is_caller_done_phrase(text)
+        self.current_turn_number += 1
+        self.profile_updates_in_round = 0
+        if text and text.strip():
+            self.caller_turn_history.append(text.strip())
+
+
+class ToolList(list):
+    """List of FunctionTools with helper context attached."""
+
+    def __init__(self, tools: List[Any], context: CallToolsContext):
+        super().__init__(tools)
+        self.context = context
+
+    def reset_turn(self, caller_text: str = "") -> None:
+        self.context.on_new_caller_utterance(caller_text)
+
+    def reset_round(self) -> None:
+        self.context.profile_updates_in_round = 0
+
+
+def create_call_tools(
+    call_id: str,
+    api_client: ApiClient,
+    on_end_call_requested: Optional[Callable[[str], Any]] = None,
+    on_tool_started: Optional[Callable[[str], Any]] = None,
+    visit_hours: Tuple[str, str] = ("10:00", "18:00"),
+    now_fn: Optional[Callable[[], datetime]] = None,
+) -> ToolList:
+    """Creates closure-bound function tools for a specific call.
+
+    Args:
+        call_id: The unique ID of the ongoing call.
+        api_client: The authenticated API client.
+        on_end_call_requested: Optional callback to signal call termination.
+        on_tool_started: Optional callback invoked for latency-sensitive tools
+                         (book_site_visit, request_callback) to speak 'ఒక్క నిమిషం అండి.'
+        visit_hours: Tuple of (start_time, end_time) in HH:MM format.
+        now_fn: Optional callable returning current datetime (for testing).
+
+    Returns:
+        ToolList of decorated LiveKit FunctionTool instances.
+    """
+    ctx = CallToolsContext(
+        call_id=call_id,
+        api_client=api_client,
+        on_end_call_requested=on_end_call_requested,
+        on_tool_started=on_tool_started,
+        visit_hours=visit_hours,
+        now_fn=now_fn,
+    )
+
+    async def _notify_tool_started(tool_name: str) -> None:
+        if on_tool_started and tool_name in ("book_site_visit", "request_callback"):
+            try:
+                res = on_tool_started(tool_name)
+                if asyncio.iscoroutine(res):
+                    await res
+            except Exception as e:
+                logger.warning("[Tools] on_tool_started notification error: %s", e)
+
+    @function_tool
+    async def book_site_visit(date: str, time_slot: str = "", time: str = "") -> str:
+        """Book a site visit for the customer to inspect model apartments in Tellapur.
+
+        Args:
+            date: Booking date in YYYY-MM-DD format (resolve relative dates using today's date).
+            time_slot: Booking time in 24-hour HH:MM format (between 10:00 and 18:00 IST).
+            time: Optional alias for time_slot.
+        """
+        actual_time = (time_slot or time or "").strip()
+
+        # 1. Validate parameters
+        is_valid, error_msg = validate_booking_datetime(
+            date,
+            actual_time,
+            visit_hours=ctx.visit_hours,
+            now=ctx.now_fn(),
+        )
+        if not is_valid:
+            logger.info(
+                "[Tool: book_site_visit] Rejected booking: date='%s', time='%s'. Reason: %s",
+                date,
+                actual_time,
+                error_msg,
+            )
+            return error_msg or "తేదీ మరియు సమయం సరిగ్గా చెప్పమని కస్టమర్‌ని అడగండి."
+
+        await _notify_tool_started("book_site_visit")
+        ctx.tools_called_in_turn.append("book_site_visit")
+
+        booking_dt = parse_booking_datetime(date, actual_time)
+        iso_dt = booking_dt.isoformat() if booking_dt else f"{date}T{actual_time}:00"
+        time_display = booking_dt.strftime("%H:%M") if booking_dt else actual_time
+
+        # 2. Check if updating existing booking or creating new
+        if ctx.booking_state["has_booked"]:
+            ctx.booking_state["date"] = date
+            ctx.booking_state["time_slot"] = time_display
+            ctx.booking_state["datetime"] = iso_dt
+            logger.info("[Tool: book_site_visit] Updating booking for call %s to %s", call_id, iso_dt)
+            await api_client.record_call_action(
+                call_id,
+                "site_visit_updated",
+                {
+                    "date": date,
+                    "time_slot": time_display,
+                    "datetime": iso_dt,
+                    "is_update": True,
+                },
+            )
+            return (
+                f"సైట్ విజిట్ బుకింగ్ {date} {time_display}కి అప్‌డేట్ చేయబడింది. ఈ కొత్త సమయాన్ని కస్టమర్‌కి ఒక్క వాక్యంలో స్పష్టంగా చెప్పి ధృవీకరించండి."
+            )
+
+        # 3. New booking
+        ctx.booking_state["has_booked"] = True
+        ctx.booking_state["date"] = date
+        ctx.booking_state["time_slot"] = time_display
+        ctx.booking_state["datetime"] = iso_dt
+        logger.info("[Tool: book_site_visit] Booking confirmed for call %s on %s", call_id, iso_dt)
+        await api_client.record_call_action(
+            call_id,
+            "site_visit_booked",
+            {
+                "date": date,
+                "time_slot": time_display,
+                "datetime": iso_dt,
+            },
+        )
+        confirmation_line = get_site_visit_confirmation_line()
+        return (
+            f"సైట్ విజిట్ {date} {time_display}కి విజయవంతంగా బుక్ చేయబడింది. "
+            f"మీరు ఇప్పుడు తప్పనిసరిగా కస్టమర్‌కి ఒక్క వాక్యంలో ఈ సమయాన్ని ధృవీకరించాలి: "
+            f"'సరే అండి, మీ సైట్ విజిట్ కన్ఫర్మ్ చేశాము. {confirmation_line}' "
+            f"వెంటనే కాల్ ముగించవద్దు."
+        )
+
+    @function_tool
+    async def request_callback(
+        preferred_time: str = "",
+        preferred_date: str = "",
+        time: str = "",
+        date: str = "",
+    ) -> str:
+        """Schedule a callback if the customer is busy or driving right now.
+
+        Args:
+            preferred_time: When to call back in 24-hour HH:MM format (between 09:00 and 21:00 Asia/Kolkata).
+            preferred_date: Optional date in YYYY-MM-DD format (defaults to today if > 5m, else tomorrow).
+            time: Optional alias for preferred_time.
+            date: Optional alias for preferred_date.
+        """
+        actual_time = (preferred_time or time or "").strip()
+        actual_date = (preferred_date or date or "").strip()
+
+        is_valid, error_msg, cb_dt = validate_callback_datetime(
+            preferred_time=actual_time,
+            preferred_date=actual_date if actual_date else None,
+            now=ctx.now_fn(),
+        )
+        if not is_valid or cb_dt is None:
+            return error_msg or "సమయం సరిగ్గా లేదు. దయచేసి వేరే సమయాన్ని చెప్పండి."
+
+        formatted_date = cb_dt.strftime("%Y-%m-%d")
+        formatted_time = cb_dt.strftime("%H:%M")
+        iso_cb = cb_dt.isoformat()
+
+        await _notify_tool_started("request_callback")
+        ctx.tools_called_in_turn.append("request_callback")
+        ctx.callback_state["has_callback"] = True
+        ctx.callback_state["date"] = formatted_date
+        ctx.callback_state["time"] = formatted_time
+        ctx.callback_state["datetime"] = iso_cb
+        logger.info("[Tool: request_callback] Callback requested for call %s at %s", call_id, iso_cb)
+        await api_client.record_call_action(
+            call_id,
+            "callback_requested",
+            {
+                "date": formatted_date,
+                "time": formatted_time,
+                "datetime": iso_cb,
+                "requested_for": iso_cb,
+            },
+        )
+        return (
+            f"కాల్ బ్యాక్ సమయం నోట్ చేయబడింది. కస్టమర్‌కి ఒక్క వాక్యంలో "
+            f"'సరే అండి, {formatted_date} {formatted_time} గంటలకి మా సేల్స్ టీమ్ మీకు కాల్ చేస్తుంది.' "
+            f"అని చెప్పి వీడ్కోలు పలకండి."
+        )
+
+    @function_tool
+    async def mark_not_interested() -> str:
+        """Mark the lead as not interested when they decline purchasing property or looking for flats."""
+        logger.info("[Tool: mark_not_interested] Lead marked not interested for call %s", call_id)
+        ctx.terminal_flow_active = True
+        ctx.marked_not_interested = True
+        ctx.tools_called_in_turn.append("mark_not_interested")
+        await api_client.record_call_action(
+            call_id,
+            "not_interested",
+            {},
+        )
+        if on_end_call_requested:
+            on_end_call_requested("not_interested")
+        return "Noted that customer is not interested. Apologize politely for disturbing them and say goodbye."
+
+    @function_tool
+    async def add_to_dnc() -> str:
+        """Permanently add customer to Do Not Call (DNC) list when they ask to stop calling or express anger."""
+        logger.info("[Tool: add_to_dnc] DNC requested for call %s", call_id)
+        ctx.terminal_flow_active = True
+        ctx.added_to_dnc = True
+        ctx.tools_called_in_turn.append("add_to_dnc")
+        await api_client.record_call_action(
+            call_id,
+            "dnc_requested",
+            {"reason": "Caller explicitly requested DNC during conversation"},
+        )
+        if on_end_call_requested:
+            on_end_call_requested("dnc_requested")
+        return "Customer registered on Do Not Call list. Apologize politely once, state they will not be called again, and conclude."
+
+    @function_tool
+    async def end_call(reason: str) -> str:
+        """End the call when the conversation has reached a natural conclusion or after booking confirmation.
+
+        Args:
+            reason: Brief reason for ending the call (e.g. 'visit_booked', 'customer_busy', 'conversation_complete').
+        """
+        # 1. Enforce in code: if end_call arrives in the same turn as any other tool, ignore end_call!
+        other_tools = [t for t in ctx.tools_called_in_turn if t != "end_call"]
+        if len(other_tools) > 0:
+            logger.warning(
+                "[Tool: end_call] IGNORED end_call because other tool(s) %s were called in the same turn.",
+                other_tools,
+            )
+            return (
+                "కాల్ ఇప్పుడు ముగించవద్దు. మీరు ఇప్పుడే బుకింగ్ లేదా కాల్‌బ్యాక్ చేశారు కాబట్టి, "
+                "ముందుగా దాని ఫలితాన్ని కస్టమర్‌కి స్పష్టంగా ధృవీకరించి చెప్పండి, మరియు ఇంకేమైనా సహాయం కావాలా అని అడగండి."
+            )
+
+        # 2. Check if terminal flow (add_to_dnc or mark_not_interested) was already activated
+        if ctx.terminal_flow_active:
+            logger.info("[Tool: end_call] Allowed end_call due to terminal flow (dnc or not_interested)")
+            ctx.tools_called_in_turn.append("end_call")
+            if on_end_call_requested:
+                on_end_call_requested(reason)
+            return "Call ending. Deliver a short, warm goodbye."
+
+        # 3. Check if caller has said they are done (bye, thanks, nothing else)
+        caller_text = ctx.last_caller_text
+        reason_lower = reason.lower()
+        caller_done = (
+            ctx.caller_said_done
+            or is_caller_done_phrase(caller_text)
+            or any(
+                p in reason_lower for p in ("caller_done", "conversation_complete", "caller_hung_up")
+            )
+        )
+
+        if not caller_done:
+            logger.warning("[Tool: end_call] IGNORED end_call because caller has not indicated they are done.")
+            return "కాల్ ఇప్పుడు ముగించవద్దు. కస్టమర్ ఇంకా సంభాషణను ముగించలేదు. వారి ప్రశ్నలకు సమాధానం ఇవ్వండి లేదా ఇంకేమైనా సహాయం కావాలా అని అడగండి."
+
+        logger.info("[Tool: end_call] End call allowed for call %s (reason: %s)", call_id, reason)
+        ctx.tools_called_in_turn.append("end_call")
+        if on_end_call_requested:
+            on_end_call_requested(reason)
+        return "Call ending. Deliver a short, warm goodbye."
+
+    @function_tool
+    async def update_lead_profile(field: str, value: Any, caller_words: str) -> str:
+        """Update structured facts about a lead (bedrooms, budget, timeline, loan need, objections, decision maker, visit intent).
+
+        Args:
+            field: One of 'bhk', 'budget_max_lakhs', 'timeline_months', 'loan_needed', 'visit_intent', 'objection', 'decision_maker'.
+            value: Value for the field (e.g. bhk: 2 or 3; budget_max_lakhs: 20-500; timeline_months: 0-60; loan_needed: 'yes', 'no', 'unknown'; visit_intent: 'yes', 'no', 'maybe'; objection: 'price', 'location', 'possession', 'approvals', 'loan', 'other'; decision_maker: 'self', 'family', 'unknown').
+            caller_words: Exact substring of the caller's words from one of their last 3 turns that supports this field.
+        """
+        # 1. Enforce at most 1 call per model round
+        if ctx.profile_updates_in_round >= 1:
+            logger.warning("[Tool: update_lead_profile] Rejected: at most 1 call allowed per round.")
+            return "Rejected: at most 1 call to update_lead_profile allowed per round."
+        ctx.profile_updates_in_round += 1
+
+        # 2. Validate field and bounds
+        is_valid, err_msg, parsed_val = validate_profile_field_and_value(field, value)
+        if not is_valid:
+            logger.info(
+                "[Tool: update_lead_profile] Rejected invalid field/value: field='%s', value='%s'. Reason: %s",
+                field,
+                value,
+                err_msg,
+            )
+            return f"Invalid profile data: {err_msg}"
+
+        # 3. Exact substring evidence check from last 3 turns
+        recent_turns = (
+            ctx.caller_turn_history[-3:]
+            if ctx.caller_turn_history
+            else ([ctx.last_caller_text] if ctx.last_caller_text else [])
+        )
+        if not check_caller_evidence(caller_words, recent_turns):
+            logger.warning(
+                "[Tool: update_lead_profile] Rejected: evidence not found for field='%s', caller_words='%s'. Recent turns: %s",
+                field,
+                caller_words,
+                recent_turns,
+            )
+            return "evidence not found"
+
+        # 4. Store value and record history
+        clean_field = field.strip().lower()
+        ctx.lead_profile[clean_field] = parsed_val
+        if "history" not in ctx.lead_profile:
+            ctx.lead_profile["history"] = []
+        ctx.lead_profile["history"].append({
+            "turn": ctx.current_turn_number,
+            "field": clean_field,
+            "value": parsed_val,
+            "caller_words": caller_words,
+        })
+        ctx.tools_called_in_turn.append("update_lead_profile")
+
+        logger.info(
+            "[Tool: update_lead_profile] Stored %s=%s (turn=%d, evidence='%s')",
+            clean_field,
+            parsed_val,
+            ctx.current_turn_number,
+            caller_words,
+        )
+        return f"Lead profile updated: {clean_field}={parsed_val}"
+
+    tools = [
+        book_site_visit,
+        request_callback,
+        mark_not_interested,
+        add_to_dnc,
+        end_call,
+        update_lead_profile,
+    ]
+    return ToolList(tools, ctx)

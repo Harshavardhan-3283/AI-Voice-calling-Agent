@@ -1,0 +1,56 @@
+[
+  {
+    "name": "sarvam-105b-conversations",
+    "provider_type": "openai",
+    "base_url": "https://api.sarvam.ai/v1",
+    "api_key_env": "SARVAM_API_KEY",
+    "model_id": "sarvam-105b-conversations",
+    "reasoning_setting": "none",
+    "notes": "Sarvam AI 105B conversational model. Baseline model."
+  },
+  {
+    "name": "Gemini 3.1 Flash-Lite",
+    "provider_type": "google",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "api_key_env": "GEMINI_API_KEY",
+    "model_id": "",
+    "reasoning_setting": "thinking_budget: 0",
+    "notes": "Google Gemini 3.1 Flash-Lite via OpenAI compatibility endpoint. Thinking disabled via reasoning_effort='none' or thinking_budget=0."
+  },
+  {
+    "name": "Gemini 3.5 Flash-Lite",
+    "provider_type": "google",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "api_key_env": "GEMINI_API_KEY",
+    "model_id": "",
+    "reasoning_setting": "thinking_budget: 0",
+    "notes": "Google Gemini 3.5 Flash-Lite via OpenAI compatibility endpoint. Thinking disabled via reasoning_effort='none' or thinking_budget=0."
+  },
+  {
+    "name": "Gemini 3.8 Flash",
+    "provider_type": "google",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "api_key_env": "GEMINI_API_KEY",
+    "model_id": "",
+    "reasoning_setting": "NOT DISABLED",
+    "notes": "Google Gemini 3.8 Flash. Warning: Thinking cannot be completely disabled on frontier Gemini 3.8 tier (minimum thinking budget enforced)."
+  },
+  {
+    "name": "GPT-5.4-mini",
+    "provider_type": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "api_key_env": "OPENAI_API_KEY",
+    "model_id": "",
+    "reasoning_setting": "reasoning_effort: none",
+    "notes": "OpenAI GPT-5.4-mini. Reasoning disabled via reasoning_effort='none'."
+  },
+  {
+    "name": "Claude Haiku 4.5",
+    "provider_type": "anthropic",
+    "base_url": "https://api.anthropic.com/v1",
+    "api_key_env": "ANTHROPIC_API_KEY",
+    "model_id": "",
+    "reasoning_setting": "thinking: disabled",
+    "notes": "Anthropic Claude Haiku 4.5. Manual thinking disabled by omitting thinking block. Uses Anthropic Messages adapter."
+  }
+]
