@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { getAuthUser } from '../services/authContext';
+import { canManageSubUsers } from '../services/platformAccess';
 import type {
   PermissionCatalogItem,
   ProjectItem,
@@ -1021,11 +1022,8 @@ function PermissionsCheckboxes({
 // ─────────────────────────────────────────────────────────────────────────────
 export const TeamPage = () => {
   const sessionUser = getAuthUser();
-  const platformAllowsSubUsers =
-    sessionUser?.platform_permissions?.sub_users_enabled === true &&
-    Number(sessionUser?.platform_permissions?.max_users || 0) >= 1;
   const canManageUsers =
-    platformAllowsSubUsers &&
+    canManageSubUsers(sessionUser) &&
     Boolean(sessionUser?.is_super_admin || sessionUser?.permissions?.pages?.['manage-users']);
 
   const [data, setData] = useState<TeamOverview | null>(null);

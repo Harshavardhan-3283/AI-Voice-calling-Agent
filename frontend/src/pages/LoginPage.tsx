@@ -79,13 +79,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
         if (storedPlan) setSelectedPlan(storedPlan);
       }
 
-      if (urlPrice) {
-        setCustomPrice(urlPrice);
-        localStorage.setItem('selected_subscription_price', urlPrice);
-      } else {
-        const storedPrice = localStorage.getItem('selected_subscription_price');
-        if (storedPrice) setCustomPrice(storedPrice);
+      // Price always comes from PLAN_MAP — never trust URL/localStorage amounts
+      const planKey = (urlPlan || localStorage.getItem('selected_subscription_plan') || '').toLowerCase().trim();
+      const catalog = PLAN_MAP[planKey] || PLAN_MAP.growth;
+      if (planKey) {
+        setCustomPrice(catalog.price);
+        localStorage.setItem('selected_subscription_price', catalog.price);
       }
+      // Ignore spoofed urlPrice — catalog is authoritative
+      void urlPrice;
 
       // Plans / explicit signup → create account. Landing "Sign in" → login only (no create-account path).
       if (urlMode === 'login') {
@@ -120,13 +122,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
     setError(null);
     setLoading(true);
     try {
+      const planKey = (selectedPlan || 'growth').toLowerCase();
+      const catalogPrice = PLAN_MAP[planKey]?.price || PLAN_MAP.growth.price;
       const res = await api.signup({
         name: name.trim(),
         email: email.trim(),
         password,
         business_name: businessName.trim() || undefined,
-        plan: selectedPlan || 'growth',
-        price: customPrice || (selectedPlan ? PLAN_MAP[selectedPlan]?.price : undefined),
+        plan: planKey,
+        price: catalogPrice,
       });
       persistSession(res);
       onLoggedIn(false);
@@ -137,11 +141,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
     }
   };
 
-  const basePlan = selectedPlan ? PLAN_MAP[selectedPlan] || PLAN_MAP['growth'] : null;
+  const basePlan = selectedPlan ? PLAN_MAP[selectedPlan] || PLAN_MAP.growth : null;
   const planInfo = basePlan
     ? {
         ...basePlan,
-        price: customPrice ? (customPrice.includes('/') ? customPrice : `${customPrice} / month`) : basePlan.price,
+        price: basePlan.price,
       }
     : null;
 

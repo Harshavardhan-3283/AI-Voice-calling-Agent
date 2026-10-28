@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   UserPlus,
   Building2,
@@ -8,6 +8,7 @@ import {
   RefreshCw,
   ShieldAlert,
   Shield,
+  Inbox,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { MasterClientCreatePayload, PlatformPermissions } from '../../types';
@@ -22,6 +23,8 @@ interface MasterCreationsPageProps {
   onClientCreated: (clientId: string) => void;
   onNavigateToClients: () => void;
 }
+
+const PREFILL_STORAGE_KEY = 'master_creation_prefill';
 
 const DEFAULT_PERMISSIONS: PlatformPermissions = { ...DEFAULT_PLATFORM_PERMISSIONS };
 
@@ -49,6 +52,7 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
   const [ratePerMinute, setRatePerMinute] = useState<number | ''>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sourceEnquiryId, setSourceEnquiryId] = useState<string | null>(null);
   const [successResult, setSuccessResult] = useState<{
     client_id: string;
     client_name: string;
@@ -56,6 +60,37 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
     login_email?: string;
     one_time_password?: string;
   } | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(PREFILL_STORAGE_KEY);
+      if (!raw) return;
+      sessionStorage.removeItem(PREFILL_STORAGE_KEY);
+      const data = JSON.parse(raw) as {
+        source_enquiry_id?: string;
+        business_name?: string;
+        address?: string;
+        name?: string;
+        phone?: string;
+        email?: string;
+      };
+      setFormData((prev) => ({
+        ...prev,
+        business_name: data.business_name || prev.business_name,
+        address: data.address || prev.address,
+        name: data.name || prev.name,
+        phone: data.phone || prev.phone,
+        email: data.email || prev.email,
+        source_enquiry_id: data.source_enquiry_id || undefined,
+      }));
+      if (data.source_enquiry_id) {
+        setSourceEnquiryId(data.source_enquiry_id);
+      }
+      setStep(1);
+    } catch {
+      // ignore malformed prefill
+    }
+  }, []);
 
   const validateStep1 = (): string | null => {
     return (
@@ -101,6 +136,7 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
         billing_status: 'ACTIVE',
         rate_per_minute: rate,
         billing_type: perms.billing_type || 'PAYG',
+        source_enquiry_id: sourceEnquiryId || formData.source_enquiry_id || undefined,
         platform_permissions: {
           ...perms,
           auto_call_on: {
@@ -112,6 +148,7 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
       };
       const res = await api.createMasterClient(payload);
       setSuccessResult(res);
+      setSourceEnquiryId(null);
       onClientCreated(res.client_id);
     } catch (err: any) {
       setError(err.message || 'Unable to create client account.');
@@ -161,6 +198,7 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
               setFormData({ ...DEFAULT_FORM });
               setPerms({ ...DEFAULT_PERMISSIONS });
               setRatePerMinute('');
+              setSourceEnquiryId(null);
               setStep(1);
             }}
             className="flex-1 py-2.5 px-4 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-semibold rounded-xl text-xs"
@@ -180,6 +218,19 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
 
   return (
     <div className="space-y-6 max-w-3xl mx-auto">
+      {sourceEnquiryId && (
+        <div className="flex items-start gap-2.5 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+          <Inbox className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <div className="font-semibold">Prefill from business enquiry</div>
+            <p className="text-emerald-800/80 mt-0.5">
+              Enquiry <span className="font-mono font-bold">{sourceEnquiryId}</span> details are loaded
+              below. Review and complete remaining fields, then submit to create the client. Cancelling
+              leaves the enquiry unchanged.
+            </p>
+          </div>
+        </div>
+      )}
       <div className="bg-white p-6 rounded-2xl border border-zinc-200/90 shadow-xs flex items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">

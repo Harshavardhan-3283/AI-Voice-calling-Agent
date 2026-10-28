@@ -15,7 +15,7 @@ from app.models.models import (
     Organization, Application, CallSession, Appointment, Lead, ConversationMessage,
     CallOutcomeIntelligence, FinanceRate, Invoice, IntegrationConfig, AdminUser, AuditLog,
     AgentConfig, User, ClientPaymentPeriod, RateHistory, PermissionHistory, CallJob, Project,
-    SubscriptionEnquiry,
+    SubscriptionEnquiry, BusinessEnquiry,
 )
 
 # Every company-admin endpoint requires a verified admin JWT (type=admin_access).
@@ -60,6 +60,7 @@ class ClientCreatePayload(BaseModel):
     initial_password: Optional[str] = None  # blank → auto-generate; share on success screen
     monthly_budget_inr: Optional[float] = None
     platform_permissions: Optional[Dict[str, Any]] = None
+    source_enquiry_id: Optional[str] = None  # business enquiry ID when onboarding via Rollback
 
     @field_validator("email")
     @classmethod
@@ -491,6 +492,17 @@ def create_master_client(
         created_at=now,
     )
     db.add(log)
+
+    # Link landing business enquiry → Converted
+    source_enq_id = (payload.source_enquiry_id or "").strip()
+    if source_enq_id:
+        biz = db.query(BusinessEnquiry).filter(BusinessEnquiry.id == source_enq_id).first()
+        if biz:
+            biz.status = "CONVERTED"
+            biz.converted_organization_id = client_id
+            biz.reviewed_by = "admin"
+            biz.reviewed_at = now
+            biz.updated_at = now
 
     db.commit()
     db.refresh(new_org)
@@ -3038,5 +3050,127 @@ def approve_admin_subscription_enquiry(
     }
 
 
+# ==========================================
+# BUSINESS ENQUIRIES (landing demo form)
+# ==========================================
+
+class BusinessEnquiryStatusPayload(BaseModel):
+    status: str  # PENDING | REVIEWED | CONVERTED | REJECTED
+    admin_notes: Optional[str] = None
 
 
+def _serialize_business_enquiry(enq: BusinessEnquiry) -> Dict[str, Any]:
+    return {
+        "id": enq.id,
+        "company_name": enq.company_name,
+        "business_address": enq.business_address,
+        "contact_name": enq.contact_name,
+        "mobile_number": enq.mobile_number,
+        "email_address": enq.email_address,
+        "monthly_lead_volume": enq.monthly_lead_volume,
+        "status": enq.status or "PENDING",
+        "admin_notes": enq.admin_notes,
+        "reviewed_by": enq.reviewed_by,
+        "reviewed_at": enq.reviewed_at.isoformat() if enq.reviewed_at else None,
+        "converted_organization_id": enq.converted_organization_id,
+        "source_page": enq.source_page,
+        "created_at": enq.created_at.isoformat() if enq.created_at else None,
+        "updated_at": enq.updated_at.isoformat() if enq.updated_at else None,
+    }
+
+
+@router.get("/business-enquiries")
+def list_business_enquiries(
+    status_filter: Optional[str] = Query(None, alias="status"),
+    search: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=100),
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(get_current_admin),
+) -> Dict[str, Any]:
+    q = db.query(BusinessEnquiry)
+    if status_filter and status_filter.upper() != "ALL":
+        q = q.filter(BusinessEnquiry.status == status_filter.upper())
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        q = q.filter(
+            (BusinessEnquiry.company_name.ilike(term))
+            | (BusinessEnquiry.contact_name.ilike(term))
+            | (BusinessEnquiry.email_address.ilike(term))
+            | (BusinessEnquiry.mobile_number.ilike(term))
+            | (BusinessEnquiry.id.ilike(term))
+        )
+
+    all_rows = db.query(BusinessEnquiry).all()
+    stats = {
+        "total": len(all_rows),
+        "pending": sum(1 for e in all_rows if (e.status or "").upper() == "PENDING"),
+        "reviewed": sum(1 for e in all_rows if (e.status or "").upper() == "REVIEWED"),
+        "converted": sum(1 for e in all_rows if (e.status or "").upper() == "CONVERTED"),
+        "rejected": sum(1 for e in all_rows if (e.status or "").upper() == "REJECTED"),
+    }
+
+    total_count = q.count()
+    total_pages = max(1, math.ceil(total_count / page_size))
+    items = (
+        q.order_by(BusinessEnquiry.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+
+    return {
+        "success": True,
+        "statistics": stats,
+        "enquiries": [_serialize_business_enquiry(e) for e in items],
+        "pagination": {
+            "total": total_count,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+        },
+    }
+
+
+@router.get("/business-enquiries/{enquiry_id}")
+def get_business_enquiry(
+    enquiry_id: str,
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(get_current_admin),
+) -> Dict[str, Any]:
+    enq = db.query(BusinessEnquiry).filter(BusinessEnquiry.id == enquiry_id).first()
+    if not enq:
+        raise HTTPException(status_code=404, detail="Business enquiry not found")
+    return {"success": True, "enquiry": _serialize_business_enquiry(enq)}
+
+
+@router.patch("/business-enquiries/{enquiry_id}/status")
+def update_business_enquiry_status(
+    enquiry_id: str,
+    payload: BusinessEnquiryStatusPayload,
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(get_current_admin),
+) -> Dict[str, Any]:
+    enq = db.query(BusinessEnquiry).filter(BusinessEnquiry.id == enquiry_id).first()
+    if not enq:
+        raise HTTPException(status_code=404, detail="Business enquiry not found")
+
+    new_st = payload.status.upper()
+    if new_st not in ("PENDING", "REVIEWED", "CONVERTED", "REJECTED"):
+        raise HTTPException(status_code=400, detail="Invalid status value")
+
+    now = datetime.now(timezone.utc)
+    enq.status = new_st
+    if payload.admin_notes is not None:
+        enq.admin_notes = payload.admin_notes
+    enq.reviewed_by = admin.name or admin.email
+    enq.reviewed_at = now
+    enq.updated_at = now
+    db.commit()
+    db.refresh(enq)
+
+    return {
+        "success": True,
+        "message": f"Enquiry status updated to {new_st}",
+        "enquiry": _serialize_business_enquiry(enq),
+    }

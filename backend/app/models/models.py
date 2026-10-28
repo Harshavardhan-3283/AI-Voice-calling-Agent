@@ -684,6 +684,29 @@ class SubscriptionEnquiry(Base):
     user = relationship("User")
 
 
+class BusinessEnquiry(Base):
+    """Public landing-page 'Book Free Setup Demo' business enquiry."""
+    __tablename__ = "business_enquiries"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    company_name = Column(String(255), nullable=False)
+    business_address = Column(Text, nullable=False)
+    contact_name = Column(String(255), nullable=False)
+    mobile_number = Column(String(32), nullable=False)
+    email_address = Column(String(255), nullable=False)
+    monthly_lead_volume = Column(Integer, nullable=False)
+
+    status = Column(String(32), default="PENDING", index=True)  # PENDING | REVIEWED | CONVERTED | REJECTED
+    admin_notes = Column(Text, nullable=True)
+    reviewed_by = Column(String(128), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    converted_organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=True, index=True)
+    source_page = Column(String(512), nullable=True)
+
+    created_at = Column(DateTime, default=utc_now, index=True)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+
 class BusinessProfile(Base):
     """Working-copy business knowledge pack for the voice agent (per organization)."""
     __tablename__ = "business_profiles"

@@ -335,6 +335,15 @@ def whatsapp_assert_enabled(org: Organization) -> None:
         )
 
 
+def assert_sub_users_enabled(org: Organization) -> None:
+    perms = get_org_permissions(org)
+    if perms.get("sub_users_enabled") is not True:
+        raise HTTPException(
+            status_code=403,
+            detail="Manage Users & Roles is not included in your subscription plan.",
+        )
+
+
 def assert_can_create_role(db: Session, org: Organization) -> None:
     perms = get_org_permissions(org)
     if not perms.get("sub_users_enabled"):

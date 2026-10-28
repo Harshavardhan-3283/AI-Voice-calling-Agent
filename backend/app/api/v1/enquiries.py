@@ -119,19 +119,30 @@ def submit_subscription_enquiry(
         decoded = decode_access_token(token)
         if decoded:
             user_id = decoded.get("sub")
-            org_id = decoded.get("org_id")
+            # JWT claim is organization_id (create_access_token); keep org_id as alias
+            org_id = decoded.get("organization_id") or decoded.get("org_id")
 
-    # If no token, check if user exists by email
+    # Always resolve org from the user row when possible (token claim may be missing)
+    linked_user: Optional[User] = None
+    if user_id:
+        linked_user = db.query(User).filter(User.id == user_id).first()
+        if linked_user and not org_id:
+            org_id = linked_user.organization_id
     if not user_id:
-        existing_user = db.query(User).filter(User.email == email).first()
-        if existing_user:
-            user_id = existing_user.id
-            org_id = existing_user.organization_id
+        linked_user = db.query(User).filter(User.email == email).first()
+        if linked_user:
+            user_id = linked_user.id
+            org_id = linked_user.organization_id
 
     org = None
     if org_id:
         org = db.query(Organization).filter(Organization.id == org_id).first()
         if org:
+            org_plan_hint = org.plan_tier
+    if org is None and linked_user and linked_user.organization_id:
+        org = db.query(Organization).filter(Organization.id == linked_user.organization_id).first()
+        if org:
+            org_id = org.id
             org_plan_hint = org.plan_tier
 
     # Authoritative plan + price (ignore client amount)
@@ -180,6 +191,10 @@ def submit_subscription_enquiry(
         existing_enq.selected_plan = plan_name
         existing_enq.subscription_amount = amount
         existing_enq.billing_period = payload.billing_period or "Monthly"
+        if org_id and not existing_enq.organization_id:
+            existing_enq.organization_id = org_id
+        if user_id and not existing_enq.user_id:
+            existing_enq.user_id = user_id
         enquiry = existing_enq
     else:
         enquiry = SubscriptionEnquiry(
@@ -232,12 +247,26 @@ def get_my_enquiry_status(
 ) -> Dict[str, Any]:
     """Retrieve the current user's organization approval and enquiry status."""
     org = current_user.organization
-    enquiry = (
-        db.query(SubscriptionEnquiry)
-        .filter(SubscriptionEnquiry.organization_id == current_user.organization_id)
-        .order_by(SubscriptionEnquiry.created_at.desc())
-        .first()
-    )
+    enquiry = None
+    if current_user.organization_id:
+        enquiry = (
+            db.query(SubscriptionEnquiry)
+            .filter(SubscriptionEnquiry.organization_id == current_user.organization_id)
+            .order_by(SubscriptionEnquiry.created_at.desc())
+            .first()
+        )
+    if enquiry is None:
+        enquiry = (
+            db.query(SubscriptionEnquiry)
+            .filter(SubscriptionEnquiry.user_id == current_user.id)
+            .order_by(SubscriptionEnquiry.created_at.desc())
+            .first()
+        )
+    # Heal orphan enquiries created before organization_id was stamped from JWT
+    if enquiry and current_user.organization_id and not enquiry.organization_id:
+        enquiry.organization_id = current_user.organization_id
+        db.commit()
+        db.refresh(enquiry)
 
     plan_key = resolve_plan_key(
         (enquiry.selected_plan if enquiry else None)
@@ -246,9 +275,17 @@ def get_my_enquiry_status(
     )
     plan_name = _display_plan_name(plan_key)
     amount = trusted_price_label(plan_key)
+    status_raw = (getattr(org, "subscription_status", None) or "").upper() if org else ""
+    if status_raw in ("PENDING_APPROVAL", "REJECTED", "PENDING"):
+        approved = False
+    elif org is None:
+        approved = True
+    else:
+        raw_approved = getattr(org, "is_access_approved", None)
+        approved = True if raw_approved is None else bool(raw_approved)
 
     return {
-        "is_access_approved": getattr(org, "is_access_approved", True),
+        "is_access_approved": approved,
         "subscription_status": getattr(org, "subscription_status", "ACTIVE"),
         "plan_tier": plan_key,
         "enquiry": {
@@ -267,7 +304,7 @@ def get_my_enquiry_status(
             ),
             "billing_period": enquiry.billing_period if enquiry else "Monthly",
             "status": enquiry.status if enquiry else (
-                "APPROVED" if getattr(org, "is_access_approved", True) else "PENDING"
+                "APPROVED" if approved else "PENDING"
             ),
             "admin_notes": enquiry.admin_notes if enquiry else None,
             "created_at": enquiry.created_at.isoformat() if enquiry and enquiry.created_at else None,

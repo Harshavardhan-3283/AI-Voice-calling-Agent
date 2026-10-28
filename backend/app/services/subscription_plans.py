@@ -20,8 +20,10 @@ PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
         "included_minutes": 250,
         "max_projects": 2,
         "unlimited_projects": False,
-        "max_users": 2,
-        "max_roles": 2,
+        # Single owner account only — no Manage Users & Roles
+        "sub_users_enabled": False,
+        "max_users": 0,
+        "max_roles": 0,
         "whatsapp_integration": False,
         "website_integrations": False,
         "training_room_steps": {"step1": True, "step2": True, "step3": False},
@@ -36,6 +38,7 @@ PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
         "included_minutes": 1000,
         "max_projects": 10,
         "unlimited_projects": False,
+        "sub_users_enabled": True,
         "max_users": 10,
         "max_roles": 10,
         "whatsapp_integration": True,
@@ -52,6 +55,7 @@ PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
         "included_minutes": 2500,
         "max_projects": 9999,
         "unlimited_projects": True,
+        "sub_users_enabled": True,
         "max_users": 20,
         "max_roles": 20,
         "whatsapp_integration": True,
@@ -88,15 +92,18 @@ def trusted_price_label(raw: Optional[str]) -> str:
 
 def plan_permissions_payload(raw: Optional[str]) -> Dict[str, Any]:
     plan = get_plan(raw)
+    sub_on = bool(plan.get("sub_users_enabled"))
+    max_users = int(plan.get("max_users") or 0) if sub_on else 0
+    max_roles = int(plan.get("max_roles") or 0) if sub_on else 0
     return {
         "project_creation_enabled": True,
         "max_projects": 0 if plan["unlimited_projects"] else int(plan["max_projects"]),
         "unlimited_projects": bool(plan["unlimited_projects"]),
         "bulk_calling_enabled": bool(plan["bulk_calling_enabled"]),
         "max_bulk_calling": int(plan["max_bulk_calling"]),
-        "sub_users_enabled": True,
-        "max_users": int(plan["max_users"]),
-        "max_roles": int(plan["max_roles"]),
+        "sub_users_enabled": sub_on,
+        "max_users": max_users,
+        "max_roles": max_roles,
         "whatsapp_integration": bool(plan["whatsapp_integration"]),
         "website_integrations": bool(plan["website_integrations"]),
         "training_room_steps": dict(plan["training_room_steps"]),
@@ -123,13 +130,22 @@ def apply_plan_entitlements(org: Organization, plan_raw: Optional[str]) -> Dict[
     plan_key = resolve_plan_key(plan_raw or org.plan_tier)
     apply_subscription_plan(org, plan_key)
     perms = normalize_platform_permissions(plan_permissions_payload(plan_key))
-    # normalize may clear unlimited via max_projects=0 — restore Business unlimited
     plan = get_plan(plan_key)
+    # normalize may clear unlimited via max_projects=0 — restore Business unlimited
     if plan["unlimited_projects"]:
         perms["unlimited_projects"] = True
         perms["project_creation_enabled"] = True
         perms["max_projects"] = int(plan["max_projects"])
+    # Enforce catalog flags after normalize (deny-by-default must stick for Starter)
+    perms["sub_users_enabled"] = bool(plan.get("sub_users_enabled"))
+    if not perms["sub_users_enabled"]:
+        perms["max_users"] = 0
+        perms["max_roles"] = 0
+    perms["whatsapp_integration"] = bool(plan["whatsapp_integration"])
     perms["website_integrations"] = bool(plan["website_integrations"])
+    perms["training_room_steps"] = dict(plan["training_room_steps"])
+    perms["bulk_calling_enabled"] = bool(plan["bulk_calling_enabled"])
+    perms["max_bulk_calling"] = int(plan["max_bulk_calling"] or 0)
     perms["subscription_plan_id"] = plan["id"]
     perms["subscription_plan_name"] = plan["name"]
     org.platform_permissions = perms

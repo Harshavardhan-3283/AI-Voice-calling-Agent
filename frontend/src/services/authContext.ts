@@ -155,6 +155,20 @@ export function isSubscriptionClient(user: AuthUser | null = getAuthUser()): boo
   return false;
 }
 
+/**
+ * Landing-page signup users who must complete / await the access-request form.
+ * Admin-created PAYG clients (is_access_approved true / ACTIVE) never hit this gate.
+ */
+export function needsSubscriptionAccessGate(user: AuthUser | null = getAuthUser()): boolean {
+  if (!user) return false;
+  if (user.is_access_approved === false) return true;
+  const status = String(user.subscription_status || '').toUpperCase();
+  if (['PENDING_APPROVAL', 'REJECTED', 'PENDING'].includes(status)) return true;
+  const mode = String(user.billing_mode || '').toUpperCase();
+  if (mode === 'SUBSCRIPTION' && user.is_access_approved !== true) return true;
+  return false;
+}
+
 /** True for admin-created Pay-as-you-go clients (Bill / Paid / Pending / Overdue). */
 export function clientHasBilling(user: AuthUser | null = getAuthUser()): boolean {
   return !isSubscriptionClient(user);

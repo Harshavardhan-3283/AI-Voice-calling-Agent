@@ -262,8 +262,10 @@ export const ProfilePage: React.FC = () => {
       </div>
 
       <PlatformPermissionsPanel
-        permissions={org?.platform_permissions || null}
-        ratePerMinute={(org as any)?.rate_per_minute ?? null}
+        permissions={org?.platform_permissions || user?.platform_permissions || null}
+        ratePerMinute={(org as any)?.rate_per_minute ?? user?.rate_per_minute ?? null}
+        billingMode={user?.billing_mode || (org as any)?.billing_mode}
+        planTier={user?.plan_tier || (org as any)?.plan_tier}
         subtitle="Features and limits set by your platform administrator"
         className="rounded-xl shadow-subtle"
       />

@@ -32,6 +32,8 @@ interface SidebarProps {
   isAccessApproved?: boolean;
   hasSubmittedEnquiry?: boolean;
   onRestrictedClick?: (itemLabel: string) => void;
+  /** Pending subscription users see full nav for preview; content stays gated */
+  showAllNavWhilePending?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -45,6 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isAccessApproved = true,
   hasSubmittedEnquiry = false,
   onRestrictedClick,
+  showAllNavWhilePending = false,
 }) => {
   // Exact Client Dashboard Navigation Items
   const navItems = [
@@ -99,24 +102,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return base;
   }, [sessionUser, currentProjectId]);
 
-  const platformFiltered = navItems.filter((item) => {
-    // Deny-by-default when platform_permissions missing or flag not explicitly true
-    const p = sessionUser?.platform_permissions;
-    if (item.id === 'manage-users') {
-      if (!p || p.sub_users_enabled !== true) return false;
-    }
-    if (item.id === 'training-room') {
-      const steps = p?.training_room_steps;
-      if (!steps?.step1 && !steps?.step2 && !steps?.step3) return false;
-    }
-    if (item.id === 'api-key') {
-      if (!canUseWebsiteIntegrations(sessionUser)) return false;
-    }
-    return true;
-  });
+  const platformFiltered = showAllNavWhilePending
+    ? navItems
+    : navItems.filter((item) => {
+        // Deny-by-default when platform_permissions missing or flag not explicitly true
+        const p = sessionUser?.platform_permissions;
+        if (item.id === 'manage-users') {
+          if (!p || p.sub_users_enabled !== true) return false;
+        }
+        if (item.id === 'training-room') {
+          const steps = p?.training_room_steps;
+          if (!steps?.step1 && !steps?.step2 && !steps?.step3) return false;
+        }
+        if (item.id === 'api-key') {
+          if (!canUseWebsiteIntegrations(sessionUser)) return false;
+        }
+        return true;
+      });
 
   const visibleNavItems =
-    sessionUser?.is_super_admin || !effectivePages
+    showAllNavWhilePending || sessionUser?.is_super_admin || !effectivePages
       ? platformFiltered
       : platformFiltered.filter((item) => effectivePages[item.id] !== false);
 
@@ -175,10 +180,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <ProjectSwitcher
           isCollapsed={isCollapsed}
           onManageProjects={() => {
-            if (isAccessApproved === false) {
-              onRestrictedClick?.('Projects');
-              return;
-            }
+            // Pending users may open Projects nav; content area stays gated
             onSelectPage('projects');
           }}
         />
@@ -225,10 +227,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div key={item.id} className="space-y-0.5">
               <button
                 onClick={() => {
-                  if (isAccessApproved === false) {
-                    onRestrictedClick?.(item.label);
-                    return;
-                  }
+                  // Allow sidebar navigation while pending so every page shows the gate form/message
                   if (isInstantCall) {
                     onSelectPage(
                       currentPage === 'instant-call-manual'
@@ -272,16 +271,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {/* Sub-items for Instant Call: Auto & Manual */}
               {isInstantCall && !isCollapsed && (
                 <div className="ml-5 pl-2.5 my-1 space-y-1 border-l-2 border-zinc-800">
-                  {(!effectivePages || effectivePages['instant-call-auto'] !== false) && (
+                  {(showAllNavWhilePending || !effectivePages || effectivePages['instant-call-auto'] !== false) && (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (isAccessApproved === false) {
-                          onRestrictedClick?.('Instant Call (Auto)');
-                          return;
-                        }
-                        onSelectPage('instant-call-auto');
-                      }}
+                      onClick={() => onSelectPage('instant-call-auto')}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer relative ${
                         currentPage === 'instant-call' || currentPage === 'instant-call-auto'
                           ? 'bg-zinc-800/80 text-white font-semibold'
@@ -310,16 +303,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </button>
                   )}
 
-                  {(!effectivePages || effectivePages['instant-call-manual'] !== false) && (
+                  {(showAllNavWhilePending || !effectivePages || effectivePages['instant-call-manual'] !== false) && (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (isAccessApproved === false) {
-                          onRestrictedClick?.('Instant Call (Manual)');
-                          return;
-                        }
-                        onSelectPage('instant-call-manual');
-                      }}
+                      onClick={() => onSelectPage('instant-call-manual')}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer relative ${
                         currentPage === 'instant-call-manual'
                           ? 'bg-zinc-800/80 text-white font-semibold'
@@ -353,16 +340,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {/* Sub-items for Appointments: Number calls & Instant call */}
               {isAppointments && !isCollapsed && (
                 <div className="ml-5 pl-2.5 my-1 space-y-1 border-l-2 border-zinc-800">
-                  {(!effectivePages || effectivePages['appointments-number'] !== false) && (
+                  {(showAllNavWhilePending || !effectivePages || effectivePages['appointments-number'] !== false) && (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (isAccessApproved === false) {
-                          onRestrictedClick?.('Appointments (Number Calls)');
-                          return;
-                        }
-                        onSelectPage('appointments-number');
-                      }}
+                      onClick={() => onSelectPage('appointments-number')}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer relative ${
                         currentPage === 'appointments-number' || currentPage === 'appointments'
                           ? 'bg-zinc-800/80 text-white font-semibold'
@@ -391,16 +372,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </button>
                   )}
 
-                  {(!effectivePages || effectivePages['appointments-instant'] !== false) && (
+                  {(showAllNavWhilePending || !effectivePages || effectivePages['appointments-instant'] !== false) && (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (isAccessApproved === false) {
-                          onRestrictedClick?.('Appointments (Instant Call)');
-                          return;
-                        }
-                        onSelectPage('appointments-instant');
-                      }}
+                      onClick={() => onSelectPage('appointments-instant')}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer relative ${
                         currentPage === 'appointments-instant'
                           ? 'bg-zinc-800/80 text-white font-semibold'

@@ -685,6 +685,32 @@ CREATE INDEX IF NOT EXISTS ix_subscription_enquiries_organization_id ON subscrip
 CREATE INDEX IF NOT EXISTS ix_subscription_enquiries_user_id ON subscription_enquiries (user_id);
 
 -- ------------------------------------------------------------------------------
+-- TABLE: business_enquiries (public landing demo form)
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS business_enquiries (
+	id VARCHAR(64) NOT NULL,
+	company_name VARCHAR(255) NOT NULL,
+	business_address TEXT NOT NULL,
+	contact_name VARCHAR(255) NOT NULL,
+	mobile_number VARCHAR(32) NOT NULL,
+	email_address VARCHAR(255) NOT NULL,
+	monthly_lead_volume INTEGER NOT NULL,
+	status VARCHAR(32),
+	admin_notes TEXT,
+	reviewed_by VARCHAR(128),
+	reviewed_at TIMESTAMP WITHOUT TIME ZONE,
+	converted_organization_id VARCHAR(64),
+	source_page VARCHAR(512),
+	created_at TIMESTAMP WITHOUT TIME ZONE,
+	updated_at TIMESTAMP WITHOUT TIME ZONE,
+	PRIMARY KEY (id),
+	FOREIGN KEY(converted_organization_id) REFERENCES organizations (id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_business_enquiries_status ON business_enquiries (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_business_enquiries_converted_organization_id ON business_enquiries (converted_organization_id);
+
+-- ------------------------------------------------------------------------------
 -- TABLE: applications
 -- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS applications (

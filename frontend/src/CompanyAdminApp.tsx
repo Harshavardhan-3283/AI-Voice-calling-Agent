@@ -21,6 +21,10 @@ import { AdminOverallDashboardPage } from './pages/admin/AdminOverallDashboardPa
 import { MasterClientsPage } from './pages/admin/MasterClientsPage';
 import { MasterCreationsPage } from './pages/admin/MasterCreationsPage';
 import { AdminEnquiriesPage } from './pages/admin/AdminEnquiriesPage';
+import {
+  AdminBusinessEnquiriesPage,
+  type BusinessEnquiryRow,
+} from './pages/admin/AdminBusinessEnquiriesPage';
 import { RevisionBillingPage } from './pages/admin/RevisionBillingPage';
 import { IntegrationsPage } from './pages/admin/IntegrationsPage';
 import { AdminClientFormsPage } from './pages/admin/AdminClientFormsPage';
@@ -75,16 +79,21 @@ export function CompanyAdminApp() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   const [pendingEnquiriesCount, setPendingEnquiriesCount] = useState<number>(0);
+  const [enquiriesTab, setEnquiriesTab] = useState<'business' | 'subscription'>('business');
 
   useEffect(() => {
     if (!loggedIn) return;
     let isCancelled = false;
     const fetchPending = async () => {
       try {
-        const res = await api.getAdminEnquiries({ status: 'PENDING', page_size: 1 });
-        if (!isCancelled && res && res.statistics) {
-          setPendingEnquiriesCount(res.statistics.pending || 0);
-        }
+        const [biz, sub] = await Promise.all([
+          api.getAdminBusinessEnquiries({ status: 'PENDING', page_size: 1 }).catch(() => null),
+          api.getAdminEnquiries({ status: 'PENDING', page_size: 1 }).catch(() => null),
+        ]);
+        if (isCancelled) return;
+        const pending =
+          (biz?.statistics?.pending || 0) + (sub?.statistics?.pending || 0);
+        setPendingEnquiriesCount(pending);
       } catch {
         // silent fallback
       }
@@ -190,6 +199,25 @@ export function CompanyAdminApp() {
     }
   };
 
+  const handleRollbackToOnboarding = (enquiry: BusinessEnquiryRow) => {
+    try {
+      sessionStorage.setItem(
+        'master_creation_prefill',
+        JSON.stringify({
+          source_enquiry_id: enquiry.id,
+          business_name: enquiry.company_name,
+          address: enquiry.business_address,
+          name: enquiry.contact_name,
+          phone: enquiry.mobile_number,
+          email: enquiry.email_address,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+    setCurrentPage('master-creations');
+  };
+
   useEffect(() => {
     const handleHashChange = () => {
       const hash = window.location.hash.replace('#', '');
@@ -238,7 +266,39 @@ export function CompanyAdminApp() {
           />
         );
       case 'enquiries':
-        return <AdminEnquiriesPage />;
+        return (
+          <div className="space-y-4">
+            <div className="inline-flex rounded-xl border border-zinc-200 bg-white p-1 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setEnquiriesTab('business')}
+                className={`px-3.5 py-1.5 rounded-lg transition ${
+                  enquiriesTab === 'business'
+                    ? 'bg-zinc-900 text-white'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                Business Enquiries
+              </button>
+              <button
+                type="button"
+                onClick={() => setEnquiriesTab('subscription')}
+                className={`px-3.5 py-1.5 rounded-lg transition ${
+                  enquiriesTab === 'subscription'
+                    ? 'bg-zinc-900 text-white'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                Subscription Access
+              </button>
+            </div>
+            {enquiriesTab === 'business' ? (
+              <AdminBusinessEnquiriesPage onRollbackToOnboarding={handleRollbackToOnboarding} />
+            ) : (
+              <AdminEnquiriesPage />
+            )}
+          </div>
+        );
       case 'revision-billing':
         return <RevisionBillingPage />;
       case 'forms':
@@ -269,7 +329,7 @@ export function CompanyAdminApp() {
       case 'master-creations':
         return 'Master → Master Creations';
       case 'enquiries':
-        return 'Subscription & Access Enquiries';
+        return 'Enquiries';
       case 'revision-billing':
         return 'Revision & Billing Engine';
       case 'forms':

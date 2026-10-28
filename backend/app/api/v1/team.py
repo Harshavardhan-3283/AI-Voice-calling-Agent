@@ -110,6 +110,11 @@ def team_overview(
     current_user: User = Depends(get_current_user),
 ):
     _require_manager(db, current_user)
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if org:
+        from app.services.platform_permissions import assert_sub_users_enabled
+
+        assert_sub_users_enabled(org)
     ensure_system_role(db, org_id)
     from app.services.project_service import ensure_default_project
 

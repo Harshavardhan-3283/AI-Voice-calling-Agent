@@ -677,6 +677,8 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
                       null
                     }
                     ratePerMinute={clientDetails.client_info.rate_per_minute}
+                    billingMode={(clientDetails.client_info as any).billing_mode}
+                    planTier={(clientDetails.client_info as any).plan_tier}
                     subtitle="Assigned during Master Creations"
                   />
 

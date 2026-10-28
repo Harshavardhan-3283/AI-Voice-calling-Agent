@@ -61,7 +61,8 @@ class Settings(BaseModel):
     # Comma-separated extra origins; empty uses client+admin defaults only
     CORS_ORIGINS: str = os.getenv(
         "CORS_ORIGINS",
-        "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001",
+        "http://localhost:3000,http://localhost:3001,http://localhost:5000,"
+        "http://127.0.0.1:3000,http://127.0.0.1:3001,http://127.0.0.1:5000",
     )
     # Telugu voice platform (real calls). When both are set, "Call now" and the agent settings go to
     # the voice platform's CRM API (/crm/v1) instead of the built-in simulator.

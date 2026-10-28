@@ -1009,5 +1009,70 @@ export const api = {
     );
   },
 
+  getAdminBusinessEnquiries: async (params?: {
+    status?: string;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.status && params.status !== 'ALL') sp.append('status', params.status);
+    if (params?.search) sp.append('search', params.search);
+    if (params?.page) sp.append('page', String(params.page));
+    if (params?.page_size) sp.append('page_size', String(params.page_size));
+    return fetchJson<{
+      success: boolean;
+      statistics: {
+        total: number;
+        pending: number;
+        reviewed: number;
+        converted: number;
+        rejected: number;
+      };
+      enquiries: Array<{
+        id: string;
+        company_name: string;
+        business_address: string;
+        contact_name: string;
+        mobile_number: string;
+        email_address: string;
+        monthly_lead_volume: number;
+        status: string;
+        admin_notes?: string;
+        reviewed_by?: string;
+        reviewed_at?: string;
+        converted_organization_id?: string;
+        created_at?: string;
+        updated_at?: string;
+      }>;
+      pagination: {
+        total: number;
+        page: number;
+        page_size: number;
+        total_pages: number;
+      };
+    }>(`${API_BASE}/company/business-enquiries?${sp.toString()}`);
+  },
+
+  getAdminBusinessEnquiry: async (enquiryId: string) => {
+    return fetchJson<{ success: boolean; enquiry: any }>(
+      `${API_BASE}/company/business-enquiries/${enquiryId}`
+    );
+  },
+
+  updateAdminBusinessEnquiryStatus: async (
+    enquiryId: string,
+    status: string,
+    adminNotes?: string
+  ) => {
+    return fetchJson<{ success: boolean; message: string; enquiry: any }>(
+      `${API_BASE}/company/business-enquiries/${enquiryId}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status, admin_notes: adminNotes }),
+      }
+    );
+  },
+
 };
 

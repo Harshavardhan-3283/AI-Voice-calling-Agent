@@ -804,6 +804,8 @@ export interface MasterClientCreatePayload {
   industry?: string;
   billing_type?: string;
   platform_permissions?: PlatformPermissions;
+  /** Landing business enquiry ID when onboarding via Rollback */
+  source_enquiry_id?: string;
 }
 
 export interface ClientFullDetailsData {

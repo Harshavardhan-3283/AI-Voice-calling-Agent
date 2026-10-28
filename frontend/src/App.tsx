@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
-import { FloatingEnquiryForm } from './components/layout/FloatingEnquiryForm';
 import { SubscriptionAccessGate } from './components/subscription/SubscriptionAccessGate';
 import { CallsPage } from './pages/CallsPage';
 import { FormsPage } from './pages/FormsPage';
@@ -29,9 +28,15 @@ import {
   getAuthUser,
   isAuthenticated,
   mustChangePassword,
+  needsSubscriptionAccessGate,
   updateAuthUser,
   type AuthUser,
 } from './services/authContext';
+import {
+  canAccessTrainingStep,
+  canManageSubUsers,
+  canUseWebsiteIntegrations,
+} from './services/platformAccess';
 import { api } from './services/api';
 
 const VALID_CLIENT_PAGES = [
@@ -87,7 +92,12 @@ export function isPageAllowed(
 
   switch (pageId) {
     case 'manage-users':
-      return Boolean(basePages['manage-users']);
+      // Platform plan gate wins over role pages / super-admin
+      return canManageSubUsers(user) && Boolean(user.is_super_admin || basePages['manage-users']);
+
+    case 'api-key':
+    case 'api-keys':
+      return canUseWebsiteIntegrations(user) && Boolean(currentPages['api-key'] !== false);
 
     case 'projects':
       return Boolean(basePages['projects']);
@@ -104,7 +114,12 @@ export function isPageAllowed(
       return Boolean(user.is_super_admin || currentPages['overall-dashboard']);
 
     case 'training-room':
-      return Boolean(currentPages['training-room']);
+      return (
+        Boolean(currentPages['training-room']) &&
+        (canAccessTrainingStep('step1', user) ||
+          canAccessTrainingStep('step2', user) ||
+          canAccessTrainingStep('step3', user))
+      );
 
     case 'number-calls':
     case 'calls-number':
@@ -127,10 +142,6 @@ export function isPageAllowed(
 
     case 'appointments-instant':
       return Boolean(currentPages['appointments'] || currentPages['appointments-instant']);
-
-    case 'api-key':
-    case 'api-keys':
-      return Boolean(currentPages['api-key']);
 
     case 'analytics':
       return Boolean(currentPages['analytics']);
@@ -394,7 +405,7 @@ export function App() {
   const [hasSubmittedEnquiry, setHasSubmittedEnquiry] = useState<boolean>(false);
 
   useEffect(() => {
-    if (!loggedIn || sessionUser?.is_access_approved !== false) return;
+    if (!loggedIn || !needsSubscriptionAccessGate(sessionUser)) return;
     api
       .getMyEnquiryStatus()
       .then((res) => {
@@ -403,29 +414,15 @@ export function App() {
         }
       })
       .catch(() => {});
-  }, [loggedIn, sessionUser?.is_access_approved]);
-
-  const handleSidebarRestrictedClick = (itemLabel: string) => {
-    if (hasSubmittedEnquiry) {
-      setSidebarWarning(
-        `Please wait until administrator approves: Your access request has been sent and is currently under review. Access to ${itemLabel} will be unlocked once approved.`
-      );
-    } else {
-      setSidebarWarning(
-        `Subscription Access Required: Send details for access. Please complete the form below to request access to ${itemLabel} from the administrator.`
-      );
-    }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, [loggedIn, sessionUser]);
 
   useEffect(() => {
-    const isPending = sessionUser?.is_access_approved === false;
-    if (!isPending) return;
+    if (!needsSubscriptionAccessGate(sessionUser)) return;
     const interval = setInterval(() => {
       refreshUser();
     }, 3000);
     return () => clearInterval(interval);
-  }, [sessionUser?.is_access_approved, refreshUser]);
+  }, [sessionUser, refreshUser]);
 
   const handleLogout = async () => {
     try {
@@ -641,8 +638,9 @@ export function App() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-zinc-50 flex items-center justify-center text-sm text-zinc-500">
-        Loading…
+      <div className="min-h-screen bg-zinc-50 flex flex-col items-center justify-center gap-3 text-zinc-500">
+        <div className="w-9 h-9 border-2 border-zinc-300 border-t-emerald-500 rounded-full animate-spin" />
+        <p className="text-sm font-medium">Checking access…</p>
       </div>
     );
   }
@@ -681,105 +679,101 @@ export function App() {
   }
 
   const authUser = sessionUser ?? getAuthUser();
-
-  // Full-screen subscription access gate — no CRM sidebar/content until approved
-  if (authUser?.is_access_approved === false) {
-    return (
-      <div className="min-h-screen bg-zinc-100 text-zinc-900 font-sans antialiased flex flex-col">
-        <header className="h-14 border-b border-zinc-200 bg-white px-4 sm:px-6 flex items-center justify-between shrink-0">
-          <div className="min-w-0">
-            <div className="text-sm font-bold text-zinc-950 truncate">DevDoes AI Calling</div>
-            <div className="text-[11px] text-zinc-500 truncate">
-              {authUser?.organization_name || 'Client Portal'} · Subscription access
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-zinc-200 text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-          >
-            Sign out
-          </button>
-        </header>
-        <main className="flex-1 p-4 sm:p-6 max-w-xl w-full mx-auto">
-          <SubscriptionAccessGate
-            user={authUser}
-            onApproved={async () => {
-              setSidebarWarning(null);
-              await refreshUser();
-            }}
-            warningAlert={sidebarWarning}
-            onClearWarning={() => setSidebarWarning(null)}
-          />
-        </main>
-      </div>
-    );
-  }
+  const accessGated = needsSubscriptionAccessGate(authUser);
 
   return (
     <CallingSettingsProvider>
       <div className="min-h-screen bg-zinc-50 flex text-zinc-900 font-sans antialiased">
-        {/* Sidebar: 6 Focused Sections */}
+        {/* Sidebar stays visible while pending — content area is gated */}
         <Sidebar
           currentPage={currentPage}
           onSelectPage={(page) => setCurrentPage(page)}
           isCollapsed={isSidebarCollapsed}
           onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-          onOpenSimulator={() => setIsSimulatorOpen(true)}
+          onOpenSimulator={() => {
+            if (accessGated) return;
+            setIsSimulatorOpen(true);
+          }}
           liveCallActive={liveCallActive}
           onLogout={handleLogout}
-          isAccessApproved={true}
+          isAccessApproved={!accessGated}
           hasSubmittedEnquiry={hasSubmittedEnquiry}
-          onRestrictedClick={handleSidebarRestrictedClick}
+          showAllNavWhilePending={accessGated}
         />
 
-        {/* Main Content Area */}
         <div
           className={`flex-1 flex flex-col transition-all duration-200 ${
             isSidebarCollapsed ? 'ml-16' : 'ml-64'
           }`}
         >
-          {/* Top Header */}
           <Header
             currentPage={currentPage}
             onSelectPage={(page) => setCurrentPage(page)}
-            onOpenSimulator={() => setIsSimulatorOpen(true)}
+            onOpenSimulator={() => {
+              if (accessGated) return;
+              setIsSimulatorOpen(true);
+            }}
             liveCallActive={liveCallActive}
             userName={authUser?.name}
             userEmail={authUser?.email}
             userRole={authUser?.client_role_name || (authUser?.is_super_admin ? 'Super Admin' : 'Admin')}
             organizationName={authUser?.organization_name || 'Client Portal'}
             onLogout={handleLogout}
-            globalCallingSeconds={globalCallingStats.totalSeconds}
-            globalCallsCount={globalCallingStats.totalCalls}
+            globalCallingSeconds={accessGated ? 0 : globalCallingStats.totalSeconds}
+            globalCallsCount={accessGated ? 0 : globalCallingStats.totalCalls}
           />
 
+          {accessGated && (
+            <div className="relative z-10 bg-amber-500 text-zinc-950 px-4 py-2 text-xs font-semibold border-b border-amber-600">
+              {hasSubmittedEnquiry
+                ? 'Access request submitted — awaiting administrator approval. Features unlock after activation.'
+                : 'Subscription access required — complete the form below to request activation. Browse the sidebar to preview available sections.'}
+            </div>
+          )}
+
           <main
-            key={projectWorkspaceKey}
-            className="flex-1 p-6 md:p-8 max-w-7xl w-full mx-auto relative"
+            key={accessGated ? 'subscription-access-gate' : projectWorkspaceKey}
+            className={`flex-1 p-4 sm:p-6 md:p-8 w-full mx-auto relative ${
+              accessGated ? 'max-w-2xl' : 'max-w-7xl'
+            }`}
           >
-            {renderPage()}
+            {accessGated ? (
+              <SubscriptionAccessGate
+                user={authUser}
+                pageLabel={currentPage}
+                onApproved={async () => {
+                  setSidebarWarning(null);
+                  await refreshUser();
+                }}
+                onSubmissionStateChange={(submitted) => setHasSubmittedEnquiry(submitted)}
+                warningAlert={sidebarWarning}
+                onClearWarning={() => setSidebarWarning(null)}
+              />
+            ) : (
+              renderPage()
+            )}
           </main>
         </div>
 
-        {/* Call Detail Drawer */}
-        <CallDetailDrawer
-          callId={selectedCallId}
-          callData={selectedCallData}
-          onClose={() => {
-            setSelectedCallId(null);
-            setSelectedCallData(null);
-          }}
-        />
-
-        {/* Live Call Simulator Modal */}
-        <LiveCallSimulatorModal
-          isOpen={isSimulatorOpen}
-          onClose={() => setIsSimulatorOpen(false)}
-          onCallFinished={() => {
-            loadGlobalCallingStats();
-          }}
-        />
+        {!accessGated && (
+          <>
+            <CallDetailDrawer
+              callId={selectedCallId}
+              callData={selectedCallData}
+              onClose={() => {
+                setSelectedCallId(null);
+                setSelectedCallData(null);
+              }}
+            />
+            <LiveCallSimulatorModal
+              isOpen={isSimulatorOpen}
+              onClose={() => setIsSimulatorOpen(false)}
+              onCallFinished={() => {
+                loadGlobalCallingStats();
+              }}
+            />
+          </>
+        )}
       </div>
     </CallingSettingsProvider>
   );

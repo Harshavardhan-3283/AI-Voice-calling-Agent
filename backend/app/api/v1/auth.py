@@ -59,6 +59,19 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
+def _org_access_approved(org: Optional[Organization]) -> bool:
+    """False until admin approves landing-page subscription signups; True for admin-created clients."""
+    if org is None:
+        return True
+    status = (getattr(org, "subscription_status", None) or "").upper()
+    if status in ("PENDING_APPROVAL", "REJECTED", "PENDING"):
+        return False
+    raw = getattr(org, "is_access_approved", None)
+    if raw is None:
+        return True
+    return bool(raw)
+
+
 def _user_payload(user: User, org: Optional[Organization] = None, db: Optional[Session] = None) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "id": user.id,
@@ -71,7 +84,7 @@ def _user_payload(user: User, org: Optional[Organization] = None, db: Optional[S
         "avatar_url": user.avatar_url,
         "phone": user.phone or "",
         "status": (user.status or "ACTIVE").upper(),
-        "is_access_approved": getattr(org, "is_access_approved", True) if org else True,
+        "is_access_approved": _org_access_approved(org),
         "subscription_status": getattr(org, "subscription_status", "ACTIVE") if org else "ACTIVE",
         "plan_tier": getattr(org, "plan_tier", "GROWTH") if org else "GROWTH",
         "billing_mode": getattr(org, "billing_mode", "PAYG") if org else "PAYG",
@@ -85,8 +98,30 @@ def _user_payload(user: User, org: Optional[Organization] = None, db: Optional[S
         "quota_exhausted": False,
     }
     if db is not None and org is not None:
-        from app.services.plan_quota_service import quota_snapshot
+        from app.services.plan_quota_service import is_subscription_org, quota_snapshot
         from app.services.platform_permissions import normalize_platform_permissions
+        from app.services.subscription_plans import apply_plan_entitlements, get_plan, resolve_plan_key
+
+        # Landing-page subscription orgs: keep platform_permissions aligned to plan catalog
+        if is_subscription_org(org) and _org_access_approved(org):
+            plan_key = resolve_plan_key(org.plan_tier)
+            plan = get_plan(plan_key)
+            current = getattr(org, "platform_permissions", None) or {}
+            needs_sync = (
+                not isinstance(current, dict)
+                or current.get("subscription_plan_id") != plan["id"]
+                or bool(current.get("sub_users_enabled")) != bool(plan.get("sub_users_enabled"))
+                or bool(current.get("whatsapp_integration")) != bool(plan.get("whatsapp_integration"))
+                or bool(current.get("website_integrations")) != bool(plan.get("website_integrations"))
+            )
+            if needs_sync:
+                apply_plan_entitlements(org, plan_key)
+                try:
+                    db.add(org)
+                    db.commit()
+                    db.refresh(org)
+                except Exception:
+                    db.rollback()
 
         snap = quota_snapshot(db, org)
         payload.update({

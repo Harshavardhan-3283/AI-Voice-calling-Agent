@@ -102,6 +102,25 @@ def get_current_admin(
     return admin
 
 
+def _resolve_user_org(current_user: User) -> Optional[Organization]:
+    org = current_user.organization
+    if org is not None:
+        return org
+    if not current_user.organization_id:
+        return None
+    try:
+        from sqlalchemy.orm import object_session
+
+        sess = object_session(current_user)
+        if sess is not None:
+            return sess.query(Organization).filter(
+                Organization.id == current_user.organization_id
+            ).first()
+    except Exception:
+        return None
+    return None
+
+
 def require_client_org_id(
     current_user: User = Depends(get_current_user),
     organization_id: Optional[str] = Query(
@@ -112,12 +131,19 @@ def require_client_org_id(
     """
     Force tenant isolation: organization comes from the JWT, never from the client.
     Spoofed organization_id values for another tenant are rejected.
+    Also blocks operational CRM APIs until subscription access is approved.
     """
     token_org = current_user.organization_id
     if organization_id and organization_id not in ("ALL", "", token_org):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Cannot access another client's organization data",
+        )
+    org = _resolve_user_org(current_user)
+    if org and not getattr(org, "is_access_approved", True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Subscription access pending administrator approval. Operational actions are locked until your access request is approved.",
         )
     return token_org
 
@@ -126,7 +152,7 @@ def require_approved_access(
     current_user: User = Depends(get_current_user),
 ) -> User:
     """Enforces that the user's organization has been approved by an administrator for operational actions."""
-    org = current_user.organization
+    org = _resolve_user_org(current_user)
     if org and not getattr(org, "is_access_approved", True):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
