@@ -183,6 +183,8 @@ async def test_r4_and_r8_stream_session_parity():
     # R4.1: Turn handling options match browser calls
     turn_handling = session.turn_handling
     assert turn_handling is not None
+    # LiveKit's default cloud turn detector has no Telugu support and would hold every turn for max_delay
+    assert turn_handling["turn_detection"] == "vad"
     assert turn_handling["endpointing"]["min_delay"] == 0.7
     assert turn_handling["endpointing"]["max_delay"] == 1.5
     assert turn_handling["interruption"]["min_words"] == 2

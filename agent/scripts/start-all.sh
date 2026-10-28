@@ -9,6 +9,7 @@
 #   4. Dialer & Call Queue Worker
 #   5. CRM FastAPI Backend (Port 8000)
 #   6. CRM Super Admin & Training Room Frontend (Port 3001)
+#   7. CRM Client Portal Frontend (Port 3002; any port but 3001 opens the client app)
 #
 # Usage:
 #   ./start-all.sh          # Start all services and stream status
@@ -40,7 +41,7 @@ CYAN="\033[36m"
 DIM="\033[2m"
 RESET="\033[0m"
 
-SERVICES=("api" "stream" "worker" "crm-backend" "crm-admin")
+SERVICES=("api" "stream" "worker" "crm-backend" "crm-admin" "crm-client")
 
 line() {
   local service="$1"
@@ -85,7 +86,7 @@ stop_all() {
   done
 
   # Ensure no orphan processes remain on key ports
-  lsof -ti:3000,3001,8000,8765 2>/dev/null | xargs kill -9 2>/dev/null || true
+  lsof -ti:3000,3001,3002,8000,8765 2>/dev/null | xargs kill -9 2>/dev/null || true
 
   echo -e "${GREEN}All services stopped cleanly.${RESET}"
 }
@@ -149,6 +150,15 @@ check_status() {
   else
     line "CRM Admin UI" "DOWN" "Not running (see $LOGS/crm-admin.log)"
   fi
+
+  # 8. CRM Client Portal Frontend
+  if curl -fsS -m 2 "http://127.0.0.1:3002/login" >/dev/null 2>&1; then
+    line "CRM Client UI" "OK" "http://localhost:3002/login (Client portal)"
+  elif alive "crm-client"; then
+    line "CRM Client UI" "STARTING" "PID $(<"$LOGS/crm-client.pid")"
+  else
+    line "CRM Client UI" "DOWN" "Not running (see $LOGS/crm-client.log)"
+  fi
   echo ""
 }
 
@@ -210,6 +220,11 @@ start_all() {
     cd "$CRM_DIR/frontend"
     env CI=true nohup node --import "data:text/javascript,process.on('SIGHUP',()=>{});" ./node_modules/vite/bin/vite.js --port 3001 </dev/null >"$LOGS/crm-admin.log" 2>&1 &
     echo $! >"$LOGS/crm-admin.pid"
+
+    # 8. Start CRM Client Portal Frontend (Port 3002)
+    echo -e "${BOLD}      Starting CRM Client Portal (Vite port 3002)...${RESET}"
+    env CI=true nohup node --import "data:text/javascript,process.on('SIGHUP',()=>{});" ./node_modules/vite/bin/vite.js --port 3002 </dev/null >"$LOGS/crm-client.log" 2>&1 &
+    echo $! >"$LOGS/crm-client.pid"
   else
     echo -e "${DIM}[6/6] No CRM checkout found (set CRM_DIR), skipping CRM backend and frontend.${RESET}"
   fi
@@ -223,6 +238,7 @@ start_all() {
   if [[ -n "$CRM_DIR" ]]; then
     wait_http "http://127.0.0.1:8000/docs" 15 || true
     wait_http "http://127.0.0.1:3001" 15 || true
+    wait_http "http://127.0.0.1:3002/login" 15 || true
   fi
 
   # Show live health dashboard
@@ -232,6 +248,7 @@ start_all() {
   echo -e "${BOLD}${GREEN}   All Voice & CRM Platform Services Are Running!  ${RESET}"
   echo -e "${BOLD}${GREEN}====================================================${RESET}"
   echo -e "  ${BOLD}CRM Super Admin & Training Room:${RESET} ${CYAN}http://localhost:3001${RESET}"
+  echo -e "  ${BOLD}CRM Client Portal:${RESET}              ${CYAN}http://localhost:3002/login${RESET}"
   echo -e "  ${BOLD}CRM Backend Swagger Docs:${RESET}       ${CYAN}http://localhost:8000/docs${RESET}"
   echo -e "  ${BOLD}Voice Agent API Health:${RESET}         ${CYAN}http://localhost:3000/health${RESET}"
   echo -e "  ${BOLD}Stream Server WebSocket:${RESET}        ${CYAN}ws://localhost:8765${RESET}"

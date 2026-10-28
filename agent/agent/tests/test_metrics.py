@@ -453,6 +453,9 @@ def test_system_prompt_static_prefix_is_byte_identical_across_calls():
     """
     import json
     import subprocess
+    from pathlib import Path
+
+    api_dir = Path(__file__).resolve().parents[2] / "api"
 
     # Fetch REAL_ESTATE_SYSTEM_PROMPT from real_estate_prompt.ts via node
     node_script = """
@@ -461,7 +464,7 @@ def test_system_prompt_static_prefix_is_byte_identical_across_calls():
     """
     res = subprocess.run(
         ["node", "-e", node_script],
-        cwd="/Users/gagangreeshma/Developer/VOICE_AGENT/api",
+        cwd=api_dir,
         capture_output=True,
         text=True,
     )
@@ -474,7 +477,7 @@ def test_system_prompt_static_prefix_is_byte_identical_across_calls():
                 "-e",
                 "import { REAL_ESTATE_SYSTEM_PROMPT, VENNELA_HEIGHTS_PROJECT_FACTS } from './src/prompts/real_estate_prompt'; console.log(JSON.stringify({ prompt: REAL_ESTATE_SYSTEM_PROMPT, facts: VENNELA_HEIGHTS_PROJECT_FACTS }));",
             ],
-            cwd="/Users/gagangreeshma/Developer/VOICE_AGENT/api",
+            cwd=api_dir,
             capture_output=True,
             text=True,
         )

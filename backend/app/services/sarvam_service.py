@@ -21,21 +21,23 @@ class SarvamService:
     async def generate_telugu_tts(
         self,
         text: str,
-        voice: Optional[str] = None
+        voice: Optional[str] = None,
+        language_code: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Synthesizes Telugu text into high-quality speech via Sarvam AI bulbul:v2.
+        Synthesizes text into high-quality speech via Sarvam AI bulbul. Supports multilingual regional languages.
         """
+        target_lang = language_code or "te-IN"
         voice_speaker = voice or self.default_voice
         if not self.is_configured():
-            logger.info(f"[Sarvam TTS Simulator] Generating Telugu speech for: '{text[:30]}...' with voice '{voice_speaker}'")
+            logger.info(f"[Sarvam TTS Simulator] Generating speech ({target_lang}) for: '{text[:30]}...' with voice '{voice_speaker}'")
             return {
                 "success": True,
                 "mode": "simulated",
                 "audio_url": "/api/v1/storage/recordings/rec_1024/stream",
                 "speaker": voice_speaker,
                 "text": text,
-                "language_code": "te-IN"
+                "language_code": target_lang
             }
 
         try:
@@ -46,7 +48,7 @@ class SarvamService:
             }
             payload = {
                 "inputs": [text],
-                "target_language_code": "te-IN",
+                "target_language_code": target_lang,
                 "speaker": voice_speaker,
                 "model": self.tts_model,
                 "enable_preprocessing": True

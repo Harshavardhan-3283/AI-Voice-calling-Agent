@@ -121,6 +121,15 @@ def create_appointment(
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
+    linked_lead = None
+    if payload.lead_id:
+        linked_lead = db.query(Lead).filter(
+            Lead.id == payload.lead_id,
+            Lead.organization_id == org_id,
+        ).first()
+        if not linked_lead:
+            raise HTTPException(status_code=404, detail="Lead not found for this organization")
+
     apt = Appointment(
         organization_id=org_id,
         project_id=project_id,
@@ -138,9 +147,8 @@ def create_appointment(
     db.commit()
     db.refresh(apt)
 
-    lead = db.query(Lead).filter(Lead.id == payload.lead_id).first()
-    if lead:
-        lead.status = "APPOINTMENT_BOOKED"
+    if linked_lead:
+        linked_lead.status = "APPOINTMENT_BOOKED"
         db.commit()
 
     apt = db.query(Appointment).options(

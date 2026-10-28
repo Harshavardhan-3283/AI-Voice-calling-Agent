@@ -27,6 +27,20 @@ MAX_FACTS_CHARS = 8000
 _TELUGU = re.compile(r"[ఀ-౿]")
 _DEFAULT_INSTRUCTIONS = (AgentConfig.__table__.c.system_instructions.default.arg or "").strip()
 
+LANGUAGE_CODE_MAP = {
+    "telugu": "te-IN",
+    "hindi": "hi-IN",
+    "kannada": "kn-IN",
+    "tamil": "ta-IN",
+    "malayalam": "ml-IN",
+    "marathi": "mr-IN",
+    "bengali": "bn-IN",
+    "gujarati": "gu-IN",
+    "punjabi": "pa-IN",
+    "odia": "od-IN",
+    "english": "en-IN",
+}
+
 
 @dataclass
 class VoiceResult:
@@ -93,6 +107,15 @@ def build_agent_payload(db: Session, org_id: str) -> Dict[str, Any]:
     voice = ((cfg.voice_id if cfg else "") or "").strip().lower().split(" ")[0]
     if voice in ALLOWED_VOICES:
         agent["voice"] = voice
+
+    lang_raw = ((cfg.language if cfg else "") or "").lower()
+    mapped_lang = "te-IN"
+    for k, v in LANGUAGE_CODE_MAP.items():
+        if k in lang_raw or v.lower() in lang_raw:
+            mapped_lang = v
+            break
+    agent["language_mode"] = mapped_lang
+
     return {"name": org.name[:255], "agent": agent}
 
 
@@ -123,6 +146,7 @@ async def dial_lead(
     project: Optional[str],
     source: Optional[str],
     consent_text: str,
+    language_mode: Optional[str] = None,
 ) -> VoiceResult:
     """POST /crm/v1/dial. Never raises; returns the result (2xx = queued or already queued)."""
     body = {
@@ -134,6 +158,8 @@ async def dial_lead(
         "source": (source or "crm")[:100],
         "consent_text": consent_text[:2000],
     }
+    if language_mode:
+        body["language_mode"] = language_mode
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(f"{settings.VOICE_PLATFORM_URL}/crm/v1/dial", json=body, headers=_headers())

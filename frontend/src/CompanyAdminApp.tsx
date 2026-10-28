@@ -12,6 +12,8 @@ import {
   ChevronRight,
   ChevronDown,
   FolderOpen,
+  GraduationCap,
+  LogIn,
   LogOut,
   LayoutGrid,
   Inbox,
@@ -231,8 +233,8 @@ export function CompanyAdminApp() {
   }, []);
 
   const handleSwitchToClientWorkspace = (_orgId: string) => {
-    // Open client dashboard on port 3000
-    window.open(`http://localhost:3000`, '_blank');
+    // Open client dashboard
+    window.location.href = '/login';
   };
 
   const renderPageContent = () => {
@@ -638,6 +640,19 @@ export function CompanyAdminApp() {
             )}
           </button>
 
+          {/* Quick link to Client Portal Login */}
+          <a
+            href="/login"
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium text-emerald-400 hover:text-emerald-300 hover:bg-emerald-950/40 border border-emerald-500/20 transition mt-2 ${
+              isSidebarCollapsed ? 'justify-center px-0' : ''
+            }`}
+            title="Open Client Portal Login"
+          >
+            <LogIn className="w-4 h-4 shrink-0" />
+            {!isSidebarCollapsed && (
+              <span className="truncate flex-1 text-left font-semibold">Client Portal Login ➔</span>
+            )}
+          </a>
         </div>
 
         {/* Footer — profile gear opens profile only (no Settings nav item) */}

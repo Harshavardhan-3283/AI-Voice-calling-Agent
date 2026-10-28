@@ -75,6 +75,7 @@ class LeadBase(BaseModel):
     requirement: Optional[str] = None
     source: str = "Website Form"
     status: str = "NEW"
+    preferred_language: Optional[str] = None
     custom_fields: Dict[str, Any] = Field(default_factory=dict)
 
 class LeadCreate(LeadBase):
@@ -88,6 +89,7 @@ class LeadUpdate(BaseModel):
     requirement: Optional[str] = None
     source: Optional[str] = None
     status: Optional[str] = None
+    preferred_language: Optional[str] = None
     custom_fields: Optional[Dict[str, Any]] = None
 
 class LeadOut(LeadBase, BaseSchema):
@@ -167,6 +169,9 @@ class CallSessionOut(BaseSchema):
     platform_source: Optional[str] = None
     form_submission_id: Optional[str] = None
     idempotency_key: Optional[str] = None
+    voice_call_id: Optional[str] = None
+    voice_snapshot: Optional[Dict[str, Any]] = None
+    voice_snapshot_at: Optional[datetime] = None
     started_at: datetime
     answered_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
@@ -177,6 +182,7 @@ class CallSessionOut(BaseSchema):
     outcome: str
     recording_id: Optional[str] = None
     ai_participated: bool
+    language: Optional[str] = None
     created_at: datetime
     # Retry tracking (Busy, Not Answered, Call Failed, Connection Issue)
     original_call_id: Optional[str] = None

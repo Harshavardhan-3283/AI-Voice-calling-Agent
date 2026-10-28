@@ -145,7 +145,7 @@ The commit `ddd7598` "Voice agent integration: API keys, business profile, publi
 
 | Missing on CRM `main` | Effect |
 |---|---|
-| `class ApiKey` and `class DncAuditLog` in `backend/app/models/models.py` | `public_leads.py` and `schema_migrate.py` import `ApiKey`, so the CRM backend is expected to fail at startup with an ImportError |
+| `class ApiKey`, `DncAuditLog`, `BusinessProfile`, `BusinessProfileProject` and `CrmProfileVersion` in `backend/app/models/models.py` | `business_profile.py`, `api_keys.py`, `public_leads.py`, `voice_events.py` and `schema_migrate.py` import them, so the CRM backend **fails at startup** (confirmed 2026-10-28: `ImportError: cannot import name 'BusinessProfile'`) |
 | `VOICE_PLATFORM_ENABLED`, `VOICE_API_URL`, `VOICE_SERVICE_KEY`, `VOICE_ORG_ID`, `VOICE_TIMEOUT_SECONDS` in `backend/app/core/config.py` | `voice_service_client.py` reads them, so instant calls and training-concept sync to this platform fail. Because `VOICE_SERVICE_KEY` is missing, `voice_events.py` also checks signatures against its hardcoded fallback secret, so signed voice events from this platform are rejected |
 | 9 functions in `frontend/src/services/api.ts`: `getBusinessProfile`, `saveBusinessProfile`, `publishBusinessProfile`, `generateProfileDraft`, `getProfileVersionHistory`, `rollbackProfileVersion`, `previewProfileKnowledge`, `getTrainingRoom`, `saveTrainingConcept` | The new pages call functions that do not exist (type-check fails) |
 | Import and route for `VoiceAgentKnowledgePage` in `frontend/src/App.tsx` | Business Profile page is unreachable |

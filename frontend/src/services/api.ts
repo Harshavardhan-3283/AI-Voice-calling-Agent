@@ -12,8 +12,11 @@ import {
   FirebaseStatus,
   FirestoreSyncResult,
   Application,
-  ApplicationDetail
+  ApplicationDetail,
+  ApiKeyItem,
+  AutoCallSettings
 } from '../types';
+import { getClientOrganizationId } from './clientContext';
 
 import { getApiProjectId } from './clientContext';
 import { authGet, authRemove } from './sessionVault';
@@ -361,6 +364,22 @@ export const api = {
       format: string;
       duration_seconds: number;
     }>(`${API_BASE}/calls/${callId}/recording`),
+  getRecordingPlaybackUrl: async (callId: string): Promise<{ url: string; revokeWhenDone: boolean }> => {
+    let response: Response;
+    try {
+      const recUrl = `${API_BASE}/calls/${callId}/recording`;
+      response = await fetch(recUrl, { headers: authHeaders(recUrl) });
+    } catch {
+      throw new Error('Cannot reach API.');
+    }
+    if (!response.ok) throw new Error(response.status === 404 ? 'No recording for this call' : 'Recording unavailable');
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.startsWith('audio/')) {
+      return { url: URL.createObjectURL(await response.blob()), revokeWhenDone: true };
+    }
+    const legacy = await response.json() as { playback_url: string };
+    return { url: legacy.playback_url, revokeWhenDone: false };
+  },
 
   // Leads
   getLeads: (params?: { status?: string; search?: string; project_id?: string }) => {
@@ -379,6 +398,17 @@ export const api = {
     fetchJson<Lead>(`${API_BASE}/leads`, {
       method: 'POST',
       body: JSON.stringify({ project_id: getApiProjectId(), ...lead }),
+    }),
+  bulkImportLeads: (payload: { leads: any[]; queue_calls?: boolean; batch_id?: string; language?: string }) =>
+    fetchJson<{
+      success: boolean;
+      batch_id: string;
+      imported_count: number;
+      queued_for_call: number;
+      message: string;
+    }>(`${API_BASE}/leads/bulk-import`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   // Appointments
@@ -460,10 +490,15 @@ export const api = {
     target_goal?: string;
     voice_speaker?: string;
     dialect?: string;
+    preferred_language?: string;
+    language_mode?: string;
     organization_id?: string;
     call_source?: 'INSTANT_MANUAL' | 'INSTANT_AUTO';
     platform_source?: string;
     event_id?: string;
+    consent_given?: boolean;
+    consent_text?: string;
+    consent_captured_by?: string;
   }) =>
     fetchJson<any>(`${API_BASE}/leads/instant-call`, {
       method: 'POST',
@@ -713,6 +748,34 @@ export const api = {
     >(withProject(`${API_BASE}/agent/training`), {
       method: 'PUT',
       body: JSON.stringify({ concept, ...(profile || {}) }),
+    });
+  },
+
+  getTrainingRoom: async () => {
+    return await fetchJson<import('../types').TrainingRoomCompany[]>(
+      `${API_BASE}/company/training-room`
+    );
+  },
+
+  getTrainingConcept: async (orgId: string) => {
+    return await fetchJson<import('../types').TrainingRoomCompany>(
+      `${API_BASE}/company/training-room/${orgId}`
+    );
+  },
+
+  saveTrainingConcept: async (orgId: string, concept: string) => {
+    return await fetchJson<{
+      success: boolean;
+      id: string;
+      client_id: string;
+      business_name: string;
+      concept: string;
+      has_concept: boolean;
+      updated_at?: string;
+      message: string;
+    }>(`${API_BASE}/company/training-room/${orgId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ concept }),
     });
   },
 
@@ -1074,5 +1137,114 @@ export const api = {
     );
   },
 
+  // Voice Agent Business Profile & Knowledge Pack (Prompt 27)
+  getBusinessProfile: async () => {
+    return fetchJson<any>(`${API_BASE}/business-profile`);
+  },
+
+  saveBusinessProfile: async (data: any) => {
+    return fetchJson<any>(`${API_BASE}/business-profile`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
+  generateProfileDraft: async (data?: any) => {
+    return fetchJson<any>(`${API_BASE}/business-profile/draft`, {
+      method: 'POST',
+      body: data ? JSON.stringify(data) : undefined,
+    });
+  },
+
+  publishBusinessProfile: async (approvalConfirmed: boolean) => {
+    return fetchJson<any>(`${API_BASE}/business-profile/publish`, {
+      method: 'POST',
+      body: JSON.stringify({ approval_confirmed: approvalConfirmed }),
+    });
+  },
+
+  getProfileVersionHistory: async () => {
+    return fetchJson<any[]>(`${API_BASE}/business-profile/history`);
+  },
+
+  rollbackProfileVersion: async (version: number) => {
+    return fetchJson<any>(`${API_BASE}/business-profile/rollback`, {
+      method: 'POST',
+      body: JSON.stringify({ version }),
+    });
+  },
+
+  previewProfileKnowledge: async () => {
+    return fetchJson<any>(`${API_BASE}/business-profile/preview`);
+  },
+
+  // API Keys & Website Intake (Prompt 28)
+  getApiKeys: async () => {
+    return fetchJson<ApiKeyItem[]>(`${API_BASE}/api-keys`);
+  },
+
+  createApiKey: async (payload: {
+    name: string;
+    key_type: 'secret' | 'publishable';
+    allowed_origins: string[];
+    scopes?: string[];
+  }) => {
+    return fetchJson<ApiKeyItem & { raw_key: string }>(`${API_BASE}/api-keys`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateApiKey: async (id: string, payload: { name?: string; allowed_origins?: string[] }) => {
+    return fetchJson<ApiKeyItem>(`${API_BASE}/api-keys/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  revokeApiKey: async (id: string) => {
+    return fetchJson<ApiKeyItem>(`${API_BASE}/api-keys/${id}/revoke`, {
+      method: 'POST',
+    });
+  },
+
+  rotateApiKey: async (id: string) => {
+    return fetchJson<ApiKeyItem & { raw_key: string }>(`${API_BASE}/api-keys/${id}/rotate`, {
+      method: 'POST',
+    });
+  },
+
+  getAutoCallSettings: async () => {
+    return fetchJson<AutoCallSettings>(`${API_BASE}/api-keys/settings/auto-call`);
+  },
+
+  updateAutoCallSettings: async (payload: Partial<AutoCallSettings>) => {
+    return fetchJson<AutoCallSettings>(`${API_BASE}/api-keys/settings/auto-call`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  submitPublicLead: async (
+    payload: {
+      name: string;
+      phone: string;
+      email?: string;
+      notes?: string;
+      consent_given: boolean;
+      consent_text: string;
+      source_url?: string;
+      hp?: string;
+    },
+    apiKey: string
+  ) => {
+    return fetchJson<any>(`${API_BASE}/public/leads`, {
+      method: 'POST',
+      headers: {
+        'X-Api-Key': apiKey,
+      },
+      body: JSON.stringify(payload),
+    });
+  },
 };
 

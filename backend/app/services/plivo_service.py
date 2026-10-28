@@ -32,7 +32,8 @@ class PlivoService:
             clean_phone = f"+91{clean_phone}"
 
         if not self.is_configured():
-            logger.info(f"[Plivo Simulator] Dispatching simulated call to {clean_phone}")
+            masked_phone = f"***{clean_phone[-4:]}" if len(clean_phone) >= 4 else "****"
+            logger.info(f"[Plivo Simulator] Dispatching simulated call to {masked_phone}")
             return {
                 "success": True,
                 "mode": "simulated",

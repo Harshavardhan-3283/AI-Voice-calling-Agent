@@ -28,6 +28,17 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timerRef = useRef<any>(null);
 
+  // Reset player state whenever the recording URL or call code changes
+  useEffect(() => {
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setAudioError(false);
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+  }, [recordingUrl, callCode]);
+
   const totalDuration = durationSeconds > 0 ? durationSeconds : 222;
 
   // Format seconds to mm:ss
@@ -121,9 +132,14 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   const handleDownload = () => {
     if (recordingUrl) {
-      window.open(recordingUrl, '_blank');
+      const a = document.createElement('a');
+      a.href = recordingUrl;
+      a.download = `${callCode || 'recording'}.wav`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
     } else {
-      alert(`Downloading audio recording for ${callCode}`);
+      alert(`No recording available to download for ${callCode}`);
     }
   };
 

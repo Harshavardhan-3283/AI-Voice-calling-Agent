@@ -8,15 +8,24 @@ import {
   Clock,
   Filter,
   RefreshCw,
-  Plus
+  Plus,
+  ShieldCheck,
+  AlertCircle,
+  X,
+  FileText,
+  Hash,
+  Info,
+  Slash,
+  Upload,
 } from 'lucide-react';
 import { Lead } from '../types';
 import { api } from '../services/api';
 import { CallStatusBadge } from '../components/calls/CallStatusBadge';
 import { requireTrimmed, validatePhoneField, validateEmailField } from '../utils/validation';
+import { SUPPORTED_LANGUAGES, findLanguage } from '../utils/languages';
 
 interface LeadsPageProps {
-  onSelectLead: (leadId: string) => void;
+  onSelectLead?: (leadId: string) => void;
 }
 
 export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
@@ -25,6 +34,8 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
+
   const [newLead, setNewLead] = useState({
     name: '',
     phone: '',
@@ -32,7 +43,16 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
     company: '',
     requirement: '',
     source: 'Website Form',
+    preferred_language: '',
   });
+
+  // Bulk import state
+  const [showBulkModal, setShowBulkModal] = useState(false);
+  const [bulkLanguage, setBulkLanguage] = useState('');
+  const [bulkQueueCalls, setBulkQueueCalls] = useState(true);
+  const [bulkCsvText, setBulkCsvText] = useState('');
+  const [bulkImporting, setBulkImporting] = useState(false);
+  const [bulkResult, setBulkResult] = useState<string | null>(null);
 
   const leadStatuses = [
     { id: 'ALL', label: 'All Leads' },
@@ -81,9 +101,59 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
         company: '',
         requirement: '',
         source: 'Website Form',
+        preferred_language: '',
       });
       loadLeads();
     });
+  };
+
+  const handleBulkImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bulkCsvText.trim()) return;
+
+    setBulkImporting(true);
+    setBulkResult(null);
+    try {
+      const lines = bulkCsvText.trim().split('\n');
+      const parsedLeads = lines.map((line, idx) => {
+        const parts = line.split(',').map((p) => p.trim());
+        const name = parts[0] || `Lead ${idx + 1}`;
+        const phone = parts[1] || '';
+        const requirement = parts[2] || 'Inquiry';
+        const leadLang = parts[3] || bulkLanguage || undefined;
+        return {
+          name,
+          phone,
+          requirement,
+          language: leadLang,
+          preferred_language: leadLang,
+        };
+      }).filter((l) => l.phone.length >= 10);
+
+      if (parsedLeads.length === 0) {
+        setBulkResult('No valid leads found. Please check phone numbers (min 10 digits).');
+        setBulkImporting(false);
+        return;
+      }
+
+      const res = await api.bulkImportLeads({
+        leads: parsedLeads,
+        queue_calls: bulkQueueCalls,
+        language: bulkLanguage || undefined,
+      });
+
+      setBulkResult(`Success! Imported ${res.imported_count} leads. ${res.queued_for_call} queued for calls in ${bulkLanguage ? findLanguage(bulkLanguage).name : 'default language'}.`);
+      setBulkCsvText('');
+      loadLeads();
+      setTimeout(() => {
+        setShowBulkModal(false);
+        setBulkResult(null);
+      }, 3000);
+    } catch (err: any) {
+      setBulkResult(`Error: ${err.message || 'Bulk import failed'}`);
+    } finally {
+      setBulkImporting(false);
+    }
   };
 
   const getStatusBadge = (status: string) => {
@@ -105,6 +175,58 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
     }
   };
 
+  const renderCallStatusBadge = (lead: Lead) => {
+    const rawStatus = (lead.call_status || '').toUpperCase();
+    if (!rawStatus || rawStatus === 'IDLE') {
+      if (lead.last_call_status) {
+        return <CallStatusBadge status={lead.last_call_status} size="sm" />;
+      }
+      return <span className="text-zinc-400 font-mono text-[11px]">Idle</span>;
+    }
+
+    switch (rawStatus) {
+      case 'QUEUED':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+            <Clock className="w-3 h-3 text-amber-600 animate-pulse" /> Queued
+          </span>
+        );
+      case 'DISPATCHED':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-800 border border-blue-200">
+            <PhoneCall className="w-3 h-3 text-blue-600 animate-bounce" /> Calling...
+          </span>
+        );
+      case 'COMPLETED':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+            <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Completed
+          </span>
+        );
+      case 'FAILED':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-800 border border-rose-200">
+            <AlertCircle className="w-3 h-3 text-rose-600" /> Failed
+          </span>
+        );
+      case 'SKIPPED':
+        return (
+          <div className="flex flex-col">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-100 text-zinc-700 border border-zinc-200 w-fit">
+              <Slash className="w-2.5 h-2.5 text-zinc-500" /> Skipped
+            </span>
+            {lead.call_skip_reason && (
+              <span className="text-[10px] text-zinc-500 font-mono mt-0.5" title={lead.call_skip_reason}>
+                {lead.call_skip_reason.replace(/_/g, ' ')}
+              </span>
+            )}
+          </div>
+        );
+      default:
+        return <span className="text-zinc-600 text-[11px] font-medium">{rawStatus}</span>;
+    }
+  };
+
   return (
     <div className="space-y-6 pb-12">
       {/* Header Bar */}
@@ -114,17 +236,26 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
             Leads & Voice Calling Attempts
           </h2>
           <p className="text-xs text-zinc-600 mt-0.5">
-            Every call attempt is recorded cleanly per lead with full chronological timeline tracking
+            Every website form submission and manual lead is tracked with proof of consent and automated AI calling status.
           </p>
         </div>
 
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-sm"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add New Lead</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowBulkModal(true)}
+            className="px-3.5 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 rounded-xl text-xs font-semibold flex items-center gap-2 transition border border-zinc-200/80 shadow-xs"
+          >
+            <Upload className="w-4 h-4 text-zinc-600" />
+            <span>Bulk Import (Multilingual)</span>
+          </button>
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add New Lead</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter Tabs & Search */}
@@ -177,8 +308,8 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
                 <th className="py-3 px-4">Lead</th>
                 <th className="py-3 px-4">Phone</th>
                 <th className="py-3 px-4">Source</th>
-                <th className="py-3 px-4 text-center">AI Calls</th>
-                <th className="py-3 px-4">Last Call Status</th>
+                <th className="py-3 px-4">Call Dispatch</th>
+                <th className="py-3 px-4">Consent</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4 text-center">Appointment</th>
               </tr>
@@ -200,7 +331,10 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
                 leads.map((lead) => (
                   <tr
                     key={lead.id}
-                    onClick={() => onSelectLead(lead.id)}
+                    onClick={() => {
+                      setSelectedLead(lead);
+                      if (onSelectLead) onSelectLead(lead.id);
+                    }}
                     className="hover:bg-zinc-50/80 cursor-pointer transition group"
                   >
                     <td className="py-3.5 px-4">
@@ -220,15 +354,21 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
                       </span>
                     </td>
 
-                    <td className="py-3.5 px-4 text-center font-mono font-bold text-zinc-800">
-                      {lead.total_calls_count || 1}
+                    <td className="py-3.5 px-4">
+                      {renderCallStatusBadge(lead)}
                     </td>
 
                     <td className="py-3.5 px-4">
-                      {lead.last_call_status ? (
-                        <CallStatusBadge status={lead.last_call_status} size="sm" />
+                      {lead.consent_given ? (
+                        <span
+                          className="inline-flex items-center gap-1 text-[11px] text-emerald-800 font-semibold"
+                          title={lead.consent_text || 'Consent captured'}
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>Verified</span>
+                        </span>
                       ) : (
-                        <span className="text-zinc-600 font-mono text-xs">No calls yet</span>
+                        <span className="text-zinc-400 text-[11px]">—</span>
                       )}
                     </td>
 
@@ -254,6 +394,112 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
           </table>
         </div>
       </div>
+
+      {/* Lead Details & Proof of Consent Drawer */}
+      {selectedLead && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-modal border border-zinc-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-zinc-900">{selectedLead.name}</h3>
+                <p className="text-xs text-zinc-500 font-mono">{selectedLead.phone}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedLead(null)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Quick Stats Grid */}
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200">
+                <span className="text-[10px] uppercase font-semibold text-zinc-400 tracking-wider block mb-1">
+                  Call Status
+                </span>
+                <div>{renderCallStatusBadge(selectedLead)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200">
+                <span className="text-[10px] uppercase font-semibold text-zinc-400 tracking-wider block mb-1">
+                  Lead Status
+                </span>
+                <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${getStatusBadge(selectedLead.status)}`}>
+                  {selectedLead.status.replace(/_/g, ' ')}
+                </span>
+              </div>
+            </div>
+
+            {/* Proof of Consent Card */}
+            <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-2.5">
+              <div className="flex items-center gap-2 text-emerald-900 font-bold text-xs">
+                <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                Proof of Consent (TRAI & Digital Personal Data Protection)
+              </div>
+
+              <div className="text-xs text-zinc-800 space-y-1">
+                <div>
+                  <span className="font-semibold text-zinc-600">Consent Given: </span>
+                  <span className={selectedLead.consent_given ? 'text-emerald-700 font-bold' : 'text-zinc-500'}>
+                    {selectedLead.consent_given ? 'YES (Confirmed by submitter)' : 'Not captured'}
+                  </span>
+                </div>
+                {selectedLead.consent_timestamp && (
+                  <div>
+                    <span className="font-semibold text-zinc-600">Captured At: </span>
+                    <span className="font-mono text-[11px] text-zinc-700">
+                      {new Date(selectedLead.consent_timestamp).toLocaleString()}
+                    </span>
+                  </div>
+                )}
+                {selectedLead.consent_source && (
+                  <div>
+                    <span className="font-semibold text-zinc-600">Source: </span>
+                    <span className="font-mono text-[11px] text-zinc-700">{selectedLead.consent_source}</span>
+                  </div>
+                )}
+                {selectedLead.consent_proof_hash && (
+                  <div>
+                    <span className="font-semibold text-zinc-600">Proof Hash (SHA-256): </span>
+                    <div className="font-mono text-[10px] text-zinc-600 bg-white p-1.5 rounded border border-emerald-200 break-all select-all mt-0.5">
+                      {selectedLead.consent_proof_hash}
+                    </div>
+                  </div>
+                )}
+                {selectedLead.consent_text && (
+                  <div className="pt-1 border-t border-emerald-200/60 mt-2">
+                    <span className="font-semibold text-zinc-600 block mb-0.5">Consent Statement:</span>
+                    <p className="text-[11px] text-zinc-800 bg-white p-2 rounded border border-emerald-200 italic">
+                      "{selectedLead.consent_text}"
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Notes / Requirement */}
+            {selectedLead.requirement && (
+              <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 text-xs">
+                <span className="text-[10px] uppercase font-semibold text-zinc-400 tracking-wider block mb-1">
+                  Requirement / Notes
+                </span>
+                <p className="text-zinc-800">{selectedLead.requirement}</p>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setSelectedLead(null)}
+                className="px-4 py-2 bg-zinc-900 text-white rounded-xl text-xs font-semibold"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Create Lead Modal */}
       {showAddModal && (
@@ -303,23 +549,143 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
                   value={newLead.requirement}
                   onChange={(e) => setNewLead({ ...newLead, requirement: e.target.value })}
                   className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
-                  placeholder="e.g. E-Commerce Website Development"
+                  placeholder="e.g. 3BHK East Facing"
                 />
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-zinc-700 block mb-1">Preferred Spoken Language</label>
+                <select
+                  value={newLead.preferred_language}
+                  onChange={(e) => setNewLead({ ...newLead, preferred_language: e.target.value })}
+                  className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 bg-white"
+                >
+                  <option value="">Default (Agent Language)</option>
+                  {SUPPORTED_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-zinc-500 mt-1">
+                  Agent will speak in this language when calling this lead.
+                </p>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-100">
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="px-3.5 py-1.5 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-600 hover:bg-zinc-50"
+                  className="px-3 py-2 text-xs text-zinc-600 hover:text-zinc-900"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded-lg bg-zinc-900 text-white text-xs font-semibold hover:bg-zinc-800"
+                  className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold shadow-sm transition"
                 >
                   Save Lead
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Bulk Import Modal */}
+      {showBulkModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-modal border border-zinc-200">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-base font-bold text-zinc-900">Bulk Import Leads (Multilingual)</h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Configure batch spoken language (e.g. Telugu for 100 people, Hindi for 100, or Kannada).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBulkModal(false)}
+                className="text-zinc-400 hover:text-zinc-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleBulkImport} className="space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-zinc-700 block mb-1">
+                  Batch Call Language (Optional)
+                </label>
+                <select
+                  value={bulkLanguage}
+                  onChange={(e) => setBulkLanguage(e.target.value)}
+                  className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 bg-white font-medium"
+                >
+                  <option value="">Default (Agent Company Default Language)</option>
+                  {SUPPORTED_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      Batch: {l.name} ({l.nativeName})
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-zinc-500 mt-1">
+                  Applies to all leads in this batch unless individual lead row has a language column.
+                </p>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-zinc-700 block mb-1">
+                  Leads Data (CSV format: Name, Phone, Requirement, Language)
+                </label>
+                <textarea
+                  rows={6}
+                  required
+                  value={bulkCsvText}
+                  onChange={(e) => setBulkCsvText(e.target.value)}
+                  className="w-full text-xs font-mono px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
+                  placeholder={`Ravi Kumar, +919848012345, 3BHK East Facing, te-IN\nSuresh Sharma, +919876543210, 2BHK Inquiry, hi-IN\nAnand Rao, +919123456789, Commercial Plot, kn-IN`}
+                />
+                <p className="text-[10px] text-zinc-500 mt-1">
+                  Format: Name, Phone, Requirement (optional), Language code (optional: te-IN, hi-IN, kn-IN, etc.)
+                </p>
+              </div>
+
+              <label className="flex items-center gap-2 cursor-pointer text-xs text-zinc-700">
+                <input
+                  type="checkbox"
+                  checked={bulkQueueCalls}
+                  onChange={(e) => setBulkQueueCalls(e.target.checked)}
+                  className="rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
+                />
+                <span className="font-medium">Automatically queue outbound AI calls for these leads</span>
+              </label>
+
+              {bulkResult && (
+                <div
+                  className={`p-3 rounded-lg text-xs font-medium ${
+                    bulkResult.startsWith('Success')
+                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      : 'bg-rose-50 text-rose-800 border border-rose-200'
+                  }`}
+                >
+                  {bulkResult}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-100">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkModal(false)}
+                  className="px-3.5 py-2 text-xs text-zinc-600 hover:text-zinc-900 font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={bulkImporting}
+                  className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold shadow-sm transition disabled:opacity-50"
+                >
+                  {bulkImporting ? 'Importing...' : 'Start Batch Import & Calling'}
                 </button>
               </div>
             </form>

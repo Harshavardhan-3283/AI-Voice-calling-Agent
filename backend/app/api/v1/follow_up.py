@@ -178,9 +178,11 @@ async def whatsapp_webhook_events(
                 for message in value.get("messages") or []:
                     text = ((message.get("text") or {}).get("body") or "").strip().upper()
                     if text in ("STOP", "UNSUBSCRIBE", "CANCEL", "OPTOUT"):
+                        raw_from = str(message.get("from") or "")
+                        masked_from = f"***{raw_from[-4:]}" if len(raw_from) >= 4 else "****"
                         logger.info(
                             "[FollowUp] Opt-out keyword from %s",
-                            message.get("from"),
+                            masked_from,
                         )
     except Exception:
         logger.exception("[FollowUp] WhatsApp webhook processing error")

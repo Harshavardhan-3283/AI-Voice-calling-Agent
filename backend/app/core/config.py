@@ -3,7 +3,7 @@ import logging
 import os
 import secrets
 from pathlib import Path
-from typing import List
+from typing import Any, List, Optional
 from pydantic import BaseModel
 
 # Load .env if present (root and backend folders)
@@ -53,8 +53,12 @@ class Settings(BaseModel):
     # Secret Key for JWT and authenticated signed recording tokens
     # No default: production refuses to start without it (check_startup_settings);
     # development gets a random per-process key (logins reset on restart) with a warning.
-    SECRET_KEY: str = os.getenv("SECRET_KEY") or _DEV_RANDOM_SECRET
-    APP_ENV: str = (os.getenv("APP_ENV") or "development").strip().lower()
+    SECRET_KEY: str = os.getenv("SECRET_KEY") or (
+        _DEV_RANDOM_SECRET
+        if (os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "development").strip().lower() == "development"
+        else ""
+    )
+    APP_ENV: str = (os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "development").strip().lower()
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
     FRONTEND_CLIENT_URL: str = os.getenv("FRONTEND_CLIENT_URL", "http://localhost:3000")
     FRONTEND_ADMIN_URL: str = os.getenv("FRONTEND_ADMIN_URL", "http://localhost:3001")
@@ -68,6 +72,16 @@ class Settings(BaseModel):
     # the voice platform's CRM API (/crm/v1) instead of the built-in simulator.
     VOICE_PLATFORM_URL: str = (os.getenv("VOICE_PLATFORM_URL") or "").rstrip("/")
     VOICE_PLATFORM_TOKEN: str = os.getenv("VOICE_PLATFORM_TOKEN", "")
+    # Service-to-service instant-call integration.  This is deliberately separate
+    # from the legacy /crm/v1 integration above, so existing simulator behaviour
+    # remains unchanged until a CRM owner explicitly enables it.
+    VOICE_PLATFORM_ENABLED: bool = os.getenv("VOICE_PLATFORM_ENABLED", "false").lower() in (
+        "true", "1", "yes"
+    )
+    VOICE_API_URL: str = (os.getenv("VOICE_API_URL") or "").rstrip("/")
+    VOICE_SERVICE_KEY: str = os.getenv("VOICE_SERVICE_KEY", "")
+    VOICE_ORG_ID: str = os.getenv("VOICE_ORG_ID", "")
+    VOICE_TIMEOUT_SECONDS: float = float(os.getenv("VOICE_TIMEOUT_SECONDS", "8") or "8")
     # Background outbound call queue worker
     CALL_QUEUE_WORKER_ENABLED: bool = os.getenv("CALL_QUEUE_WORKER_ENABLED", "true").lower() in (
         "true",
@@ -155,13 +169,33 @@ def production_problems(s: "Settings" = settings, env: "os._Environ[str] | dict"
     return problems
 
 
-def check_startup_settings(s: "Settings" = settings) -> None:
-    """Refuses to start in production with unsafe settings; warns in development."""
-    if s.APP_ENV == "production":
-        problems = production_problems(s)
-        if problems:
-            raise RuntimeError("Refusing to start with APP_ENV=production. Fix: " + "; ".join(problems))
-        if s.DATABASE_URL.startswith("sqlite"):
-            _logger.warning("[config] APP_ENV=production with SQLite; use PostgreSQL (DATABASE_URL)")
-    elif not (os.getenv("SECRET_KEY") or "").strip():
-        _logger.warning("[config] SECRET_KEY not set: using a random key for this process (logins reset on restart)")
+def check_startup_settings(s: "Settings" = settings, env: "Optional[Any]" = None) -> None:
+    """Refuses to start outside development with unsafe or missing secrets."""
+    if env is None:
+        env = os.environ
+    env_name = (
+        env.get("ENVIRONMENT")
+        or env.get("APP_ENV")
+        or getattr(s, "APP_ENV", "development")
+    ).strip().lower()
+
+    if env_name != "development":
+        secret_from_env = (env.get("SECRET_KEY") or getattr(s, "SECRET_KEY", "") or "").strip()
+        if not secret_from_env or len(secret_from_env) < 32 or is_leaked_default(secret_from_env):
+            raise RuntimeError(
+                f"Refusing to start in {env_name}: SECRET_KEY is missing, shorter than 32 characters, or a former default secret."
+            )
+        admin_pwd = (env.get("ADMIN_BOOTSTRAP_PASSWORD") or "").strip()
+        if admin_pwd and (len(admin_pwd) < 12 or is_leaked_default(admin_pwd)):
+            raise RuntimeError(
+                f"Refusing to start in {env_name}: ADMIN_BOOTSTRAP_PASSWORD is too short (min 12 chars) or a former default password."
+            )
+        if env_name == "production":
+            problems = production_problems(s, env)
+            if problems:
+                raise RuntimeError("Refusing to start with APP_ENV=production. Fix: " + "; ".join(problems))
+            if getattr(s, "DATABASE_URL", "").startswith("sqlite"):
+                _logger.warning("[config] APP_ENV=production with SQLite; use PostgreSQL (DATABASE_URL)")
+    else:
+        if not (env.get("SECRET_KEY") or "").strip():
+            _logger.info("[config] Development mode: Generated a random secret at start (logins reset on restart)")

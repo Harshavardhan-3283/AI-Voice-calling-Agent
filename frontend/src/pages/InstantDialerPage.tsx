@@ -34,6 +34,7 @@ import {
   phoneDigits,
   pickField,
 } from '../utils/excel';
+import { SUPPORTED_LANGUAGES } from '../utils/languages';
 
 interface InstantDialerPageProps {
   onSelectCall: (call: CallSession) => void;
@@ -187,6 +188,9 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const [city, setCity] = useState('Hyderabad');
   const [leadContext, setLeadContext] = useState('');
   const [targetGoal, setTargetGoal] = useState<string>('Book Site Visit');
+  const [selectedLanguage, setSelectedLanguage] = useState('');
+  const [bulkLanguage, setBulkLanguage] = useState('');
+  const [callConsent, setCallConsent] = useState(false);
   const [isCalling, setIsCalling] = useState(false);
   const [retryingCallId, setRetryingCallId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -350,6 +354,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 'requirement'
               ) || 'Bulk Excel upload',
             target_goal: pickField(row, 'target_goal', 'goal') || 'Book Site Visit',
+            language: pickField(row, 'language', 'lang', 'preferred_language', 'language_code'),
           };
         })
         .filter((l) => l.name && l.digits.length >= 10);
@@ -422,6 +427,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             organization_id: orgId,
             call_source: 'INSTANT_MANUAL',
             platform_source: 'Excel Upload',
+            preferred_language: (lead as any).language || bulkLanguage || undefined,
+            language_mode: (lead as any).language || bulkLanguage || undefined,
             event_id: eventId,
           });
           ok += 1;
@@ -479,8 +486,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       return;
     }
     const digits = phone.replace(/\D/g, '');
-    if (digits.length < 10 || digits.length > 15) {
-      setFormError('Enter a valid phone number (10–15 digits)');
+    if (!/^(?:91)?[6-9]\d{9}$/.test(digits)) {
+      setFormError('Enter a valid Indian mobile number');
       return;
     }
     if (email.trim()) {
@@ -492,6 +499,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     }
     if (!leadContext.trim()) {
       setFormError('Enquiry details are required');
+      return;
+    }
+    if (!callConsent) {
+      setFormError('Confirm call consent before placing an AI call');
       return;
     }
 
@@ -508,7 +519,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         organization_id: orgId,
         call_source: 'INSTANT_MANUAL',
         platform_source: 'Manual Dialer',
+        preferred_language: selectedLanguage || undefined,
+        language_mode: selectedLanguage || undefined,
         event_id: eventId,
+        consent_given: true,
+        consent_text: 'I confirm this person agreed to receive a call, including from an AI voice agent.',
+        consent_captured_by: 'CRM user',
       });
 
       setBanner(
@@ -522,6 +538,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     setPhone('');
     setEmail('');
     setLeadContext('');
+      setCallConsent(false);
       await loadCalls();
 
       if (result.call_id) {
@@ -611,6 +628,19 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               {bulkAllowed && (
                 <>
+              <select
+                value={bulkLanguage}
+                onChange={(e) => setBulkLanguage(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-zinc-200 text-zinc-700 bg-white text-[11px] font-medium focus:outline-none"
+                title="Batch Spoken Language (e.g., Telugu for 100 people, Hindi for 100, or Kannada)"
+              >
+                <option value="">Batch Language: Agent Default</option>
+                {SUPPORTED_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    Batch: {l.name} ({l.nativeName})
+                  </option>
+                ))}
+              </select>
                 <button
                   type="button"
                 onClick={downloadLeadTemplate}
@@ -704,6 +734,16 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 required
               />
                   </label>
+            <label className="md:col-span-2 flex items-start gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-3 text-sm text-zinc-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={callConsent}
+                onChange={(e) => setCallConsent(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-zinc-900"
+                required
+              />
+              <span>I confirm this person agreed to receive a call, including from an AI voice agent.</span>
+            </label>
             <label className="text-xs space-y-1">
               <span className="text-zinc-600 font-medium">Phone *</span>
                     <input
@@ -732,6 +772,21 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
               />
                   </label>
+            <label className="text-xs space-y-1">
+              <span className="text-zinc-600 font-medium">Spoken Language</span>
+              <select
+                value={selectedLanguage}
+                onChange={(e) => setSelectedLanguage(e.target.value)}
+                className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900 bg-white"
+              >
+                <option value="">Default (Agent Setting)</option>
+                {SUPPORTED_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="text-xs space-y-1 md:col-span-2">
               <span className="text-zinc-600 font-medium">Enquiry details *</span>
               <textarea

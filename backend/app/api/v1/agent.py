@@ -1,3 +1,4 @@
+import logging
 import time
 import uuid
 from datetime import datetime, timezone
@@ -10,10 +11,13 @@ from app.core.database import get_db
 from app.core.deps import require_client_org_id, get_current_user
 from app.models.models import AgentConfig, KnowledgeDocument, AuditLog, Organization, Project, User
 from app.services import voice_platform_service as voice_platform
+from app.services import voice_service_client
 from app.schemas.schemas import (
     AgentConfigOut, AgentConfigUpdate, KnowledgeDocumentOut, KnowledgeDocumentCreate
 )
 from app.services.project_service import resolve_write_project_id, validate_project_id
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -271,7 +275,7 @@ def get_my_training_concept(
 
 
 @router.put("/training")
-def save_my_training_concept(
+async def save_my_training_concept(
     payload: TrainingConceptPayload,
     project_id: Optional[str] = Query(None, description="Save as this project's own concept"),
     db: Session = Depends(get_db),
@@ -411,6 +415,25 @@ def save_my_training_concept(
     db.commit()
     if config:
         db.refresh(config)
+
+    # The voice platform keeps one concept per organization, so only the
+    # organization-level concept (All Projects) is pushed to it.
+    synced_to_voice = False
+    if s3 and config and pid is None and voice_service_client.is_enabled():
+        sync_res = await voice_service_client.sync_training_concept(
+            {
+                "org_id": org_id,
+                "company_name": org.name if org else "",
+                "business_type": (org.industry if org else None) or "General Business",
+                "agent_name": config.name or "మాయ",
+                "concept": concept,
+            },
+            org_id=org_id,
+        )
+        synced_to_voice = sync_res.ok
+        if not sync_res.ok:
+            logger.warning("[training] Voice platform sync failed: %s", sync_res.error)
+
     view = _training_view(db, org_id, pid, config)
     view.update({
         "success": True,
@@ -420,6 +443,7 @@ def save_my_training_concept(
             "step2": s2,
             "step3": s3,
         },
+        "synced_with_voice_platform": synced_to_voice,
     })
     return view
 

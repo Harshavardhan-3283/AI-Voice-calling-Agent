@@ -150,6 +150,13 @@ def pause_campaign(
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
 ) -> Dict[str, Any]:
+    count = (
+        db.query(CallJob)
+        .filter(CallJob.organization_id == org_id, CallJob.batch_id == campaign_id)
+        .count()
+    )
+    if count == 0:
+        raise HTTPException(status_code=404, detail="Campaign batch not found")
     rows = (
         db.query(CallJob)
         .filter(

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import Depends, HTTPException, Query, status
+from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ _bearer = HTTPBearer(auto_error=False)
 
 
 def get_current_user(
+    request: Request = None,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
     db: Session = Depends(get_db),
 ) -> User:
@@ -34,9 +35,44 @@ def get_current_user(
         )
 
     if payload.get("type") == "admin_access":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin token cannot access client portal APIs",
+        admin_id = payload.get("sub")
+        if not admin_id:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid admin token")
+        admin = db.query(AdminUser).filter(AdminUser.id == admin_id).first()
+        if not admin:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin not found")
+        if (admin.status or "").upper() != "ACTIVE":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin account deactivated")
+
+        # Admin acting on behalf of a client organization
+        req_org_id = None
+        if request is not None:
+            req_org_id = (
+                request.query_params.get("organization_id")
+                or request.headers.get("x-organization-id")
+                or request.headers.get("x-client-org-id")
+            )
+
+        target_org = None
+        if req_org_id and req_org_id not in ("ALL", ""):
+            target_org = db.query(Organization).filter(Organization.id == req_org_id).first()
+
+        if not target_org:
+            target_org = db.query(Organization).order_by(Organization.created_at.asc()).first()
+
+        target_org_id = target_org.id if target_org else "default"
+
+        # Check if an actual client user exists in this organization
+        client_user = db.query(User).filter(User.organization_id == target_org_id).first()
+        if client_user:
+            return client_user
+
+        return User(
+            id=f"admin_{admin.id}",
+            organization_id=target_org_id,
+            name=admin.name,
+            email=admin.email,
+            role="SUPER_ADMIN",
         )
 
     user_id = payload.get("sub")
@@ -53,13 +89,14 @@ def get_current_user(
 
 
 def get_current_user_optional(
+    request: Request = None,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
     db: Session = Depends(get_db),
 ) -> Optional[User]:
     if not credentials or not credentials.credentials:
         return None
     try:
-        return get_current_user(credentials=credentials, db=db)
+        return get_current_user(request=request, credentials=credentials, db=db)
     except HTTPException:
         return None
 
@@ -122,6 +159,7 @@ def _resolve_user_org(current_user: User) -> Optional[Organization]:
 
 
 def require_client_org_id(
+    request: Request = None,
     current_user: User = Depends(get_current_user),
     organization_id: Optional[str] = Query(
         None,
@@ -131,9 +169,27 @@ def require_client_org_id(
     """
     Force tenant isolation: organization comes from the JWT, never from the client.
     Spoofed organization_id values for another tenant are rejected.
+    Platform admins with admin access tokens can access any specified organization.
     Also blocks operational CRM APIs until subscription access is approved.
     """
+    token_header = request.headers.get("authorization", "") if request else ""
+    if "Bearer " in token_header:
+        try:
+            raw_token = token_header.split("Bearer ", 1)[1].strip()
+            payload = decode_access_token(raw_token)
+            if payload.get("type") == "admin_access":
+                if organization_id and organization_id not in ("ALL", ""):
+                    return organization_id
+                return current_user.organization_id
+        except Exception:
+            pass
+
     token_org = current_user.organization_id
+    if (current_user.role or "").upper() in ("SUPER_ADMIN", "ADMIN") and str(current_user.id).startswith("admin_"):
+        if organization_id and organization_id not in ("ALL", ""):
+            return organization_id
+        return token_org
+
     if organization_id and organization_id not in ("ALL", "", token_org):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

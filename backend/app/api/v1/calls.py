@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_client_org_id
@@ -11,6 +12,86 @@ from app.schemas.schemas import (
 )
 
 router = APIRouter()
+
+
+_FINAL_VOICE_STATUSES = {"completed", "failed", "busy", "no-answer", "no_answer", "blocked", "cancelled"}
+
+
+def _voice_turns(payload: dict) -> list[dict]:
+    transcript = payload.get("transcript") or {}
+    return transcript.get("turns") if isinstance(transcript, dict) and isinstance(transcript.get("turns"), list) else []
+
+
+def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
+    """Persist the final voice-owned result once; never make the browser a service client."""
+    status = str(payload.get("status") or call.status).upper()
+    call.status = status
+    call.outcome = str(payload.get("outcome") or call.outcome or "PENDING").upper()
+    duration = payload.get("duration_seconds", payload.get("duration"))
+    if isinstance(duration, (int, float)):
+        call.duration_seconds = max(0, int(duration))
+    if payload.get("final") or str(payload.get("status", "")).lower() in _FINAL_VOICE_STATUSES:
+        call.voice_snapshot = payload
+        call.voice_snapshot_at = datetime.now(timezone.utc)
+        call.ended_at = call.ended_at or datetime.now(timezone.utc)
+        for turn in _voice_turns(payload):
+            try:
+                seq = int(turn.get("seq"))
+            except (TypeError, ValueError):
+                continue
+            message_id = f"voice_{call.id}_{seq}"
+            message = db.query(ConversationMessage).filter(ConversationMessage.id == message_id).first()
+            if not message:
+                message = ConversationMessage(id=message_id, call_session_id=call.id)
+                db.add(message)
+            message.speaker = "AI" if str(turn.get("speaker", "")).lower() == "agent" else "LEAD"
+            message.text = str(turn.get("text") or "")
+            message.translation_en = None
+            message.start_time = float(turn.get("started_ms") or 0) / 1000
+            message.end_time = float(turn.get("ended_ms") or turn.get("started_ms") or 0) / 1000
+            message.language = "te-IN"
+        summary = payload.get("summary")
+        if summary:
+            intelligence = call.intelligence or CallOutcomeIntelligence(
+                id=f"intel_{call.id}", call_session_id=call.id, summary=str(summary)
+            )
+            intelligence.summary = str(summary)
+            intelligence.lead_quality = str(payload.get("lead_score") or intelligence.lead_quality or "Unknown")
+            if not call.intelligence:
+                db.add(intelligence)
+        booking = payload.get("booking")
+        if isinstance(booking, dict) and not db.query(Appointment).filter(Appointment.call_session_id == call.id).first():
+            raw_datetime = booking.get("datetime") or booking.get("scheduled_at")
+            try:
+                scheduled_at = datetime.fromisoformat(str(raw_datetime).replace("Z", "+00:00"))
+            except (TypeError, ValueError):
+                scheduled_at = None
+            if scheduled_at:
+                db.add(Appointment(
+                    id=f"voice_apt_{call.id}", organization_id=call.organization_id, lead_id=call.lead_id,
+                    call_session_id=call.id, title=str(booking.get("title") or "AI Site Visit"),
+                    scheduled_at=scheduled_at, appointment_source="AI_VOICE_AGENT", call_flow_source=call.call_source,
+                    notes=str(booking.get("notes") or "Booked by the voice platform."),
+                    location_or_link=str(booking.get("location") or "Site visit"),
+                ))
+    db.commit()
+
+
+def _voice_message_out(call: CallSession, turn: dict, index: int) -> ConversationMessageOut:
+    now = datetime.now(timezone.utc)
+    seq = turn.get("seq", index + 1)
+    return ConversationMessageOut(
+        id=f"voice_{call.id}_{seq}",
+        call_session_id=call.id,
+        speaker="AI" if str(turn.get("speaker", "")).lower() == "agent" else "LEAD",
+        text=str(turn.get("text") or ""),
+        translation_en=None,
+        start_time=float(turn.get("started_ms") or 0) / 1000,
+        end_time=float(turn.get("ended_ms") or turn.get("started_ms") or 0) / 1000,
+        confidence=1.0,
+        language="te-IN",
+        created_at=now,
+    )
 
 
 def _owned_call(db: Session, call_id: str, org_id: str) -> CallSession:
@@ -126,7 +207,31 @@ def get_call_details(
 ):
     call = _owned_call(db, call_id, org_id)
 
+    # The voice platform is authoritative while a feature-flagged call runs.
+    # Once final, a CRM snapshot is the source of later reads and remains
+    # available when the platform is temporarily offline.
+    live_turns = None
+    final_snapshot = bool(call.voice_snapshot) and str(call.status or "").lower() in _FINAL_VOICE_STATUSES
+    if call.voice_call_id and not final_snapshot:
+        from app.services import voice_service_client as voice_service
+
+        voice_result = voice_service.get_call(call.voice_call_id)
+        if voice_result.ok:
+            voice_final = bool(voice_result.data.get("final")) or str(voice_result.data.get("status", "")).lower() in _FINAL_VOICE_STATUSES
+            _sync_voice_snapshot(db, call, voice_result.data)
+            if not voice_final:
+                live_turns = _voice_turns(voice_result.data)
+        elif voice_result.status_code == 404:
+            # The authenticated service call has already proved tenant ownership;
+            # a missing linked call is a failure, never another tenant's data.
+            call.status = "FAILED"
+            call.outcome = "VOICE_CALL_NOT_FOUND"
+            call.ended_at = datetime.now(timezone.utc)
+            db.commit()
+
     detail = CallSessionDetailOut.model_validate(call)
+    if live_turns is not None:
+        detail.messages = [_voice_message_out(call, turn, index) for index, turn in enumerate(live_turns)]
     if call.lead:
         detail.lead_name = call.lead.name
         detail.lead_phone = call.lead.phone
@@ -302,10 +407,26 @@ def get_call_details(
 @router.get("/{call_id}/recording", response_model=SignedRecordingUrlOut)
 def get_secure_recording_url(
     call_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
 ):
     call = _owned_call(db, call_id, org_id)
+    if call.voice_call_id:
+        # Proxy the service response after the local ownership check.  The
+        # browser sees neither VOICE_SERVICE_KEY nor VOICE_API_URL.
+        from app.services import voice_service_client as voice_service
+
+        result, content, headers = voice_service.get_recording(call.voice_call_id, request.headers.get("range"))
+        if not result.ok:
+            if result.status_code == 404:
+                raise HTTPException(status_code=404, detail="No recording found for this call")
+            raise HTTPException(status_code=502, detail="Voice service unavailable")
+        resp_headers = dict(headers or {})
+        if request.query_params.get("download") in ("true", "1") or "attachment" in request.headers.get("accept", ""):
+            filename = f"{call.call_code or call.id}.wav"
+            resp_headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return Response(content=content, status_code=result.status_code, headers=resp_headers)
     if not call.recording:
         raise HTTPException(status_code=404, detail="No recording found for this call")
 

@@ -179,6 +179,9 @@ export interface CallSession {
   platform_source?: string;
   form_submission_id?: string;
   idempotency_key?: string;
+  voice_call_id?: string;
+  voice_snapshot?: Record<string, any>;
+  voice_snapshot_at?: string;
   started_at: string;
   answered_at?: string;
   ended_at?: string;
@@ -258,6 +261,7 @@ export interface Lead {
   email?: string;
   company?: string;
   requirement?: string;
+  preferred_language?: string;
   source: string;
   status: 'NEW' | 'CONTACTED' | 'INTERESTED' | 'QUALIFIED' | 'APPOINTMENT_BOOKED' | 'NOT_INTERESTED' | 'CONVERTED' | 'UNREACHABLE';
   custom_fields?: Record<string, any>;
@@ -267,6 +271,36 @@ export interface Lead {
   last_call_status?: string;
   last_call_at?: string;
   has_appointment?: boolean;
+  call_status?: 'QUEUED' | 'DISPATCHED' | 'COMPLETED' | 'FAILED' | 'SKIPPED' | 'IDLE' | string;
+  call_skip_reason?: string | null;
+  consent_given?: boolean;
+  consent_text?: string | null;
+  consent_timestamp?: string | null;
+  consent_source?: string | null;
+  consent_proof_hash?: string | null;
+  dnc_flagged?: boolean;
+}
+
+export interface ApiKeyItem {
+  id: string;
+  organization_id: string;
+  name: string;
+  key_type: 'secret' | 'publishable';
+  key_prefix: string;
+  scopes: string[];
+  allowed_origins: string[];
+  active: boolean;
+  created_at: string;
+  last_used_at?: string | null;
+  revoked_at?: string | null;
+  expires_at?: string | null;
+  raw_key?: string;
+}
+
+export interface AutoCallSettings {
+  auto_call_new_leads: boolean;
+  auto_call_delay_seconds: number;
+  auto_call_sources: string[];
 }
 
 export interface LeadTimelineEvent {

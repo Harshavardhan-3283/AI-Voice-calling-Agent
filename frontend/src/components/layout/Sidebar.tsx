@@ -16,6 +16,7 @@ import {
   Users,
   LayoutGrid,
   LogOut,
+  BookOpen,
 } from 'lucide-react';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { getAuthUser } from '../../services/authContext';
@@ -58,6 +59,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'number-calls', label: 'Number Calls', icon: PhoneIncoming },
     { id: 'instant-call', label: 'Instant Call', icon: Zap, badge: '⚡ Call Now' },
     { id: 'appointments', label: 'Appointments', icon: CalendarCheck },
+    { id: 'knowledge', label: 'Agent Knowledge', icon: BookOpen },
     { id: 'api-key', label: 'API Key', icon: Key },
     { id: 'analytics', label: 'AI Analytics', icon: BarChart3 },
     { id: 'manage-users', label: 'Manage Users & Roles', icon: Users },

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { AgentConfig, KnowledgeDocument } from '../types';
 import { api } from '../services/api';
+import { SUPPORTED_LANGUAGES, findLanguage } from '../utils/languages';
 
 export const AgentPage: React.FC = () => {
   const [config, setConfig] = useState<AgentConfig | null>(null);
@@ -204,25 +205,49 @@ export const AgentPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="text-xs font-medium text-zinc-700 block mb-1">Language</label>
-              <input
-                type="text"
-                disabled
-                value="Telugu (te-IN)"
-                className="w-full text-xs px-3 py-2 bg-zinc-100 border border-zinc-200 rounded-lg font-mono text-zinc-600"
-              />
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-medium text-zinc-700">Agent Spoken Language</label>
+                <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                  Multilingual Auto-Switch
+                </span>
+              </div>
+              <select
+                value={config.language || 'Telugu (తెలుగు)'}
+                onChange={(e) => {
+                  const selectedLang = findLanguage(e.target.value);
+                  setConfig({
+                    ...config,
+                    language: selectedLang.label,
+                    voice_id: selectedLang.defaultVoice,
+                  });
+                }}
+                className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 font-medium"
+              >
+                {SUPPORTED_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.label}>
+                    {lang.label}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[10px] text-zinc-500 mt-1">
+                Primary greeting & conversation language. If caller switches to English, Hindi, Kannada, Telugu, etc. during the call, the agent seamlessly responds in their language.
+              </p>
             </div>
 
             <div>
-              <label className="text-xs font-medium text-zinc-700 block mb-1">Telugu Voice Model</label>
+              <label className="text-xs font-medium text-zinc-700 block mb-1">
+                {findLanguage(config.language).name} Voice Model
+              </label>
               <select
                 value={config.voice_id}
                 onChange={(e) => setConfig({ ...config, voice_id: e.target.value })}
                 className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
               >
-                <option value="te-IN-Standard-A (Natural Female)">te-IN-Standard-A (Natural Female)</option>
-                <option value="te-IN-Standard-B (Natural Male)">te-IN-Standard-B (Natural Male)</option>
-                <option value="te-IN-Wavenet-A (Conversational)">te-IN-Wavenet-A (Conversational Female)</option>
+                {findLanguage(config.language).availableVoices.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
               </select>
             </div>
           </div>

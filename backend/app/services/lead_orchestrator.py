@@ -169,7 +169,17 @@ class LeadOrchestrator:
             db_sql.add(lead)
         else:
             lead.status = "QUALIFIED"
+            lead.name = name
             lead.requirement = lead_context
+            if city:
+                lead.company = city
+            if email:
+                lead.email = email
+            custom = dict(lead.custom_fields or {})
+            custom["inquiry"] = lead_context
+            custom["target_goal"] = target_goal
+            lead.custom_fields = custom
+            lead.updated_at = now
             lead_id = lead.id
 
         db_sql.commit()

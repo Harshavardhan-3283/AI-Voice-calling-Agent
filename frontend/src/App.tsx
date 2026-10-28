@@ -16,6 +16,7 @@ import { OverallDashboardPage } from './pages/OverallDashboardPage';
 import { TeamPage } from './pages/TeamPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { VoiceAgentKnowledgePage } from './pages/VoiceAgentKnowledgePage';
 import { LoginPage } from './pages/LoginPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { CallDetailDrawer } from './components/calls/CallDetailDrawer';
@@ -65,6 +66,9 @@ const VALID_CLIENT_PAGES = [
   'manage-users',
   'settings',
   'profile',
+  'knowledge',
+  'agent-knowledge',
+  'voice-agent-knowledge',
 ];
 
 export function isPageAllowed(
@@ -624,6 +628,10 @@ export function App() {
         return <ProfilePage />;
       case 'settings':
         return <SettingsPage />;
+      case 'knowledge':
+      case 'agent-knowledge':
+      case 'voice-agent-knowledge':
+        return <VoiceAgentKnowledgePage />;
       default:
         return (
           <CallsPage

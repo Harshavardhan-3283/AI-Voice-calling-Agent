@@ -74,7 +74,7 @@ class CRMSyncService:
                     logger.info(f'[CRM Webhook Dispatch] Target: {custom_webhook_url}, Status: {resp.status_code}')
             except Exception as e:
                 logger.warning(f'[CRM Webhook Dispatch] Notice: {e}')
-        logger.info(f"[CRMSync] Lead {lead_data.get('name')} successfully synced to Client CRM.")
+        logger.info(f"[CRMSync] Lead ID {lead_data.get('id')} successfully synced to Client CRM.")
         return {
             'success': True,
             'synced_at': now.isoformat(),

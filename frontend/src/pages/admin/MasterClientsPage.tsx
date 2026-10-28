@@ -51,6 +51,7 @@ import {
   BillingHistoryRow,
   PermissionHistoryRow,
 } from '../../types';
+import { SUPPORTED_LANGUAGES, findLanguage } from '../../utils/languages';
 
 interface MasterClientsPageProps {
   onNavigateToRevision?: (clientId: string) => void;
@@ -94,6 +95,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
     business_type: 'Technology & Software Development',
     address: '',
     rate_per_minute: 4.5 as number | '',
+    ai_language: 'Telugu (తెలుగు)',
     ai_voice: 'Pavithra (Natural Female Telugu)',
     ai_goal: 'Book AI Platform Demo',
     ai_greeting_te: '',
@@ -160,6 +162,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
           business_type: data.client_info.business_type || client.business_type || '',
           address: data.client_info.address || client.address || '',
           rate_per_minute: data.client_info.rate_per_minute || client.rate_per_minute || 4.5,
+          ai_language: (data as any).customization_config?.ai_language || (client as any).ai_language || 'Telugu (తెలుగు)',
           ai_voice: (data as any).customization_config?.ai_voice || '',
           ai_goal: (data as any).customization_config?.ai_goal || '',
           ai_greeting_te: (data as any).customization_config?.ai_greeting_te || '',
@@ -215,6 +218,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
           business_type: client.business_type || '',
           address: client.address || '',
           rate_per_minute: client.rate_per_minute || 4.50,
+          ai_language: 'Telugu (తెలుగు)',
           ai_voice: '',
           ai_goal: '',
           ai_greeting_te: '',
@@ -770,6 +774,78 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
                       },
                     ]}
                   />
+                  {/* 1B. AI AGENT LANGUAGE & VOICE CONFIGURATION */}
+                  <div className="bg-zinc-50 rounded-2xl border border-zinc-200 p-5 space-y-4">
+                    <div className="flex items-center justify-between border-b border-zinc-200/80 pb-2.5">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-800 flex items-center gap-1.5">
+                        <Bot className="w-4 h-4 text-purple-600" />
+                        <span>AI Agent Language & Speech Model</span>
+                      </h3>
+                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                        Multilingual Switching Active
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
+                      <div>
+                        <label className="text-zinc-600 font-semibold block mb-1">Spoken Language</label>
+                        <select
+                          value={configForm.ai_language || 'Telugu (తెలుగు)'}
+                          onChange={(e) => {
+                            const selected = findLanguage(e.target.value);
+                            setConfigForm({
+                              ...configForm,
+                              ai_language: selected.label,
+                              ai_voice: selected.defaultVoice,
+                            });
+                          }}
+                          className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-xl text-zinc-900 font-medium focus:outline-none focus:border-zinc-900"
+                        >
+                          {SUPPORTED_LANGUAGES.map((lang) => (
+                            <option key={lang.code} value={lang.label}>
+                              {lang.label}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="text-[10px] text-zinc-500 mt-1">
+                          Default agent language. Seamlessly code-mixes and auto-switches if customer speaks another language during call.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="text-zinc-600 font-semibold block mb-1">
+                          {findLanguage(configForm.ai_language).name} Voice Persona
+                        </label>
+                        <select
+                          value={configForm.ai_voice || findLanguage(configForm.ai_language).defaultVoice}
+                          onChange={(e) => setConfigForm({ ...configForm, ai_voice: e.target.value })}
+                          className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-xl text-zinc-900 font-medium focus:outline-none focus:border-zinc-900"
+                        >
+                          {findLanguage(configForm.ai_language).availableVoices.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-zinc-200/80">
+                      {saveSuccess && (
+                        <span className="text-xs font-semibold text-emerald-700 animate-in fade-in">
+                          {saveSuccess}
+                        </span>
+                      )}
+                      <button
+                        onClick={handleSaveConfiguration}
+                        disabled={saveLoading}
+                        className="ml-auto px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition disabled:opacity-50"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{saveLoading ? 'Saving...' : 'Save Agent Language Settings'}</span>
+                      </button>
+                    </div>
+                  </div>
 
                   {/* 2. 4 VOICE AI USAGE METRICS */}
                   <div className="space-y-3">

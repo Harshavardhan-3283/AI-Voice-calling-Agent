@@ -68,7 +68,11 @@ app.add_middleware(
     allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Telephony-Signature", "X-Idempotency-Key", "Accept"],
+    allow_headers=[
+        "Authorization", "Content-Type", "X-API-Key", "X-Api-Key",
+        "X-Telephony-Signature", "Idempotency-Key", "X-Idempotency-Key",
+        "X-Voice-Event-Id", "X-Voice-Timestamp", "X-Voice-Signature", "Accept",
+    ],
 )
 
 # API Routers

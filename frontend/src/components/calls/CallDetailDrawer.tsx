@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Clock,
@@ -48,43 +48,106 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrySuccess, setRetrySuccess] = useState<string | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+  const objectUrlRef = useRef<string | null>(null);
+  const loadedRecordingCallIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setActiveCallId(callId);
   }, [callId]);
 
   useEffect(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+    let failures = 0;
+
+    const isFinal = (status?: string) =>
+      ['completed', 'failed', 'busy', 'no-answer', 'no_answer', 'blocked', 'cancelled'].includes((status || '').toLowerCase());
+    const hasRecording = (data: CallSession) => Boolean(
+      data.recording_id || (data.voice_snapshot?.recording as { available?: boolean } | undefined)?.available
+    );
+    const loadRecording = async (data: CallSession) => {
+      if (!hasRecording(data)) return;
+      if (loadedRecordingCallIdRef.current === data.id && recordingUrl) return;
+      try {
+        const recording = await api.getRecordingPlaybackUrl(data.id);
+        if (cancelled) {
+          if (recording.revokeWhenDone) URL.revokeObjectURL(recording.url);
+          return;
+        }
+        if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = recording.revokeWhenDone ? recording.url : null;
+        loadedRecordingCallIdRef.current = data.id;
+        setRecordingUrl(recording.url);
+      } catch {
+        if (!cancelled) {
+          loadedRecordingCallIdRef.current = null;
+          setRecordingUrl(undefined);
+        }
+      }
+    };
+    // Poll until the call reaches a final status so live calls update in place
+    const refresh = async (initial = false) => {
+      if (!activeCallId) return;
+      if (initial) setLoading(true);
+      try {
+        const data = await api.getCallDetails(activeCallId);
+        if (cancelled) return;
+        failures = 0;
+        setReconnecting(false);
+        setCall(data);
+        await loadRecording(data);
+        if (!isFinal(data.status)) timer = window.setTimeout(() => void refresh(), 2000);
+      } catch {
+        if (!cancelled) {
+          failures += 1;
+          setReconnecting(failures >= 3);
+          timer = window.setTimeout(() => void refresh(), failures >= 3 ? 5000 : 2000);
+        }
+      } finally {
+        if (!cancelled && initial) setLoading(false);
+      }
+    };
+
     if (!activeCallId) {
       setCall(null);
-      return;
+      setRecordingUrl(undefined);
+      loadedRecordingCallIdRef.current = null;
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
+      }
+      return () => undefined;
     }
+
+    // Reset recording and state whenever the selected call changes
+    if (loadedRecordingCallIdRef.current !== activeCallId) {
+      setRecordingUrl(undefined);
+      loadedRecordingCallIdRef.current = null;
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
+      }
+    }
+    setRetryError(null);
+    setRetrySuccess(null);
 
     // If client already provided the full call object for the active call, use it immediately
     if (callData && (callData.id === activeCallId || callData.call_code === activeCallId)) {
       setCall(callData);
+    } else {
+      setCall(null);
     }
+    void refresh(true);
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [activeCallId, callData?.id]);
 
-    setLoading(true);
-    setRetryError(null);
-    setRetrySuccess(null);
-    api.getCallDetails(activeCallId)
-      .then((data) => {
-        setCall(data);
-        if (data.recording_id) {
-          api.getRecordingUrl(data.id)
-            .then((rec) => setRecordingUrl(rec.playback_url))
-            .catch(() => setRecordingUrl(undefined));
-        } else {
-          setRecordingUrl(undefined);
-        }
-      })
-      .catch(() => {
-        if (!callData || callData.id !== activeCallId) setCall(null);
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, [activeCallId, callData]);
+  useEffect(() => () => {
+    if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+  }, []);
 
   const handleManualRetry = async () => {
     if (!call?.id) return;
@@ -199,14 +262,20 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                   Format: {call.recording?.format || 'mp3'} • Secure URL
                 </span>
               </div>
-              <AudioPlayer
-                recordingUrl={recordingUrl}
-                durationSeconds={call.duration_seconds}
-                waveformPeaks={call.recording?.waveform_peaks}
-                callCode={call.call_code}
-                onTimeUpdate={(t) => setCurrentAudioTime(t)}
-              />
+              {recordingUrl ? (
+                <AudioPlayer
+                  recordingUrl={recordingUrl}
+                  durationSeconds={call.duration_seconds}
+                  waveformPeaks={call.recording?.waveform_peaks}
+                  callCode={call.call_code}
+                  onTimeUpdate={(t) => setCurrentAudioTime(t)}
+                />
+              ) : (
+                <p className="rounded-xl border border-zinc-200 bg-white p-4 text-xs text-zinc-500">No recording for this call.</p>
+              )}
             </div>
+
+            {reconnecting && <p className="text-xs text-amber-700" role="status">Reconnecting to the live call…</p>}
 
             {/* Instant → submitted form details | Number Call → inbound details (AI Summary removed) */}
             {((call.call_source || '').toUpperCase() === 'INSTANT_AUTO' ||
@@ -232,6 +301,30 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
             ) : (
               <InboundCallDetailsCard call={call} />
             )}
+
+            {/* Voice Agent Context Snapshot (Prompt 27) */}
+            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 text-xs space-y-1">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                Voice Agent Context Snapshot
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-zinc-800">
+                <span className="font-medium">
+                  Project: {call.voice_snapshot?.project_name || call.form_submission?.requirement || call.lead_requirement || 'Voice Call'}
+                </span>
+                <span className="text-zinc-300">•</span>
+                <span className="font-medium">
+                  Profile: {call.voice_snapshot?.profile_version ? `v${call.voice_snapshot.profile_version}` : 'Active Version'}
+                </span>
+                {call.voice_snapshot?.facts_hash && (
+                  <>
+                    <span className="text-zinc-300">•</span>
+                    <span className="text-[10px] font-mono text-zinc-500" title={`Facts SHA-256: ${call.voice_snapshot.facts_hash}`}>
+                      Hash: {String(call.voice_snapshot.facts_hash).slice(0, 8)}…
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
 
             {/* Complete Conversation Transcript */}
             <ConversationTranscript

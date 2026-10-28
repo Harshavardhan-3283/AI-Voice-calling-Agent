@@ -584,7 +584,9 @@ class ExotelStreamSession:
         if self._custom_vad_provider is False:
             vad_instance = None
         else:
-            vad_instance = self._custom_vad_provider or silero.VAD.load()
+            vad_instance = self._custom_vad_provider or silero.VAD.load(
+                min_silence_duration=float(os.environ.get("VAD_MIN_SILENCE_DURATION", "0.4")),
+            )
 
         vh_cfg = self.context.get("visit_hours", {}) if isinstance(self.context.get("visit_hours"), dict) else {}
         start_vh = vh_cfg.get("start", os.environ.get("SITE_VISIT_START_HOUR", "10:00"))
@@ -633,7 +635,11 @@ class ExotelStreamSession:
             min_interruption_words = 0
         min_interruption_dur = float(os.environ.get("MIN_INTERRUPTION_DURATION", "0.6"))
 
+        # Without an explicit value LiveKit uses its cloud TurnDetector, which does not support Telugu and
+        # holds every turn for max_delay. "vad" ends the turn min_delay after the caller stops speaking.
+        turn_detection = os.environ.get("TURN_DETECTION", "vad")
         turn_handling = TurnHandlingOptions(
+            turn_detection=turn_detection,
             endpointing=EndpointingOptions(
                 min_delay=min_endpointing,
                 max_delay=max_endpointing,

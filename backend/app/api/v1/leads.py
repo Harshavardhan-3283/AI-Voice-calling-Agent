@@ -1,11 +1,14 @@
 from datetime import datetime, timezone
+import re
+import time
+import uuid
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import require_client_org_id
-from app.models.models import Lead, CallSession, Appointment
+from app.models.models import Lead, CallSession, Appointment, Application
 from app.schemas.schemas import LeadOut, LeadCreate, LeadUpdate, LeadTimelineOut, LeadTimelineEvent
 
 router = APIRouter()
@@ -81,6 +84,7 @@ def create_lead(
         requirement=payload.requirement,
         source=payload.source,
         status=payload.status,
+        preferred_language=payload.preferred_language,
         custom_fields=payload.custom_fields
     )
     db.add(lead)
@@ -165,6 +169,17 @@ def get_lead_timeline(
                 actor="AI",
                 metadata={"quality": call.intelligence.lead_quality, "intent": call.intelligence.customer_intent}
             ))
+
+        if (call.status or "").upper() in {"COMPLETED", "FAILED", "BUSY", "NO_ANSWER", "NO-ANSWER", "BLOCKED", "CANCELLED"}:
+            events.append(LeadTimelineEvent(
+                id=f"ev_call_completed_{call.id}",
+                event_type="CONVERSATION",
+                title="AI call completed",
+                description=f"Outcome: {call.outcome or 'Unknown'}. Duration: {call.duration_seconds or 0} seconds.",
+                timestamp=call.ended_at or call.started_at,
+                actor="AI",
+                metadata={"call_code": call.call_code, "outcome": call.outcome, "duration": call.duration_seconds},
+            ))
             
     # 3. Appointments
     for apt in lead.appointments:
@@ -204,6 +219,195 @@ class InstantCallPayload(BaseModel):
     call_source: Optional[str] = "INSTANT_MANUAL"  # INSTANT_MANUAL | INSTANT_AUTO
     platform_source: Optional[str] = "Manual Dialer"
     event_id: Optional[str] = None  # Client-side idempotency for double-submit
+    preferred_language: Optional[str] = None
+    language: Optional[str] = None
+    language_mode: Optional[str] = None
+    consent_given: bool = False
+    consent_text: Optional[str] = None
+    consent_captured_by: Optional[str] = None
+
+
+def _normalise_indian_mobile(phone: str) -> Optional[str]:
+    """Accept only 10-digit Indian mobiles, optionally prefixed with +91."""
+    cleaned = re.sub(r"[\s-]", "", phone or "")
+    match = re.fullmatch(r"(?:\+91)?([6-9]\d{9})", cleaned)
+    return f"+91{match.group(1)}" if match else None
+
+
+async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, org_id: str) -> Dict[str, Any]:
+    """Create the CRM row first, then submit its idempotent /service request."""
+    from app.models.models import Lead, CallSession, Organization, AgentConfig
+    from app.services import voice_service_client as voice_service
+
+    if not payload.consent_given:
+        raise HTTPException(status_code=422, detail=voice_service.blocked_message("no_consent"))
+    phone = _normalise_indian_mobile(payload.phone)
+    if not phone:
+        raise HTTPException(status_code=422, detail=voice_service.blocked_message("invalid_number"))
+
+    idem = (payload.event_id or "").strip()
+    if idem:
+        existing = db.query(CallSession).filter(
+            CallSession.organization_id == org_id,
+            CallSession.idempotency_key == idem,
+        ).first()
+        if existing:
+            return {
+                "success": True,
+                "duplicate": True,
+                "call_id": existing.id,
+                "voice_call_id": existing.voice_call_id,
+                "status": existing.status,
+                "outcome": existing.outcome,
+            }
+
+    now = datetime.now(timezone.utc)
+    lead = db.query(Lead).filter(Lead.organization_id == org_id, Lead.phone == phone).first()
+    if not lead:
+        lead = Lead(
+            id=f"lead_{int(time.time())}_{uuid.uuid4().hex[:6]}",
+            organization_id=org_id,
+            name=payload.name.strip(),
+            phone=phone,
+            email=payload.email,
+            company=payload.city or "Self",
+            requirement=payload.lead_context,
+            source=payload.platform_source or "Manual Dialer",
+            status="PENDING_CALL",
+            custom_fields={
+                "messaging_consent": True,
+                "consent_text": (payload.consent_text or "")[:2000],
+                "inquiry": payload.lead_context,
+                "target_goal": payload.target_goal,
+                "city": payload.city,
+            },
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(lead)
+        db.flush()
+    else:
+        # Update existing lead with latest details submitted in this form
+        lead.name = payload.name.strip()
+        if payload.email:
+            lead.email = payload.email.strip()
+        if payload.city:
+            lead.company = payload.city.strip()
+        if payload.lead_context:
+            lead.requirement = payload.lead_context.strip()
+        custom = dict(lead.custom_fields or {})
+        custom["inquiry"] = payload.lead_context
+        custom["target_goal"] = payload.target_goal
+        custom["city"] = payload.city
+        lead.custom_fields = custom
+        lead.updated_at = now
+        db.flush()
+
+    call_source = (payload.call_source or "INSTANT_MANUAL").upper()
+    if call_source not in ("INSTANT_MANUAL", "INSTANT_AUTO"):
+        call_source = "INSTANT_MANUAL"
+    call_id = f"call_{int(time.time())}_{uuid.uuid4().hex[:8]}"
+    app_id = f"app_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+
+    app = Application(
+        id=app_id,
+        organization_id=org_id,
+        customer_name=payload.name.strip(),
+        phone=phone,
+        email=payload.email,
+        form_name="Manual Lead Entry" if call_source == "INSTANT_MANUAL" else (payload.platform_source or "Website Form"),
+        platform_source=payload.platform_source or "Manual Dialer",
+        form_data={
+            "lead_name": payload.name.strip(),
+            "customer_name": payload.name.strip(),
+            "phone": phone,
+            "email": payload.email,
+            "city": payload.city,
+            "requirement": payload.lead_context,
+            "inquiry": payload.lead_context,
+            "target_goal": payload.target_goal,
+        },
+        call_session_id=call_id,
+        submitted_at=now,
+        created_at=now,
+    )
+    db.add(app)
+
+    chosen_lang = payload.preferred_language or payload.language or payload.language_mode or lead.preferred_language
+    if chosen_lang:
+        lead.preferred_language = chosen_lang
+
+    call = CallSession(
+        id=call_id,
+        call_code=f"MAN-{int(time.time()) % 9000 + 1000}-{uuid.uuid4().hex[:4].upper()}",
+        organization_id=org_id,
+        lead_id=lead.id,
+        direction="OUTBOUND",
+        call_source=call_source,
+        platform_source=payload.platform_source or "Manual Dialer",
+        form_submission_id=app_id,
+        idempotency_key=idem or None,
+        language=chosen_lang or "te-IN",
+        started_at=now,
+        duration_seconds=0,
+        customer_speaking_seconds=0,
+        ai_speaking_seconds=0,
+        status="QUEUED",
+        outcome="PENDING",
+        ai_participated=True,
+        created_at=now,
+    )
+    db.add(call)
+    db.commit()
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    agent_cfg = (
+        db.query(AgentConfig)
+        .filter(AgentConfig.organization_id == org_id)
+        .order_by(AgentConfig.updated_at.desc())
+        .first()
+    )
+    concept = (agent_cfg.system_instructions if agent_cfg else "") or ""
+    company_name = org.name if org else None
+    resolved_lang = chosen_lang or (agent_cfg.language if agent_cfg else "te-IN")
+
+    result = await voice_service.create_instant_call({
+        "crm_call_id": call.id,
+        "crm_lead_id": lead.id,
+        "org_id": org_id,
+        "name": payload.name.strip(),
+        "phone": phone,
+        "project_name": payload.lead_context or payload.city or (org.industry if org else None),
+        "company_name": company_name,
+        "concept": concept or None,
+        "language_mode": resolved_lang,
+        "source": payload.platform_source or "Manual Dialer",
+        "consent": {
+            "given": True,
+            "text": (payload.consent_text or "I confirm this person agreed to receive a call, including from an AI voice agent.")[:2000],
+            "captured_by": (payload.consent_captured_by or "CRM user")[:255],
+        },
+    })
+    if result.ok:
+        call.voice_call_id = str(result.data.get("voice_call_id") or "") or None
+        call.provider_call_id = call.voice_call_id
+        call.status = str(result.data.get("status") or "queued").upper()
+        db.commit()
+        return {"success": True, "call_id": call.id, "voice_call_id": call.voice_call_id, "status": call.status, "outcome": call.outcome}
+
+    reason = result.data.get("reason")
+    if result.status_code in (409, 422) and reason:
+        call.status = "BLOCKED"
+        call.outcome = f"BLOCKED_{str(reason).upper()}"
+        call.ended_at = datetime.now(timezone.utc)
+        db.commit()
+        raise HTTPException(status_code=422, detail=voice_service.blocked_message(str(reason)))
+
+    call.status = "FAILED"
+    call.outcome = "VOICE_SERVICE_UNAVAILABLE"
+    call.ended_at = datetime.now(timezone.utc)
+    db.commit()
+    raise HTTPException(status_code=502, detail="Voice service unavailable")
 
 @router.post("/instant-call")
 async def trigger_instant_lead_call(
@@ -217,6 +421,7 @@ async def trigger_instant_lead_call(
     """
     from app.core.validation import normalize_email, normalize_phone, require_non_empty
     from app.services.lead_orchestrator import lead_orchestrator
+    from app.services import voice_service_client as voice_service
 
     if payload.organization_id and payload.organization_id not in ("", org_id):
         raise HTTPException(status_code=403, detail="Cannot place calls for another organization")
@@ -228,6 +433,10 @@ async def trigger_instant_lead_call(
             normalize_email(payload.email, required=True)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # New /service calls are opt-in.  With the flag off the simulation and the
+    # pre-existing /crm/v1 integration below are intentionally untouched.
+    if voice_service.is_enabled():
+        return await _trigger_voice_service_call(payload, db, org_id)
 
     call_source = (payload.call_source or "INSTANT_MANUAL").upper()
     if call_source not in ("INSTANT_MANUAL", "INSTANT_AUTO"):
@@ -264,6 +473,7 @@ class BulkImportPayload(BaseModel):
     queue_calls: bool = False  # when true, mark leads for outbound (respect concurrency)
     batch_id: Optional[str] = None
     project_id: Optional[str] = None
+    language: Optional[str] = None  # Batch language: e.g. "te-IN", "hi-IN", "kn-IN", etc.
 
 @router.post("/bulk-import")
 def bulk_import_leads(
@@ -336,12 +546,15 @@ def bulk_import_leads(
         elif not phone.startswith("+"):
             phone = f"+{digits}" if digits.startswith("91") else f"+91{digits[-10:]}"
 
+        lead_lang = item.get("language") or item.get("preferred_language") or payload.language
         existing = db.query(Lead).filter(
             Lead.phone == phone, Lead.organization_id == org_id, Lead.project_id == bulk_project_id
         ).first()
         if existing:
             skipped_dup += 1
             lead_for_queue = existing
+            if lead_lang and not lead_for_queue.preferred_language:
+                lead_for_queue.preferred_language = lead_lang
         else:
             lead_id = f"lead_{int(time.time())}_{uuid.uuid4().hex[:4]}"
             lead_for_queue = Lead(
@@ -355,10 +568,12 @@ def bulk_import_leads(
                 requirement=item.get("requirement") or item.get("notes") or "General Inquiry",
                 source=item.get("source") or "CSV_BULK_IMPORT",
                 status="PENDING_CALL" if payload.queue_calls else "NEW",
+                preferred_language=lead_lang,
                 custom_fields={
                     "notes": item.get("notes") or item.get("requirement") or "General Inquiry",
                     "batch_id": batch_id,
                     "bulk_row": idx + 1,
+                    "language": lead_lang,
                 },
                 created_at=now,
                 updated_at=now,
@@ -368,6 +583,7 @@ def bulk_import_leads(
 
         if payload.queue_calls:
             db.flush()
+            effective_lang = lead_lang or lead_for_queue.preferred_language
             res = enqueue_outbound_call(
                 db,
                 organization_id=org_id,
@@ -384,6 +600,8 @@ def bulk_import_leads(
                     "source": "Bulk Upload",
                     "platform_source": "Bulk Excel",
                     "book_appointment": True,
+                    "preferred_language": effective_lang,
+                    "language_mode": effective_lang,
                 },
             )
             if res.get("success") and not res.get("duplicate"):

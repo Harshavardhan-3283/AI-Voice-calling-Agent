@@ -8,9 +8,13 @@ from pydantic import BaseModel, field_validator
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, desc
+import logging
 
 from app.core.database import get_db
 from app.core.deps import get_current_admin
+from app.services import voice_service_client
+
+logger = logging.getLogger(__name__)
 from app.models.models import (
     Organization, Application, CallSession, Appointment, Lead, ConversationMessage,
     CallOutcomeIntelligence, FinanceRate, Invoice, IntegrationConfig, AdminUser, AuditLog,
@@ -90,6 +94,11 @@ class ClientCreatePayload(BaseModel):
         return text
 
 
+class TrainingConceptPayload(BaseModel):
+    """AI speaking concept / system instructions for a company."""
+    concept: str = ""
+
+
 class ClientUpdatePayload(BaseModel):
     name: Optional[str] = None
     business_name: Optional[str] = None
@@ -107,6 +116,7 @@ class ClientUpdatePayload(BaseModel):
     contact_name: Optional[str] = None
     contact_email: Optional[str] = None
     contact_phone: Optional[str] = None
+    ai_language: Optional[str] = None
     ai_voice: Optional[str] = None
     ai_goal: Optional[str] = None
     ai_greeting_te: Optional[str] = None
@@ -540,6 +550,161 @@ def create_master_client(
     return result
 
 
+# ==========================================
+# TRAINING ROOM — company-wise AI speak concept
+# ==========================================
+
+@router.get("/training-room")
+def list_training_room(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+    """
+    Onboarded companies for Training Room: each with AI speaking concept
+    (AgentConfig.system_instructions — what the AI really speaks).
+    """
+    orgs = (
+        db.query(Organization)
+        .order_by(Organization.created_at.desc())
+        .all()
+    )
+    results: List[Dict[str, Any]] = []
+    for org in orgs:
+        agent = (
+            db.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org.id)
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        )
+        concept = (agent.system_instructions if agent else "") or ""
+        results.append({
+            "id": org.id,
+            "client_id": format_client_code(org.id, org.name),
+            "business_name": org.name,
+            "client_name": org.contact_name or org.name,
+            "business_type": org.industry or "General Business",
+            "status": org.status or "ACTIVE",
+            "language": agent.language if agent else None,
+            "agent_name": agent.name if agent else None,
+            "concept": concept,
+            "has_concept": bool(concept.strip()),
+            "updated_at": (
+                agent.updated_at.isoformat()
+                if agent and agent.updated_at
+                else (org.created_at.isoformat() if org.created_at else None)
+            ),
+        })
+    return results
+
+
+@router.get("/training-room/{org_id}")
+def get_training_concept(org_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client not found")
+
+    agent = (
+        db.query(AgentConfig)
+        .filter(AgentConfig.organization_id == org.id)
+        .order_by(AgentConfig.updated_at.desc())
+        .first()
+    )
+    concept = (agent.system_instructions if agent else "") or ""
+    return {
+        "id": org.id,
+        "client_id": format_client_code(org.id, org.name),
+        "business_name": org.name,
+        "client_name": org.contact_name or org.name,
+        "business_type": org.industry or "General Business",
+        "status": org.status or "ACTIVE",
+        "language": agent.language if agent else None,
+        "agent_name": agent.name if agent else None,
+        "concept": concept,
+        "has_concept": bool(concept.strip()),
+        "updated_at": (
+            agent.updated_at.isoformat()
+            if agent and agent.updated_at
+            else (org.created_at.isoformat() if org.created_at else None)
+        ),
+    }
+
+
+@router.put("/training-room/{org_id}")
+async def save_training_concept(
+    org_id: str,
+    payload: TrainingConceptPayload,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Paste / update what the AI speaks for this onboarded company."""
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client not found")
+
+    concept = (payload.concept or "").strip()
+    agent = (
+        db.query(AgentConfig)
+        .filter(AgentConfig.organization_id == org.id)
+        .order_by(AgentConfig.updated_at.desc())
+        .first()
+    )
+    previous = (agent.system_instructions if agent else "") or ""
+
+    if not agent:
+        agent = AgentConfig(
+            id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+            organization_id=org.id,
+            name="Telugu Sales Agent",
+            language="Telugu (తెలుగు)",
+            system_instructions=concept,
+        )
+        db.add(agent)
+    else:
+        agent.system_instructions = concept
+        agent.updated_at = datetime.now(timezone.utc)
+
+    now = datetime.now(timezone.utc)
+    log = AuditLog(
+        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+        organization_id=org.id,
+        user_name="Harsha Vardhan",
+        action="Training Concept Updated",
+        module="Training Room",
+        client_name=org.name,
+        previous_value=(previous[:500] + "…") if len(previous) > 500 else previous or None,
+        new_value=(concept[:500] + "…") if len(concept) > 500 else concept or None,
+        details={"client_id": org.id, "concept_length": len(concept)},
+        created_at=now,
+    )
+    db.add(log)
+    db.commit()
+    db.refresh(agent)
+
+    synced_to_voice = False
+    if voice_service_client.is_enabled():
+        sync_res = await voice_service_client.sync_training_concept(
+            {
+                "org_id": org.id,
+                "company_name": org.name,
+                "business_type": org.industry or "General Business",
+                "agent_name": agent.name or "మాయ",
+                "concept": concept,
+            },
+            org_id=org.id,
+        )
+        synced_to_voice = sync_res.ok
+        if not sync_res.ok:
+            logger.warning("[training-room] Voice platform sync failed: %s", sync_res.error)
+
+    return {
+        "success": True,
+        "id": org.id,
+        "client_id": format_client_code(org.id, org.name),
+        "business_name": org.name,
+        "concept": agent.system_instructions or "",
+        "has_concept": bool((agent.system_instructions or "").strip()),
+        "updated_at": agent.updated_at.isoformat() if agent.updated_at else now.isoformat(),
+        "synced_with_voice_platform": synced_to_voice,
+        "message": f"AI speaking concept saved for '{org.name}'.",
+    }
+
+
 @router.patch("/clients/{org_id}/status")
 def update_client_account_status(
     org_id: str,
@@ -664,17 +829,19 @@ def update_client_details(
         changes.append(f"Status: {org.status} -> {payload.status}")
     if payload.website_url:
         org.website_url = payload.website_url
-    if payload.ai_voice or payload.ai_greeting_te:
+    if payload.ai_voice or payload.ai_greeting_te or payload.ai_language:
         agent_config = db.query(AgentConfig).filter(AgentConfig.organization_id == org.id).first()
         if not agent_config:
             agent_config = AgentConfig(
                 id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
                 organization_id=org.id,
-                name="Telugu Sales Agent",
-                language="Telugu (తెలుగు)",
+                name="AI Sales Agent",
+                language=payload.ai_language or "Telugu (తెలుగు)",
                 voice_id=payload.ai_voice or "te-IN-Standard-A (Natural Female)"
             )
             db.add(agent_config)
+        if payload.ai_language:
+            agent_config.language = payload.ai_language
         if payload.ai_voice:
             agent_config.voice_id = payload.ai_voice
         if payload.ai_greeting_te:
