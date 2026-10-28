@@ -1,4 +1,4 @@
-"""Post-call follow-up automation: rules, idempotency, WhatsApp/SMS, Firebase."""
+"""Post-call follow-up automation: rules, idempotency, WhatsApp/SMS."""
 from __future__ import annotations
 
 import logging
@@ -8,7 +8,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from app.core.firebase import get_firestore_client
 from app.models.models import FollowUpMessage, FollowUpSettings, Lead, Organization
 from app.services.sms_service import normalize_e164, sms_service
 from app.services.whatsapp_service import whatsapp_service
@@ -97,7 +96,6 @@ class FollowUpService:
         db.add(row)
         db.commit()
         db.refresh(row)
-        self._sync_settings_firebase(row, secrets_present=False)
         return row
 
     def serialize_settings(self, row: FollowUpSettings) -> Dict[str, Any]:
@@ -197,64 +195,7 @@ class FollowUpService:
         row.updated_at = datetime.now(timezone.utc)
         db.commit()
         db.refresh(row)
-        self._sync_settings_firebase(row, secrets_present=bool(secrets))
         return row
-
-    def _sync_settings_firebase(self, row: FollowUpSettings, secrets_present: bool) -> None:
-        try:
-            fs = get_firestore_client()
-            if not fs:
-                return
-            public = self.serialize_settings(row)
-            # Never write secrets to Firestore client-readable docs
-            public.pop("whatsapp", None)
-            public["whatsapp_configured"] = bool(row.whatsapp_configured)
-            public["sms_configured"] = bool(row.sms_configured)
-            public["secrets_present"] = secrets_present
-            fs.collection("follow_up_settings").document(row.organization_id).set(
-                {**public, "updated_at": datetime.now(timezone.utc).isoformat()},
-                merge=True,
-            )
-        except Exception as exc:
-            logger.warning("[FollowUp] Firestore settings sync: %s", exc)
-
-    def _sync_message_firebase(self, msg: FollowUpMessage) -> None:
-        try:
-            fs = get_firestore_client()
-            if not fs:
-                return
-            fs.collection("follow_up_messages").document(msg.id).set(
-                {
-                    "id": msg.id,
-                    "organization_id": msg.organization_id,
-                    "call_session_id": msg.call_session_id,
-                    "lead_id": msg.lead_id,
-                    "idempotency_key": msg.idempotency_key,
-                    "channel": msg.channel,
-                    "content_type": msg.content_type,
-                    "rule_type": msg.rule_type,
-                    "to_phone": msg.to_phone,
-                    "body_preview": (msg.body_preview or "")[:500],
-                    "status": msg.status,
-                    "provider": msg.provider,
-                    "provider_message_id": msg.provider_message_id,
-                    "error_detail": msg.error_detail,
-                    "attempt_count": msg.attempt_count,
-                    "created_at": msg.created_at.isoformat() if msg.created_at else None,
-                    "sent_at": msg.sent_at.isoformat() if msg.sent_at else None,
-                    "delivered_at": msg.delivered_at.isoformat() if msg.delivered_at else None,
-                },
-                merge=True,
-            )
-            if msg.call_session_id:
-                fs.collection("call_sessions").document(msg.call_session_id).collection(
-                    "follow_ups"
-                ).document(msg.id).set(
-                    {"message_id": msg.id, "channel": msg.channel, "status": msg.status},
-                    merge=True,
-                )
-        except Exception as exc:
-            logger.warning("[FollowUp] Firestore message sync: %s", exc)
 
     def _channels_for(self, settings: FollowUpSettings) -> List[str]:
         pref = (settings.preferred_channel or "WHATSAPP").upper()
@@ -442,7 +383,6 @@ class FollowUpService:
         }}
         db.commit()
         db.refresh(msg)
-        self._sync_message_firebase(msg)
         return msg
 
     async def process_call_completion(
@@ -658,7 +598,6 @@ class FollowUpService:
         msg.updated_at = datetime.now(timezone.utc)
         db.commit()
         db.refresh(msg)
-        self._sync_message_firebase(msg)
         return msg
 
 

@@ -9,7 +9,6 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.firebase import get_firestore_client
 from app.models.models import Lead, CallSession, ConversationMessage, CallOutcomeIntelligence, Appointment, CallRecording, Organization
 from app.services.plivo_service import plivo_service
 from app.services.sarvam_service import sarvam_service
@@ -20,9 +19,6 @@ from app.services import voice_platform_service as voice_platform
 logger = logging.getLogger(__name__)
 
 class LeadOrchestrator:
-    def __init__(self):
-        self.db_firestore = get_firestore_client()
-
     async def execute_instant_lead_call(
         self,
         db_sql: Session,
@@ -50,11 +46,11 @@ class LeadOrchestrator:
     ) -> Dict[str, Any]:
         """
         Executes end-to-end instant AI call for a lead:
-        1. Saves/Updates Lead in SQL & Firebase Cloud Firestore (voice-agent-16078)
+        1. Saves/Updates Lead in PostgreSQL
         2. Initiates Plivo outbound PSTN call
         3. Spawns LiveKit WebRTC agent room
         4. Synthesizes Sarvam AI Telugu dialogues
-        5. Saves multi-turn messages, recording & intelligence directly to SQL and Firestore
+        5. Saves multi-turn messages, recording & intelligence to PostgreSQL
         6. Creates Appointment if agreed
         """
         # Enforce subscription access approval + monthly minute quota
@@ -139,7 +135,7 @@ class LeadOrchestrator:
         training_instructions = (agent_cfg.system_instructions if agent_cfg else "") or ""
         org_display_name = org_check.name if org_check else "our team"
 
-        # 1. Lead Record (SQL + Firestore)
+        # 1. Lead Record (PostgreSQL)
         # Project-scoped lead lookup — same phone can exist in multiple projects
         lead = (
             db_sql.query(Lead)
@@ -177,31 +173,6 @@ class LeadOrchestrator:
             lead_id = lead.id
 
         db_sql.commit()
-
-        # Write Lead to Firestore
-        fs_client = get_firestore_client()
-        if fs_client:
-            try:
-                fs_client.collection("leads").document(lead_id).set({
-                    "id": lead_id,
-                    "organization_id": org_id,
-                    "name": name,
-                    "phone": clean_phone,
-                    "email": email or lead.email,
-                    "company": city or "Self",
-                    "requirement": lead_context,
-                    "source": source or "Website Contact Form",
-                    "status": "QUALIFIED",
-                    "custom_fields": {
-                        "inquiry": lead_context,
-                        "target_goal": target_goal,
-                        "preferred_voice": voice_speaker,
-                        "dialect": dialect
-                    },
-                    "created_at": lead.created_at.isoformat() if lead.created_at else now.isoformat()
-                })
-            except Exception as e:
-                logger.warning(f"[Firestore] Lead write error: {e}")
 
         # Real calls through the Telugu voice platform (when configured): queue the dial there and
         # record a QUEUED call; outcome, transcript and recording arrive later from the platform.
@@ -266,7 +237,7 @@ class LeadOrchestrator:
             )
         )
 
-        # 5. Call Session Record (SQL + Firestore)
+        # 5. Call Session Record (PostgreSQL)
         ended_at = now + timedelta(seconds=total_duration)
         answered_at = None if outcome_code in ("NO_ANSWER", "BUSY", "FAILED", "CONNECTION_ISSUE") else now + timedelta(seconds=3)
         effective_original_id = original_call_id or call_id
@@ -435,87 +406,6 @@ class LeadOrchestrator:
             db_sql.add(apt_obj)
             lead.status = "APPOINTMENT_BOOKED"
         db_sql.commit()
-
-        # Write to Cloud Firestore (voice-agent-16078)
-        if fs_client:
-            try:
-                # 1. Call Session Doc
-                fs_client.collection("call_sessions").document(call_id).set({
-                    "id": call_id,
-                    "call_code": call_code,
-                    "organization_id": org_id,
-                    "lead_id": lead_id,
-                    "lead_name": name,
-                    "lead_phone": clean_phone,
-                    "direction": resolved_direction,
-                    "call_source": resolved_call_source,
-                    "called_number": called_number,
-                    "platform_source": resolved_platform,
-                    "form_submission_id": form_submission_id,
-                    "idempotency_key": idempotency_key,
-                    "status": call_session.status,
-                    "outcome": call_session.outcome,
-                    "started_at": now.isoformat(),
-                    "ended_at": ended_at.isoformat(),
-                    "duration_seconds": total_duration,
-                    "ai_speaking_seconds": ai_duration,
-                    "customer_speaking_seconds": customer_duration,
-                    "recording_id": rec_id,
-                    "original_call_id": call_session.original_call_id,
-                    "retry_attempt": call_session.retry_attempt,
-                    "retry_source": call_session.retry_source,
-                    "retry_status": call_session.retry_status,
-                    "next_retry_at": call_session.next_retry_at.isoformat() if call_session.next_retry_at else None,
-                    "retry_count": call_session.retry_count,
-                    "created_at": now.isoformat()
-                })
-
-                # 2. Messages Subcollection
-                for idx, d in enumerate(dialogues):
-                    m_id = f"msg_{call_id}_{idx+1}"
-                    fs_client.collection("call_sessions").document(call_id).collection("messages").document(m_id).set({
-                        "id": m_id,
-                        "speaker": "AI" if d["speaker"] == "AI_AGENT" else "LEAD",
-                        "text": d["telugu_text"],
-                        "translation_en": d["english_translation"],
-                        "start_time": float(idx * 8),
-                        "end_time": float(idx * 8 + d["duration_seconds"]),
-                        "language": "te-IN"
-                    })
-
-                # 3. Intelligence
-                fs_client.collection("call_sessions").document(call_id).collection("intelligence").document(f"intel_{call_id}").set({
-                    "id": f"intel_{call_id}",
-                    "summary": intel_obj.summary,
-                    "customer_intent": intel_obj.customer_intent,
-                    "lead_quality": intel_obj.lead_quality,
-                    "budget": intel_obj.budget,
-                    "timeline": intel_obj.timeline,
-                    "sentiment": intel_obj.sentiment,
-                    "key_topics": intel_obj.key_topics,
-                    "next_action": intel_obj.next_action
-                })
-
-                # 4. Appointment Doc (only when booked)
-                if apt_obj and apt_id:
-                    fs_client.collection("appointments").document(apt_id).set({
-                        "id": apt_id,
-                        "organization_id": org_id,
-                        "lead_id": lead_id,
-                        "lead_name": name,
-                        "lead_phone": clean_phone,
-                        "call_session_id": call_id,
-                        "call_flow_source": resolved_call_source,
-                        "title": apt_obj.title,
-                        "scheduled_at": apt_time.isoformat(),
-                        "status": "UPCOMING",
-                        "appointment_source": "AI_VOICE_AGENT",
-                        "location_or_link": apt_obj.location_or_link,
-                        "notes": apt_obj.notes,
-                        "created_at": now.isoformat()
-                    })
-            except Exception as e:
-                logger.warning(f"[Firestore] Instant dial sync notice: {e}")
 
         # 7. Post-Call Follow-up Automation (WhatsApp / SMS) — never fails the call flow
         from app.services.follow_up_service import follow_up_service

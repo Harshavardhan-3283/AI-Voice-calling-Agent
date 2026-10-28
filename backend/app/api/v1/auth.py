@@ -274,13 +274,6 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, A
     db.refresh(new_user)
     db.refresh(initial_enquiry)
 
-    # Sync enquiry to Firestore
-    try:
-        from app.services.firestore_service import firestore_service
-        firestore_service.sync_enquiry_to_firestore(initial_enquiry)
-    except Exception:
-        pass
-
     token = create_access_token(
         user_id=new_user.id,
         email=new_user.email,

@@ -19,8 +19,6 @@ import {
   FileText,
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { getFirebaseClient } from '../../services/firebase';
-import { collection, onSnapshot, query, orderBy } from 'firebase/firestore';
 
 interface EnquiryRow {
   id: string;
@@ -105,25 +103,6 @@ export const AdminEnquiriesPage: React.FC = () => {
 
   useEffect(() => {
     fetchEnquiries();
-  }, [fetchEnquiries]);
-
-  // Real-time Firestore sync listener if available
-  useEffect(() => {
-    const fb = getFirebaseClient();
-    if (!fb || !fb.db) return;
-
-    try {
-      const q = query(collection(fb.db, 'subscription_enquiries'), orderBy('created_at', 'desc'));
-      const unsubscribe = onSnapshot(q, () => {
-        // When any enquiry is updated in Firestore, silently refresh the table
-        fetchEnquiries();
-      }, (err) => {
-        console.warn('[Firestore] Enquiries snapshot error:', err);
-      });
-      return () => unsubscribe();
-    } catch (e) {
-      console.warn('[Firestore] Error attaching snapshot listener:', e);
-    }
   }, [fetchEnquiries]);
 
   const handleOpenReview = (enq: EnquiryRow) => {

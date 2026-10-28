@@ -1,15 +1,11 @@
-import logging
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import require_client_org_id
-from app.core.firebase import get_firestore_client
-from app.models.models import CallingSettings, Organization
+from app.models.models import CallingSettings
 from app.schemas.schemas import CallingSettingsOut, CallingSettingsUpdate
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -29,21 +25,6 @@ def _get_or_create_settings(db: Session, org_id: str) -> CallingSettings:
         db.add(settings)
         db.commit()
         db.refresh(settings)
-
-        # Sync default to Cloud Firestore
-        fs = get_firestore_client()
-        if fs:
-            try:
-                fs.collection("calling_settings").document(org_id).set({
-                    "organization_id": org_id,
-                    "auto_call_failed_attempts": False,
-                    "retry_delay_minutes": 10,
-                    "max_retry_attempts": 3,
-                    "calling_mode": "MANUAL",
-                    "updated_at": now.isoformat(),
-                })
-            except Exception as e:
-                logger.warning(f"[Firestore] Default calling_settings sync notice: {e}")
 
     return settings
 
@@ -71,7 +52,7 @@ def update_calling_settings(
 ):
     """
     Update calling & auto-retry settings (toggle auto-call, delay period, max attempts).
-    Persists to SQL and mirrors to Cloud Firestore.
+    Persists to PostgreSQL.
     """
     settings = _get_or_create_settings(db, org_id)
     now = datetime.now(timezone.utc)
@@ -99,21 +80,6 @@ def update_calling_settings(
         schedule_eligible_auto_retries(db, org_id)
     else:
         cancel_pending_auto_retries(db, org_id)
-
-    # Mirror to Cloud Firestore
-    fs = get_firestore_client()
-    if fs:
-        try:
-            fs.collection("calling_settings").document(org_id).set({
-                "organization_id": org_id,
-                "auto_call_failed_attempts": settings.auto_call_failed_attempts,
-                "retry_delay_minutes": settings.retry_delay_minutes,
-                "max_retry_attempts": settings.max_retry_attempts,
-                "calling_mode": "AUTOMATIC" if settings.auto_call_failed_attempts else "MANUAL",
-                "updated_at": now.isoformat(),
-            })
-        except Exception as e:
-            logger.warning(f"[Firestore] calling_settings update sync notice: {e}")
 
     out = CallingSettingsOut.model_validate(settings)
     out.calling_mode = "AUTOMATIC" if settings.auto_call_failed_attempts else "MANUAL"

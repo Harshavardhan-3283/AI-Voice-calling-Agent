@@ -38,7 +38,6 @@ DEMO_ORG_IDS = (
     "org_test_01",
     "org_test_iso_a",
     "org_test_iso_b",
-    # Legacy SQL seed (removed) — asus demo client UUID
     "b82b8abb-e91f-4d8a-9d78-019d6f034233",
 )
 
@@ -62,7 +61,7 @@ DEMO_ADMIN_IDS = (
     "admin_primary_001",
 )
 
-# Known mock finance rate document IDs (SQL + Firestore).
+# Known mock finance rate IDs in PostgreSQL.
 DEMO_FINANCE_RATE_IDS = (
     "rate_voice_active",
     "rate_voice_hist_1",
@@ -75,13 +74,6 @@ DEMO_FINANCE_RATE_IDS = (
     "rate_standard_01",
     "rate_enterprise_02",
     "rate_startup_03",
-)
-
-FIRESTORE_MOCK_COLLECTIONS = (
-    "clients",
-    "finance_rates",
-    "integrations",
-    "audit_logs",
 )
 
 
@@ -307,30 +299,12 @@ def purge_mock_finance_and_platform_data(
 
 
 def purge_firestore_mock_collections() -> dict:
-    """No-op when Firebase is disabled (PostgreSQL is primary)."""
-    counts: dict[str, int] = {}
-    try:
-        from app.core.config import settings
-        from app.core.firebase import get_firestore_client
-
-        if not settings.USE_FIREBASE_DB:
-            return counts
-        fs = get_firestore_client()
-        if not fs:
-            return counts
-        for col in FIRESTORE_MOCK_COLLECTIONS:
-            removed = 0
-            for doc in fs.collection(col).stream():
-                doc.reference.delete()
-                removed += 1
-            counts[col] = removed
-    except Exception:
-        pass
-    return counts
+    """No-op — PostgreSQL is the only CRM store; Firebase client is unused."""
+    return {}
 
 
 def purge_firestore_clients() -> int:
-    return purge_firestore_mock_collections().get("clients", 0)
+    return 0
 
 
 def ensure_test_organization(
@@ -362,7 +336,7 @@ def ensure_test_organization(
 
 
 def seed_database():
-    """Ensure tables exist; purge legacy mock orgs, finance rates, and Firestore mocks."""
+    """Ensure tables exist; purge legacy mock orgs and finance rates."""
     Base.metadata.create_all(bind=engine)
     db: Session = SessionLocal()
     try:
@@ -372,11 +346,9 @@ def seed_database():
         db.rollback()
     finally:
         db.close()
-    purge_firestore_mock_collections()
 
 
 if __name__ == "__main__":
     n = purge_all_organizations()
     f = purge_mock_finance_and_platform_data(wipe_all_finance_rates=True)
-    fs = purge_firestore_mock_collections()
-    print(f"Clean slate: orgs={n}, finance/platform={f}, firestore={fs}")
+    print(f"Clean slate: orgs={n}, finance/platform={f}")

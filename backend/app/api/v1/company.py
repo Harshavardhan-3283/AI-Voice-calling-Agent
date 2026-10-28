@@ -11,7 +11,6 @@ from sqlalchemy import func, desc
 
 from app.core.database import get_db
 from app.core.deps import get_current_admin
-from app.core.firebase import get_firestore_client
 from app.models.models import (
     Organization, Application, CallSession, Appointment, Lead, ConversationMessage,
     CallOutcomeIntelligence, FinanceRate, Invoice, IntegrationConfig, AdminUser, AuditLog,
@@ -494,28 +493,6 @@ def create_master_client(
     else:
         email_detail = "Onboarding email disabled. Client logs in with the password set by admin."
 
-    fs = get_firestore_client()
-    if fs:
-        try:
-            fs.collection("clients").document(client_id).set({
-                "id": client_id,
-                "client_name": payload.name,
-                "business_name": display_name,
-                "email": payload.email,
-                "login_email": user_email,
-                "phone": payload.phone,
-                "ai_calling_number": calling_number,
-                "address": payload.address,
-                "status": payload.status or "ACTIVE",
-                "billing_status": payload.billing_status or "ACTIVE",
-                "rate_per_minute": effective_rate,
-                "platform_permissions": platform_perms,
-                "auth_provisioned": True,
-                "created_at": now.isoformat(),
-            })
-        except Exception:
-            pass
-
     result: Dict[str, Any] = {
         "success": True,
         "client_id": client_id,
@@ -567,13 +544,6 @@ def update_client_account_status(
     )
     db.add(log)
     db.commit()
-
-    fs = get_firestore_client()
-    if fs:
-        try:
-            fs.collection("clients").document(org.id).update({"status": status})
-        except Exception:
-            pass
 
     return {
         "success": True,
@@ -2889,13 +2859,6 @@ def update_admin_subscription_enquiry_status(
     db.commit()
     db.refresh(enq)
 
-    # Sync to Firestore
-    try:
-        from app.services.firestore_service import firestore_service
-        firestore_service.sync_enquiry_to_firestore(enq)
-    except Exception:
-        pass
-
     return {
         "success": True,
         "message": f"Enquiry status updated to {new_st}",
@@ -2936,13 +2899,6 @@ def approve_admin_subscription_enquiry(
 
     db.commit()
     db.refresh(enq)
-
-    # Sync to Firestore
-    try:
-        from app.services.firestore_service import firestore_service
-        firestore_service.sync_enquiry_to_firestore(enq)
-    except Exception:
-        pass
 
     return {
         "success": True,

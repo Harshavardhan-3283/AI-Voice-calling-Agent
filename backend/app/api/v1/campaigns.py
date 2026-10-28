@@ -9,7 +9,6 @@ import uuid
 
 from app.core.database import get_db
 from app.core.deps import require_client_org_id
-from app.core.firebase import get_firestore_client
 from app.models.models import Lead, CallJob, Organization
 from app.services.call_queue_service import enqueue_outbound_call
 
@@ -124,13 +123,6 @@ def create_campaign(
         "concurrency": req.concurrency or org.concurrency_limit or 5,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-
-    fs = get_firestore_client()
-    if fs:
-        try:
-            fs.collection("campaigns").document(batch_id).set({**new_camp, "organization_id": org_id})
-        except Exception:
-            pass
 
     return new_camp
 

@@ -11,7 +11,6 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.models import Organization, SubscriptionEnquiry, User
 from app.services.auth_service import decode_access_token
-from app.services.firestore_service import firestore_service
 
 router = APIRouter(tags=["Enquiries"])
 
@@ -179,12 +178,6 @@ def submit_subscription_enquiry(
 
     db.commit()
     db.refresh(enquiry)
-
-    # Sync to Cloud Firestore
-    try:
-        firestore_service.sync_enquiry_to_firestore(enquiry)
-    except Exception:
-        pass
 
     return {
         "success": True,

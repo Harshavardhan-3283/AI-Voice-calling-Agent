@@ -272,12 +272,11 @@ def bulk_import_leads(
     org_id: str = Depends(require_client_org_id),
 ):
     """
-    Bulk imports leads into SQL (+ Firestore sync).
+    Bulk imports leads into PostgreSQL.
     When queue_calls=True, creates persistent CallJob rows; the backend worker
     enforces Organization.concurrency_limit — never the frontend.
     """
     import uuid, time, re
-    from app.core.firebase import get_firestore_client
     from app.models.models import Organization, CallJob
     from app.services.call_queue_service import enqueue_outbound_call
 
@@ -301,7 +300,6 @@ def bulk_import_leads(
         raise HTTPException(status_code=404, detail=str(e))
 
     now = datetime.now(timezone.utc)
-    fs = get_firestore_client()
     batch_id = payload.batch_id or f"batch_{org_id}_{int(time.time())}_{uuid.uuid4().hex[:6]}"
     concurrency = max(1, int(org.concurrency_limit or 5))
     in_flight = (
@@ -362,20 +360,6 @@ def bulk_import_leads(
             )
             db.add(lead_for_queue)
             created_count += 1
-            if fs:
-                try:
-                    fs.collection("leads").document(lead_id).set({
-                        "id": lead_id,
-                        "organization_id": org_id,
-                        "name": name,
-                        "phone": phone,
-                        "email": lead_for_queue.email,
-                        "status": lead_for_queue.status,
-                        "batch_id": batch_id,
-                        "created_at": now.isoformat(),
-                    })
-                except Exception:
-                    pass
 
         if payload.queue_calls:
             db.flush()

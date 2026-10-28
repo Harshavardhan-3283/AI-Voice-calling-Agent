@@ -180,24 +180,4 @@ def update_appointment(
     db.commit()
     db.refresh(apt)
 
-    # Mirror status to Firestore so all views stay consistent
-    try:
-        from app.core.firebase import get_firestore_client
-        fs = get_firestore_client()
-        if fs:
-            fs.collection("appointments").document(apt.id).set({
-                "id": apt.id,
-                "organization_id": apt.organization_id,
-                "status": apt.status,
-                "scheduled_at": apt.scheduled_at.isoformat() if apt.scheduled_at else None,
-                "call_flow_source": apt.call_flow_source,
-                "updated_at": datetime.utcnow().isoformat()
-            }, merge=True)
-            if apt.call_session_id and apt.status:
-                fs.collection("call_sessions").document(apt.call_session_id).set({
-                    "appointment_status": apt.status
-                }, merge=True)
-    except Exception:
-        pass
-
     return _serialize_appointment(apt)

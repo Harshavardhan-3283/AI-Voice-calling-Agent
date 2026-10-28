@@ -1,7 +1,6 @@
 import os
 import time
 import uuid
-import logging
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
@@ -11,13 +10,10 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.config import settings
 from app.core.deps import require_client_org_id
-from app.core.firebase import get_firestore_client
 from app.models.models import (
     Application, CallSession, ConversationMessage, CallOutcomeIntelligence, Appointment, Organization
 )
 from app.services.lead_orchestrator import lead_orchestrator
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Website Form Applications"])
 
@@ -275,7 +271,7 @@ async def submit_website_form(
     Website Form Ingestion Webhook:
     When a customer submits a form on the website using their API Key, this endpoint:
     1. Validates API Key & links to the specific client organization
-    2. Creates Application in CRM & Google Cloud Firestore (voice-agent-16078)
+    2. Creates Application in CRM (PostgreSQL)
     3. Automatically triggers the configured Telugu AI Voice Agent to call the customer immediately
     """
     now = datetime.now(timezone.utc)
@@ -384,30 +380,6 @@ async def submit_website_form(
             new_app.call_outcome = call_res.get("outcome", "APPOINTMENT_BOOKED")
             new_app.ai_call_status = "COMPLETED"
             db.commit()
-
-    fs = get_firestore_client()
-    if fs:
-        try:
-            fs.collection("applications").document(app_id).set({
-                "id": app_id,
-                "organization_id": org_id,
-                "customer_name": payload.customer_name,
-                "phone": clean_phone,
-                "email": new_app.email,
-                "form_name": payload.form_name,
-                "source_url": payload.source_url,
-                "platform_source": platform,
-                "event_id": event_id,
-                "form_data": payload.form_data,
-                "ai_call_status": new_app.ai_call_status,
-                "call_outcome": new_app.call_outcome,
-                "call_session_id": new_app.call_session_id,
-                "call_source": "INSTANT_AUTO",
-                "submitted_at": now.isoformat(),
-                "created_at": now.isoformat()
-            })
-        except Exception as e:
-            logger.warning(f"[Firestore] Application sync notice: {e}")
 
     return {
         "success": True,

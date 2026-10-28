@@ -8,8 +8,8 @@ interface AdminLoginPageProps {
 }
 
 export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoggedIn }) => {
-  const [email, setEmail] = useState('kondasaniharshavardhan@gmail.com');
-  const [password, setPassword] = useState('Harsha@3283');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +101,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoggedIn }) =>
         </form>
 
         <p className="mt-4 text-[10px] text-zinc-600 leading-relaxed">
-          Sign in with your company admin email. Credentials are managed server-side via admin bootstrap.
+          Sign in with the admin email and password configured in the server environment.
         </p>
       </div>
     </div>

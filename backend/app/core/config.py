@@ -97,17 +97,16 @@ class Settings(BaseModel):
     RECORDING_STORAGE_TYPE: str = os.getenv("RECORDING_STORAGE_TYPE", "simulated_s3")
     RECORDING_BASE_URL: str = "/api/v1/storage/recordings"
     
-    # Firebase / Firestore — optional only; PostgreSQL is the CRM system of record
-    FIREBASE_PROJECT_ID: str = os.getenv("FIREBASE_PROJECT_ID", "voice-agent-16078")
-    FIREBASE_CREDENTIALS_PATH: str = os.getenv("FIREBASE_CREDENTIALS_PATH", "serviceAccountKey.json")
-    FIREBASE_STORAGE_BUCKET: str = os.getenv("FIREBASE_STORAGE_BUCKET", "voice-agent-16078.appspot.com")
+    # Firebase unused — PostgreSQL is the CRM system of record
+    FIREBASE_PROJECT_ID: str = os.getenv("FIREBASE_PROJECT_ID", "")
+    FIREBASE_CREDENTIALS_PATH: str = os.getenv("FIREBASE_CREDENTIALS_PATH", "")
+    FIREBASE_STORAGE_BUCKET: str = os.getenv("FIREBASE_STORAGE_BUCKET", "")
     USE_FIREBASE_DB: bool = os.getenv("USE_FIREBASE_DB", "false").lower() in ("true", "1", "yes")
 
     # Plivo Telephony configuration
     PLIVO_AUTH_ID: str = os.getenv("PLIVO_AUTH_ID", "")
     PLIVO_AUTH_TOKEN: str = os.getenv("PLIVO_AUTH_TOKEN", "")
-    PLIVO_PHONE_NUMBER: str = os.getenv("PLIVO_PHONE_NUMBER", "+918045689000")
-    # Optional HMAC secret for /webhooks/telephony (X-Telephony-Signature = hex HMAC-SHA256 of body)
+    PLIVO_PHONE_NUMBER: str = os.getenv("PLIVO_PHONE_NUMBER", "")
     TELEPHONY_WEBHOOK_SECRET: str = os.getenv("TELEPHONY_WEBHOOK_SECRET", "")
 
     # Sarvam AI Telugu Speech & Language configuration
@@ -117,9 +116,9 @@ class Settings(BaseModel):
     SARVAM_DEFAULT_VOICE: str = os.getenv("SARVAM_DEFAULT_VOICE", "pavithra")
 
     # LiveKit Realtime Media configuration
-    LIVEKIT_URL: str = os.getenv("LIVEKIT_URL", "wss://livekit.agent.io")
-    LIVEKIT_API_KEY: str = os.getenv("LIVEKIT_API_KEY", "devkey")
-    LIVEKIT_API_SECRET: str = os.getenv("LIVEKIT_API_SECRET", "secret")
+    LIVEKIT_URL: str = os.getenv("LIVEKIT_URL", "")
+    LIVEKIT_API_KEY: str = os.getenv("LIVEKIT_API_KEY", "")
+    LIVEKIT_API_SECRET: str = os.getenv("LIVEKIT_API_SECRET", "")
 
     # WhatsApp Cloud API (platform defaults; clients may override per-tenant)
     WHATSAPP_PHONE_NUMBER_ID: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")

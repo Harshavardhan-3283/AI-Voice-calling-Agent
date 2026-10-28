@@ -2,7 +2,6 @@ import json
 import re
 import time
 import uuid
-import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -16,10 +15,8 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
 from app.core.deps import get_current_admin, get_current_user
-from app.core.firebase import get_firestore_client
 from app.models.models import WebhookEvent, Organization
 
-logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -90,7 +87,7 @@ async def telephony_webhook(
     """
     Inbound telephony webhook (Plivo / Exotel / provider).
     Routes by called (To) number → client organization, then creates an INBOUND Number Call
-    associated with that client's SQL + Firebase records.
+    associated with that client's CRM records.
     """
     raw = await request.body()
     _verify_telephony_signature(raw, x_telephony_signature or x_plivo_signature)
@@ -289,17 +286,6 @@ def update_receiving_number(
         raise HTTPException(status_code=404, detail="Organization not found")
     org.receiving_phone_number = _normalize_phone(payload.receiving_phone_number) or payload.receiving_phone_number
     db.commit()
-
-    fs = get_firestore_client()
-    if fs:
-        try:
-            fs.collection("organizations").document(org.id).set({
-                "id": org.id,
-                "receiving_phone_number": org.receiving_phone_number,
-                "updated_at": datetime.now(timezone.utc).isoformat()
-            }, merge=True)
-        except Exception as e:
-            logger.warning(f"[Firestore] receiving number sync: {e}")
 
     return {
         "success": True,
