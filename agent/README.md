@@ -123,6 +123,9 @@ ruff check .
 scripts/start-all.sh          # all services (stop | status | restart | logs)
 ```
 
+Windows (PowerShell, from the repo root): `.\agent\scripts\start-all.ps1 -WithTunnels` starts the
+public tunnels and all services; the same `stop | status | restart | logs` commands work.
+
 ---
 
 ## Hello Check Commands
