@@ -78,20 +78,18 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
     ''
   ).toLowerCase();
 
-  const storedPrice = localStorage.getItem('selected_subscription_price');
-
-  let resolvedPlanName = 'No Plan Selected';
-  let resolvedPlanAmount = 'Contact Admin';
+  let resolvedPlanName = 'Growth';
+  let resolvedPlanAmount = PLAN_RATES.growth.amount;
 
   if (rawPlanKey.includes('starter') || rawPlanKey.includes('basic')) {
     resolvedPlanName = 'Starter';
-    resolvedPlanAmount = storedPrice || PLAN_RATES.starter.amount;
-  } else if (rawPlanKey.includes('growth')) {
-    resolvedPlanName = 'Growth';
-    resolvedPlanAmount = storedPrice || PLAN_RATES.growth.amount;
+    resolvedPlanAmount = PLAN_RATES.starter.amount;
   } else if (rawPlanKey.includes('business') || rawPlanKey.includes('enterprise')) {
     resolvedPlanName = 'Business';
-    resolvedPlanAmount = storedPrice || PLAN_RATES.business.amount;
+    resolvedPlanAmount = PLAN_RATES.business.amount;
+  } else if (rawPlanKey.includes('growth') || !rawPlanKey) {
+    resolvedPlanName = 'Growth';
+    resolvedPlanAmount = PLAN_RATES.growth.amount;
   }
 
   // Prepopulate from user
@@ -163,13 +161,21 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
         setError('Company Name is required.');
         return;
       }
+      if (!contactName.trim()) {
+        setError('Authorized Signatory Name is required.');
+        return;
+      }
       if (!companyAddress.trim()) {
-        setError('Company Address is required.');
+        setError('Business Address is required.');
         return;
       }
     } else {
       if (!contactName.trim()) {
         setError('Full Name is required.');
+        return;
+      }
+      if (!companyAddress.trim()) {
+        setError('Address is required.');
         return;
       }
     }
@@ -189,12 +195,13 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
       const res = await api.submitEnquiry({
         account_type: accountType,
         company_name: accountType === 'COMPANY' ? companyName.trim() : undefined,
-        contact_name: accountType === 'INDIVIDUAL' ? contactName.trim() : (contactName.trim() || companyName.trim()),
+        contact_name: contactName.trim(),
         mobile_number: mobileNumber.trim(),
         email_address: emailAddress.trim(),
-        company_address: accountType === 'COMPANY' ? companyAddress.trim() : undefined,
+        company_address: companyAddress.trim(),
         selected_plan: enquiry?.selected_plan || resolvedPlanName,
-        subscription_amount: enquiry?.subscription_amount || resolvedPlanAmount,
+        // Amount is display-only; backend stamps the trusted catalog price
+        subscription_amount: resolvedPlanAmount,
         billing_period: enquiry?.billing_period || 'Monthly',
       });
 
@@ -306,7 +313,7 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
                 {enquiryStatus === 'REJECTED' && (
                   <span className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-600 text-white font-black text-xs shadow-md">
                     <XCircle className="w-3.5 h-3.5" />
-                    Declined
+                    Rejected
                   </span>
                 )}
               </div>
@@ -429,9 +436,11 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
                     <span className="text-zinc-500">Email Address</span>
                     <span className="font-mono font-bold text-zinc-900">{enquiry?.email_address}</span>
                   </div>
-                  {enquiry?.account_type === 'COMPANY' && enquiry.company_address && (
+                  {enquiry?.company_address && (
                     <div className="pt-1 border-t border-zinc-200/70">
-                      <span className="text-zinc-500 block mb-0.5">Company Address</span>
+                      <span className="text-zinc-500 block mb-0.5">
+                        {enquiry?.account_type === 'INDIVIDUAL' ? 'Address' : 'Business Address'}
+                      </span>
                       <span className="text-zinc-800 font-medium leading-relaxed block">
                         {enquiry.company_address}
                       </span>
@@ -484,6 +493,22 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
               <div className="p-4 rounded-2xl bg-zinc-100 border border-zinc-300 text-xs text-zinc-800">
                 <strong className="block text-zinc-900 mb-1">Administrator Notes:</strong>
                 <p className="leading-relaxed">{enquiry.admin_notes}</p>
+              </div>
+            )}
+
+            {enquiryStatus === 'REJECTED' && (
+              <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-900 space-y-2">
+                <p className="leading-relaxed">
+                  Your access request was rejected. Contact your administrator or update your details and resubmit.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setEditMode(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-950 text-white font-semibold text-xs cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  Resubmit access request
+                </button>
               </div>
             )}
           </div>
@@ -566,7 +591,7 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
 
                   <div>
                     <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
-                      Contact person
+                      Authorized signatory name <span className="text-red-500">*</span>
                     </label>
                     <div className="relative">
                       <User className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-2.5" />
@@ -574,7 +599,8 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
                         type="text"
                         value={contactName}
                         onChange={(e) => setContactName(e.target.value)}
-                        placeholder="Full name"
+                        placeholder="Authorized signatory full name"
+                        required
                         className="w-full pl-8 pr-3 py-2 rounded-lg border border-zinc-200 focus:outline-none focus:border-emerald-500 text-xs font-medium transition"
                       />
                     </div>
@@ -616,7 +642,7 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
 
                   <div className="sm:col-span-2">
                     <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
-                      Company address <span className="text-red-500">*</span>
+                      Business address <span className="text-red-500">*</span>
                     </label>
                     <div className="relative">
                       <MapPin className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-2.5" />
@@ -652,7 +678,7 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
 
                   <div>
                     <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
-                      Mobile number <span className="text-red-500">*</span>
+                      Phone number <span className="text-red-500">*</span>
                     </label>
                     <div className="relative">
                       <Phone className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-2.5" />
@@ -680,6 +706,23 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
                         placeholder="you@email.com"
                         required
                         className="w-full pl-8 pr-3 py-2 rounded-lg border border-zinc-200 focus:outline-none focus:border-emerald-500 text-xs font-medium transition"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                      Address <span className="text-red-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <MapPin className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-2.5" />
+                      <textarea
+                        value={companyAddress}
+                        onChange={(e) => setCompanyAddress(e.target.value)}
+                        placeholder="Street, city, state, postal code"
+                        rows={2}
+                        required
+                        className="w-full pl-8 pr-3 py-2 rounded-lg border border-zinc-200 focus:outline-none focus:border-emerald-500 text-xs font-medium transition resize-none"
                       />
                     </div>
                   </div>

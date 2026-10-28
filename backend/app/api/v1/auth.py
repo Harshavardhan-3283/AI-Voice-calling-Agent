@@ -14,7 +14,7 @@ import uuid
 from app.core.database import get_db
 from app.core.deps import get_current_admin, get_current_user
 from app.core.validation import normalize_email, require_non_empty
-from app.models.models import AdminUser, AgentConfig, Organization, Project, User, SubscriptionEnquiry
+from app.models.models import AdminUser, AgentConfig, Organization, Project, User
 from app.services.auth_service import (
     create_access_token,
     create_admin_access_token,
@@ -86,6 +86,7 @@ def _user_payload(user: User, org: Optional[Organization] = None, db: Optional[S
     }
     if db is not None and org is not None:
         from app.services.plan_quota_service import quota_snapshot
+        from app.services.platform_permissions import normalize_platform_permissions
 
         snap = quota_snapshot(db, org)
         payload.update({
@@ -98,7 +99,16 @@ def _user_payload(user: User, org: Optional[Organization] = None, db: Optional[S
             "minutes_used": snap["minutes_used"],
             "minutes_remaining": snap["minutes_remaining"],
             "quota_exhausted": snap["quota_exhausted"],
+            "platform_permissions": normalize_platform_permissions(
+                getattr(org, "platform_permissions", None)
+            ),
         })
+    elif org is not None:
+        from app.services.platform_permissions import normalize_platform_permissions
+
+        payload["platform_permissions"] = normalize_platform_permissions(
+            getattr(org, "platform_permissions", None)
+        )
     if db is not None:
         from app.services.team_service import is_super_admin, resolve_permissions
 
@@ -173,25 +183,20 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, A
     slug_base = display_name.lower().replace(" ", "-").replace(".", "")
     slug = f"{slug_base[:30]}-{uuid.uuid4().hex[:4]}"
 
-    # Landing subscription plans → quota minutes, NO per-minute billing
-    from app.services.plan_quota_service import PLAN_INCLUDED_MINUTES, apply_subscription_plan
+    # Landing subscription plans → stamp plan + quota; permissions unlock only after admin approve
+    from app.services.plan_quota_service import apply_subscription_plan
+    from app.services.subscription_plans import (
+        get_plan,
+        resolve_plan_key,
+        trusted_price_label,
+    )
+    from app.services.platform_permissions import normalize_platform_permissions
 
-    plan_key = (payload.plan or "growth").lower().strip()
-    if plan_key in ("business", "enterprise"):
-        plan_tier = "BUSINESS"
-        concurrency = 20
-        default_price = "₹19,999"
-    elif plan_key in ("starter", "basic"):
-        plan_tier = "STARTER"
-        concurrency = 5
-        default_price = "₹1,999"
-    else:  # growth
-        plan_tier = "GROWTH"
-        concurrency = 10
-        default_price = "₹7,999"
-
-    trusted_amount = payload.price.strip() if payload.price else default_price
-    included = int(PLAN_INCLUDED_MINUTES.get(plan_tier, 1000))
+    plan_tier = resolve_plan_key(payload.plan or "growth")
+    plan = get_plan(plan_tier)
+    trusted_amount = trusted_price_label(plan_tier)  # never trust client-submitted price
+    included = int(plan["included_minutes"])
+    concurrency = int(plan.get("max_bulk_calling") or 0) or None
 
     new_org = Organization(
         id=client_id,
@@ -205,10 +210,12 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, A
         concurrency_limit=concurrency,
         billing_status="ACTIVE",
         status="ACTIVE",
-        is_access_approved=False,  # Restricted state pending admin approval
+        is_access_approved=False,  # Restricted until admin approves enquiry
         subscription_status="PENDING_APPROVAL",
         contact_name=payload.name.strip(),
         contact_email=email,
+        # Deny-all until approval applies plan entitlements
+        platform_permissions=normalize_platform_permissions(None),
         created_at=now,
     )
     apply_subscription_plan(new_org, plan_tier)
@@ -225,24 +232,6 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, A
         created_at=now,
     )
     db.add(new_user)
-
-    # Initial linked SubscriptionEnquiry for administrator review
-    initial_enquiry = SubscriptionEnquiry(
-        organization_id=new_org.id,
-        user_id=new_user.id,
-        account_type="COMPANY" if payload.business_name else "INDIVIDUAL",
-        company_name=display_name if payload.business_name else None,
-        contact_name=payload.name.strip(),
-        mobile_number="",
-        email_address=email,
-        company_address="",
-        selected_plan=plan_tier.capitalize(),
-        subscription_amount=trusted_amount,
-        billing_period="Monthly",
-        status="PENDING",
-        created_at=now,
-    )
-    db.add(initial_enquiry)
 
     # Automatically provision default project & agent config
     default_project = Project(
@@ -272,7 +261,6 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, A
     db.commit()
     db.refresh(new_org)
     db.refresh(new_user)
-    db.refresh(initial_enquiry)
 
     token = create_access_token(
         user_id=new_user.id,
@@ -284,12 +272,13 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, A
 
     return {
         "success": True,
-        "message": "Account created successfully",
+        "message": "Account created successfully. Submit your subscription access request to continue.",
         "access_token": token,
         "token_type": "bearer",
         "must_change_password": False,
         "user": _user_payload(new_user, new_org, db),
         "selected_plan": plan_tier,
+        "subscription_amount": trusted_amount,
     }
 
 
@@ -380,6 +369,8 @@ def get_client_profile(
             "website_url": org.website_url,
             "receiving_phone_number": org.receiving_phone_number,
             "created_at": org.created_at.isoformat() if org.created_at else None,
+            "rate_per_minute": float(org.rate_per_minute or 0),
+            "billing_mode": getattr(org, "billing_mode", None) or "PAYG",
             "platform_permissions": (
                 normalize_platform_permissions(raw_perms) if raw_perms is not None else None
             ),

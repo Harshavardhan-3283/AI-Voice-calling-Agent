@@ -10,6 +10,8 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { getAuthUser } from '../services/authContext';
+import { canUseWebsiteIntegrations } from '../services/platformAccess';
 
 /**
  * Client API Key page — authoritative source is Organization.api_key on the server.
@@ -25,8 +27,14 @@ export const ApiKeyPage: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [guides, setGuides] = useState<Record<string, string>>({});
+  const allowed = canUseWebsiteIntegrations(getAuthUser());
 
   const load = async () => {
+    if (!allowed) {
+      setLoading(false);
+      setError('Website form / API key integrations are not included in your subscription plan.');
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -45,7 +53,7 @@ export const ApiKeyPage: React.FC = () => {
 
   useEffect(() => {
     load();
-  }, []);
+  }, [allowed]);
 
   const handleCopy = async () => {
     try {

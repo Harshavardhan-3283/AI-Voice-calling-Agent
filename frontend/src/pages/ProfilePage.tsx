@@ -263,6 +263,7 @@ export const ProfilePage: React.FC = () => {
 
       <PlatformPermissionsPanel
         permissions={org?.platform_permissions || null}
+        ratePerMinute={(org as any)?.rate_per_minute ?? null}
         subtitle="Features and limits set by your platform administrator"
         className="rounded-xl shadow-subtle"
       />

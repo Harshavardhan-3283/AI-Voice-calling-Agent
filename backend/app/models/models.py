@@ -606,6 +606,22 @@ class RateHistory(Base):
     created_at = Column(DateTime, default=utc_now)
 
 
+class PermissionHistory(Base):
+    """Immutable ledger when platform permissions change (previous → current)."""
+    __tablename__ = "permission_history"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    previous_permissions = Column(JSON, nullable=True)
+    current_permissions = Column(JSON, nullable=False)
+    previous_rate = Column(Float, nullable=True)
+    current_rate = Column(Float, nullable=True)
+    effective_from = Column(DateTime, default=utc_now)
+    changed_by = Column(String(128), nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+
 class FollowUpMessage(Base):
     """Outbound follow-up attempt history with idempotency + delivery tracking."""
     __tablename__ = "follow_up_messages"

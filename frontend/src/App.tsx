@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { ShieldAlert, Lock } from 'lucide-react';
+import { ShieldAlert } from 'lucide-react';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { FloatingEnquiryForm } from './components/layout/FloatingEnquiryForm';
@@ -682,6 +682,40 @@ export function App() {
 
   const authUser = sessionUser ?? getAuthUser();
 
+  // Full-screen subscription access gate — no CRM sidebar/content until approved
+  if (authUser?.is_access_approved === false) {
+    return (
+      <div className="min-h-screen bg-zinc-100 text-zinc-900 font-sans antialiased flex flex-col">
+        <header className="h-14 border-b border-zinc-200 bg-white px-4 sm:px-6 flex items-center justify-between shrink-0">
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-zinc-950 truncate">DevDoes AI Calling</div>
+            <div className="text-[11px] text-zinc-500 truncate">
+              {authUser?.organization_name || 'Client Portal'} · Subscription access
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-zinc-200 text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+          >
+            Sign out
+          </button>
+        </header>
+        <main className="flex-1 p-4 sm:p-6 max-w-xl w-full mx-auto">
+          <SubscriptionAccessGate
+            user={authUser}
+            onApproved={async () => {
+              setSidebarWarning(null);
+              await refreshUser();
+            }}
+            warningAlert={sidebarWarning}
+            onClearWarning={() => setSidebarWarning(null)}
+          />
+        </main>
+      </div>
+    );
+  }
+
   return (
     <CallingSettingsProvider>
       <div className="min-h-screen bg-zinc-50 flex text-zinc-900 font-sans antialiased">
@@ -694,7 +728,7 @@ export function App() {
           onOpenSimulator={() => setIsSimulatorOpen(true)}
           liveCallActive={liveCallActive}
           onLogout={handleLogout}
-          isAccessApproved={authUser?.is_access_approved !== false}
+          isAccessApproved={true}
           hasSubmittedEnquiry={hasSubmittedEnquiry}
           onRestrictedClick={handleSidebarRestrictedClick}
         />
@@ -708,20 +742,8 @@ export function App() {
           {/* Top Header */}
           <Header
             currentPage={currentPage}
-            onSelectPage={(page) => {
-              if (authUser?.is_access_approved === false) {
-                handleSidebarRestrictedClick(page);
-                return;
-              }
-              setCurrentPage(page);
-            }}
-            onOpenSimulator={() => {
-              if (authUser?.is_access_approved === false) {
-                handleSidebarRestrictedClick('Live Call Simulator');
-                return;
-              }
-              setIsSimulatorOpen(true);
-            }}
+            onSelectPage={(page) => setCurrentPage(page)}
+            onOpenSimulator={() => setIsSimulatorOpen(true)}
             liveCallActive={liveCallActive}
             userName={authUser?.name}
             userEmail={authUser?.email}
@@ -732,53 +754,12 @@ export function App() {
             globalCallsCount={globalCallingStats.totalCalls}
           />
 
-          {/* Pending Approval Top Banner */}
-          {authUser?.is_access_approved === false && (
-            <div className="relative z-10 bg-amber-500 text-zinc-950 px-4 py-2.5 text-xs font-semibold flex items-center justify-between border-b border-amber-600 shadow-xs">
-              <div className="flex items-center gap-2.5">
-                <div className="p-1.5 bg-amber-600/30 rounded-lg">
-                  <Lock className="w-4 h-4 text-zinc-950 shrink-0" />
-                </div>
-                <div>
-                  <span className="font-bold uppercase tracking-wider text-[11px] block text-amber-950">
-                    {hasSubmittedEnquiry
-                      ? 'Access Request Sent — Awaiting Administrator Approval'
-                      : 'Subscription Access Required — Send Details for Access'}
-                  </span>
-                  <span className="text-zinc-900 font-normal">
-                    {hasSubmittedEnquiry
-                      ? `Your workspace for ${authUser?.organization_name || 'Client Portal'} is in review. Please wait until administrator approves.`
-                      : `Your workspace for ${authUser?.organization_name || 'Client Portal'} requires subscription setup. Please submit your details below.`}
-                  </span>
-                </div>
-              </div>
-              <div className="text-[11px] font-mono font-bold bg-zinc-950 text-amber-400 px-2.5 py-1 rounded-md shrink-0">
-                {hasSubmittedEnquiry ? 'Pending Approval' : 'Action Required'}
-              </div>
-            </div>
-          )}
-
-          {/* Page View Body — If unapproved, renders SubscriptionAccessGate, otherwise renders full CRM workspace */}
-          {authUser?.is_access_approved === false ? (
-            <main className="flex-1 p-4 sm:p-5 max-w-xl w-full mx-auto relative">
-              <SubscriptionAccessGate
-                user={authUser}
-                onApproved={async () => {
-                  setSidebarWarning(null);
-                  await refreshUser();
-                }}
-                warningAlert={sidebarWarning}
-                onClearWarning={() => setSidebarWarning(null)}
-              />
-            </main>
-          ) : (
-            <main
-              key={projectWorkspaceKey}
-              className="flex-1 p-6 md:p-8 max-w-7xl w-full mx-auto relative"
-            >
-              {renderPage()}
-            </main>
-          )}
+          <main
+            key={projectWorkspaceKey}
+            className="flex-1 p-6 md:p-8 max-w-7xl w-full mx-auto relative"
+          >
+            {renderPage()}
+          </main>
         </div>
 
         {/* Call Detail Drawer */}

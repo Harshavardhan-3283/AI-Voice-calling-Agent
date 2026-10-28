@@ -29,6 +29,10 @@ import {
   setSelectedProjectId,
 } from '../services/clientContext';
 import { getAuthUser, canUserManageProjects } from '../services/authContext';
+import {
+  canCreateProjects,
+  DENIED_PROJECT_CREATE,
+} from '../services/platformAccess';
 
 interface ProjectsPageProps {
   onEnterWorkspace?: () => void;
@@ -64,6 +68,8 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
 
   const authUser = getAuthUser();
   const canManageProjects = canUserManageProjects(authUser);
+  const platformAllowsCreate = canCreateProjects(authUser);
+  const canCreate = canManageProjects && platformAllowsCreate;
 
   const notifyListChanged = () => window.dispatchEvent(new Event(PROJECTS_LIST_CHANGED_EVENT));
 
@@ -92,6 +98,11 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canCreate) {
+      setError(DENIED_PROJECT_CREATE);
+      setShowCreate(false);
+      return;
+    }
     if (!form.name.trim()) return;
     setSaving(true);
     setError(null);
@@ -115,6 +126,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
       setSaving(false);
     }
   };
+
+  useEffect(() => {
+    if (!canCreate && showCreate) setShowCreate(false);
+  }, [canCreate, showCreate]);
 
   const startEdit = (p: ProjectItem) => {
     setEditingId(p.id);
@@ -221,7 +236,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
-          {canManageProjects && (
+          {canCreate && (
             <button
               onClick={() => setShowCreate((v) => !v)}
               className="flex items-center gap-1.5 text-xs font-semibold text-white bg-zinc-900 px-3.5 py-2 rounded-lg hover:bg-zinc-800"
@@ -232,13 +247,19 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
         </div>
       </div>
 
+      {canManageProjects && !platformAllowsCreate && (
+        <div className="px-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200 text-zinc-600 text-xs flex items-center gap-2">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {DENIED_PROJECT_CREATE}
+        </div>
+      )}
+
       {error && (
         <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
           <AlertCircle className="w-3.5 h-3.5" /> {error}
         </div>
       )}
 
-      {showCreate && (
+      {canCreate && showCreate && (
         <form onSubmit={handleCreate} className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-sm space-y-3">
           <div className="text-sm font-semibold text-zinc-900">Create project</div>
           <div className="grid sm:grid-cols-2 gap-3">

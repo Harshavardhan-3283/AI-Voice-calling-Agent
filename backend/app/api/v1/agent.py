@@ -259,9 +259,15 @@ def get_my_training_concept(
     org_id: str = Depends(require_client_org_id),
 ):
     """Training Room for the logged-in client only — never another client's concept."""
+    from app.services.platform_permissions import training_steps_allowed
+
     pid = _filter_pid(db, org_id, project_id)
     config = _resolve_training_config(db, org_id, pid)
-    return _training_view(db, org_id, pid, config)
+    view = _training_view(db, org_id, pid, config)
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    s1, s2, s3 = training_steps_allowed(org) if org else (False, False, False)
+    view["allowed_steps"] = {"step1": s1, "step2": s2, "step3": s3}
+    return view
 
 
 @router.put("/training")
@@ -272,12 +278,45 @@ def save_my_training_concept(
     org_id: str = Depends(require_client_org_id),
     current_user: User = Depends(get_current_user),
 ):
+    from app.services.platform_permissions import assert_training_step, training_steps_allowed
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    s1, s2, s3 = training_steps_allowed(org)
+    if not (s1 or s2 or s3):
+        raise HTTPException(
+            status_code=403,
+            detail="Training Room is not enabled for your account. Please contact your administrator.",
+        )
+
+    # Enforce which sections may be written
+    writing_profile = any(
+        [
+            payload.project_name,
+            payload.project_description is not None,
+            payload.project_location is not None,
+            payload.project_website_url is not None,
+            payload.project_receiving_phone_number is not None,
+            payload.details is not None,
+        ]
+    )
+    writing_leads = payload.collect_fields is not None
+    writing_concept = bool((payload.concept or "").strip() or (payload.agent_name or "").strip())
+    if writing_profile:
+        assert_training_step(org, "step1")
+    if writing_leads:
+        assert_training_step(org, "step2")
+    if writing_concept:
+        assert_training_step(org, "step3")
+
     pid = _filter_pid(db, org_id, project_id)
-    concept = (payload.concept or "").strip()
+    concept = (payload.concept or "").strip() if s3 else ""
 
     # Structured profile → concrete Project row (Default project when All Projects)
     profile_project = _profile_project(db, org_id, pid)
-    if profile_project is not None:
+    if profile_project is not None and s1:
         if payload.project_name and payload.project_name.strip():
             profile_project.name = payload.project_name.strip()[:255]
         if payload.project_description is not None:
@@ -288,84 +327,99 @@ def save_my_training_concept(
             profile_project.website_url = payload.project_website_url.strip() or None
         if payload.project_receiving_phone_number is not None:
             profile_project.receiving_phone_number = payload.project_receiving_phone_number.strip() or None
-        if payload.details is not None or payload.collect_fields is not None:
+        if payload.details is not None:
             profile = dict(profile_project.training_profile or {})
-            if payload.details is not None:
-                d = payload.details or {}
-                profile["details"] = {
-                    "category": str(d.get("category") or "").strip()[:120],
-                    "price_range": str(d.get("price_range") or "").strip()[:120],
-                    "highlights": str(d.get("highlights") or "").strip()[:4000],
-                    "site_address": str(d.get("site_address") or "").strip()[:500],
-                    "brochure_url": str(d.get("brochure_url") or "").strip()[:512],
-                }
-            if payload.collect_fields is not None:
-                profile["collect_fields"] = _sanitize_collect_fields(payload.collect_fields)
+            d = payload.details or {}
+            profile["details"] = {
+                "category": str(d.get("category") or "").strip()[:120],
+                "price_range": str(d.get("price_range") or "").strip()[:120],
+                "highlights": str(d.get("highlights") or "").strip()[:4000],
+                "site_address": str(d.get("site_address") or "").strip()[:500],
+                "brochure_url": str(d.get("brochure_url") or "").strip()[:512],
+            }
             profile_project.training_profile = profile
+        if s2 and payload.collect_fields is not None:
+            profile = dict(profile_project.training_profile or {})
+            profile["collect_fields"] = _sanitize_collect_fields(payload.collect_fields)
+            profile_project.training_profile = profile
+        profile_project.updated_at = datetime.now(timezone.utc)
+    elif profile_project is not None and s2 and payload.collect_fields is not None:
+        profile = dict(profile_project.training_profile or {})
+        profile["collect_fields"] = _sanitize_collect_fields(payload.collect_fields)
+        profile_project.training_profile = profile
         profile_project.updated_at = datetime.now(timezone.utc)
 
     config = None
     previous = ""
-    if pid:
-        config = (
-            db.query(AgentConfig)
-            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id == pid)
-            .order_by(AgentConfig.updated_at.desc())
-            .first()
-        )
-        if config:
-            previous = config.system_instructions or ""
-        if not config:
-            base = _org_config(db, org_id)
-            config = AgentConfig(
-                id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
-                organization_id=org_id,
-                project_id=pid,
-                name=base.name if base else "Telugu Sales Agent",
-                language=base.language if base else "Telugu",
-                voice_id=base.voice_id if base else "te-IN-Standard-A (Female)",
-                greeting_text=base.greeting_text if base else "",
-                greeting_text_en=base.greeting_text_en if base else "",
-                system_instructions=concept,
+    if s3:
+        if pid:
+            config = (
+                db.query(AgentConfig)
+                .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id == pid)
+                .order_by(AgentConfig.updated_at.desc())
+                .first()
             )
-            db.add(config)
+            if config:
+                previous = config.system_instructions or ""
+            if not config:
+                base = _org_config(db, org_id)
+                config = AgentConfig(
+                    id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+                    organization_id=org_id,
+                    project_id=pid,
+                    name=base.name if base else "Telugu Sales Agent",
+                    language=base.language if base else "Telugu",
+                    voice_id=base.voice_id if base else "te-IN-Standard-A (Female)",
+                    greeting_text=base.greeting_text if base else "",
+                    greeting_text_en=base.greeting_text_en if base else "",
+                    system_instructions=concept,
+                )
+                db.add(config)
+        else:
+            config = _org_config(db, org_id)
+            if config:
+                previous = config.system_instructions or ""
+            if not config:
+                config = AgentConfig(
+                    id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+                    organization_id=org_id,
+                    name="Telugu Sales Agent",
+                    language="Telugu",
+                    system_instructions=concept,
+                )
+                db.add(config)
+
+        if config:
+            config.system_instructions = concept
+            if payload.agent_name is not None and payload.agent_name.strip():
+                config.name = payload.agent_name.strip()[:120]
+            config.updated_at = datetime.now(timezone.utc)
+            db.flush()
+            db.add(AuditLog(
+                organization_id=org_id,
+                user_name=current_user.name or current_user.email,
+                action="Training Concept Updated",
+                module="Training Room",
+                client_name=org.name if org else None,
+                previous_value=(previous[:500] + "…") if len(previous) > 500 else previous or None,
+                new_value=(concept[:500] + "…") if len(concept) > 500 else concept or None,
+                details={"project_id": pid, "concept_length": len(concept)},
+            ))
     else:
-        config = _org_config(db, org_id)
-        if config:
-            previous = config.system_instructions or ""
-        if not config:
-            config = AgentConfig(
-                id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
-                organization_id=org_id,
-                name="Telugu Sales Agent",
-                language="Telugu",
-                system_instructions=concept,
-            )
-            db.add(config)
+        config = _resolve_training_config(db, org_id, pid)
 
-    config.system_instructions = concept
-    if payload.agent_name is not None and payload.agent_name.strip():
-        config.name = payload.agent_name.strip()[:120]
-    config.updated_at = datetime.now(timezone.utc)
-    db.flush()
-
-    org = db.query(Organization).filter(Organization.id == org_id).first()
-    db.add(AuditLog(
-        organization_id=org_id,
-        user_name=current_user.name or current_user.email,
-        action="Training Concept Updated",
-        module="Training Room",
-        client_name=org.name if org else None,
-        previous_value=(previous[:500] + "…") if len(previous) > 500 else previous or None,
-        new_value=(concept[:500] + "…") if len(concept) > 500 else concept or None,
-        details={"project_id": pid, "concept_length": len(concept)},
-    ))
     db.commit()
-    db.refresh(config)
+    if config:
+        db.refresh(config)
     view = _training_view(db, org_id, pid, config)
     view.update({
         "success": True,
-        "message": "AI speaking concept saved. Your voice agent will use it on new calls.",
+        "message": "Training profile saved.",
+        "allowed_steps": {
+            "step1": s1,
+            "step2": s2,
+            "step3": s3,
+        },
     })
     return view
 

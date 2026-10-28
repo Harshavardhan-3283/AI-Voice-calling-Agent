@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { getAuthUser } from '../../services/authContext';
+import { canUseWebsiteIntegrations } from '../../services/platformAccess';
 
 interface SidebarProps {
   currentPage: string;
@@ -98,10 +99,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return base;
   }, [sessionUser, currentProjectId]);
 
+  const platformFiltered = navItems.filter((item) => {
+    // Deny-by-default when platform_permissions missing or flag not explicitly true
+    const p = sessionUser?.platform_permissions;
+    if (item.id === 'manage-users') {
+      if (!p || p.sub_users_enabled !== true) return false;
+    }
+    if (item.id === 'training-room') {
+      const steps = p?.training_room_steps;
+      if (!steps?.step1 && !steps?.step2 && !steps?.step3) return false;
+    }
+    if (item.id === 'api-key') {
+      if (!canUseWebsiteIntegrations(sessionUser)) return false;
+    }
+    return true;
+  });
+
   const visibleNavItems =
     sessionUser?.is_super_admin || !effectivePages
-      ? navItems
-      : navItems.filter((item) => effectivePages[item.id] !== false);
+      ? platformFiltered
+      : platformFiltered.filter((item) => effectivePages[item.id] !== false);
 
   return (
     <aside

@@ -292,6 +292,11 @@ def bulk_import_leads(
     if (org.status or "").upper() == "DEACTIVATED":
         raise HTTPException(status_code=403, detail="Client account is deactivated — bulk calling disabled")
 
+    if payload.queue_calls:
+        from app.services.platform_permissions import assert_bulk_calling_allowed
+
+        assert_bulk_calling_allowed(org, batch_size=len(payload.leads))
+
     from app.services.project_service import resolve_write_project_id
 
     try:

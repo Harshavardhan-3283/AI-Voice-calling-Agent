@@ -33,7 +33,24 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { PlatformPermissionsPanel } from '../../components/PlatformPermissionsPanel';
-import { MasterClientItem, ClientFullDetailsData } from '../../types';
+import {
+  DEFAULT_PLATFORM_PERMISSIONS,
+  PlatformPermissionsEditor,
+  validatePlatformPermissionsForm,
+} from '../../components/PlatformPermissionsEditor';
+import {
+  ChangeHistoryTable,
+  formatEffectiveDate,
+  formatMoneyInr,
+  summarizePermissions,
+} from '../../components/ChangeHistoryTable';
+import {
+  MasterClientItem,
+  ClientFullDetailsData,
+  PlatformPermissions,
+  BillingHistoryRow,
+  PermissionHistoryRow,
+} from '../../types';
 
 interface MasterClientsPageProps {
   onNavigateToRevision?: (clientId: string) => void;
@@ -65,7 +82,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
   const [clientDetails, setClientDetails] = useState<ClientFullDetailsData | null>(null);
   const [detailsLoading, setDetailsLoading] = useState<boolean>(false);
   const [activeDrawerView, setActiveDrawerView] = useState<'view' | 'configure'>('view');
-  const [configTab, setConfigTab] = useState<'ai' | 'whatsapp' | 'crm' | 'profile'>('ai');
+  const [configTab, setConfigTab] = useState<'ai' | 'whatsapp' | 'crm' | 'profile' | 'permissions'>('permissions');
   const [copiedKey, setCopiedKey] = useState<boolean>(false);
 
   // Configuration Form State
@@ -76,14 +93,15 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
     phone: '',
     business_type: 'Technology & Software Development',
     address: '',
-    rate_per_minute: 4.50,
+    rate_per_minute: 4.5 as number | '',
     ai_voice: 'Pavithra (Natural Female Telugu)',
     ai_goal: 'Book AI Platform Demo',
     ai_greeting_te: '',
     whatsapp_brochure_url: '',
     whatsapp_location_url: '',
-    crm_webhook_url: ''
+    crm_webhook_url: '',
   });
+  const [editPerms, setEditPerms] = useState<PlatformPermissions>({ ...DEFAULT_PLATFORM_PERMISSIONS });
   const [saveLoading, setSaveLoading] = useState<boolean>(false);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
 
@@ -141,13 +159,19 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
           phone: data.client_info.phone || client.phone || '',
           business_type: data.client_info.business_type || client.business_type || '',
           address: data.client_info.address || client.address || '',
-          rate_per_minute: data.client_info.rate_per_minute || client.rate_per_minute || 4.50,
+          rate_per_minute: data.client_info.rate_per_minute || client.rate_per_minute || 4.5,
           ai_voice: (data as any).customization_config?.ai_voice || '',
           ai_goal: (data as any).customization_config?.ai_goal || '',
           ai_greeting_te: (data as any).customization_config?.ai_greeting_te || '',
           whatsapp_brochure_url: (data as any).customization_config?.whatsapp_brochure_url || '',
           whatsapp_location_url: (data as any).customization_config?.whatsapp_location_url || '',
           crm_webhook_url: (data as any).customization_config?.crm_webhook_url || '',
+        });
+        setEditPerms({
+          ...DEFAULT_PLATFORM_PERMISSIONS,
+          ...(data.platform_permissions ||
+            data.client_info.platform_permissions ||
+            {}),
         });
       } else {
         setClientDetails({
@@ -209,27 +233,36 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
   const handleSaveConfiguration = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedClientId) return;
+    const permErr = validatePlatformPermissionsForm(editPerms, configForm.rate_per_minute);
+    if (permErr) {
+      alert(permErr);
+      return;
+    }
     try {
       setSaveLoading(true);
       setSaveSuccess(null);
       const rawId = clientDetails?.client_info.id || selectedClientId;
-      await api.updateClientDetails(rawId, configForm);
-      setSaveSuccess(`✅ Settings & Configurations saved successfully for ${configForm.business_name} (${selectedClientId})!`);
+      const rate =
+        typeof configForm.rate_per_minute === 'number'
+          ? configForm.rate_per_minute
+          : parseFloat(String(configForm.rate_per_minute));
+      await api.updateClientDetails(rawId, {
+        ...configForm,
+        rate_per_minute: rate,
+        platform_permissions: editPerms,
+      });
+      setSaveSuccess(
+        `Settings saved for ${configForm.business_name}. New rate applies from now; past minutes keep prior rate.`
+      );
       await fetchClients();
-      if (clientDetails) {
-        setClientDetails({
-          ...clientDetails,
-          client_info: {
-            ...clientDetails.client_info,
-            name: configForm.name,
-            client_name: configForm.name,
-            business_name: configForm.business_name,
-            email: configForm.email,
-            phone: configForm.phone,
-            address: configForm.address,
-            business_type: configForm.business_type,
-            rate_per_minute: configForm.rate_per_minute
-          }
+      const refreshed = await api.getClientFullDetails(rawId);
+      if (refreshed?.client_info) {
+        setClientDetails(refreshed);
+        setEditPerms({
+          ...DEFAULT_PLATFORM_PERMISSIONS,
+          ...(refreshed.platform_permissions ||
+            refreshed.client_info.platform_permissions ||
+            {}),
         });
       }
     } catch (err: any) {
@@ -643,7 +676,97 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
                       clientDetails.client_info.platform_permissions ||
                       null
                     }
-                    subtitle="Assigned during Master Creations onboarding"
+                    ratePerMinute={clientDetails.client_info.rate_per_minute}
+                    subtitle="Assigned during Master Creations"
+                  />
+
+                  <form
+                    onSubmit={handleSaveConfiguration}
+                    className="bg-white rounded-2xl border border-zinc-200/90 p-5 space-y-4 shadow-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-zinc-100 pb-3">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-800 flex items-center gap-1.5">
+                        <Settings className="w-4 h-4 text-emerald-600" />
+                        Edit platform permissions & rate
+                      </h3>
+                      <button
+                        type="submit"
+                        disabled={saveLoading}
+                        className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-[11px] font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        {saveLoading ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Save className="w-3.5 h-3.5" />
+                        )}
+                        Save
+                      </button>
+                    </div>
+                    {saveSuccess && (
+                      <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                        {saveSuccess}
+                      </p>
+                    )}
+                    <PlatformPermissionsEditor
+                      perms={editPerms}
+                      onChange={setEditPerms}
+                      ratePerMinute={configForm.rate_per_minute}
+                      onRateChange={(rate) =>
+                        setConfigForm((prev) => ({ ...prev, rate_per_minute: rate }))
+                      }
+                    />
+                  </form>
+
+                  <ChangeHistoryTable
+                    title="Billing history"
+                    rows={((clientDetails as any).billing_history || []) as BillingHistoryRow[]}
+                    columns={[
+                      {
+                        key: 'previous',
+                        label: 'Previous rate',
+                        render: (r) => formatMoneyInr(r.previous_rate as number | null),
+                      },
+                      {
+                        key: 'current',
+                        label: 'Current rate',
+                        render: (r) => formatMoneyInr(r.current_rate as number | null),
+                      },
+                      {
+                        key: 'from',
+                        label: 'Effective from',
+                        render: (r) => formatEffectiveDate(r.effective_from as string | null),
+                      },
+                    ]}
+                  />
+
+                  <ChangeHistoryTable
+                    title="Permission history"
+                    rows={((clientDetails as any).permission_history || []) as PermissionHistoryRow[]}
+                    columns={[
+                      {
+                        key: 'previous',
+                        label: 'Previous permissions',
+                        render: (r) => (
+                          <span className="text-[11px] leading-relaxed">
+                            {summarizePermissions(r.previous_permissions)}
+                          </span>
+                        ),
+                      },
+                      {
+                        key: 'current',
+                        label: 'Current permissions',
+                        render: (r) => (
+                          <span className="text-[11px] leading-relaxed">
+                            {summarizePermissions(r.current_permissions)}
+                          </span>
+                        ),
+                      },
+                      {
+                        key: 'from',
+                        label: 'Effective from',
+                        render: (r) => formatEffectiveDate(r.effective_from as string | null),
+                      },
+                    ]}
                   />
 
                   {/* 2. 4 VOICE AI USAGE METRICS */}

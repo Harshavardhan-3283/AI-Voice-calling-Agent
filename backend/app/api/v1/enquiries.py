@@ -11,6 +11,11 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.models import Organization, SubscriptionEnquiry, User
 from app.services.auth_service import decode_access_token
+from app.services.subscription_plans import (
+    get_plan,
+    resolve_plan_key,
+    trusted_price_label,
+)
 
 router = APIRouter(tags=["Enquiries"])
 
@@ -29,7 +34,7 @@ class EnquirySubmitRequest(BaseModel):
     selected_plan: Optional[str] = "Growth"
     plan_name: Optional[str] = None
     plan_tier: Optional[str] = None
-    subscription_amount: Optional[str] = "₹7,999"
+    subscription_amount: Optional[str] = None  # ignored — server stamps trusted price
     plan_amount: Optional[str] = None
     billing_period: Optional[str] = "Monthly"
 
@@ -42,6 +47,10 @@ def _clean_phone(p: Optional[str]) -> str:
 
 def _is_valid_email(email: str) -> bool:
     return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email.strip()))
+
+
+def _display_plan_name(plan_key: str) -> str:
+    return str(get_plan(plan_key)["name"])
 
 
 @router.post("")
@@ -82,20 +91,29 @@ def submit_subscription_enquiry(
         if not company_address:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Company address is required for company accounts.",
+                detail="Business address is required for company accounts.",
             )
         if not contact_name:
-            contact_name = company_name
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Authorized signatory name is required for company accounts.",
+            )
     else:  # INDIVIDUAL
         if not contact_name:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Full name is required for individual accounts.",
             )
+        if not company_address:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Address is required for individual accounts.",
+            )
 
     # Resolve linked user and org from bearer token if logged in
     org_id: Optional[str] = None
     user_id: Optional[str] = None
+    org_plan_hint: Optional[str] = None
     if authorization and authorization.startswith("Bearer "):
         token = authorization.split(" ", 1)[1].strip()
         decoded = decode_access_token(token)
@@ -109,6 +127,23 @@ def submit_subscription_enquiry(
         if existing_user:
             user_id = existing_user.id
             org_id = existing_user.organization_id
+
+    org = None
+    if org_id:
+        org = db.query(Organization).filter(Organization.id == org_id).first()
+        if org:
+            org_plan_hint = org.plan_tier
+
+    # Authoritative plan + price (ignore client amount)
+    plan_key = resolve_plan_key(
+        org_plan_hint
+        or payload.plan_tier
+        or payload.selected_plan
+        or payload.plan_name
+        or "GROWTH"
+    )
+    plan_name = _display_plan_name(plan_key)
+    amount = trusted_price_label(plan_key)
 
     # Check for existing pending enquiry to prevent duplicates
     existing_enq = None
@@ -133,8 +168,7 @@ def submit_subscription_enquiry(
             .first()
         )
 
-    plan_name = (payload.selected_plan or payload.plan_name or payload.plan_tier or "Growth").capitalize()
-    amount = payload.subscription_amount or payload.plan_amount or "₹7,999"
+    address_value = company_address  # used for both company business address and individual address
 
     if existing_enq:
         existing_enq.account_type = acc_type
@@ -142,7 +176,7 @@ def submit_subscription_enquiry(
         existing_enq.contact_name = contact_name
         existing_enq.mobile_number = phone
         existing_enq.email_address = email
-        existing_enq.company_address = company_address if acc_type == "COMPANY" else None
+        existing_enq.company_address = address_value
         existing_enq.selected_plan = plan_name
         existing_enq.subscription_amount = amount
         existing_enq.billing_period = payload.billing_period or "Monthly"
@@ -156,7 +190,7 @@ def submit_subscription_enquiry(
             contact_name=contact_name,
             mobile_number=phone,
             email_address=email,
-            company_address=company_address if acc_type == "COMPANY" else None,
+            company_address=address_value,
             selected_plan=plan_name,
             subscription_amount=amount,
             billing_period=payload.billing_period or "Monthly",
@@ -165,16 +199,18 @@ def submit_subscription_enquiry(
         db.add(enquiry)
 
     # If linked to an organization, update organization contact information
-    if org_id:
-        org = db.query(Organization).filter(Organization.id == org_id).first()
-        if org:
-            if acc_type == "COMPANY" and company_name:
-                org.name = company_name
-            if company_address:
-                org.address = company_address
-            org.contact_name = contact_name
-            org.contact_phone = phone
-            org.contact_email = email
+    if org:
+        if acc_type == "COMPANY" and company_name:
+            org.name = company_name
+        if address_value:
+            org.address = address_value
+        org.contact_name = contact_name
+        org.contact_phone = phone
+        org.contact_email = email
+        # Keep plan association; do NOT activate or grant entitlements on submit
+        org.plan_tier = plan_key
+        org.subscription_status = "PENDING_APPROVAL"
+        org.is_access_approved = False
 
     db.commit()
     db.refresh(enquiry)
@@ -184,6 +220,8 @@ def submit_subscription_enquiry(
         "message": "Subscription access request submitted successfully. Our team will verify and activate your workspace.",
         "enquiry_id": enquiry.id,
         "status": enquiry.status,
+        "selected_plan": plan_name,
+        "subscription_amount": amount,
     }
 
 
@@ -201,10 +239,18 @@ def get_my_enquiry_status(
         .first()
     )
 
+    plan_key = resolve_plan_key(
+        (enquiry.selected_plan if enquiry else None)
+        or (getattr(org, "plan_tier", None) if org else None)
+        or "GROWTH"
+    )
+    plan_name = _display_plan_name(plan_key)
+    amount = trusted_price_label(plan_key)
+
     return {
         "is_access_approved": getattr(org, "is_access_approved", True),
         "subscription_status": getattr(org, "subscription_status", "ACTIVE"),
-        "plan_tier": getattr(org, "plan_tier", "GROWTH"),
+        "plan_tier": plan_key,
         "enquiry": {
             "id": enquiry.id if enquiry else None,
             "account_type": enquiry.account_type if enquiry else "COMPANY",
@@ -213,13 +259,19 @@ def get_my_enquiry_status(
             "mobile_number": enquiry.mobile_number if enquiry else "",
             "email_address": enquiry.email_address if enquiry else current_user.email,
             "company_address": enquiry.company_address if enquiry else (getattr(org, "address", "") or ""),
-            "selected_plan": enquiry.selected_plan if enquiry else "Growth",
-            "subscription_amount": enquiry.subscription_amount if enquiry else "₹7,999",
+            "selected_plan": (enquiry.selected_plan if enquiry and enquiry.selected_plan else plan_name),
+            "subscription_amount": (
+                enquiry.subscription_amount
+                if enquiry and enquiry.subscription_amount
+                else amount
+            ),
             "billing_period": enquiry.billing_period if enquiry else "Monthly",
             "status": enquiry.status if enquiry else (
                 "APPROVED" if getattr(org, "is_access_approved", True) else "PENDING"
             ),
             "admin_notes": enquiry.admin_notes if enquiry else None,
-            "created_at": enquiry.created_at.isoformat() if (enquiry and enquiry.created_at) else None,
-        } if enquiry else None,
+            "created_at": enquiry.created_at.isoformat() if enquiry and enquiry.created_at else None,
+            "reviewed_at": enquiry.reviewed_at.isoformat() if enquiry and enquiry.reviewed_at else None,
+            "reviewed_by": enquiry.reviewed_by if enquiry else None,
+        },
     }

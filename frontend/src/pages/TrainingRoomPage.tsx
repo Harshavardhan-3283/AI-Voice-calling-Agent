@@ -27,6 +27,14 @@ import {
   getSelectedProjectId,
   setSelectedProjectId,
 } from '../services/clientContext';
+import { getAuthUser } from '../services/authContext';
+import {
+  TRAINING_TAB_TO_STEP,
+  allowedTrainingSteps,
+  canAccessTrainingStep,
+  firstAllowedTrainingTab,
+  DENIED_TRAINING_STEP,
+} from '../services/platformAccess';
 import type {
   LeadCollectField,
   ProjectItem,
@@ -52,7 +60,11 @@ export const TrainingRoomPage = () => {
   const [error, setError] = useState('');
   const [savedMsg, setSavedMsg] = useState('');
   const [copied, setCopied] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabKey>('profile');
+  const authUser = getAuthUser();
+  const allowedSteps = allowedTrainingSteps(authUser);
+  const [activeTab, setActiveTab] = useState<TabKey>(
+    () => firstAllowedTrainingTab(authUser) || 'profile'
+  );
 
   // Form state — structured per project
   const [projectName, setProjectName] = useState('');
@@ -109,6 +121,14 @@ export const TrainingRoomPage = () => {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    const step = TRAINING_TAB_TO_STEP[activeTab];
+    if (!canAccessTrainingStep(step, authUser)) {
+      const next = firstAllowedTrainingTab(authUser);
+      if (next) setActiveTab(next);
+    }
+  }, [activeTab, authUser, allowedSteps.join(',')]);
 
   const currentSnapshot = useMemo(
     () => JSON.stringify({
@@ -184,25 +204,37 @@ export const TrainingRoomPage = () => {
   };
 
   const handleSave = useCallback(async () => {
-    if (!projectName.trim()) {
+    if (allowedSteps.length === 0) {
+      setError(DENIED_TRAINING_STEP);
+      return;
+    }
+    if (canAccessTrainingStep('step1', authUser) && !projectName.trim()) {
       setError('Project name is required.');
       setActiveTab('profile');
       return;
     }
+    // Only send fields for steps the admin granted
+    const payload: Parameters<typeof api.saveMyTrainingConcept>[1] = {
+      agent_name: canAccessTrainingStep('step3', authUser) ? agentName.trim() : undefined,
+    };
+    if (canAccessTrainingStep('step1', authUser)) {
+      payload.project_name = projectName.trim();
+      payload.project_description = description;
+      payload.project_location = location;
+      payload.project_website_url = website;
+      payload.project_receiving_phone_number = receiving;
+      payload.details = details;
+    }
+    if (canAccessTrainingStep('step2', authUser)) {
+      payload.collect_fields = collectFields;
+    }
+    const conceptToSave = canAccessTrainingStep('step3', authUser) ? concept : undefined;
+
     setSaving(true);
     setError('');
     setSavedMsg('');
     try {
-      const res = await api.saveMyTrainingConcept(concept, {
-        agent_name: agentName.trim(),
-        project_name: projectName.trim(),
-        project_description: description,
-        project_location: location,
-        project_website_url: website,
-        project_receiving_phone_number: receiving,
-        details,
-        collect_fields: collectFields,
-      });
+      const res = await api.saveMyTrainingConcept(conceptToSave ?? concept, payload);
       setInfo(res);
       setSnapshot(currentSnapshot);
       setSavedMsg(res.message || 'Training profile saved successfully.');
@@ -213,7 +245,10 @@ export const TrainingRoomPage = () => {
     } finally {
       setSaving(false);
     }
-  }, [projectName, description, location, website, receiving, details, collectFields, concept, agentName, currentSnapshot]);
+  }, [
+    projectName, description, location, website, receiving, details, collectFields,
+    concept, agentName, currentSnapshot, authUser, allowedSteps.length,
+  ]);
 
   // Keyboard shortcut Ctrl+S / Cmd+S
   useEffect(() => {
@@ -297,8 +332,14 @@ export const TrainingRoomPage = () => {
         </div>
       )}
 
-      {/* Navigation Tabs */}
+      {allowedSteps.length === 0 ? (
+        <div className="flex items-center gap-2.5 px-4 py-3 rounded-xl bg-zinc-50 border border-zinc-200 text-zinc-600 text-xs sm:text-sm font-medium">
+          <AlertCircle size={16} className="shrink-0" />
+          <span>{DENIED_TRAINING_STEP}</span>
+        </div>
+      ) : (
       <div className="flex border-b border-slate-200 gap-1 sm:gap-2">
+        {canAccessTrainingStep('step1', authUser) && (
         <button
           type="button"
           onClick={() => setActiveTab('profile')}
@@ -309,9 +350,11 @@ export const TrainingRoomPage = () => {
           }`}
         >
           <Building2 size={16} />
-          <span>Project Profile</span>
+          <span>Step 1 · Project Profile</span>
         </button>
+        )}
 
+        {canAccessTrainingStep('step2', authUser) && (
         <button
           type="button"
           onClick={() => setActiveTab('leads')}
@@ -322,14 +365,16 @@ export const TrainingRoomPage = () => {
           }`}
         >
           <ListChecks size={16} />
-          <span>Lead Capture</span>
+          <span>Step 2 · Lead Capture</span>
           <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
             activeTab === 'leads' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
           }`}>
             {enabledFields.length} active
           </span>
         </button>
+        )}
 
+        {canAccessTrainingStep('step3', authUser) && (
         <button
           type="button"
           onClick={() => setActiveTab('concept')}
@@ -340,17 +385,19 @@ export const TrainingRoomPage = () => {
           }`}
         >
           <Bot size={16} />
-          <span>AI Concept & Persona</span>
+          <span>Step 3 · AI Concept & Persona</span>
         </button>
+        )}
       </div>
+      )}
 
       {/* Main Two-Column Layout */}
       <div className="grid lg:grid-cols-[1fr_310px] gap-6 items-start">
         {/* Left Column: Active Tab Content */}
         <div className="space-y-5 min-w-0">
 
-          {/* TAB 1: PROJECT PROFILE */}
-          {activeTab === 'profile' && (
+          {/* TAB 1: PROJECT PROFILE (platform step1) */}
+          {activeTab === 'profile' && canAccessTrainingStep('step1', authUser) && (
             <div className="space-y-5">
               {/* Card 1: Core Details */}
               <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-2xs space-y-4">
@@ -533,7 +580,7 @@ export const TrainingRoomPage = () => {
           )}
 
           {/* TAB 2: LEAD CAPTURE FIELDS */}
-          {activeTab === 'leads' && (
+          {activeTab === 'leads' && canAccessTrainingStep('step2', authUser) && (
             <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-2xs space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
                 <div>
@@ -710,7 +757,7 @@ export const TrainingRoomPage = () => {
           )}
 
           {/* TAB 3: AI CONCEPT & PERSONA */}
-          {activeTab === 'concept' && (
+          {activeTab === 'concept' && canAccessTrainingStep('step3', authUser) && (
             <div className="space-y-5">
               {/* Card 1: AI Agent Identity */}
               <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-2xs space-y-4">

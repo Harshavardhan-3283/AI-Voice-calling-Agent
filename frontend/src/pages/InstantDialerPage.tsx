@@ -26,6 +26,7 @@ import {
   formatBillAmount,
 } from '../services/clientContext';
 import { clientHasBilling, getAuthUser } from '../services/authContext';
+import { canBulkCall, DENIED_BULK, maxBulkCalling } from '../services/platformAccess';
 import {
   downloadExcel,
   downloadExcelTemplate,
@@ -258,10 +259,18 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     );
   };
 
+  const bulkAllowed = canBulkCall(getAuthUser());
+  const bulkLimit = maxBulkCalling(getAuthUser());
+
   const handleBulkUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+
+    if (!bulkAllowed) {
+      setFormError(DENIED_BULK);
+      return;
+    }
 
     const lower = file.name.toLowerCase();
     if (!lower.endsWith('.xlsx') && !lower.endsWith('.xls') && !lower.endsWith('.csv')) {
@@ -368,6 +377,22 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             (sampleDigits ? ` (${sampleDigits.length} digits)` : '') +
             `. Tip: format Phone column as Text in Excel (not Number), min 10 digits.`
         );
+        return;
+      }
+
+      if (bulkLimit > 0 && leads.length > bulkLimit) {
+        setFormError(
+          `Bulk calling allows at most ${bulkLimit} leads at a time. Your file has ${leads.length} valid leads.`
+        );
+        setBulkConfirm({
+          fileName: file.name,
+          rowsInFile: rows.length,
+          extracted: leads.length,
+          placed: 0,
+          failed: 0,
+          skipped,
+          status: 'Failed',
+        });
         return;
       }
 
@@ -584,6 +609,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               Manual lead entry
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {bulkAllowed && (
+                <>
                 <button
                   type="button"
                 onClick={downloadLeadTemplate}
@@ -599,7 +626,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 text-[11px] font-medium"
               >
                 <Upload className={`w-3.5 h-3.5 ${bulkUploading ? 'animate-pulse' : ''}`} />
-                {bulkUploading ? 'Uploading…' : 'Upload Excel / CSV'}
+                {bulkUploading ? 'Uploading…' : `Upload Excel / CSV (max ${bulkLimit} at a time)`}
                           </button>
               <input
                 ref={fileInputRef}
@@ -608,12 +635,15 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 className="hidden"
                 onChange={handleBulkUpload}
               />
+                </>
+              )}
             </div>
           </div>
           <p className="text-[11px] text-zinc-500 flex items-start gap-1.5">
             <FileSpreadsheet className="w-3.5 h-3.5 mt-0.5 shrink-0 text-emerald-600" />
-            Single lead below, or bulk upload Excel/CSV. After upload, confirmation shows rows uploaded,
-            extracted, and call status — use the Bulk filter on the list to review those records.
+            {bulkAllowed
+              ? 'Single lead below, or bulk upload Excel/CSV. After upload, confirmation shows rows uploaded, extracted, and call status — use the Bulk filter on the list to review those records.'
+              : 'Single lead entry only. Bulk calling is not enabled for your account.'}
           </p>
           {bulkProgress && (
             <div className="text-[11px] text-sky-800 bg-sky-50 border border-sky-100 px-3 py-2 rounded-lg">

@@ -1021,9 +1021,12 @@ function PermissionsCheckboxes({
 // ─────────────────────────────────────────────────────────────────────────────
 export const TeamPage = () => {
   const sessionUser = getAuthUser();
-  const canManageUsers = Boolean(
-    sessionUser?.is_super_admin || sessionUser?.permissions?.pages?.['manage-users']
-  );
+  const platformAllowsSubUsers =
+    sessionUser?.platform_permissions?.sub_users_enabled === true &&
+    Number(sessionUser?.platform_permissions?.max_users || 0) >= 1;
+  const canManageUsers =
+    platformAllowsSubUsers &&
+    Boolean(sessionUser?.is_super_admin || sessionUser?.permissions?.pages?.['manage-users']);
 
   const [data, setData] = useState<TeamOverview | null>(null);
   const [loading, setLoading] = useState(canManageUsers);
@@ -1372,7 +1375,14 @@ export const TeamPage = () => {
         </div>
         <h2 className="text-base font-bold text-zinc-950">Access Restricted</h2>
         <p className="text-xs text-zinc-500 leading-relaxed">
-          Only the client Super Admin or users with <b>Manage Users & Roles</b> permission can access this section.
+          {!platformAllowsSubUsers
+            ? 'Sub-user management is not enabled for your account. Please contact your administrator.'
+            : (
+              <>
+                Only the client Super Admin or users with <b>Manage Users & Roles</b> permission can access this
+                section.
+              </>
+            )}
         </p>
       </div>
     );

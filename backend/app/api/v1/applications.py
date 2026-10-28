@@ -14,6 +14,7 @@ from app.models.models import (
     Application, CallSession, ConversationMessage, CallOutcomeIntelligence, Appointment, Organization
 )
 from app.services.lead_orchestrator import lead_orchestrator
+from app.services.platform_permissions import assert_website_integrations_enabled
 
 router = APIRouter(tags=["Website Form Applications"])
 
@@ -104,6 +105,8 @@ def get_client_api_key_info(
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
 
+    assert_website_integrations_enabled(org)
+
     if not org.api_key:
         org.api_key = f"kn_live_{uuid.uuid4().hex}"
         db.commit()
@@ -172,6 +175,8 @@ def regenerate_api_key(
     org = db.query(Organization).filter(Organization.id == org_id).first()
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
+
+    assert_website_integrations_enabled(org)
 
     org.api_key = f"kn_live_{uuid.uuid4().hex}"
     db.commit()

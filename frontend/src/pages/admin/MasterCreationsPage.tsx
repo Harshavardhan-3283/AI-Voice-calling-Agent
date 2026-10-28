@@ -12,41 +12,18 @@ import {
 import { api } from '../../services/api';
 import { MasterClientCreatePayload, PlatformPermissions } from '../../types';
 import { validateEmailField, validatePhoneField, requireTrimmed } from '../../utils/validation';
+import {
+  DEFAULT_PLATFORM_PERMISSIONS,
+  PlatformPermissionsEditor,
+  validatePlatformPermissionsForm,
+} from '../../components/PlatformPermissionsEditor';
 
 interface MasterCreationsPageProps {
   onClientCreated: (clientId: string) => void;
   onNavigateToClients: () => void;
 }
 
-const LANGUAGE_OPTIONS = [
-  'Telugu',
-  'English',
-  'Hindi',
-  'Kannada',
-  'Tamil',
-  'Malayalam',
-];
-
-const DEFAULT_PERMISSIONS: PlatformPermissions = {
-  languages: ['English'],
-  max_projects: 0,
-  whatsapp_integration: false,
-  auto_call_on: {
-    connection_failed: false,
-    busy: false,
-    not_answered: false,
-  },
-  max_bulk_calling: 0,
-  max_users: 1,
-  max_roles: 1,
-  training_room_steps: {
-    step1: false,
-    step2: false,
-    step3: false,
-  },
-  minutes_restriction_enabled: false,
-  calling_minutes_limit: 0,
-};
+const DEFAULT_PERMISSIONS: PlatformPermissions = { ...DEFAULT_PLATFORM_PERMISSIONS };
 
 const DEFAULT_FORM: MasterClientCreatePayload = {
   business_name: '',
@@ -69,6 +46,7 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
   const [step, setStep] = useState<1 | 2>(1);
   const [formData, setFormData] = useState<MasterClientCreatePayload>({ ...DEFAULT_FORM });
   const [perms, setPerms] = useState<PlatformPermissions>({ ...DEFAULT_PERMISSIONS });
+  const [ratePerMinute, setRatePerMinute] = useState<number | ''>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successResult, setSuccessResult] = useState<{
@@ -78,18 +56,6 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
     login_email?: string;
     one_time_password?: string;
   } | null>(null);
-
-  const updatePerm = <K extends keyof PlatformPermissions>(key: K, value: PlatformPermissions[K]) => {
-    setPerms((prev) => ({ ...prev, [key]: value }));
-  };
-
-  const toggleLanguage = (lang: string) => {
-    setPerms((prev) => {
-      const has = prev.languages.includes(lang);
-      const next = has ? prev.languages.filter((l) => l !== lang) : [...prev.languages, lang];
-      return { ...prev, languages: next.length ? next : ['English'] };
-    });
-  };
 
   const validateStep1 = (): string | null => {
     return (
@@ -114,17 +80,16 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!perms.languages.length) {
-      setError('Select at least one language.');
-      return;
-    }
-    if (perms.minutes_restriction_enabled && (!perms.calling_minutes_limit || perms.calling_minutes_limit <= 0)) {
-      setError('Enter calling minutes limit when minutes restriction is enabled.');
+    const permErr = validatePlatformPermissionsForm(perms, ratePerMinute);
+    if (permErr) {
+      setError(permErr);
       return;
     }
 
     setLoading(true);
     try {
+      const rate =
+        typeof ratePerMinute === 'number' ? ratePerMinute : parseFloat(String(ratePerMinute));
       const payload: MasterClientCreatePayload = {
         ...formData,
         business_name: formData.business_name.trim(),
@@ -134,7 +99,8 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
         address: formData.address?.trim(),
         status: 'ACTIVE',
         billing_status: 'ACTIVE',
-        // No rate UI — backend applies its PAYG default
+        rate_per_minute: rate,
+        billing_type: perms.billing_type || 'PAYG',
         platform_permissions: {
           ...perms,
           auto_call_on: {
@@ -194,6 +160,7 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
               setSuccessResult(null);
               setFormData({ ...DEFAULT_FORM });
               setPerms({ ...DEFAULT_PERMISSIONS });
+              setRatePerMinute('');
               setStep(1);
             }}
             className="flex-1 py-2.5 px-4 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-semibold rounded-xl text-xs"
@@ -228,8 +195,8 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
           </h1>
           <p className="text-xs text-zinc-500 mt-0.5">
             {step === 1
-              ? 'Business details and rate. Email is the portal login.'
-              : 'Set languages, project/user caps, WhatsApp, training, and minutes access.'}
+              ? 'Business name, address, signatory, phone, email (portal login).'
+              : 'Projects, bulk calling, sub-users, WhatsApp, training, billing.'}
           </p>
         </div>
         <button
@@ -344,157 +311,12 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
               <Shield className="w-4 h-4 text-emerald-600" />
               <span>Platform permissions</span>
             </div>
-
-            <div className="text-xs space-y-2">
-              <label className="block text-zinc-700 font-semibold">Languages (client can use only these)</label>
-              <div className="flex flex-wrap gap-2">
-                {LANGUAGE_OPTIONS.map((lang) => {
-                  const on = perms.languages.includes(lang);
-                  return (
-                    <button
-                      key={lang}
-                      type="button"
-                      onClick={() => toggleLanguage(lang)}
-                      className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold transition ${
-                        on
-                          ? 'bg-zinc-900 text-white border-zinc-900'
-                          : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:border-zinc-400'
-                      }`}
-                    >
-                      {lang}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label className="block text-zinc-700 font-semibold mb-1">
-                  Multi-project access (number)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={perms.max_projects}
-                  onChange={(e) => updatePerm('max_projects', Math.max(0, parseInt(e.target.value, 10) || 0))}
-                  className={inputClass}
-                />
-                <p className="text-[10px] text-zinc-400 mt-1">
-                  0 = only the default project; client cannot create more.
-                </p>
-              </div>
-              <div>
-                <label className="block text-zinc-700 font-semibold mb-1">
-                  Bulk calling limit (number)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={perms.max_bulk_calling}
-                  onChange={(e) =>
-                    updatePerm('max_bulk_calling', Math.max(0, parseInt(e.target.value, 10) || 0))
-                  }
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label className="block text-zinc-700 font-semibold mb-1">
-                  Max users client can create
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={perms.max_users}
-                  onChange={(e) => updatePerm('max_users', Math.max(0, parseInt(e.target.value, 10) || 0))}
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label className="block text-zinc-700 font-semibold mb-1">
-                  Max roles client can create
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={perms.max_roles}
-                  onChange={(e) => updatePerm('max_roles', Math.max(0, parseInt(e.target.value, 10) || 0))}
-                  className={inputClass}
-                />
-                <p className="text-[10px] text-zinc-400 mt-1">
-                  e.g. 1 = only one custom role and one extra user.
-                </p>
-              </div>
-            </div>
-
-            <label className="flex items-center gap-2 text-xs font-semibold text-zinc-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={perms.whatsapp_integration}
-                onChange={(e) => updatePerm('whatsapp_integration', e.target.checked)}
-                className="rounded border-zinc-300"
-              />
-              WhatsApp integration
-            </label>
-
-            <div className="space-y-2 text-xs">
-              <p className="font-semibold text-zinc-700">Training room (3 steps)</p>
-              {(
-                [
-                  ['step1', 'Step 1'],
-                  ['step2', 'Step 2'],
-                  ['step3', 'Step 3'],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="flex items-center gap-2 text-zinc-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={perms.training_room_steps[key]}
-                    onChange={(e) =>
-                      updatePerm('training_room_steps', {
-                        ...perms.training_room_steps,
-                        [key]: e.target.checked,
-                      })
-                    }
-                    className="rounded border-zinc-300"
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-
-            <div className="space-y-3 text-xs border-t border-zinc-100 pt-4">
-              <label className="flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={perms.minutes_restriction_enabled}
-                  onChange={(e) => updatePerm('minutes_restriction_enabled', e.target.checked)}
-                  className="rounded border-zinc-300"
-                />
-                Calling minutes restriction mode
-              </label>
-              {perms.minutes_restriction_enabled && (
-                <div className="max-w-xs">
-                  <label className="block text-zinc-700 font-semibold mb-1">Minutes limit *</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={perms.calling_minutes_limit || ''}
-                    onChange={(e) =>
-                      updatePerm(
-                        'calling_minutes_limit',
-                        Math.max(0, parseInt(e.target.value, 10) || 0)
-                      )
-                    }
-                    className={inputClass}
-                    placeholder="e.g. 1000"
-                  />
-                  <p className="text-[10px] text-zinc-400 mt-1">
-                    When used minutes reach this limit, the client cannot place new calls.
-                  </p>
-                </div>
-              )}
-            </div>
+            <PlatformPermissionsEditor
+              perms={perms}
+              onChange={setPerms}
+              ratePerMinute={ratePerMinute}
+              onRateChange={setRatePerMinute}
+            />
           </div>
 
           <div className="flex justify-between gap-3">

@@ -14,7 +14,8 @@ from app.core.deps import get_current_admin
 from app.models.models import (
     Organization, Application, CallSession, Appointment, Lead, ConversationMessage,
     CallOutcomeIntelligence, FinanceRate, Invoice, IntegrationConfig, AdminUser, AuditLog,
-    AgentConfig, User, ClientPaymentPeriod, RateHistory, CallJob, Project, SubscriptionEnquiry
+    AgentConfig, User, ClientPaymentPeriod, RateHistory, PermissionHistory, CallJob, Project,
+    SubscriptionEnquiry,
 )
 
 # Every company-admin endpoint requires a verified admin JWT (type=admin_access).
@@ -362,11 +363,19 @@ def create_master_client(
     display_name = payload.business_name or payload.name
     slug = display_name.lower().replace(" ", "-").replace(".", "").replace("&", "and") + f"-{uuid.uuid4().hex[:3]}"
 
-    from app.services.platform_permissions import normalize_platform_permissions
-    from app.services.plan_quota_service import apply_payg_plan
+    from app.services.platform_permissions import (
+        apply_permissions_to_org,
+        normalize_platform_permissions,
+        record_permission_history,
+        record_rate_history,
+        validate_platform_permissions,
+    )
     from app.services.project_service import ensure_default_project
 
     platform_perms = normalize_platform_permissions(payload.platform_permissions)
+    rate = float(payload.rate_per_minute) if payload.rate_per_minute is not None else 0.0
+    validate_platform_permissions(platform_perms, rate_per_minute=rate)
+    effective_rate = rate
 
     # Contact email is the portal login email
     user_email = (payload.email or "").strip().lower()
@@ -380,8 +389,7 @@ def create_master_client(
     one_time_password = (payload.initial_password or "").strip() or generate_one_time_password(12)
     calling_number = (payload.ai_calling_number or "").strip() or None
 
-    langs = platform_perms.get("languages") or ["English"]
-    primary_lang = langs[0] if langs else "English"
+    primary_lang = (payload.ai_language or "English").strip() or "English"
     agent_voice = (
         "te-IN-Standard-A (Female)"
         if str(primary_lang).lower().startswith("telugu")
@@ -411,21 +419,28 @@ def create_master_client(
         business_hours_end=None,
         auto_call_delay_seconds=None,
         auto_call_sources=None,
-        platform_permissions=platform_perms,
         created_at=now,
     )
-    # PAYG stamp without inventing a display rate unless explicitly provided
-    apply_payg_plan(
-        new_org,
-        float(payload.rate_per_minute)
-        if payload.rate_per_minute is not None and payload.rate_per_minute > 0
-        else 0.0,
-    )
-    if platform_perms.get("minutes_restriction_enabled") and int(
-        platform_perms.get("calling_minutes_limit") or 0
-    ) > 0:
-        new_org.included_minutes = int(platform_perms["calling_minutes_limit"])
+    apply_permissions_to_org(new_org, platform_perms, rate_per_minute=effective_rate)
     db.add(new_org)
+    record_rate_history(
+        db,
+        organization_id=client_id,
+        previous_rate=None,
+        new_rate=effective_rate,
+        changed_by="admin",
+        notes="Initial rate on client create",
+    )
+    record_permission_history(
+        db,
+        organization_id=client_id,
+        previous=None,
+        current=platform_perms,
+        previous_rate=None,
+        current_rate=effective_rate,
+        changed_by="admin",
+        notes="Initial platform permissions on client create",
+    )
 
     new_user = User(
         id=f"usr_{int(time.time())}_{uuid.uuid4().hex[:4]}",
@@ -574,28 +589,57 @@ def update_client_details(
         org.contact_name = payload.name
     if payload.address:
         org.address = payload.address
-    if payload.platform_permissions is not None:
-        from app.services.platform_permissions import normalize_platform_permissions
+    from app.services.platform_permissions import (
+        apply_permissions_to_org,
+        normalize_platform_permissions,
+        record_permission_history,
+        record_rate_history,
+        validate_platform_permissions,
+    )
 
-        org.platform_permissions = normalize_platform_permissions(payload.platform_permissions)
+    prev_perms = normalize_platform_permissions(getattr(org, "platform_permissions", None))
+    prev_rate = float(org.rate_per_minute) if org.rate_per_minute is not None else None
+    next_rate = float(payload.rate_per_minute) if payload.rate_per_minute is not None else prev_rate
+
+    if payload.platform_permissions is not None:
+        new_perms = normalize_platform_permissions(payload.platform_permissions)
+        validate_platform_permissions(new_perms, rate_per_minute=next_rate or 0)
+        apply_permissions_to_org(org, new_perms, rate_per_minute=next_rate)
         changes.append("Platform permissions updated")
-        perms = org.platform_permissions or {}
-        if perms.get("minutes_restriction_enabled") and int(perms.get("calling_minutes_limit") or 0) > 0:
-            org.included_minutes = int(perms["calling_minutes_limit"])
-    if payload.rate_per_minute is not None:
-        prev_rate = org.rate_per_minute
-        changes.append(f"Rate: ₹{org.rate_per_minute} -> ₹{payload.rate_per_minute}")
-        org.rate_per_minute = payload.rate_per_minute
-        if prev_rate != payload.rate_per_minute:
-            db.add(RateHistory(
-                id=f"rh_{int(time.time())}_{uuid.uuid4().hex[:6]}",
+        record_permission_history(
+            db,
+            organization_id=org.id,
+            previous=prev_perms,
+            current=new_perms,
+            previous_rate=prev_rate,
+            current_rate=float(org.rate_per_minute) if org.rate_per_minute is not None else None,
+            changed_by="admin",
+            notes="Permissions updated via Master → Clients",
+        )
+        if prev_rate != float(org.rate_per_minute or 0):
+            record_rate_history(
+                db,
                 organization_id=org.id,
-                rate_per_minute=float(payload.rate_per_minute),
-                previous_rate=float(prev_rate) if prev_rate is not None else None,
-                effective_from=datetime.now(timezone.utc),
+                previous_rate=prev_rate,
+                new_rate=float(org.rate_per_minute or 0),
+                changed_by="admin",
+                notes="Rate changed with platform permissions update",
+            )
+            changes.append(f"Rate: ₹{prev_rate} -> ₹{org.rate_per_minute}")
+    elif payload.rate_per_minute is not None:
+        validate_platform_permissions(prev_perms, rate_per_minute=float(payload.rate_per_minute))
+        if prev_rate != float(payload.rate_per_minute):
+            changes.append(f"Rate: ₹{prev_rate} -> ₹{payload.rate_per_minute}")
+            org.rate_per_minute = float(payload.rate_per_minute)
+            record_rate_history(
+                db,
+                organization_id=org.id,
+                previous_rate=prev_rate,
+                new_rate=float(payload.rate_per_minute),
                 changed_by="admin",
                 notes="Client rate updated via Master → Clients",
-            ))
+            )
+            # New rate applies from this moment; past call minutes keep prior rate via rate_history.
     if payload.billing_status:
         org.billing_status = payload.billing_status
     if payload.monthly_budget_inr is not None:
@@ -713,6 +757,21 @@ def get_client_full_details(org_id: str, db: Session = Depends(get_db)) -> Dict[
             "summary": c.intelligence.summary if c.intelligence else "AI connected and handled query."
         })
 
+    rate_rows = (
+        db.query(RateHistory)
+        .filter(RateHistory.organization_id == org.id)
+        .order_by(RateHistory.effective_from.desc())
+        .limit(50)
+        .all()
+    )
+    perm_rows = (
+        db.query(PermissionHistory)
+        .filter(PermissionHistory.organization_id == org.id)
+        .order_by(PermissionHistory.effective_from.desc())
+        .limit(50)
+        .all()
+    )
+
     return {
         "client_info": {
             "client_id": format_client_code(org.id, org.name),
@@ -730,11 +789,34 @@ def get_client_full_details(org_id: str, db: Session = Depends(get_db)) -> Dict[
             "raw_status": org.status,
             "created_date": org.created_at.strftime("%d %b %Y") if org.created_at else "Sep 2026",
             "rate_per_minute": rate,
+            "billing_mode": getattr(org, "billing_mode", None) or "PAYG",
             "billing_status": org.billing_status or "Active",
             "api_key": org.api_key,
             "platform_permissions": platform_perms,
         },
         "platform_permissions": platform_perms,
+        "billing_history": [
+            {
+                "previous_rate": r.previous_rate,
+                "current_rate": r.rate_per_minute,
+                "effective_from": r.effective_from.isoformat() if r.effective_from else None,
+                "changed_by": r.changed_by,
+                "notes": r.notes,
+            }
+            for r in rate_rows
+        ],
+        "permission_history": [
+            {
+                "previous_permissions": p.previous_permissions,
+                "current_permissions": p.current_permissions,
+                "previous_rate": p.previous_rate,
+                "current_rate": p.current_rate,
+                "effective_from": p.effective_from.isoformat() if p.effective_from else None,
+                "changed_by": p.changed_by,
+                "notes": p.notes,
+            }
+            for p in perm_rows
+        ],
         "customization_config": {
             "ai_voice": voice_name,
             "ai_goal": "Book AI Platform Demo" if "devdoes" in org.slug.lower() else "Book Site Visit & Consultation",
@@ -2783,8 +2865,12 @@ def get_admin_subscription_enquiries(
         .all()
     )
 
+    from app.services.subscription_plans import resolve_plan_key, trusted_price_label, get_plan
+
     rows = []
     for enq in items:
+        plan_key = resolve_plan_key(enq.selected_plan)
+        plan_name = str(get_plan(plan_key)["name"])
         rows.append({
             "id": enq.id,
             "account_type": enq.account_type or "COMPANY",
@@ -2794,8 +2880,8 @@ def get_admin_subscription_enquiries(
             "mobile_number": enq.mobile_number or "-",
             "email_address": enq.email_address or "-",
             "company_address": enq.company_address or "-",
-            "selected_plan": enq.selected_plan or "Growth",
-            "subscription_amount": enq.subscription_amount or "₹7,999",
+            "selected_plan": enq.selected_plan or plan_name,
+            "subscription_amount": trusted_price_label(plan_key),
             "billing_period": enq.billing_period or "Monthly",
             "status": enq.status or "PENDING",
             "organization_id": enq.organization_id,
@@ -2843,13 +2929,30 @@ def update_admin_subscription_enquiry_status(
     enq.reviewed_at = now
     enq.updated_at = now
 
-    # If status is set to APPROVED, also activate organization
+    # If status is set to APPROVED, activate org + stamp plan entitlements
     if new_st == "APPROVED" and enq.organization_id:
         org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
         if org:
+            from app.services.subscription_plans import apply_plan_entitlements, trusted_price_label
+            from app.services.platform_permissions import record_permission_history
+
+            previous = getattr(org, "platform_permissions", None)
+            previous_rate = float(org.rate_per_minute or 0)
+            apply_plan_entitlements(org, org.plan_tier or enq.selected_plan or "GROWTH")
+            enq.subscription_amount = trusted_price_label(org.plan_tier)
             org.is_access_approved = True
             org.subscription_status = "ACTIVE"
             org.billing_status = "ACTIVE"
+            record_permission_history(
+                db,
+                organization_id=org.id,
+                previous=previous if isinstance(previous, dict) else None,
+                current=dict(org.platform_permissions or {}),
+                previous_rate=previous_rate,
+                current_rate=float(org.rate_per_minute or 0),
+                changed_by=admin.name or admin.email,
+                notes=f"Subscription enquiry approved ({enq.selected_plan})",
+            )
     elif new_st == "REJECTED" and enq.organization_id:
         org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
         if org:
@@ -2873,7 +2976,7 @@ def approve_admin_subscription_enquiry(
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(get_current_admin),
 ) -> Dict[str, Any]:
-    """One-click approval: activates user organization, sets subscription active, unlocks CRM access."""
+    """One-click approval: activates subscription plan entitlements and unlocks CRM access."""
     enq = db.query(SubscriptionEnquiry).filter(SubscriptionEnquiry.id == enquiry_id).first()
     if not enq:
         raise HTTPException(status_code=404, detail="Subscription enquiry not found")
@@ -2885,17 +2988,42 @@ def approve_admin_subscription_enquiry(
     enq.updated_at = now
 
     org_unlocked = False
+    plan_applied = None
     if enq.organization_id:
         org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
         if org:
-            from app.services.plan_quota_service import apply_subscription_plan
+            from app.services.subscription_plans import (
+                apply_plan_entitlements,
+                resolve_plan_key,
+                trusted_price_label,
+            )
+            from app.services.platform_permissions import record_permission_history
 
+            previous = getattr(org, "platform_permissions", None)
+            previous_rate = float(org.rate_per_minute or 0)
+            plan_key = resolve_plan_key(org.plan_tier or enq.selected_plan or "GROWTH")
+            apply_plan_entitlements(org, plan_key)
+            enq.selected_plan = plan_key.capitalize() if plan_key != "STARTER" else "Starter"
+            if plan_key == "GROWTH":
+                enq.selected_plan = "Growth"
+            elif plan_key == "BUSINESS":
+                enq.selected_plan = "Business"
+            enq.subscription_amount = trusted_price_label(plan_key)
             org.is_access_approved = True
             org.subscription_status = "ACTIVE"
             org.billing_status = "ACTIVE"
-            # Keep / restore subscription quota mode (never enable PAYG billing for plan signups)
-            apply_subscription_plan(org, org.plan_tier or enq.selected_plan or "GROWTH")
+            record_permission_history(
+                db,
+                organization_id=org.id,
+                previous=previous if isinstance(previous, dict) else None,
+                current=dict(org.platform_permissions or {}),
+                previous_rate=previous_rate,
+                current_rate=float(org.rate_per_minute or 0),
+                changed_by=admin.name or admin.email,
+                notes=f"Subscription enquiry approved ({plan_key})",
+            )
             org_unlocked = True
+            plan_applied = plan_key
 
     db.commit()
     db.refresh(enq)
@@ -2906,6 +3034,7 @@ def approve_admin_subscription_enquiry(
         "enquiry_id": enq.id,
         "status": enq.status,
         "organization_unlocked": org_unlocked,
+        "plan_applied": plan_applied,
     }
 
 

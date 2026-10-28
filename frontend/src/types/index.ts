@@ -733,15 +733,21 @@ export interface TrainingRoomCompany {
 }
 
 export interface PlatformPermissions {
-  languages: string[];
+  /** @deprecated removed from Platform Permissions UI — kept optional for old rows */
+  languages?: string[];
   max_projects: number;
+  project_creation_enabled?: boolean;
+  unlimited_projects?: boolean;
   whatsapp_integration: boolean;
+  website_integrations?: boolean;
   auto_call_on: {
     connection_failed: boolean;
     busy: boolean;
     not_answered: boolean;
   };
+  bulk_calling_enabled?: boolean;
   max_bulk_calling: number;
+  sub_users_enabled?: boolean;
   max_users: number;
   max_roles: number;
   training_room_steps: {
@@ -749,8 +755,29 @@ export interface PlatformPermissions {
     step2: boolean;
     step3: boolean;
   };
+  billing_type?: 'PAYG' | 'RESTRICTED' | string;
   minutes_restriction_enabled: boolean;
   calling_minutes_limit: number;
+  subscription_plan_id?: string;
+  subscription_plan_name?: string;
+}
+
+export interface BillingHistoryRow {
+  previous_rate: number | null;
+  current_rate: number;
+  effective_from: string | null;
+  changed_by?: string | null;
+  notes?: string | null;
+}
+
+export interface PermissionHistoryRow {
+  previous_permissions: PlatformPermissions | null;
+  current_permissions: PlatformPermissions;
+  previous_rate?: number | null;
+  current_rate?: number | null;
+  effective_from: string | null;
+  changed_by?: string | null;
+  notes?: string | null;
 }
 
 export interface MasterClientCreatePayload {
@@ -819,6 +846,8 @@ export interface ClientFullDetailsData {
     current_amount_inr: number;
     billing_status: string;
   };
+  billing_history?: BillingHistoryRow[];
+  permission_history?: PermissionHistoryRow[];
   recent_ai_calls?: Array<{
     id: string;
     call_code: string;

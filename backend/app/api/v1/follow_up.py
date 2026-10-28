@@ -65,6 +65,11 @@ def update_follow_up_settings(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    from app.services.platform_permissions import whatsapp_assert_enabled
+
+    org = current_user.organization
+    if org:
+        whatsapp_assert_enabled(org)
     data = payload.model_dump(exclude_unset=True)
     # Flatten secret fields into secrets dict
     secrets = dict(data.pop("secrets", None) or {})

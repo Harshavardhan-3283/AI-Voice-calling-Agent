@@ -43,6 +43,7 @@ export interface AuthUser {
   minutes_used?: number;
   minutes_remaining?: number | null;
   quota_exhausted?: boolean;
+  platform_permissions?: import('../types').PlatformPermissions | null;
 }
 
 export interface LoginResponse {

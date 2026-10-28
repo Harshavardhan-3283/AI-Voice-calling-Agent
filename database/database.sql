@@ -397,6 +397,27 @@ CREATE TABLE IF NOT EXISTS rate_history (
 CREATE INDEX IF NOT EXISTS ix_rate_history_organization_id ON rate_history (organization_id);
 
 -- ------------------------------------------------------------------------------
+-- TABLE: permission_history
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS permission_history (
+	id VARCHAR(64) NOT NULL,
+	organization_id VARCHAR(64) NOT NULL,
+	previous_permissions JSON,
+	current_permissions JSON NOT NULL,
+	previous_rate FLOAT,
+	current_rate FLOAT,
+	effective_from TIMESTAMP WITHOUT TIME ZONE,
+	changed_by VARCHAR(128),
+	notes TEXT,
+	created_at TIMESTAMP WITHOUT TIME ZONE,
+	PRIMARY KEY (id),
+	FOREIGN KEY(organization_id) REFERENCES organizations (id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_permission_history_organization_id ON permission_history (organization_id);
+CREATE INDEX IF NOT EXISTS ix_permission_history_effective_from ON permission_history (organization_id, effective_from DESC);
+
+-- ------------------------------------------------------------------------------
 -- TABLE: agent_configs
 -- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS agent_configs (

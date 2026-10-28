@@ -3,14 +3,17 @@ import { Shield } from 'lucide-react';
 import { PlatformPermissions } from '../types';
 
 const EMPTY: PlatformPermissions = {
-  languages: [],
   max_projects: 0,
+  project_creation_enabled: false,
   whatsapp_integration: false,
   auto_call_on: { connection_failed: false, busy: false, not_answered: false },
+  bulk_calling_enabled: false,
   max_bulk_calling: 0,
+  sub_users_enabled: false,
   max_users: 0,
   max_roles: 0,
   training_room_steps: { step1: false, step2: false, step3: false },
+  billing_type: 'PAYG',
   minutes_restriction_enabled: false,
   calling_minutes_limit: 0,
 };
@@ -21,6 +24,7 @@ function yn(v: boolean) {
 
 interface PlatformPermissionsPanelProps {
   permissions?: PlatformPermissions | null;
+  ratePerMinute?: number | null;
   title?: string;
   subtitle?: string;
   className?: string;
@@ -28,12 +32,12 @@ interface PlatformPermissionsPanelProps {
 
 export const PlatformPermissionsPanel: React.FC<PlatformPermissionsPanelProps> = ({
   permissions,
+  ratePerMinute,
   title = 'Platform Permissions Setup',
   subtitle = 'Limits and features assigned by the platform admin',
   className = '',
 }) => {
   const p = permissions || EMPTY;
-  const langs = p.languages?.length ? p.languages.join(', ') : '—';
   const training = [
     p.training_room_steps?.step1 ? 'Step 1' : null,
     p.training_room_steps?.step2 ? 'Step 2' : null,
@@ -43,24 +47,32 @@ export const PlatformPermissionsPanel: React.FC<PlatformPermissionsPanelProps> =
     .join(', ') || 'None';
 
   const rows: Array<{ label: string; value: string }> = [
-    { label: 'Languages', value: langs },
     {
-      label: 'Multi-project access',
-      value:
-        p.max_projects === 0
-          ? '0 (default project only)'
-          : String(p.max_projects),
+      label: 'Project creation',
+      value: p.project_creation_enabled
+        ? `Enabled · max ${p.max_projects}`
+        : 'Disabled (default project only)',
     },
-    { label: 'Bulk calling limit', value: String(p.max_bulk_calling ?? 0) },
-    { label: 'Max users', value: String(p.max_users ?? 0) },
-    { label: 'Max roles', value: String(p.max_roles ?? 0) },
-    { label: 'WhatsApp integration', value: yn(!!p.whatsapp_integration) },
+    {
+      label: 'Bulk calling',
+      value: p.bulk_calling_enabled
+        ? `Enabled · ${p.max_bulk_calling} at a time`
+        : 'Disabled',
+    },
+    {
+      label: 'Sub-users & roles',
+      value: p.sub_users_enabled
+        ? `Enabled · ${p.max_users} users = ${p.max_roles} roles`
+        : 'Disabled',
+    },
+    { label: 'WhatsApp / follow-up', value: yn(!!p.whatsapp_integration) },
     { label: 'Training room', value: training },
     {
-      label: 'Minutes restriction',
-      value: p.minutes_restriction_enabled
-        ? `On · ${p.calling_minutes_limit || 0} min`
-        : 'Off',
+      label: 'Billing',
+      value:
+        (p.billing_type || 'PAYG') === 'RESTRICTED'
+          ? `Restricted · ₹${ratePerMinute ?? '—'}/min · max ${p.calling_minutes_limit || 0} min`
+          : `Pay as you go · ₹${ratePerMinute ?? '—'}/min`,
     },
   ];
 
