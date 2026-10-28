@@ -46,5 +46,5 @@ Local stack: `scripts/run-local.sh` or `scripts/start-all.sh`; live checks: `age
 - `docs/telephony/` Exotel/Twilio/Vobiz flow, questions, status mapping, first live call
 - `docs/crm/` CRM integration, lead intake, business profile, `analysis/`
 - `docs/ops/` database & R2, compliance, remaining work
-- `../database/` SQL schema / seed / recreate scripts for both databases (voice Postgres, CRM SQLite)
+- `../database/database.sql` CRM portal (PostgreSQL `voice_crm`); `../database/voice_agent.sql` engine DB only
 - `scripts/` run-local.sh, live_readiness.py

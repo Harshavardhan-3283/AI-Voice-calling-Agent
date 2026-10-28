@@ -222,7 +222,7 @@ export const AdminDashboardOverviewPage: React.FC<AdminDashboardOverviewPageProp
             <ArrowRight className="w-4 h-4 text-zinc-400" />
           </div>
           <p className="text-xs text-zinc-500">
-            Onboard new clients with business profile, Finance Setup rate linking, AI calling provisioning, and portal login credentials emailed as a one-time password.
+            Onboard clients with business details, rate, and platform permissions (languages, projects, users, calling minutes). Email is the portal login; share the one-time password after create.
           </p>
         </div>
 

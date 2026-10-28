@@ -1,4 +1,6 @@
-/** Admin portal session (port 3001) — separate from client JWT. */
+/** Admin portal session (port 3001) — sessionStorage only (tab-lifetime). */
+
+import { authGet, authRemove, authSet, wipeAuthKeys } from './sessionVault';
 
 const ADMIN_TOKEN_KEY = 'admin_access_token';
 const ADMIN_USER_KEY = 'admin_user';
@@ -13,30 +15,31 @@ export interface AdminUserInfo {
 }
 
 export function getAdminToken(): string | null {
-  try {
-    return localStorage.getItem(ADMIN_TOKEN_KEY);
-  } catch {
-    return null;
-  }
+  return authGet(ADMIN_TOKEN_KEY);
 }
 
 export function getAdminUser(): AdminUserInfo | null {
   try {
-    const raw = localStorage.getItem(ADMIN_USER_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const raw = authGet(ADMIN_USER_KEY);
+    return raw ? (JSON.parse(raw) as AdminUserInfo) : null;
   } catch {
     return null;
   }
 }
 
 export function persistAdminSession(token: string, admin: AdminUserInfo) {
-  localStorage.setItem(ADMIN_TOKEN_KEY, token);
-  localStorage.setItem(ADMIN_USER_KEY, JSON.stringify(admin));
+  authSet(ADMIN_TOKEN_KEY, token);
+  authSet(ADMIN_USER_KEY, JSON.stringify(admin));
 }
 
 export function clearAdminSession() {
-  localStorage.removeItem(ADMIN_TOKEN_KEY);
-  localStorage.removeItem(ADMIN_USER_KEY);
+  wipeAuthKeys([ADMIN_TOKEN_KEY, ADMIN_USER_KEY]);
+  authRemove('admin_current_page');
+  try {
+    localStorage.removeItem('admin_current_page');
+  } catch {
+    /* ignore */
+  }
 }
 
 export function isAdminAuthenticated(): boolean {

@@ -16,6 +16,7 @@ import {
 } from '../types';
 
 import { getApiProjectId } from './clientContext';
+import { authGet, authRemove } from './sessionVault';
 
 const API_BASE = '/api/v1';
 
@@ -38,8 +39,8 @@ function authHeaders(url: string = ''): Record<string, string> {
       typeof window !== 'undefined' &&
       (window.location.port === '3001' || window.location.pathname.startsWith('/admin'));
 
-    const adminToken = localStorage.getItem('admin_access_token');
-    const clientToken = localStorage.getItem('client_access_token');
+    const adminToken = authGet('admin_access_token');
+    const clientToken = authGet('client_access_token');
 
     // 1. Company Admin endpoints (/company/*, /auth/admin/*): strictly send admin token
     if (isCompanyAdminEndpoint) {
@@ -104,15 +105,11 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
       const isCompanyAdmin = typeof window !== 'undefined' &&
         (window.location.port === '3001' || window.location.pathname.startsWith('/admin'));
       if (isCompanyAdmin) {
-        try {
-          localStorage.removeItem('admin_access_token');
-          localStorage.removeItem('admin_user');
-        } catch { /* ignore */ }
+        authRemove('admin_access_token');
+        authRemove('admin_user');
       } else {
-        try {
-          localStorage.removeItem('client_access_token');
-          localStorage.removeItem('client_auth_user');
-        } catch { /* ignore */ }
+        authRemove('client_access_token');
+        authRemove('client_auth_user');
       }
       if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
         window.location.href = isCompanyAdmin ? '/admin/login' : '/login';
@@ -631,6 +628,14 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
+  },
+
+  /** Admin: rotate organizations.api_key in PostgreSQL */
+  regenerateClientApiKey: async (orgId: string) => {
+    return fetchJson<{ success: boolean; client_id: string; api_key: string; message: string }>(
+      `${API_BASE}/company/clients/${orgId}/regenerate-api-key`,
+      { method: 'POST', body: JSON.stringify({}) }
+    );
   },
 
   getClientFullDetails: async (orgId: string) => {

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 import time
@@ -13,6 +13,7 @@ import uuid
 
 from app.core.database import get_db
 from app.core.deps import get_current_admin, get_current_user
+from app.core.validation import normalize_email, require_non_empty
 from app.models.models import AdminUser, AgentConfig, Organization, Project, User, SubscriptionEnquiry
 from app.services.auth_service import (
     create_access_token,
@@ -28,6 +29,11 @@ class LoginRequest(BaseModel):
     email: str = Field(min_length=3)
     password: str = Field(min_length=1)
 
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        return normalize_email(v, required=True) or ""
+
 
 class SignupRequest(BaseModel):
     name: str = Field(min_length=2, max_length=120)
@@ -36,6 +42,16 @@ class SignupRequest(BaseModel):
     business_name: Optional[str] = None
     plan: Optional[str] = "growth"  # starter | growth | business
     price: Optional[str] = None
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        return normalize_email(v, required=True) or ""
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str) -> str:
+        return require_non_empty(v, "Name")
 
 
 class ChangePasswordRequest(BaseModel):
@@ -183,7 +199,6 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, A
         slug=slug,
         api_key=f"kn_live_{uuid.uuid4().hex}",
         industry="General Business",
-        business_type="General Business",
         plan_tier=plan_tier,
         monthly_budget_inr=0.0,
         daily_call_quota=included,
@@ -349,16 +364,17 @@ def get_client_profile(
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Logged-in client profile: account + business details for the Settings page."""
+    from app.services.platform_permissions import normalize_platform_permissions
+
     org = db.query(Organization).filter(Organization.id == current_user.organization_id).first()
-    return {
-        "user": _user_payload(current_user, org, db),
-        "organization": None
-        if not org
-        else {
+    org_payload = None
+    if org:
+        raw_perms = getattr(org, "platform_permissions", None)
+        org_payload = {
             "id": org.id,
             "name": org.name,
             "slug": org.slug,
-            "business_type": org.business_type or org.industry,
+            "business_type": org.industry,
             "address": org.address,
             "contact_name": org.contact_name,
             "contact_email": org.contact_email,
@@ -371,7 +387,13 @@ def get_client_profile(
             "website_url": org.website_url,
             "receiving_phone_number": org.receiving_phone_number,
             "created_at": org.created_at.isoformat() if org.created_at else None,
-        },
+            "platform_permissions": (
+                normalize_platform_permissions(raw_perms) if raw_perms is not None else None
+            ),
+        }
+    return {
+        "user": _user_payload(current_user, org, db),
+        "organization": org_payload,
     }
 
 
@@ -392,39 +414,32 @@ def _admin_payload(admin: AdminUser) -> Dict[str, Any]:
 
 @router.post("/admin/login")
 def admin_login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    from app.services.admin_bootstrap import (
+        ensure_admin_passwords,
+        primary_admin_email,
+        resolve_primary_admin_password,
+    )
+
     email = payload.email.strip().lower()
+    pwd = payload.password
+
     admin = db.query(AdminUser).filter(AdminUser.email == email).first()
     if not admin:
         admin = db.query(AdminUser).filter(AdminUser.email.ilike(email)).first()
 
+    # Empty DB after schema wipe: create primary admin from .env only when
+    # the login credentials match those env values (no hardcoded fallbacks).
     if not admin:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid admin email or password",
-        )
+        env_email = primary_admin_email()
+        env_pwd = resolve_primary_admin_password()
+        if env_email and env_pwd and email == env_email and pwd == env_pwd:
+            if ensure_admin_passwords():
+                db.expire_all()
+                admin = (
+                    db.query(AdminUser).filter(AdminUser.email.ilike(email)).first()
+                )
 
-    pwd = payload.password
-    valid = verify_password(pwd, admin.password_hash)
-    if not valid:
-        # Resilient self-healing for platform bootstrap super-admins
-        import os
-        # Optional bootstrap password heal for env-configured platform admins only
-        harsha_pwd = os.getenv("ADMIN_HARSHA_PASSWORD", "").strip()
-        phani_pwd = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "").strip()
-        harsha_email = os.getenv("ADMIN_BOOTSTRAP_EMAIL", "kondasaniharshavardhan@gmail.com").strip().lower()
-        phani_email = os.getenv("ADMIN_PHANI_EMAIL", "phaninarni1912@gmail.com").strip().lower()
-        is_harsha_admin = admin.email.lower() in (harsha_email, "harsha@agent.com") or admin.id == "adm_harsha"
-        is_phani_admin = admin.email.lower() == phani_email or admin.id == "adm_phani"
-
-        if harsha_pwd or phani_pwd:
-            if (is_harsha_admin and pwd in (harsha_pwd, phani_pwd)) or (
-                is_phani_admin and pwd in (phani_pwd, harsha_pwd)
-            ):
-                valid = True
-                admin.password_hash = hash_password(pwd)
-                db.commit()
-
-    if not valid:
+    if not admin or not verify_password(pwd, admin.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid admin email or password",

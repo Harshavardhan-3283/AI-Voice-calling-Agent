@@ -732,13 +732,34 @@ export interface TrainingRoomCompany {
   updated_at?: string | null;
 }
 
+export interface PlatformPermissions {
+  languages: string[];
+  max_projects: number;
+  whatsapp_integration: boolean;
+  auto_call_on: {
+    connection_failed: boolean;
+    busy: boolean;
+    not_answered: boolean;
+  };
+  max_bulk_calling: number;
+  max_users: number;
+  max_roles: number;
+  training_room_steps: {
+    step1: boolean;
+    step2: boolean;
+    step3: boolean;
+  };
+  minutes_restriction_enabled: boolean;
+  calling_minutes_limit: number;
+}
+
 export interface MasterClientCreatePayload {
   business_name: string;
   phone: string;
   ai_calling_number?: string;
   address?: string;
-  name: string; // Client Name (Primary Contact)
-  email: string;
+  name: string; // Authorized signatory
+  email: string; // Portal login email
   business_type?: string;
   ai_service_name?: string;
   ai_language?: string;
@@ -755,6 +776,7 @@ export interface MasterClientCreatePayload {
   monthly_budget_inr?: number;
   industry?: string;
   billing_type?: string;
+  platform_permissions?: PlatformPermissions;
 }
 
 export interface ClientFullDetailsData {
@@ -775,7 +797,9 @@ export interface ClientFullDetailsData {
     rate_per_minute?: number;
     billing_status?: string;
     api_key?: string;
+    platform_permissions?: PlatformPermissions | null;
   };
+  platform_permissions?: PlatformPermissions | null;
   usage_metrics?: {
     total_ai_calls: number;
     appointments_booked: number;

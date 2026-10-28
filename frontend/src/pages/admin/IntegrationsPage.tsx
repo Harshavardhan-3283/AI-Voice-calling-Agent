@@ -55,12 +55,12 @@ const CONFIG_FIELDS: Record<string, ConfigField[]> = {
     { key: 'api_key', label: 'API Key', type: 'password', required: true },
     { key: 'api_secret', label: 'API Secret', type: 'password', required: true },
   ],
-  int_db_firebase: [
-    { key: 'project_id', label: 'Firebase Project ID', placeholder: 'voice-agent-…' },
-    { key: 'credentials_path', label: 'Credentials Path', placeholder: 'serviceAccountKey.json' },
+  int_db_postgres: [
+    { key: 'database', label: 'Database name', placeholder: 'voice_crm' },
+    { key: 'driver', label: 'Driver', placeholder: 'psycopg' },
   ],
   int_storage_gcs: [
-    { key: 'bucket', label: 'Storage Bucket', placeholder: '….appspot.com', required: true },
+    { key: 'bucket', label: 'Storage Bucket', placeholder: 'recordings-bucket', required: true },
   ],
   int_calendar_google: [
     { key: 'client_id', label: 'OAuth Client ID', required: true },

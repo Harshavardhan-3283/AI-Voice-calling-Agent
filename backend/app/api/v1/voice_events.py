@@ -192,8 +192,8 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
         if rec_url and not call_session.recording:
             db.add(CallRecording(
                 call_session_id=call_session.id,
-                storage_path=rec_url,
-                file_size_bytes=payload.get("recording_bytes", 0),
+                storage_key=str(rec_url)[:255],
+                size_bytes=int(payload.get("recording_bytes") or 0),
                 duration_seconds=duration,
             ))
 

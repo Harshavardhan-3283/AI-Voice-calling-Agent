@@ -13,6 +13,7 @@ import {
 import { Lead } from '../types';
 import { api } from '../services/api';
 import { CallStatusBadge } from '../components/calls/CallStatusBadge';
+import { requireTrimmed, validatePhoneField, validateEmailField } from '../utils/validation';
 
 interface LeadsPageProps {
   onSelectLead: (leadId: string) => void;
@@ -62,7 +63,14 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
 
   const handleCreateLead = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newLead.name || !newLead.phone) return;
+    const err =
+      requireTrimmed(newLead.name, 'Lead name') ||
+      validatePhoneField(newLead.phone, true) ||
+      (newLead.email ? validateEmailField(newLead.email, false) : null);
+    if (err) {
+      window.alert(err);
+      return;
+    }
 
     api.createLead(newLead).then(() => {
       setShowAddModal(false);

@@ -1,11 +1,13 @@
 /** Client-scoped context — organization from authenticated user session, never a hardcoded default org. */
 
+import { authGet, authSet } from './sessionVault';
+
 const ORG_KEY = 'client_organization_id';
 const USER_KEY = 'client_auth_user';
 
 export function getClientOrganizationId(): string {
   try {
-    const raw = localStorage.getItem(USER_KEY);
+    const raw = authGet(USER_KEY);
     if (raw) {
       const user = JSON.parse(raw) as { organization_id?: string };
       if (user?.organization_id) return user.organization_id;
@@ -14,7 +16,7 @@ export function getClientOrganizationId(): string {
     /* ignore */
   }
   try {
-    return localStorage.getItem(ORG_KEY) || '';
+    return authGet(ORG_KEY) || localStorage.getItem(ORG_KEY) || '';
   } catch {
     return '';
   }
@@ -22,7 +24,7 @@ export function getClientOrganizationId(): string {
 
 export function setClientOrganizationId(orgId: string): void {
   try {
-    if (orgId) localStorage.setItem(ORG_KEY, orgId);
+    if (orgId) authSet(ORG_KEY, orgId);
   } catch {
     /* ignore */
   }

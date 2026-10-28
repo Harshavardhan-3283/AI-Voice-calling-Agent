@@ -51,9 +51,6 @@ def is_payg_org(org: Optional[Organization]) -> bool:
         return False
     if mode == "PAYG":
         return True
-    # Linked finance rate ⇒ Master Creations / PAYG
-    if getattr(org, "selected_rate_id", None):
-        return True
     # Default open: show billing unless explicitly stamped SUBSCRIPTION
     return True
 
@@ -124,10 +121,41 @@ def minutes_used_this_month(db: Session, org_id: str) -> float:
         return 0.0
 
 
+def _platform_minutes_cap(org: Organization) -> Optional[int]:
+    """Optional Master Creations minutes restriction (applies even to PAYG)."""
+    perms = getattr(org, "platform_permissions", None) or {}
+    if not isinstance(perms, dict):
+        return None
+    if not perms.get("minutes_restriction_enabled"):
+        return None
+    try:
+        limit = int(perms.get("calling_minutes_limit") or 0)
+    except (TypeError, ValueError):
+        return None
+    return limit if limit > 0 else None
+
+
 def quota_snapshot(db: Session, org: Organization) -> Dict[str, Any]:
     payg = is_payg_org(org)
     used = minutes_used_this_month(db, org.id)
+    platform_cap = _platform_minutes_cap(org)
+
     if payg:
+        if platform_cap is not None:
+            remaining = max(0.0, round(platform_cap - used, 2))
+            return {
+                "billing_mode": "PAYG",
+                "is_payg": True,
+                "is_subscription": False,
+                "plan_tier": org.plan_tier,
+                "included_minutes": platform_cap,
+                "minutes_used": used,
+                "minutes_remaining": remaining,
+                "quota_exhausted": remaining <= 0,
+                "rate_per_minute": float(org.rate_per_minute or 0),
+                "has_billing": True,
+                "minutes_restriction": True,
+            }
         return {
             "billing_mode": "PAYG",
             "is_payg": True,
@@ -139,8 +167,11 @@ def quota_snapshot(db: Session, org: Organization) -> Dict[str, Any]:
             "quota_exhausted": False,
             "rate_per_minute": float(org.rate_per_minute or 0),
             "has_billing": True,
+            "minutes_restriction": False,
         }
     included = included_minutes_for_plan(org.plan_tier, getattr(org, "included_minutes", None))
+    if platform_cap is not None:
+        included = min(included, platform_cap) if included else platform_cap
     remaining = max(0.0, round(included - used, 2))
     return {
         "billing_mode": "SUBSCRIPTION",
@@ -153,17 +184,18 @@ def quota_snapshot(db: Session, org: Organization) -> Dict[str, Any]:
         "quota_exhausted": remaining <= 0,
         "rate_per_minute": 0.0,
         "has_billing": False,
+        "minutes_restriction": platform_cap is not None,
     }
 
 
 def assert_org_can_place_calls(db: Session, org: Organization) -> Dict[str, Any]:
-    """Raise 403 when a subscription org has used up its monthly minutes."""
+    """Raise 403 when monthly minutes (subscription or platform cap) are exhausted."""
     snap = quota_snapshot(db, org)
-    if snap["is_subscription"] and snap["quota_exhausted"]:
+    if snap.get("quota_exhausted"):
         raise HTTPException(
             status_code=403,
             detail=(
-                f"Calling minutes exhausted for this month "
+                f"Calling minutes exhausted "
                 f"({snap['minutes_used']} / {snap['included_minutes']} min used). "
                 f"New calls are paused until your plan renews or an administrator increases your quota."
             ),

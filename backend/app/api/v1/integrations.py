@@ -4,7 +4,6 @@ from pydantic import BaseModel
 
 from app.core.config import settings
 from app.core.deps import get_current_admin
-from app.core.firebase import get_firebase_status
 from app.services.plivo_service import plivo_service
 from app.services.sarvam_service import sarvam_service
 from app.services.livekit_service import livekit_service
@@ -19,26 +18,42 @@ class IntegrationConfigUpdate(BaseModel):
 @router.get("/status")
 def get_all_integrations_status() -> Dict[str, Any]:
     """
-    Returns live connectivity and health metrics for all 5 core platform components:
-    1. Firebase Cloud Firestore (Primary Database - voice-agent-16078)
+    Returns live connectivity and health metrics for core platform components:
+    1. PostgreSQL (Primary CRM Database)
     2. Plivo Telephony (PSTN Outbound)
     3. Sarvam AI (Telugu STT, TTS & NLU)
     4. LiveKit (WebRTC & SIP Audio Rooms)
     5. Redis (Realtime State & Queue)
     """
-    firebase_stat = get_firebase_status()
+    from sqlalchemy import text
+    from app.core.database import engine
+
+    pg_connected = False
+    pg_error = None
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+            pg_connected = True
+    except Exception as e:
+        pg_error = str(e)
+
     plivo_stat = plivo_service.test_connection()
     sarvam_stat = sarvam_service.test_connection()
     livekit_stat = livekit_service.test_connection()
 
+    db_url = settings.DATABASE_URL or ""
+    db_label = "PostgreSQL" if "postgres" in db_url else ("SQLite" if db_url.startswith("sqlite") else "SQL")
+
     return {
         "status": "operational",
         "primary_database": {
-            "name": "Firebase Cloud Firestore",
-            "project_id": firebase_stat.get("project_id", "voice-agent-16078"),
-            "connected": firebase_stat.get("is_connected", False),
-            "auth_method": firebase_stat.get("auth_method", "serviceAccountKey.json"),
-            "collections_count": sum(firebase_stat.get("collections", {}).values())
+            "name": f"{db_label} (CRM system of record)",
+            "project_id": "voice_crm",
+            "connected": pg_connected,
+            "auth_method": "DATABASE_URL",
+            "schema_file": "database/database.sql",
+            "collections_count": 0,
+            "error": pg_error,
         },
         "telephony_provider": {
             "name": "Plivo Telephony",
@@ -77,8 +92,15 @@ def get_all_integrations_status() -> Dict[str, Any]:
 def test_specific_service(service_name: str) -> Dict[str, Any]:
     """Tests connection for a specific service"""
     service = service_name.lower()
-    if service == "firebase":
-        return get_firebase_status()
+    if service in ("postgres", "postgresql", "database"):
+        from sqlalchemy import text
+        from app.core.database import engine
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return {"connected": True, "name": "PostgreSQL", "database": "voice_crm"}
+        except Exception as e:
+            return {"connected": False, "name": "PostgreSQL", "error": str(e)}
     elif service == "plivo":
         return plivo_service.test_connection()
     elif service == "sarvam":

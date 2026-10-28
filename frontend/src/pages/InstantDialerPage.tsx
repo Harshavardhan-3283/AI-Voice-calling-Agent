@@ -454,9 +454,16 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       return;
     }
     const digits = phone.replace(/\D/g, '');
-    if (digits.length < 10) {
-      setFormError('Enter a valid phone number (min 10 digits)');
+    if (digits.length < 10 || digits.length > 15) {
+      setFormError('Enter a valid phone number (10–15 digits)');
       return;
+    }
+    if (email.trim()) {
+      const emailOk = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email.trim());
+      if (!emailOk) {
+        setFormError('Enter a valid email address (e.g. name@company.com)');
+        return;
+      }
     }
     if (!leadContext.trim()) {
       setFormError('Enquiry details are required');

@@ -38,6 +38,8 @@ DEMO_ORG_IDS = (
     "org_test_01",
     "org_test_iso_a",
     "org_test_iso_b",
+    # Legacy SQL seed (removed) — asus demo client UUID
+    "b82b8abb-e91f-4d8a-9d78-019d6f034233",
 )
 
 DEMO_ORG_NAME_MARKERS = (
@@ -48,10 +50,17 @@ DEMO_ORG_NAME_MARKERS = (
     "devdoes",
     "phani exports",
     "gagan exports",
+    "asus",
+    "arunya",
 )
 
-# Mock admin accounts from older seeds (keep only the primary bootstrap admin).
-DEMO_ADMIN_IDS = ("adm_kavitha", "adm_suresh", "adm_raghav")
+# Mock admin accounts from older seeds (keep only env-bootstrapped admins).
+DEMO_ADMIN_IDS = (
+    "adm_kavitha",
+    "adm_suresh",
+    "adm_raghav",
+    "admin_primary_001",
+)
 
 # Known mock finance rate document IDs (SQL + Firestore).
 DEMO_FINANCE_RATE_IDS = (
@@ -63,6 +72,9 @@ DEMO_FINANCE_RATE_IDS = (
     "rate_current_02",
     "rate_historical_01",
     "rate_hourly_03",
+    "rate_standard_01",
+    "rate_enterprise_02",
+    "rate_startup_03",
 )
 
 FIRESTORE_MOCK_COLLECTIONS = (
@@ -74,18 +86,55 @@ FIRESTORE_MOCK_COLLECTIONS = (
 
 
 def _delete_org_by_id(db: Session, org_id: str) -> bool:
-    db.query(Invoice).filter(Invoice.organization_id == org_id).delete(synchronize_session=False)
-    db.query(AuditLog).filter(AuditLog.organization_id == org_id).delete(synchronize_session=False)
-    db.query(FollowUpMessage).filter(FollowUpMessage.organization_id == org_id).delete(
-        synchronize_session=False
+    """Remove an org and common child rows that may lack DB-level ON DELETE CASCADE."""
+    from app.models.models import (
+        User,
+        Lead,
+        AgentConfig,
+        Application,
+        Appointment,
+        CallSession,
+        Project,
+        ClientRole,
+        KnowledgeDocument,
+        SubscriptionEnquiry,
+        CallingSettings,
+        ApiKey,
+        BusinessProfile,
+        CrmProfileVersion,
+        RateHistory,
+        DncAuditLog,
     )
-    db.query(FollowUpSettings).filter(FollowUpSettings.organization_id == org_id).delete(
-        synchronize_session=False
+
+    child_models = (
+        Invoice,
+        AuditLog,
+        FollowUpMessage,
+        FollowUpSettings,
+        ClientPaymentPeriod,
+        CallJob,
+        DncAuditLog,
+        RateHistory,
+        ApiKey,
+        CallingSettings,
+        CrmProfileVersion,
+        BusinessProfile,
+        KnowledgeDocument,
+        SubscriptionEnquiry,
+        Appointment,
+        Application,
+        CallSession,
+        Lead,
+        AgentConfig,
+        ClientRole,
+        User,
+        Project,
     )
-    db.query(ClientPaymentPeriod).filter(ClientPaymentPeriod.organization_id == org_id).delete(
-        synchronize_session=False
-    )
-    db.query(CallJob).filter(CallJob.organization_id == org_id).delete(synchronize_session=False)
+    for model in child_models:
+        try:
+            db.query(model).filter(model.organization_id == org_id).delete(synchronize_session=False)
+        except Exception:
+            pass
     org = db.query(Organization).filter(Organization.id == org_id).first()
     if not org:
         return False
@@ -173,6 +222,9 @@ def _is_mock_finance_rate(rate: FinanceRate) -> bool:
         "rate_historical_",
         "rate_hourly_",
         "rate_hist_",
+        "rate_standard_",
+        "rate_enterprise_",
+        "rate_startup_",
     ):
         if rid.startswith(prefix):
             return True
@@ -255,11 +307,14 @@ def purge_mock_finance_and_platform_data(
 
 
 def purge_firestore_mock_collections() -> dict:
-    """Remove mock documents from Firestore collections used by the portals."""
+    """No-op when Firebase is disabled (PostgreSQL is primary)."""
     counts: dict[str, int] = {}
     try:
+        from app.core.config import settings
         from app.core.firebase import get_firestore_client
 
+        if not settings.USE_FIREBASE_DB:
+            return counts
         fs = get_firestore_client()
         if not fs:
             return counts

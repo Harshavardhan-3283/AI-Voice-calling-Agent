@@ -32,6 +32,7 @@ import {
   Check
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { PlatformPermissionsPanel } from '../../components/PlatformPermissionsPanel';
 import { MasterClientItem, ClientFullDetailsData } from '../../types';
 
 interface MasterClientsPageProps {
@@ -635,6 +636,15 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
                       </div>
                     </div>
                   </div>
+
+                  <PlatformPermissionsPanel
+                    permissions={
+                      clientDetails.platform_permissions ||
+                      clientDetails.client_info.platform_permissions ||
+                      null
+                    }
+                    subtitle="Assigned during Master Creations onboarding"
+                  />
 
                   {/* 2. 4 VOICE AI USAGE METRICS */}
                   <div className="space-y-3">

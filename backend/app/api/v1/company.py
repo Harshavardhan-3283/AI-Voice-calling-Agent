@@ -1,9 +1,10 @@
 import math
+import re
 import uuid
 import time
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, desc
@@ -27,27 +28,65 @@ router = APIRouter(
 # PAYLOAD SCHEMAS
 # ==========================================
 
+_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+
+
+def _require_valid_email(value: str) -> str:
+    email = (value or "").strip().lower()
+    if not email or not _EMAIL_RE.match(email):
+        raise ValueError("Enter a valid email address (e.g. name@company.com)")
+    return email
+
+
 class ClientCreatePayload(BaseModel):
     business_name: str
     phone: str
     address: Optional[str] = None
-    name: str  # Client Name (Primary Contact)
-    email: str
-    business_type: Optional[str] = "Luxury Real Estate"
-    ai_service_name: Optional[str] = "Telugu Sales Agent"
-    ai_language: Optional[str] = "Telugu (తెలుగు)"
-    ai_voice: Optional[str] = "te-IN-Standard-A (Natural Female)"
-    ai_calling_number: Optional[str] = None  # Company DID for Number Calls
-    daily_call_quota: Optional[int] = 500
-    concurrency_limit: Optional[int] = 5
+    name: str  # Authorized signatory
+    email: str  # Contact email = portal login email
+    business_type: Optional[str] = None
+    ai_service_name: Optional[str] = "Sales Agent"
+    ai_language: Optional[str] = "English"
+    ai_voice: Optional[str] = "en-IN-Standard-A (Female)"
+    ai_calling_number: Optional[str] = None
+    daily_call_quota: Optional[int] = None
+    concurrency_limit: Optional[int] = None
     selected_rate_id: Optional[str] = None
-    rate_per_minute: Optional[float] = 4.50
-    billing_unit: Optional[str] = "Per Minute"
-    billing_status: Optional[str] = "ACTIVE"  # ACTIVE, PENDING
-    status: Optional[str] = "ACTIVE"  # ACTIVE, DEACTIVATED
-    login_email: Optional[str] = None
-    initial_password: Optional[str] = None  # blank → auto-generate OTP emailed to client
-    monthly_budget_inr: Optional[float] = 25000.0
+    rate_per_minute: Optional[float] = None
+    billing_unit: Optional[str] = None
+    billing_status: Optional[str] = "ACTIVE"
+    status: Optional[str] = "ACTIVE"
+    login_email: Optional[str] = None  # ignored — email is login
+    initial_password: Optional[str] = None  # blank → auto-generate; share on success screen
+    monthly_budget_inr: Optional[float] = None
+    platform_permissions: Optional[Dict[str, Any]] = None
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        return _require_valid_email(v)
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, v: str) -> str:
+        from app.core.validation import normalize_phone
+        return normalize_phone(v, required=True) or ""
+
+    @field_validator("business_name", "name")
+    @classmethod
+    def required_non_empty(cls, v: str) -> str:
+        text = (v or "").strip()
+        if not text:
+            raise ValueError("This field is required")
+        return text
+
+    @field_validator("address")
+    @classmethod
+    def require_address(cls, v: Optional[str]) -> str:
+        text = (v or "").strip()
+        if not text:
+            raise ValueError("Business address is required")
+        return text
 
 
 class ClientUpdatePayload(BaseModel):
@@ -73,6 +112,22 @@ class ClientUpdatePayload(BaseModel):
     whatsapp_brochure_url: Optional[str] = None
     whatsapp_location_url: Optional[str] = None
     crm_webhook_url: Optional[str] = None
+    platform_permissions: Optional[Dict[str, Any]] = None
+
+    @field_validator("email", "contact_email")
+    @classmethod
+    def validate_optional_email(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not str(v).strip():
+            return v
+        return _require_valid_email(str(v))
+
+    @field_validator("phone", "contact_phone")
+    @classmethod
+    def validate_optional_phone(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not str(v).strip():
+            return v
+        from app.core.validation import normalize_phone
+        return normalize_phone(str(v), required=True)
 
 class FinanceRateCreatePayload(BaseModel):
     service_name: str
@@ -272,7 +327,7 @@ def list_master_clients(
             "business_name": org.name,
             "email": org.contact_email or "",
             "phone": org.contact_phone or "",
-            "business_type": org.business_type or org.industry or "",
+            "business_type": org.industry or "",
             "total_calls": calls_count,
             "appointments": appts_count,
             "status": "Active" if org.status == "ACTIVE" else "Deactivated",
@@ -294,9 +349,9 @@ def create_master_client(
     db: Session = Depends(get_db)
 ) -> Dict[str, Any]:
     """
-    Master Creations: Onboards client with Business Name, Phone, Address, Client Name,
-    Email, Business Type, AI Calling Config, Billing Config & Status, and Account Status.
-    Creates portal login credentials and emails a one-time password to the login email.
+    Master Creations: stores only onboarded fields —
+    business name, address, signatory, phone, email + platform_permissions.
+    Does not invent monthly budget / daily quota / fake industry defaults.
     """
     from app.core.config import settings
     from app.services.auth_service import generate_one_time_password, hash_password
@@ -308,57 +363,69 @@ def create_master_client(
     display_name = payload.business_name or payload.name
     slug = display_name.lower().replace(" ", "-").replace(".", "").replace("&", "and") + f"-{uuid.uuid4().hex[:3]}"
 
-    # Finance Setup rate linking (Master design): selected catalog rate drives billing
-    effective_rate = payload.rate_per_minute if payload.rate_per_minute is not None and payload.rate_per_minute > 0 else 4.50
-    linked_rate_id = payload.selected_rate_id
-    if payload.selected_rate_id:
-        selected_rate = db.query(FinanceRate).filter(FinanceRate.id == payload.selected_rate_id).first()
-        if selected_rate:
-            linked_rate_id = selected_rate.id
-            # Catalog rate wins unless admin explicitly overrides with a different amount
-            if payload.rate_per_minute is None or payload.rate_per_minute == 0:
-                effective_rate = selected_rate.client_rate
-            else:
-                effective_rate = payload.rate_per_minute
+    from app.services.platform_permissions import normalize_platform_permissions
+    from app.services.plan_quota_service import apply_payg_plan
+    from app.services.project_service import ensure_default_project
 
-    user_email = (payload.login_email or payload.email or "").strip().lower()
+    platform_perms = normalize_platform_permissions(payload.platform_permissions)
+
+    # Contact email is the portal login email
+    user_email = (payload.email or "").strip().lower()
     if not user_email:
-        raise HTTPException(status_code=400, detail="Login email is required for portal access")
+        raise HTTPException(status_code=400, detail="Email is required (used as portal login)")
 
     existing_user = db.query(User).filter(User.email == user_email).first()
     if existing_user:
         raise HTTPException(status_code=400, detail=f"A portal user already exists for email: {user_email}")
 
-    # Master portal access: admin initial password OR auto OTP — emailed for first login
     one_time_password = (payload.initial_password or "").strip() or generate_one_time_password(12)
     calling_number = (payload.ai_calling_number or "").strip() or None
 
-    # Master Creations = Pay-as-you-go clients (per-minute billing + payment status)
-    from app.services.plan_quota_service import apply_payg_plan
+    langs = platform_perms.get("languages") or ["English"]
+    primary_lang = langs[0] if langs else "English"
+    agent_voice = (
+        "te-IN-Standard-A (Female)"
+        if str(primary_lang).lower().startswith("telugu")
+        else "en-IN-Standard-A (Female)"
+    )
 
     new_org = Organization(
         id=client_id,
         name=display_name,
         slug=slug,
         api_key=f"kn_live_{uuid.uuid4().hex}",
-        industry=payload.business_type or "Luxury Real Estate",
-        business_type=payload.business_type or "Luxury Real Estate",
+        industry=None,
         address=payload.address,
-        selected_rate_id=linked_rate_id,
-        monthly_budget_inr=payload.monthly_budget_inr or 25000.0,
-        daily_call_quota=payload.daily_call_quota or 500,
-        concurrency_limit=payload.concurrency_limit or 5,
-        billing_status=payload.billing_status or "ACTIVE",
-        status=payload.status or "ACTIVE",
+        monthly_budget_inr=None,
+        daily_call_quota=None,
+        concurrency_limit=None,
+        billing_status="ACTIVE",
+        status="ACTIVE",
         is_access_approved=True,
         subscription_status="ACTIVE",
         contact_name=payload.name,
-        contact_email=payload.email,
+        contact_email=user_email,
         contact_phone=payload.phone,
         receiving_phone_number=calling_number,
-        created_at=now
+        timezone=None,
+        business_hours_start=None,
+        business_hours_end=None,
+        auto_call_delay_seconds=None,
+        auto_call_sources=None,
+        platform_permissions=platform_perms,
+        created_at=now,
     )
-    apply_payg_plan(new_org, effective_rate)
+    # PAYG stamp without inventing a display rate unless explicitly provided
+    apply_payg_plan(
+        new_org,
+        float(payload.rate_per_minute)
+        if payload.rate_per_minute is not None and payload.rate_per_minute > 0
+        else 0.0,
+    )
+    if platform_perms.get("minutes_restriction_enabled") and int(
+        platform_perms.get("calling_minutes_limit") or 0
+    ) > 0:
+        new_org.included_minutes = int(platform_perms["calling_minutes_limit"])
     db.add(new_org)
 
     new_user = User(
@@ -369,18 +436,20 @@ def create_master_client(
         role="ADMIN",
         password_hash=hash_password(one_time_password),
         must_change_password=True,
-        created_at=now
+        created_at=now,
     )
     db.add(new_user)
 
     new_agent = AgentConfig(
         id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
         organization_id=client_id,
-        name=payload.ai_service_name or "Telugu Sales Agent",
-        language=payload.ai_language or "Telugu (తెలుగు)",
-        voice_id=payload.ai_voice or "te-IN-Standard-A (Natural Female)"
+        name=payload.ai_service_name or "Sales Agent",
+        language=primary_lang,
+        voice_id=payload.ai_voice or agent_voice,
     )
     db.add(new_agent)
+    db.flush()
+    ensure_default_project(db, client_id, commit=False)
 
     log = AuditLog(
         id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
@@ -398,15 +467,14 @@ def create_master_client(
             "email": payload.email,
             "login_email": user_email,
             "ai_calling_number": calling_number,
-            "selected_rate_id": linked_rate_id,
             "auth_provisioned": True,
             "must_change_password": True,
-            "business_type": payload.business_type,
             "rate": effective_rate,
             "billing_status": payload.billing_status or "ACTIVE",
             "account_status": payload.status or "ACTIVE",
+            "platform_permissions": platform_perms,
         },
-        created_at=now
+        created_at=now,
     )
     db.add(log)
 
@@ -437,14 +505,13 @@ def create_master_client(
                 "login_email": user_email,
                 "phone": payload.phone,
                 "ai_calling_number": calling_number,
-                "business_type": payload.business_type,
                 "address": payload.address,
                 "status": payload.status or "ACTIVE",
                 "billing_status": payload.billing_status or "ACTIVE",
-                "selected_rate_id": linked_rate_id,
                 "rate_per_minute": effective_rate,
+                "platform_permissions": platform_perms,
                 "auth_provisioned": True,
-                "created_at": now.isoformat()
+                "created_at": now.isoformat(),
             })
         except Exception:
             pass
@@ -459,9 +526,10 @@ def create_master_client(
         "email_detail": email_detail,
         "must_change_password": True,
         "one_time_password": one_time_password,
+        "platform_permissions": platform_perms,
         "message": (
             f"Client '{display_name}' onboarded. "
-            f"Share login email ({user_email}) and the password you set — "
+            f"Login email is {user_email}. Share the one-time password — "
             "client signs in at the Client Portal, then changes password."
         ),
     }
@@ -534,11 +602,16 @@ def update_client_details(
     if payload.name and payload.name != org.contact_name:
         changes.append(f"Contact Name: {org.contact_name} -> {payload.name}")
         org.contact_name = payload.name
-    if payload.business_type:
-        org.business_type = payload.business_type
-        org.industry = payload.business_type
     if payload.address:
         org.address = payload.address
+    if payload.platform_permissions is not None:
+        from app.services.platform_permissions import normalize_platform_permissions
+
+        org.platform_permissions = normalize_platform_permissions(payload.platform_permissions)
+        changes.append("Platform permissions updated")
+        perms = org.platform_permissions or {}
+        if perms.get("minutes_restriction_enabled") and int(perms.get("calling_minutes_limit") or 0) > 0:
+            org.included_minutes = int(perms["calling_minutes_limit"])
     if payload.rate_per_minute is not None:
         prev_rate = org.rate_per_minute
         changes.append(f"Rate: ₹{org.rate_per_minute} -> ₹{payload.rate_per_minute}")
@@ -553,8 +626,6 @@ def update_client_details(
                 changed_by="admin",
                 notes="Client rate updated via Master → Clients",
             ))
-    if payload.selected_rate_id:
-        org.selected_rate_id = payload.selected_rate_id
     if payload.billing_status:
         org.billing_status = payload.billing_status
     if payload.monthly_budget_inr is not None:
@@ -642,6 +713,13 @@ def get_client_full_details(org_id: str, db: Session = Depends(get_db)) -> Dict[
     rate = org.rate_per_minute or 4.50
     current_billed_inr = round(mins_count * rate, 2)
 
+    from app.services.platform_permissions import normalize_platform_permissions
+
+    raw_perms = getattr(org, "platform_permissions", None)
+    platform_perms = (
+        normalize_platform_permissions(raw_perms) if raw_perms is not None else None
+    )
+
     agent_cfg = db.query(AgentConfig).filter(AgentConfig.organization_id == org.id).first()
     voice_name = agent_cfg.voice_id if agent_cfg else "Pavithra (Natural Female Telugu)"
     greeting_te = agent_cfg.greeting_text if agent_cfg else f"నమస్కారం! నేను {org.name} నుండి కాల్ చేస్తున్నాను. మీరు మా సేవల గురించి వివరాలు కోరారు, నేను మీకు ఎలా సహాయపడగలను?"
@@ -675,16 +753,18 @@ def get_client_full_details(org_id: str, db: Session = Depends(get_db)) -> Dict[
             "email": org.contact_email or f"admin@{org.slug}.com",
             "phone": org.contact_phone or "",
             "ai_calling_number": org.receiving_phone_number or "",
-            "business_type": org.business_type or org.industry or "Luxury Real Estate",
-            "address": org.address or "HiTech City, Hyderabad, Telangana",
+            "business_type": org.industry or "",
+            "address": org.address or "",
             "website_url": org.website_url or f"https://{org.slug}.com",
             "status": "Active" if org.status == "ACTIVE" else "Deactivated",
             "raw_status": org.status,
             "created_date": org.created_at.strftime("%d %b %Y") if org.created_at else "Sep 2026",
             "rate_per_minute": rate,
             "billing_status": org.billing_status or "Active",
-            "api_key": org.api_key
+            "api_key": org.api_key,
+            "platform_permissions": platform_perms,
         },
+        "platform_permissions": platform_perms,
         "customization_config": {
             "ai_voice": voice_name,
             "ai_goal": "Book AI Platform Demo" if "devdoes" in org.slug.lower() else "Book Site Visit & Consultation",
@@ -1456,29 +1536,30 @@ def _default_integration_rows() -> List[Dict[str, Any]]:
             "usage_stats": {"service": "livekit", "purpose": "Realtime media rooms"},
         },
         {
-            "id": "int_db_firebase",
-            "category": "Firebase",
-            "provider": "Google Cloud Firestore",
-            "status": "CONNECTED" if app_settings.USE_FIREBASE_DB else "DISCONNECTED",
+            "id": "int_db_postgres",
+            "category": "Database",
+            "provider": "PostgreSQL",
+            "status": "CONNECTED" if "postgres" in (app_settings.DATABASE_URL or "") else "DISCONNECTED",
             "config_masked": {
-                "project_id": app_settings.FIREBASE_PROJECT_ID or "",
-                "credentials_path": app_settings.FIREBASE_CREDENTIALS_PATH or "serviceAccountKey.json",
+                "database": "voice_crm",
+                "driver": "psycopg",
+                "schema": "database/database.sql",
             },
             "config_secrets": {},
             "is_enabled": True,
-            "usage_stats": {"service": "firebase", "purpose": "Primary cloud database"},
+            "usage_stats": {"service": "postgresql", "purpose": "Primary CRM database"},
         },
         {
             "id": "int_storage_gcs",
             "category": "Storage",
-            "provider": "Firebase Storage (GCS)",
-            "status": "CONNECTED" if app_settings.FIREBASE_STORAGE_BUCKET else "DISCONNECTED",
+            "provider": "Object Storage",
+            "status": "DISCONNECTED",
             "config_masked": {
-                "bucket": app_settings.FIREBASE_STORAGE_BUCKET or "",
+                "bucket": "",
                 "retention": "90 days",
             },
             "config_secrets": {},
-            "is_enabled": True,
+            "is_enabled": False,
             "usage_stats": {"service": "storage", "purpose": "Call recording storage"},
         },
         {
@@ -1531,7 +1612,7 @@ _SERVICE_HINTS = {
     "int_tts_elevenlabs": "tts",
     "int_llm_openai": "llm",
     "int_realtime_livekit": "livekit",
-    "int_db_firebase": "firebase",
+    "int_db_postgres": "postgresql",
     "int_storage_gcs": "storage",
     "int_calendar_google": "calendar",
     "int_other_webhook": "webhook",
@@ -1676,10 +1757,15 @@ def _run_integration_test(integ: IntegrationConfig) -> Dict[str, Any]:
         elif service_key == "livekit" or integ.id == "int_realtime_livekit":
             from app.services.livekit_service import livekit_service
             result = livekit_service.test_connection()
-        elif service_key == "firebase" or integ.id == "int_db_firebase":
-            from app.core.firebase import get_firebase_status
-            result = get_firebase_status()
-            result["connected"] = bool(result.get("is_connected") or result.get("connected"))
+        elif service_key in ("postgresql", "postgres") or integ.id == "int_db_postgres":
+            from sqlalchemy import text
+            from app.core.database import engine
+            try:
+                with engine.connect() as conn:
+                    conn.execute(text("SELECT 1"))
+                result = {"connected": True, "configured": True, "message": "PostgreSQL voice_crm reachable"}
+            except Exception as e:
+                result = {"connected": False, "configured": True, "message": str(e)}
         elif service_key == "email" or integ.id == "int_email_resend":
             from app.services.email_service import get_email_status
             status = get_email_status()
@@ -2066,6 +2152,7 @@ def update_company_profile(
     payload: Dict[str, Any],
     db: Session = Depends(get_db)
 ) -> Dict[str, Any]:
+    """Audit-only: platform company profile is not a durable org table yet."""
     now = datetime.now(timezone.utc)
     log = AuditLog(
         id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
@@ -2075,13 +2162,17 @@ def update_company_profile(
         module="Settings",
         client_name=None,
         previous_value=None,
-        new_value=f"Updated company details: {payload.get('name', 'Agent')}",
+        new_value=f"Audit note: {payload.get('name', 'Agent')}",
         details=payload,
         created_at=now
     )
     db.add(log)
     db.commit()
-    return {"success": True, "message": "Company details updated successfully."}
+    return {
+        "success": True,
+        "persisted": False,
+        "message": "Change logged to audit_logs only — platform company profile table is not configured yet.",
+    }
 
 @router.put("/settings/security")
 def update_security_settings(
@@ -2097,13 +2188,17 @@ def update_security_settings(
         module="Settings",
         client_name=None,
         previous_value=None,
-        new_value="2FA & IP allowlist security configuration updated",
+        new_value="Audit note: security preferences",
         details=payload,
         created_at=now
     )
     db.add(log)
     db.commit()
-    return {"success": True, "message": "Security settings updated successfully."}
+    return {
+        "success": True,
+        "persisted": False,
+        "message": "Change logged to audit_logs only — security settings are not stored as durable config yet.",
+    }
 
 @router.put("/settings/notifications")
 def update_notification_settings(
@@ -2119,13 +2214,53 @@ def update_notification_settings(
         module="Settings",
         client_name=None,
         previous_value=None,
-        new_value="Platform alert channels updated",
+        new_value="Audit note: notification preferences",
         details=payload,
         created_at=now
     )
     db.add(log)
     db.commit()
-    return {"success": True, "message": "Notification preferences updated successfully."}
+    return {
+        "success": True,
+        "persisted": False,
+        "message": "Change logged to audit_logs only — notification prefs are not stored as durable config yet.",
+    }
+
+
+@router.post("/clients/{org_id}/regenerate-api-key")
+def admin_regenerate_client_api_key(
+    org_id: str,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Admin: regenerate organizations.api_key and persist to PostgreSQL."""
+    org = db.query(Organization).filter(
+        (Organization.id == org_id) | (Organization.slug == org_id)
+    ).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client not found")
+    org.api_key = f"kn_live_{uuid.uuid4().hex}"
+    db.add(
+        AuditLog(
+            id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
+            organization_id=org.id,
+            user_name="Platform Admin",
+            action="API Key Regenerated",
+            module="Client Forms",
+            client_name=org.name,
+            previous_value=None,
+            new_value="organizations.api_key rotated",
+            details={"client_id": org.id},
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    db.commit()
+    db.refresh(org)
+    return {
+        "success": True,
+        "client_id": org.id,
+        "api_key": org.api_key,
+        "message": "API key regenerated and saved to PostgreSQL.",
+    }
 
 
 # ==========================================

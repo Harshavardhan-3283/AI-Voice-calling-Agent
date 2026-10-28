@@ -41,8 +41,11 @@ class Settings(BaseModel):
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api/v1"
     
-    # Database configuration - defaults to local SQLite for dev, configurable for PostgreSQL in prod
-    DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./voice_crm.db")
+    # Primary CRM database — PostgreSQL (local or hosted). SQLite only as explicit override.
+    DATABASE_URL: str = os.getenv(
+        "DATABASE_URL",
+        "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/voice_crm",
+    )
     
     # Redis configuration for pub/sub & websocket scaling (in-memory fallback when not connected)
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
@@ -94,11 +97,11 @@ class Settings(BaseModel):
     RECORDING_STORAGE_TYPE: str = os.getenv("RECORDING_STORAGE_TYPE", "simulated_s3")
     RECORDING_BASE_URL: str = "/api/v1/storage/recordings"
     
-    # Firebase / Firestore Database configuration (Primary Database)
+    # Firebase / Firestore — optional only; PostgreSQL is the CRM system of record
     FIREBASE_PROJECT_ID: str = os.getenv("FIREBASE_PROJECT_ID", "voice-agent-16078")
     FIREBASE_CREDENTIALS_PATH: str = os.getenv("FIREBASE_CREDENTIALS_PATH", "serviceAccountKey.json")
     FIREBASE_STORAGE_BUCKET: str = os.getenv("FIREBASE_STORAGE_BUCKET", "voice-agent-16078.appspot.com")
-    USE_FIREBASE_DB: bool = os.getenv("USE_FIREBASE_DB", "true").lower() in ("true", "1", "yes")
+    USE_FIREBASE_DB: bool = os.getenv("USE_FIREBASE_DB", "false").lower() in ("true", "1", "yes")
 
     # Plivo Telephony configuration
     PLIVO_AUTH_ID: str = os.getenv("PLIVO_AUTH_ID", "")

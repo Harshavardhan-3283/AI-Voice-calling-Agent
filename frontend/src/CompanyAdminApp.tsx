@@ -4,7 +4,6 @@ import {
   Users,
   UserPlus,
   FileSpreadsheet,
-  BadgePercent,
   Globe,
   Plug,
   Settings,
@@ -23,7 +22,6 @@ import { MasterClientsPage } from './pages/admin/MasterClientsPage';
 import { MasterCreationsPage } from './pages/admin/MasterCreationsPage';
 import { AdminEnquiriesPage } from './pages/admin/AdminEnquiriesPage';
 import { RevisionBillingPage } from './pages/admin/RevisionBillingPage';
-import { FinanceSetupPage } from './pages/admin/FinanceSetupPage';
 import { IntegrationsPage } from './pages/admin/IntegrationsPage';
 import { AdminClientFormsPage } from './pages/admin/AdminClientFormsPage';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage';
@@ -43,7 +41,6 @@ const VALID_ADMIN_PAGES = [
   'master-creations',
   'enquiries',
   'revision-billing',
-  'finance-setup',
   'forms',
   'client-forms',
   'integrations',
@@ -128,35 +125,46 @@ export function CompanyAdminApp() {
     };
   }, []);
 
-  // Invalidate bfcache and handle browser back/forward navigation in admin portal
+  // Invalidate bfcache and block back/forward into admin after logout
   useEffect(() => {
+    const enforceSignedOut = () => {
+      if (isAdminAuthenticated()) return false;
+      clearAdminSession();
+      setLoggedIn(false);
+      try {
+        window.history.replaceState(null, '', '/');
+      } catch {
+        /* ignore */
+      }
+      return true;
+    };
+
     const handlePageShow = (event: PageTransitionEvent) => {
-      const ok = isAdminAuthenticated();
-      if (event.persisted || !ok) {
-        setLoggedIn(ok);
-        if (!ok) {
+      if (enforceSignedOut()) return;
+      if (event.persisted) {
+        setLoggedIn(true);
+        api.adminMe().catch(() => {
           clearAdminSession();
-        } else {
-          api.adminMe().catch(() => {
-            clearAdminSession();
-            setLoggedIn(false);
-          });
-        }
+          setLoggedIn(false);
+        });
       }
     };
 
     const handlePopState = () => {
-      if (!isAdminAuthenticated()) {
-        clearAdminSession();
-        setLoggedIn(false);
-      }
+      enforceSignedOut();
+    };
+
+    const handleFocus = () => {
+      enforceSignedOut();
     };
 
     window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('popstate', handlePopState);
+    window.addEventListener('focus', handleFocus);
     return () => {
       window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('focus', handleFocus);
     };
   }, []);
 
@@ -233,8 +241,6 @@ export function CompanyAdminApp() {
         return <AdminEnquiriesPage />;
       case 'revision-billing':
         return <RevisionBillingPage />;
-      case 'finance-setup':
-        return <FinanceSetupPage />;
       case 'forms':
       case 'client-forms':
         return <AdminClientFormsPage />;
@@ -266,8 +272,6 @@ export function CompanyAdminApp() {
         return 'Subscription & Access Enquiries';
       case 'revision-billing':
         return 'Revision & Billing Engine';
-      case 'finance-setup':
-        return 'Finance Setup & Service Rates';
       case 'forms':
       case 'client-forms':
         return 'Client Forms & API Keys Hub';
@@ -523,28 +527,7 @@ export function CompanyAdminApp() {
             )}
           </button>
 
-          {/* 4. Finance Setup */}
-          <button
-            onClick={() => setCurrentPage('finance-setup')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
-              currentPage === 'finance-setup'
-                ? 'bg-zinc-800 text-white font-semibold'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
-            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
-            title={isSidebarCollapsed ? 'Finance Setup' : undefined}
-          >
-            <BadgePercent
-              className={`w-4 h-4 shrink-0 transition-colors ${
-                currentPage === 'finance-setup' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
-              }`}
-            />
-            {!isSidebarCollapsed && <span className="truncate flex-1 text-left">Finance Setup</span>}
-            {currentPage === 'finance-setup' && (
-              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
-            )}
-          </button>
-
-          {/* 5. Client Forms */}
+          {/* 4. Client Forms */}
           <button
             onClick={() => setCurrentPage('forms')}
             className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${

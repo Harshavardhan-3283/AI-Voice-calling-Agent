@@ -180,6 +180,6 @@ Share only tracked files (for example, from the repo root: `git archive --format
 
   Voice events sent to the CRM are signed with `VOICE_WEBHOOK_SECRET`, or `VOICE_SERVICE_KEY` when that is unset (`api/src/services/crmOutboxService.ts`). If neither is set, both sides fall back to the hardcoded secret `fallback-voice-webhook-secret`; always set them in production.
 - **Ports:** the voice API and the CRM frontend both default to port 3000. Run one of them on another port (`scripts/start-all.sh` puts the CRM frontend on 3001).
-- **CRM location:** `scripts/start-all.sh`, `scripts/run-crm.sh`, and `scripts/e2e_website_lead.py` find the CRM via `CRM_DIR` if set, else an `agent-repo/` folder inside this project, else the parent folder (the normal layout: this project is `agent/` inside the CRM repo). `../database/crm/recreate_crm.sh` uses the repo root. If no CRM is found, `start-all.sh` skips it.
+- **CRM location:** `scripts/start-all.sh`, `scripts/run-crm.sh`, and `scripts/e2e_website_lead.py` find the CRM via `CRM_DIR` if set, else an `agent-repo/` folder inside this project, else the parent folder (the normal layout: this project is `agent/` inside the CRM repo). CRM schema is `../database/database.sql` (`voice_crm`); Voice Agent schema is `../database/voice_agent.sql`. If no CRM is found, `start-all.sh` skips it.
 
 More open items: [docs/ops/e2e-remaining-work.md](docs/ops/e2e-remaining-work.md).

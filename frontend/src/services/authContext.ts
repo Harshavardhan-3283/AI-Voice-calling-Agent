@@ -1,10 +1,20 @@
-/** Client portal auth session (JWT + must-change-password gate). */
+/** Client portal auth session (JWT) — sessionStorage only (tab-lifetime). */
 
 import { setClientOrganizationId } from './clientContext';
 import { signOutFirebase } from './firebase';
+import { authGet, authRemove, authSet, wipeAuthKeys } from './sessionVault';
 
 const TOKEN_KEY = 'client_access_token';
 const USER_KEY = 'client_auth_user';
+
+const CLIENT_AUTH_KEYS = [
+  TOKEN_KEY,
+  USER_KEY,
+  'client_organization_id',
+  'client_project_id',
+  'client_current_page',
+  'client_company_mobile_number',
+];
 
 export interface AuthUser {
   id: string;
@@ -43,16 +53,12 @@ export interface LoginResponse {
 }
 
 export function getAccessToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
+  return authGet(TOKEN_KEY);
 }
 
 export function getAuthUser(): AuthUser | null {
   try {
-    const raw = localStorage.getItem(USER_KEY);
+    const raw = authGet(USER_KEY);
     if (!raw) return null;
     return JSON.parse(raw) as AuthUser;
   } catch {
@@ -69,11 +75,18 @@ export function mustChangePassword(): boolean {
 }
 
 export function persistSession(data: LoginResponse): void {
-  localStorage.setItem(TOKEN_KEY, data.access_token);
-  localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+  authSet(TOKEN_KEY, data.access_token);
+  authSet(USER_KEY, JSON.stringify(data.user));
+  // Never keep admin + client sessions mixed in durable storage
+  authRemove('admin_access_token');
+  authRemove('admin_user');
   if (typeof window !== 'undefined' && window.location.port !== '3001') {
-    localStorage.removeItem('admin_access_token');
-    localStorage.removeItem('admin_user');
+    try {
+      localStorage.removeItem('admin_access_token');
+      localStorage.removeItem('admin_user');
+    } catch {
+      /* ignore */
+    }
   }
   if (data.user.organization_id) {
     setClientOrganizationId(data.user.organization_id);
@@ -81,17 +94,11 @@ export function persistSession(data: LoginResponse): void {
 }
 
 export async function clearSession(): Promise<void> {
+  wipeAuthKeys(CLIENT_AUTH_KEYS);
+
   try {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
-    localStorage.removeItem('client_organization_id');
-    localStorage.removeItem('client_project_id');
-    localStorage.removeItem('client_current_page');
-    localStorage.removeItem('client_company_mobile_number');
     localStorage.removeItem('selected_subscription_plan');
     localStorage.removeItem('selected_subscription_price');
-
-    // Sweep any residual client-related items from localStorage
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
@@ -111,7 +118,9 @@ export async function clearSession(): Promise<void> {
   }
 
   try {
-    sessionStorage.clear();
+    for (const k of [...CLIENT_AUTH_KEYS]) {
+      sessionStorage.removeItem(k);
+    }
   } catch {
     /* ignore */
   }
@@ -124,20 +133,15 @@ export async function clearSession(): Promise<void> {
 }
 
 export function updateAuthUser(user: AuthUser): void {
-  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  authSet(USER_KEY, JSON.stringify(user));
   if (user.organization_id) {
     setClientOrganizationId(user.organization_id);
   }
 }
 
-/**
- * Projects can only be created / managed by the Client Super Admin,
- * OR by any user who has all permissions across the entire system.
- */
 /** True for self-signup subscription clients (minute quota, no ₹ billing). */
 export function isSubscriptionClient(user: AuthUser | null = getAuthUser()): boolean {
   if (!user) return false;
-  // Explicit API flags win (from /auth/me quota_snapshot)
   if (user.is_payg === true || user.has_billing === true) return false;
   if (user.is_subscription === true || user.has_billing === false) return true;
   const mode = String(user.billing_mode || '').toUpperCase();
@@ -146,7 +150,6 @@ export function isSubscriptionClient(user: AuthUser | null = getAuthUser()): boo
   const tier = String(user.plan_tier || '')
     .toUpperCase()
     .replace(/-/g, '_');
-  // Only PAY_AS_YOU_GO tier is definitive PAYG without billing_mode
   if (['PAY_AS_YOU_GO', 'PAYG', 'PAY_AS_YOUGO'].includes(tier)) return false;
   return false;
 }
@@ -156,6 +159,10 @@ export function clientHasBilling(user: AuthUser | null = getAuthUser()): boolean
   return !isSubscriptionClient(user);
 }
 
+/**
+ * Projects can only be created / managed by the Client Super Admin,
+ * OR by any user who has all permissions across the entire system.
+ */
 export function canUserManageProjects(user: AuthUser | null): boolean {
   if (!user) return false;
   if (user.is_super_admin) return true;

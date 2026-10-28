@@ -229,7 +229,7 @@ def _training_view(db: Session, org_id: str, pid: Optional[str], config: Optiona
         "project_name": project.name if project else None,
         "business_name": org.name if org else "",
         "client_name": (org.contact_name or org.name) if org else "",
-        "business_type": (org.business_type or org.industry) if org else "",
+        "business_type": (org.industry if org else ""),
         "status": org.status if org else "ACTIVE",
         "language": config.language if config else None,
         "agent_name": config.name if config else None,

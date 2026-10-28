@@ -46,6 +46,8 @@ def create_new_project(
     org_id: str = Depends(require_client_org_id),
     current_user: User = Depends(get_current_user),
 ):
+    from app.models.models import Organization
+    from app.services.platform_permissions import assert_can_create_project
     from app.services.team_service import can_create_projects
 
     if not can_create_projects(db, current_user):
@@ -53,6 +55,10 @@ def create_new_project(
             status_code=403,
             detail="Only the Client Super Admin or users with full system permissions can create projects.",
         )
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if org:
+        assert_can_create_project(db, org)
 
     if not payload.name or not payload.name.strip():
         raise HTTPException(status_code=400, detail="Project name is required")

@@ -1,50 +1,74 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   UserPlus,
   Building2,
-  Lock,
-  Bot,
-  IndianRupee,
   CheckCircle2,
   ArrowRight,
+  ArrowLeft,
   RefreshCw,
   ShieldAlert,
+  Shield,
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { FinanceRateItem, MasterClientCreatePayload } from '../../types';
+import { MasterClientCreatePayload, PlatformPermissions } from '../../types';
+import { validateEmailField, validatePhoneField, requireTrimmed } from '../../utils/validation';
 
 interface MasterCreationsPageProps {
   onClientCreated: (clientId: string) => void;
   onNavigateToClients: () => void;
 }
 
+const LANGUAGE_OPTIONS = [
+  'Telugu',
+  'English',
+  'Hindi',
+  'Kannada',
+  'Tamil',
+  'Malayalam',
+];
+
+const DEFAULT_PERMISSIONS: PlatformPermissions = {
+  languages: ['English'],
+  max_projects: 0,
+  whatsapp_integration: false,
+  auto_call_on: {
+    connection_failed: false,
+    busy: false,
+    not_answered: false,
+  },
+  max_bulk_calling: 0,
+  max_users: 1,
+  max_roles: 1,
+  training_room_steps: {
+    step1: false,
+    step2: false,
+    step3: false,
+  },
+  minutes_restriction_enabled: false,
+  calling_minutes_limit: 0,
+};
+
 const DEFAULT_FORM: MasterClientCreatePayload = {
   business_name: '',
   phone: '',
-  ai_calling_number: '',
   address: '',
   name: '',
   email: '',
-  business_type: 'Luxury Real Estate',
-  ai_service_name: 'Telugu Sales Agent (తెలుగు సేల్స్ అసిస్టెంట్)',
-  ai_language: 'Telugu (తెలుగు)',
-  ai_voice: 'te-IN-Standard-A (Female)',
-  selected_rate_id: '',
-  billing_unit: 'Per Minute',
-  rate_per_minute: 4.5,
   billing_status: 'ACTIVE',
   status: 'ACTIVE',
-  login_email: '',
-  initial_password: '',
-  monthly_budget_inr: 25000.0,
+  platform_permissions: { ...DEFAULT_PERMISSIONS },
 };
+
+const inputClass =
+  'w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900';
 
 export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
   onClientCreated,
   onNavigateToClients,
 }) => {
+  const [step, setStep] = useState<1 | 2>(1);
   const [formData, setFormData] = useState<MasterClientCreatePayload>({ ...DEFAULT_FORM });
-  const [financeRates, setFinanceRates] = useState<FinanceRateItem[]>([]);
+  const [perms, setPerms] = useState<PlatformPermissions>({ ...DEFAULT_PERMISSIONS });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successResult, setSuccessResult] = useState<{
@@ -52,114 +76,78 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
     client_name: string;
     message: string;
     login_email?: string;
-    email_sent?: boolean;
-    email_detail?: string;
     one_time_password?: string;
   } | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const rates = await api.getFinanceRates();
-        if (cancelled || !rates?.active_rates?.length) return;
-        setFinanceRates(rates.active_rates);
-        const preferred =
-          rates.active_rates.find((r) => r.billing_unit === 'Per Minute') || rates.active_rates[0];
-        setFormData((prev) => {
-          if (prev.selected_rate_id) return prev;
-          return {
-            ...prev,
-            selected_rate_id: preferred.id,
-            billing_unit: preferred.billing_unit || 'Per Minute',
-            rate_per_minute: preferred.client_rate,
-          };
-        });
-      } catch {
-        /* Finance catalog optional — admin can still type a rate */
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const handleLanguageChange = (lang: string) => {
-    const defaultVoice = lang.startsWith('Telugu')
-      ? 'te-IN-Standard-A (Female)'
-      : 'en-IN-Standard-A (Female)';
-    const defaultServiceName = lang.startsWith('Telugu')
-      ? 'Telugu Sales Agent (తెలుగు సేల్స్ అసిస్టెంట్)'
-      : 'English Customer Support Agent';
-
-    setFormData((prev) => ({
-      ...prev,
-      ai_language: lang,
-      ai_voice: defaultVoice,
-      ai_service_name: defaultServiceName,
-    }));
+  const updatePerm = <K extends keyof PlatformPermissions>(key: K, value: PlatformPermissions[K]) => {
+    setPerms((prev) => ({ ...prev, [key]: value }));
   };
 
-  const handleEmailChange = (val: string) => {
-    setFormData((prev) => ({
-      ...prev,
-      email: val,
-      login_email:
-        prev.login_email === prev.email || !prev.login_email ? val : prev.login_email,
-    }));
+  const toggleLanguage = (lang: string) => {
+    setPerms((prev) => {
+      const has = prev.languages.includes(lang);
+      const next = has ? prev.languages.filter((l) => l !== lang) : [...prev.languages, lang];
+      return { ...prev, languages: next.length ? next : ['English'] };
+    });
   };
 
-  const handleFinanceRateSelect = (rateId: string) => {
-    if (!rateId) {
-      setFormData((prev) => ({ ...prev, selected_rate_id: '' }));
+  const validateStep1 = (): string | null => {
+    return (
+      requireTrimmed(formData.business_name, 'Business name') ||
+      requireTrimmed(formData.address || '', 'Business address') ||
+      requireTrimmed(formData.name, 'Authorized signatory name') ||
+      validatePhoneField(formData.phone, true) ||
+      validateEmailField(formData.email, true)
+    );
+  };
+
+  const goNext = () => {
+    const err = validateStep1();
+    if (err) {
+      setError(err);
       return;
     }
-    const rate = financeRates.find((r) => r.id === rateId);
-    if (!rate) {
-      setFormData((prev) => ({ ...prev, selected_rate_id: rateId }));
-      return;
-    }
-    setFormData((prev) => ({
-      ...prev,
-      selected_rate_id: rate.id,
-      billing_unit: rate.billing_unit || 'Per Minute',
-      rate_per_minute: rate.client_rate,
-    }));
+    setError(null);
+    setStep(2);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!perms.languages.length) {
+      setError('Select at least one language.');
+      return;
+    }
+    if (perms.minutes_restriction_enabled && (!perms.calling_minutes_limit || perms.calling_minutes_limit <= 0)) {
+      setError('Enter calling minutes limit when minutes restriction is enabled.');
+      return;
+    }
+
     setLoading(true);
-
     try {
-      const loginEmail = (formData.login_email || formData.email || '').trim();
-      const initialPassword = (formData.initial_password || '').trim();
-      if (!loginEmail) {
-        setError('Login email is required.');
-        setLoading(false);
-        return;
-      }
-      if (initialPassword.length < 8) {
-        setError('Initial password must be at least 8 characters.');
-        setLoading(false);
-        return;
-      }
-
       const payload: MasterClientCreatePayload = {
         ...formData,
-        business_name: formData.business_name || formData.name,
-        login_email: loginEmail,
-        initial_password: initialPassword,
-        status: formData.status || 'ACTIVE',
-        billing_status: formData.billing_status || 'ACTIVE',
+        business_name: formData.business_name.trim(),
+        name: formData.name.trim(),
+        email: formData.email.trim().toLowerCase(),
+        phone: formData.phone.trim(),
+        address: formData.address?.trim(),
+        status: 'ACTIVE',
+        billing_status: 'ACTIVE',
+        // No rate UI — backend applies its PAYG default
+        platform_permissions: {
+          ...perms,
+          auto_call_on: {
+            connection_failed: false,
+            busy: false,
+            not_answered: false,
+          },
+        },
       };
-
       const res = await api.createMasterClient(payload);
       setSuccessResult(res);
       onClientCreated(res.client_id);
     } catch (err: any) {
-      console.error('Failed to create client:', err);
       setError(err.message || 'Unable to create client account.');
     } finally {
       setLoading(false);
@@ -168,89 +156,55 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
 
   if (successResult) {
     return (
-      <div className="bg-white rounded-2xl border border-zinc-200/90 p-8 max-w-xl mx-auto shadow-xs text-center space-y-5 animate-in fade-in zoom-in-95 duration-200">
-        <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto shadow-xs">
+      <div className="bg-white rounded-2xl border border-zinc-200/90 p-8 max-w-xl mx-auto shadow-xs text-center space-y-5">
+        <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
           <CheckCircle2 className="w-8 h-8" />
         </div>
-
         <div>
           <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-            Account Provisioned Successfully
+            Account provisioned
           </span>
           <h2 className="text-xl font-bold text-zinc-900 mt-2">{successResult.client_name}</h2>
           <p className="text-xs text-zinc-500 mt-1">
-            Share the login email and password below with the client. They sign in on the Client
-            Portal, change the password once, then access their CRM.
+            Share the login email and one-time password with the client. They sign in on port 3000 and
+            change the password once.
           </p>
         </div>
-
         <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-200 text-left space-y-2 text-xs">
-          <div className="flex justify-between">
-            <span className="text-zinc-500">Assigned Client ID:</span>
-            <span className="font-mono font-bold text-zinc-900 bg-zinc-200/70 px-2 py-0.5 rounded text-[11px]">
-              {successResult.client_id}
+          <div className="flex justify-between gap-2">
+            <span className="text-zinc-500">Client ID</span>
+            <span className="font-mono font-bold text-zinc-900">{successResult.client_id}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-zinc-500">Login email</span>
+            <span className="font-mono font-bold text-zinc-900 break-all text-right">
+              {successResult.login_email || formData.email}
             </span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-zinc-500">Business Name:</span>
-            <span className="font-medium text-zinc-800">{formData.business_name}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-zinc-500">Language:</span>
-            <span className="font-medium text-zinc-800">{formData.ai_language}</span>
-          </div>
-          <div className="pt-2 border-t border-zinc-200 space-y-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
-              Share these credentials · Client Portal (port 3000)
-            </p>
-            <div className="flex justify-between items-center gap-2">
-              <span className="text-zinc-500">Login email</span>
-              <span className="font-mono font-bold text-zinc-900 text-[11px] break-all text-right">
-                {successResult.login_email || formData.login_email || formData.email}
-              </span>
-            </div>
-            <div className="flex justify-between items-center gap-2">
-              <span className="text-zinc-500">Password (set by admin)</span>
-              <span className="font-mono font-bold text-zinc-900 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded text-[11px]">
-                {successResult.one_time_password || formData.initial_password}
-              </span>
-            </div>
-            <p className="text-[10px] text-zinc-400">
-              No email is sent. Give these credentials to the client manually.
-            </p>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-zinc-500">Service Rate:</span>
-            <span className="font-bold text-emerald-800 font-mono">
-              ₹{formData.rate_per_minute} /{' '}
-              {formData.billing_unit === 'Per Hour' ? 'hour' : 'min'}
+          <div className="flex justify-between gap-2">
+            <span className="text-zinc-500">One-time password</span>
+            <span className="font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+              {successResult.one_time_password}
             </span>
           </div>
         </div>
-
         <div className="flex items-center gap-3 pt-2">
           <button
             onClick={() => {
               setSuccessResult(null);
-              const preferred =
-                financeRates.find((r) => r.billing_unit === 'Per Minute') || financeRates[0];
-              setFormData({
-                ...DEFAULT_FORM,
-                selected_rate_id: preferred ? preferred.id : '',
-                billing_unit: preferred ? preferred.billing_unit || 'Per Minute' : 'Per Minute',
-                rate_per_minute: preferred ? preferred.client_rate : 4.0,
-              });
+              setFormData({ ...DEFAULT_FORM });
+              setPerms({ ...DEFAULT_PERMISSIONS });
+              setStep(1);
             }}
-            className="flex-1 py-2.5 px-4 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-semibold rounded-xl text-xs transition"
+            className="flex-1 py-2.5 px-4 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-semibold rounded-xl text-xs"
           >
-            Create Another Client
+            Create another
           </button>
           <button
             onClick={onNavigateToClients}
-            className="flex-1 py-2.5 px-4 bg-zinc-900 hover:bg-zinc-800 text-white font-semibold rounded-xl text-xs transition flex items-center justify-center gap-1.5 shadow-xs"
+            className="flex-1 py-2.5 px-4 bg-zinc-900 hover:bg-zinc-800 text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5"
           >
-            <span>Go to Master Clients</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            Master Clients <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
@@ -258,25 +212,29 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
   }
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
-      <div className="bg-white p-6 rounded-2xl border border-zinc-200/90 shadow-xs flex items-center justify-between">
+    <div className="space-y-6 max-w-3xl mx-auto">
+      <div className="bg-white p-6 rounded-2xl border border-zinc-200/90 shadow-xs flex items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200">
               Master Creations
             </span>
-            <span className="text-xs text-zinc-400 font-mono">Onboard New Client</span>
+            <span className="text-xs text-zinc-400 font-mono">
+              Step {step} of 2
+            </span>
           </div>
-          <h1 className="text-xl font-bold tracking-tight text-zinc-900">Create Client Account</h1>
+          <h1 className="text-xl font-bold tracking-tight text-zinc-900">
+            {step === 1 ? 'Create Client Account' : 'Platform Permissions Setup'}
+          </h1>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Business profile, Finance Setup rate linking, AI calling, and portal login (email +
-            password you set — share with the client; no mail send).
+            {step === 1
+              ? 'Business details and rate. Email is the portal login.'
+              : 'Set languages, project/user caps, WhatsApp, training, and minutes access.'}
           </p>
         </div>
-
         <button
           onClick={onNavigateToClients}
-          className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-lg text-xs font-medium transition"
+          className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-lg text-xs font-medium shrink-0"
         >
           View All Clients →
         </button>
@@ -284,307 +242,290 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
 
       {error && (
         <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-red-800 text-xs flex items-center gap-2">
-          <ShieldAlert className="w-4 h-4 shrink-0 text-red-600" />
+          <ShieldAlert className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
-      <div className="p-4 rounded-xl border border-sky-200 bg-sky-50 text-sky-950 text-xs flex items-start gap-2">
-        <Lock className="w-4 h-4 mt-0.5 shrink-0 text-sky-700" />
-        <div>
-          <p className="font-semibold">Portal access (no email send)</p>
-          <p className="text-[11px] mt-0.5 opacity-90">
-            Set Login Email + Password below. After create, share those credentials with the client.
-            They log in at <span className="font-mono">localhost:3000</span>, change password once,
-            then use their CRM.
-          </p>
-        </div>
-      </div>
-
-      <form onSubmit={handleSubmit} className="space-y-6">
-        {/* 1. Client & Business Identity */}
-        <div className="bg-white rounded-2xl border border-zinc-200/90 p-6 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 text-zinc-900 font-bold text-sm border-b border-zinc-100 pb-3">
-            <Building2 className="w-4 h-4 text-emerald-600" />
-            <span>Client & Business Identity</span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">Business Name *</label>
-              <input
-                type="text"
-                placeholder="e.g. My Home Group Real Estate"
-                value={formData.business_name}
-                onChange={(e) => setFormData({ ...formData, business_name: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900"
-                required
-              />
+      {step === 1 ? (
+        <div className="space-y-6">
+          <div className="bg-white rounded-2xl border border-zinc-200/90 p-6 shadow-xs space-y-4">
+            <div className="flex items-center gap-2 text-zinc-900 font-bold text-sm border-b border-zinc-100 pb-3">
+              <Building2 className="w-4 h-4 text-emerald-600" />
+              <span>Business details</span>
             </div>
-
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">
-                Client Contact Name (Primary) *
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. Rajesh Kumar"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">Contact Email *</label>
-              <input
-                type="email"
-                placeholder="contact@business.com"
-                value={formData.email}
-                onChange={(e) => handleEmailChange(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">Contact Phone Number *</label>
-              <input
-                type="tel"
-                placeholder="+91 98480 12345"
-                value={formData.phone}
-                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">Business Type</label>
-              <select
-                value={formData.business_type}
-                onChange={(e) => setFormData({ ...formData, business_type: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 focus:outline-none font-medium"
-              >
-                <option value="Luxury Real Estate">Luxury Real Estate</option>
-                <option value="Healthcare & Diagnostics">Healthcare & Diagnostics</option>
-                <option value="Corporate Tax & Advisory">Corporate Tax & Advisory</option>
-                <option value="EdTech & Career Coaching">EdTech & Career Coaching</option>
-                <option value="Automobile Dealership">Automobile Dealership</option>
-                <option value="Solar & Renewable Energy">Solar & Renewable Energy</option>
-                <option value="Banking & Financial Services">Banking & Financial Services</option>
-                <option value="General Commercial">General Commercial</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">Business Address</label>
-              <input
-                type="text"
-                placeholder="e.g. Hitech City, Madhapur, Hyderabad - 500081"
-                value={formData.address || ''}
-                onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* 2. Client Portal Access Setup — Master design */}
-        <div className="bg-white rounded-2xl border border-zinc-200/90 p-6 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 text-zinc-900 font-bold text-sm border-b border-zinc-100 pb-3">
-            <Lock className="w-4 h-4 text-blue-600" />
-            <span>Client Portal Access Setup</span>
-          </div>
-
-          <div className="flex items-start gap-2 p-3 rounded-xl bg-blue-50/80 border border-blue-100 text-[11px] text-blue-900">
-            <Lock className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-            <p>
-              You set the login email and password here. After create, copy them from the success
-              screen and give them to the client. They sign in on port 3000, change the password once,
-              then get CRM access.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">Login Email *</label>
-              <input
-                type="email"
-                value={formData.login_email}
-                onChange={(e) => setFormData({ ...formData, login_email: e.target.value })}
-                placeholder="login@clientcompany.com"
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900 font-mono"
-                required
-              />
-              <p className="text-[10px] text-zinc-400 mt-1">Client uses this email to log in.</p>
-            </div>
-
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">Password (admin sets) *</label>
-              <input
-                type="text"
-                value={formData.initial_password || ''}
-                onChange={(e) => setFormData({ ...formData, initial_password: e.target.value })}
-                placeholder="e.g. TempPass@2026"
-                minLength={8}
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 focus:outline-none font-mono"
-                required
-              />
-              <p className="text-[10px] text-zinc-400 mt-1">
-                Min 8 characters. Share with the client — they must change it on first login.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* 3. AI Calling Service Configuration */}
-        <div className="bg-white rounded-2xl border border-zinc-200/90 p-6 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 text-zinc-900 font-bold text-sm border-b border-zinc-100 pb-3">
-            <Bot className="w-4 h-4 text-purple-600" />
-            <span>AI Calling Service Configuration</span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">Language</label>
-              <select
-                value={formData.ai_language}
-                onChange={(e) => handleLanguageChange(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 focus:outline-none font-medium"
-              >
-                <option value="Telugu (తెలుగు)">Telugu (తెలుగు)</option>
-                <option value="English">English</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">AI Voice</label>
-              <select
-                value={formData.ai_voice}
-                onChange={(e) => setFormData({ ...formData, ai_voice: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 focus:outline-none font-medium"
-              >
-                {formData.ai_language?.startsWith('Telugu') ? (
-                  <>
-                    <option value="te-IN-Standard-A (Female)">te-IN-Standard-A (Female)</option>
-                    <option value="te-IN-Standard-B (Male)">te-IN-Standard-B (Male)</option>
-                  </>
-                ) : (
-                  <>
-                    <option value="en-IN-Standard-A (Female)">en-IN-Standard-A (Female)</option>
-                    <option value="en-IN-Standard-B (Male)">en-IN-Standard-B (Male)</option>
-                  </>
-                )}
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* 4. Billing — Finance Setup rate linking + status */}
-        <div className="bg-white rounded-2xl border border-zinc-200/90 p-6 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 text-zinc-900 font-bold text-sm border-b border-zinc-100 pb-3">
-            <IndianRupee className="w-4 h-4 text-emerald-600" />
-            <span>Billing Configuration & Rate Setup</span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div className="md:col-span-2">
-              <label className="block text-zinc-700 font-semibold mb-1">
-                Active Service Rate (from Finance Setup)
-              </label>
-              {financeRates.length > 0 ? (
-                <select
-                  value={formData.selected_rate_id || ''}
-                  onChange={(e) => handleFinanceRateSelect(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 font-medium focus:outline-none"
-                >
-                  {financeRates.map((rate) => (
-                    <option key={rate.id} value={rate.id}>
-                      {rate.service_name} — ₹{rate.client_rate.toFixed(2)} / {rate.billing_unit}
-                      {rate.description ? ` · ${rate.description}` : ''}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs">
-                  No active rates found in Finance Setup. Please configure a rate in{' '}
-                  <span className="font-semibold">Finance → Finance Setup</span> first.
-                </div>
-              )}
-              <p className="text-[10px] text-zinc-400 mt-1">
-                Only active service rates configured in Finance Setup appear here.
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">Billing Unit</label>
-              <div className="w-full px-3.5 py-2.5 bg-zinc-100/80 border border-zinc-200 rounded-xl text-zinc-900 font-semibold flex items-center justify-between">
-                <span>{formData.billing_unit || 'Per Minute'}</span>
-                <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 font-medium px-2 py-0.5 rounded-full">
-                  From Finance Catalog
-                </span>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">
-                Rate Amount (₹ / {formData.billing_unit === 'Per Hour' ? 'Hour' : 'Minute'}) *
-              </label>
-              <div className="relative">
-                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500 font-bold">
-                  ₹
-                </span>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="md:col-span-2">
+                <label className="block text-zinc-700 font-semibold mb-1">Business name *</label>
                 <input
-                  type="number"
-                  step="0.05"
-                  min="0"
-                  placeholder="e.g. 4.50"
-                  value={formData.rate_per_minute ?? ''}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      rate_per_minute: parseFloat(e.target.value) || 0,
-                    })
-                  }
-                  className="w-full pl-8 pr-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 font-mono font-bold text-sm focus:outline-none focus:ring-1 focus:ring-zinc-900"
+                  type="text"
+                  value={formData.business_name}
+                  onChange={(e) => setFormData({ ...formData, business_name: e.target.value })}
+                  className={inputClass}
+                  placeholder="e.g. Acme Healthcare Pvt Ltd"
                   required
                 />
               </div>
+              <div className="md:col-span-2">
+                <label className="block text-zinc-700 font-semibold mb-1">Business address *</label>
+                <input
+                  type="text"
+                  value={formData.address || ''}
+                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                  className={inputClass}
+                  placeholder="Street, city, pincode"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-zinc-700 font-semibold mb-1">
+                  Authorized signatory name *
+                </label>
+                <input
+                  type="text"
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  className={inputClass}
+                  placeholder="Full name"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-zinc-700 font-semibold mb-1">Phone *</label>
+                <input
+                  type="tel"
+                  value={formData.phone}
+                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  className={inputClass}
+                  placeholder="+91 …"
+                  required
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-zinc-700 font-semibold mb-1">Email *</label>
+                <input
+                  type="email"
+                  value={formData.email}
+                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  className={inputClass}
+                  placeholder="name@company.com"
+                  pattern="[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"
+                  title="Enter a valid email like name@company.com"
+                  required
+                />
+                <p className="text-[10px] text-zinc-400 mt-1">
+                  This email is the Client Portal login. Must be a valid email format.
+                </p>
+              </div>
             </div>
+          </div>
 
+          <div className="flex justify-end gap-3">
+            <button
+              type="button"
+              onClick={onNavigateToClients}
+              className="px-5 py-2.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-xl text-xs font-semibold"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={goNext}
+              className="px-6 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-bold flex items-center gap-2"
+            >
+              Next: Permissions <ArrowRight className="w-4 h-4" />
+            </button>
           </div>
         </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="bg-white rounded-2xl border border-zinc-200/90 p-6 shadow-xs space-y-5">
+            <div className="flex items-center gap-2 text-zinc-900 font-bold text-sm border-b border-zinc-100 pb-3">
+              <Shield className="w-4 h-4 text-emerald-600" />
+              <span>Platform permissions</span>
+            </div>
 
-        <div className="flex items-center justify-end gap-3 pt-2">
-          <button
-            type="button"
-            onClick={onNavigateToClients}
-            className="px-5 py-2.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-xl text-xs font-semibold transition"
-          >
-            Cancel
-          </button>
+            <div className="text-xs space-y-2">
+              <label className="block text-zinc-700 font-semibold">Languages (client can use only these)</label>
+              <div className="flex flex-wrap gap-2">
+                {LANGUAGE_OPTIONS.map((lang) => {
+                  const on = perms.languages.includes(lang);
+                  return (
+                    <button
+                      key={lang}
+                      type="button"
+                      onClick={() => toggleLanguage(lang)}
+                      className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold transition ${
+                        on
+                          ? 'bg-zinc-900 text-white border-zinc-900'
+                          : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:border-zinc-400'
+                      }`}
+                    >
+                      {lang}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="px-6 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-sm disabled:opacity-50"
-          >
-            {loading ? (
-              <>
-                <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
-                <span>Creating Client Account...</span>
-              </>
-            ) : (
-              <>
-                <UserPlus className="w-4 h-4 text-emerald-400" />
-                <span>CREATE CLIENT</span>
-              </>
-            )}
-          </button>
-        </div>
-      </form>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div>
+                <label className="block text-zinc-700 font-semibold mb-1">
+                  Multi-project access (number)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={perms.max_projects}
+                  onChange={(e) => updatePerm('max_projects', Math.max(0, parseInt(e.target.value, 10) || 0))}
+                  className={inputClass}
+                />
+                <p className="text-[10px] text-zinc-400 mt-1">
+                  0 = only the default project; client cannot create more.
+                </p>
+              </div>
+              <div>
+                <label className="block text-zinc-700 font-semibold mb-1">
+                  Bulk calling limit (number)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={perms.max_bulk_calling}
+                  onChange={(e) =>
+                    updatePerm('max_bulk_calling', Math.max(0, parseInt(e.target.value, 10) || 0))
+                  }
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className="block text-zinc-700 font-semibold mb-1">
+                  Max users client can create
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={perms.max_users}
+                  onChange={(e) => updatePerm('max_users', Math.max(0, parseInt(e.target.value, 10) || 0))}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className="block text-zinc-700 font-semibold mb-1">
+                  Max roles client can create
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={perms.max_roles}
+                  onChange={(e) => updatePerm('max_roles', Math.max(0, parseInt(e.target.value, 10) || 0))}
+                  className={inputClass}
+                />
+                <p className="text-[10px] text-zinc-400 mt-1">
+                  e.g. 1 = only one custom role and one extra user.
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-semibold text-zinc-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={perms.whatsapp_integration}
+                onChange={(e) => updatePerm('whatsapp_integration', e.target.checked)}
+                className="rounded border-zinc-300"
+              />
+              WhatsApp integration
+            </label>
+
+            <div className="space-y-2 text-xs">
+              <p className="font-semibold text-zinc-700">Training room (3 steps)</p>
+              {(
+                [
+                  ['step1', 'Step 1'],
+                  ['step2', 'Step 2'],
+                  ['step3', 'Step 3'],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 text-zinc-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={perms.training_room_steps[key]}
+                    onChange={(e) =>
+                      updatePerm('training_room_steps', {
+                        ...perms.training_room_steps,
+                        [key]: e.target.checked,
+                      })
+                    }
+                    className="rounded border-zinc-300"
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+
+            <div className="space-y-3 text-xs border-t border-zinc-100 pt-4">
+              <label className="flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={perms.minutes_restriction_enabled}
+                  onChange={(e) => updatePerm('minutes_restriction_enabled', e.target.checked)}
+                  className="rounded border-zinc-300"
+                />
+                Calling minutes restriction mode
+              </label>
+              {perms.minutes_restriction_enabled && (
+                <div className="max-w-xs">
+                  <label className="block text-zinc-700 font-semibold mb-1">Minutes limit *</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={perms.calling_minutes_limit || ''}
+                    onChange={(e) =>
+                      updatePerm(
+                        'calling_minutes_limit',
+                        Math.max(0, parseInt(e.target.value, 10) || 0)
+                      )
+                    }
+                    className={inputClass}
+                    placeholder="e.g. 1000"
+                  />
+                  <p className="text-[10px] text-zinc-400 mt-1">
+                    When used minutes reach this limit, the client cannot place new calls.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setStep(1);
+              }}
+              className="px-5 py-2.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-6 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-bold flex items-center gap-2 disabled:opacity-50"
+            >
+              {loading ? (
+                <>
+                  <RefreshCw className="w-4 h-4 animate-spin" /> Creating…
+                </>
+              ) : (
+                <>
+                  <UserPlus className="w-4 h-4 text-emerald-400" /> CREATE CLIENT
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   );
 };

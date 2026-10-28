@@ -11,11 +11,12 @@ import {
   CheckCircle2,
   AlertCircle,
   Clock,
-  Tag,
   Eye,
   EyeOff,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { PlatformPermissionsPanel } from '../components/PlatformPermissionsPanel';
+import { PlatformPermissions } from '../types';
 import {
   AuthUser,
   getAuthUser,
@@ -40,6 +41,7 @@ interface OrgProfile {
   website_url?: string | null;
   receiving_phone_number?: string | null;
   created_at?: string | null;
+  platform_permissions?: PlatformPermissions | null;
 }
 
 export const ProfilePage: React.FC = () => {
@@ -215,12 +217,7 @@ export const ProfilePage: React.FC = () => {
           <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <ProfileField label="Business name" value={org.name} />
             <ProfileField
-              label="Business type"
-              value={org.business_type}
-              icon={<Tag className="w-3 h-3 text-zinc-400" />}
-            />
-            <ProfileField
-              label="Contact name"
+              label="Authorized signatory"
               value={org.contact_name}
             />
             <ProfileField
@@ -263,6 +260,12 @@ export const ProfilePage: React.FC = () => {
           </div>
         )}
       </div>
+
+      <PlatformPermissionsPanel
+        permissions={org?.platform_permissions || null}
+        subtitle="Features and limits set by your platform administrator"
+        className="rounded-xl shadow-subtle"
+      />
 
       {/* Change password */}
       <div className="bg-white rounded-xl border border-zinc-200/80 shadow-subtle overflow-hidden">

@@ -267,14 +267,31 @@ export function App() {
 
     const pathname = window.location.pathname.toLowerCase();
     const hash = window.location.hash.toLowerCase();
-    const isExplicitAuthPath =
+    const searchParams = new URLSearchParams(window.location.search);
+    const isLoginPath =
       pathname.includes('/login') ||
-      pathname.includes('/signup') ||
-      pathname.includes('/admin') ||
       hash.includes('login') ||
+      searchParams.get('mode') === 'login';
+    const isSignupPath =
+      pathname.includes('/signup') ||
       hash.includes('signup') ||
-      hash.includes('admin') ||
-      Boolean(new URLSearchParams(window.location.search).get('plan'));
+      searchParams.get('mode') === 'signup' ||
+      Boolean(searchParams.get('plan'));
+    const isExplicitAuthPath =
+      isLoginPath ||
+      isSignupPath ||
+      pathname.includes('/admin') ||
+      hash.includes('admin');
+
+    // Landing "Sign in" / signup must always ask for credentials — never resume a prior session
+    if (isLoginPath || isSignupPath) {
+      void clearSession();
+      setLoggedIn(false);
+      setSessionUser(null);
+      setNeedsPasswordChange(false);
+      setAuthReady(true);
+      return;
+    }
 
     const ok = isAuthenticated();
 
@@ -288,52 +305,59 @@ export function App() {
       return;
     }
 
-    const isSignupPath =
-      pathname.includes('/signup') ||
-      hash.includes('signup');
-    // If arriving explicitly for signup (e.g. clicked plan button on landing page),
-    // require fresh signup/login rather than auto-opening previous session
-    const shouldLogIn = isSignupPath ? false : ok;
-    setLoggedIn(shouldLogIn);
-    setNeedsPasswordChange(shouldLogIn && mustChangePassword());
+    setLoggedIn(ok);
+    setNeedsPasswordChange(ok && mustChangePassword());
     setAuthReady(true);
   }, []);
 
-  // Guard against browser bfcache (Back-Forward Cache) and history navigation
+  // Guard against browser bfcache + back/forward re-entering the portal after logout
   useEffect(() => {
-    const handlePageShow = (event: PageTransitionEvent) => {
-      const ok = isAuthenticated();
-      if (event.persisted || !ok) {
-        setLoggedIn(ok);
-        setSessionUser(ok ? getAuthUser() : null);
-        setNeedsPasswordChange(ok && mustChangePassword());
-        if (!ok) {
-          setCurrentPageState('dashboard');
-        } else {
-          api.getMe().catch(() => {
-            clearSession();
-            setLoggedIn(false);
-            setSessionUser(null);
-            setNeedsPasswordChange(false);
-          });
+    const enforceSignedOut = () => {
+      if (isAuthenticated()) return false;
+      setLoggedIn(false);
+      setSessionUser(null);
+      setNeedsPasswordChange(false);
+      setCurrentPageState('dashboard');
+      try {
+        const path = window.location.pathname.toLowerCase();
+        if (!path.includes('/login') && !path.includes('/signup')) {
+          window.history.replaceState(null, '', '/login');
         }
+      } catch {
+        /* ignore */
+      }
+      return true;
+    };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      // Always re-check — bfcache can restore a logged-in React tree after logout
+      if (enforceSignedOut()) return;
+      if (event.persisted) {
+        setLoggedIn(true);
+        setSessionUser(getAuthUser());
+        setNeedsPasswordChange(mustChangePassword());
+        api.getMe().catch(() => {
+          void clearSession();
+          enforceSignedOut();
+        });
       }
     };
 
     const handlePopState = () => {
-      const ok = isAuthenticated();
-      if (!ok) {
-        setLoggedIn(false);
-        setSessionUser(null);
-        setNeedsPasswordChange(false);
-      }
+      enforceSignedOut();
+    };
+
+    const handleFocus = () => {
+      enforceSignedOut();
     };
 
     window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('popstate', handlePopState);
+    window.addEventListener('focus', handleFocus);
     return () => {
       window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('focus', handleFocus);
     };
   }, []);
 
@@ -416,7 +440,9 @@ export function App() {
 
     try {
       localStorage.removeItem('client_current_page');
+      sessionStorage.removeItem('client_current_page');
       window.location.hash = '';
+      // Replace current history entry so Back cannot reopen a cached portal page
       window.history.replaceState(null, '', '/login');
     } catch (e) {
       console.error(e);
@@ -425,6 +451,7 @@ export function App() {
     const landingUrl =
       (import.meta.env.VITE_LANDING_URL as string | undefined) ||
       'http://localhost:5000';
+    // Full navigation away — prevents bfcache restore of authenticated UI
     window.location.replace(landingUrl);
   };
 
@@ -632,6 +659,12 @@ export function App() {
           const target = isPageAllowed(currentPage, u, projId)
             ? currentPage
             : getFirstAllowedPage(u, projId);
+          // Leave /login so a refresh does not wipe the new session
+          try {
+            window.history.replaceState(null, '', `/#${target}`);
+          } catch {
+            /* ignore */
+          }
           setCurrentPage(target);
         }}
       />

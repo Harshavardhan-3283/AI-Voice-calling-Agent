@@ -1,0 +1,41 @@
+"""Shared server-side field validators for CRM APIs."""
+from __future__ import annotations
+
+import re
+from typing import Optional
+
+EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+# Accept +country and 10–15 digits
+PHONE_RE = re.compile(r"^\+?[0-9][0-9\s\-()]{8,18}$")
+
+
+def normalize_email(value: Optional[str], *, required: bool = True) -> Optional[str]:
+    email = (value or "").strip().lower()
+    if not email:
+        if required:
+            raise ValueError("Email is required")
+        return None
+    if not EMAIL_RE.match(email):
+        raise ValueError("Enter a valid email address (e.g. name@company.com)")
+    return email
+
+
+def normalize_phone(value: Optional[str], *, required: bool = True) -> Optional[str]:
+    phone = (value or "").strip()
+    if not phone:
+        if required:
+            raise ValueError("Phone number is required")
+        return None
+    digits = re.sub(r"\D", "", phone)
+    if len(digits) < 10 or len(digits) > 15:
+        raise ValueError("Enter a valid phone number (10–15 digits)")
+    if not PHONE_RE.match(phone):
+        raise ValueError("Enter a valid phone number")
+    return phone
+
+
+def require_non_empty(value: Optional[str], field_name: str = "This field") -> str:
+    text = (value or "").strip()
+    if not text:
+        raise ValueError(f"{field_name} is required")
+    return text

@@ -26,7 +26,13 @@ class WebSocketClient {
     // The server requires a login token; browsers cannot send headers on WebSocket, so use ?token=
     let token: string | null = null;
     try {
-      token = localStorage.getItem('admin_access_token') || localStorage.getItem('client_access_token');
+      token =
+        sessionStorage.getItem('admin_access_token') ||
+        sessionStorage.getItem('client_access_token') ||
+        null;
+      // Purge legacy durable tokens
+      localStorage.removeItem('admin_access_token');
+      localStorage.removeItem('client_access_token');
     } catch {
       token = null;
     }

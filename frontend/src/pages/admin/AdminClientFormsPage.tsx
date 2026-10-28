@@ -99,18 +99,34 @@ export const AdminClientFormsPage: React.FC = () => {
     initializeData();
   }, []);
 
-  // Save to localStorage when apiKeys change
+  /** Update UI state only — keys are persisted via PostgreSQL APIs */
   const saveKeys = (newKeys: CompanyApiKeyRecord[]) => {
     setApiKeys(newKeys);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(newKeys));
-    window.dispatchEvent(new Event('storage'));
     try {
-      const channel = new BroadcastChannel('company_api_keys_channel');
-      channel.postMessage({ type: 'KEYS_UPDATED', keys: newKeys });
-      channel.close();
-    } catch (e) {
-      // BroadcastChannel fallback
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      /* ignore */
     }
+  };
+
+  const reloadKeysFromDb = async () => {
+    const clientList = await api.getMasterClients();
+    const activeClients = Array.isArray(clientList) ? clientList : [];
+    setClients(activeClients);
+    const initialKeys: CompanyApiKeyRecord[] = activeClients
+      .filter((c) => Boolean(c.api_key))
+      .map((c, index) => ({
+        id: `key_${c.id || index}`,
+        company_id: c.id,
+        company_name: c.business_name || c.client_name || c.name || '',
+        business_name: c.business_name || c.name || '',
+        api_key: c.api_key as string,
+        environment: 'Production' as const,
+        status: (c.raw_status === 'DEACTIVATED' ? 'Deleted' : 'Active') as 'Active' | 'Deleted',
+        created_date: c.created_date || '',
+        last_used: '',
+      }));
+    setApiKeys(initialKeys);
   };
 
   const handleCopy = (text: string, id: string) => {
@@ -133,76 +149,68 @@ export const AdminClientFormsPage: React.FC = () => {
     setIsCreateModalOpen(true);
   };
 
-  const handleGenerateApiKey = (e: React.FormEvent) => {
+  const handleGenerateApiKey = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCompanyId) return;
 
     setIsSubmitting(true);
-    const targetCompany = clients.find((c) => c.id === selectedCompanyId);
-    const compName: string =
-      (targetCompany ? targetCompany.business_name || targetCompany.client_name || targetCompany.name : '') ||
-      'Selected Company';
-    const busName: string =
-      (targetCompany ? targetCompany.business_name || targetCompany.name || targetCompany.client_name : '') ||
-      'Corporate Client';
-
-    const prefix = compName.toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 3) || 'sec';
-    const envPrefix = keyEnvironment === 'Production' ? 'live' : 'test';
-    const randomHex =
-      Math.random().toString(16).substring(2, 10) +
-      Math.random().toString(16).substring(2, 10) +
-      Math.random().toString(16).substring(2, 10);
-    const generatedKey = `${prefix}_${envPrefix}_sec_${randomHex}`;
-
-    const newRecord: CompanyApiKeyRecord = {
-      id: `key_${selectedCompanyId}_${Date.now()}`,
-      company_id: selectedCompanyId,
-      company_name: compName,
-      business_name: busName,
-      api_key: generatedKey,
-      environment: keyEnvironment,
-      status: 'Active',
-      created_date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-      last_used: 'Never used'
-    };
-
-    const updated = [newRecord, ...apiKeys];
-    saveKeys(updated);
-    setIsSubmitting(false);
-    setIsCreateModalOpen(false);
-    setNewlyCreatedKey(newRecord);
-    // Make visible automatically
-    setVisibleKeys((prev) => ({ ...prev, [newRecord.id]: true }));
+    try {
+      const res = await api.regenerateClientApiKey(selectedCompanyId);
+      await reloadKeysFromDb();
+      const targetCompany = clients.find((c) => c.id === selectedCompanyId);
+      const newRecord: CompanyApiKeyRecord = {
+        id: `key_${selectedCompanyId}`,
+        company_id: selectedCompanyId,
+        company_name:
+          targetCompany?.business_name ||
+          targetCompany?.client_name ||
+          targetCompany?.name ||
+          'Selected Company',
+        business_name: targetCompany?.business_name || targetCompany?.name || '',
+        api_key: res.api_key,
+        environment: keyEnvironment,
+        status: 'Active',
+        created_date: new Date().toLocaleDateString('en-GB', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        }),
+        last_used: 'Never used',
+      };
+      setIsCreateModalOpen(false);
+      setNewlyCreatedKey(newRecord);
+      setVisibleKeys((prev) => ({ ...prev, [newRecord.id]: true }));
+    } catch (err: any) {
+      window.alert(err?.message || 'Failed to save API key to PostgreSQL.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleRegenerateKey = (record: CompanyApiKeyRecord) => {
+  const handleRegenerateKey = async (record: CompanyApiKeyRecord) => {
     const confirmRegen = window.confirm(
       `Are you sure you want to regenerate the API key for "${record.company_name}"? The previous key will stop working immediately.`
     );
     if (!confirmRegen) return;
 
-    const prefix = record.company_name.toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 3) || 'sec';
-    const envPrefix = record.environment === 'Production' ? 'live' : 'test';
-    const randomHex =
-      Math.random().toString(16).substring(2, 10) +
-      Math.random().toString(16).substring(2, 10) +
-      Math.random().toString(16).substring(2, 10);
-    const newKey = `${prefix}_${envPrefix}_sec_${randomHex}`;
-
-    const updated = apiKeys.map((k) =>
-      k.id === record.id
-        ? {
-            ...k,
-            api_key: newKey,
-            status: 'Active' as const,
-            created_date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-            last_used: 'Just regenerated',
-            deleted_at: undefined
-          }
-        : k
-    );
-    saveKeys(updated);
-    setVisibleKeys((prev) => ({ ...prev, [record.id]: true }));
+    try {
+      const res = await api.regenerateClientApiKey(record.company_id);
+      await reloadKeysFromDb();
+      setVisibleKeys((prev) => ({ ...prev, [record.id]: true }));
+      setNewlyCreatedKey({
+        ...record,
+        api_key: res.api_key,
+        status: 'Active',
+        last_used: 'Just regenerated',
+        created_date: new Date().toLocaleDateString('en-GB', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        }),
+      });
+    } catch (err: any) {
+      window.alert(err?.message || 'Failed to regenerate API key in PostgreSQL.');
+    }
   };
 
   const handleDeleteKey = (record: CompanyApiKeyRecord) => {

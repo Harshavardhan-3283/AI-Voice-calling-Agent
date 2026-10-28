@@ -54,7 +54,7 @@ def test_admin_requires_auth():
 def test_admin_login_and_access():
     r = client.post(
         "/api/v1/auth/admin/login",
-        json={"email": "kondasaniharshavardhan@gmail.com", "password": ADMIN_PASSWORD},
+        json={"email": os.environ["ADMIN_BOOTSTRAP_EMAIL"], "password": ADMIN_PASSWORD},
     )
     assert r.status_code == 200, r.text
     token = r.json()["access_token"]

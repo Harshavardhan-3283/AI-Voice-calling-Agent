@@ -59,32 +59,33 @@ class Organization(Base):
     name = Column(String(255), nullable=False)
     slug = Column(String(100), unique=True, nullable=False)
     api_key = Column(String(128), default=generate_api_key, unique=True)
-    industry = Column(String(128), default="General Business")
-    business_type = Column(String(128), default="Luxury Real Estate")
+    industry = Column(String(128), nullable=True)  # optional / unused by Master Creations
     address = Column(Text, nullable=True)
-    plan_tier = Column(String(32), default="GROWTH")  # STARTER, GROWTH, BUSINESS, PAY_AS_YOU_GO
-    # SUBSCRIPTION = fixed monthly minutes, no ₹ billing / payment status
-    # PAYG = admin-created pay-as-you-go with per-minute billing + Paid/Pending/Overdue
+    plan_tier = Column(String(32), default="PAY_AS_YOU_GO")
     billing_mode = Column(String(32), default="PAYG")
-    selected_rate_id = Column(String(64), nullable=True)
-    rate_per_minute = Column(Float, default=4.50)  # In INR ₹ — used only for PAYG
-    included_minutes = Column(Integer, nullable=True)  # Monthly calling minutes for SUBSCRIPTION plans
-    monthly_budget_inr = Column(Float, default=15000.0)
-    daily_call_quota = Column(Integer, default=500)
-    concurrency_limit = Column(Integer, default=5)
-    billing_status = Column(String(32), default="ACTIVE")  # ACTIVE, PENDING, SUSPENDED (account-level, not invoice)
-    status = Column(String(32), default="ACTIVE")  # ACTIVE, DEACTIVATED
+    rate_per_minute = Column(Float, nullable=True)  # set only when admin/billing assigns a rate
+    included_minutes = Column(Integer, nullable=True)  # from platform_permissions minutes cap / subscription
+    # Legacy billing fields — no longer filled by Master Creations (kept nullable for old rows)
+    monthly_budget_inr = Column(Float, nullable=True)
+    daily_call_quota = Column(Integer, nullable=True)
+    concurrency_limit = Column(Integer, nullable=True)
+    billing_status = Column(String(32), default="ACTIVE")
+    status = Column(String(32), default="ACTIVE")
     contact_name = Column(String(255), nullable=True)
     contact_email = Column(String(255), nullable=True)
     contact_phone = Column(String(32), nullable=True)
-    receiving_phone_number = Column(String(32), nullable=True)  # Inbound Number Calls DID
+    receiving_phone_number = Column(String(32), nullable=True)
     website_url = Column(String(512), nullable=True)
     logo_url = Column(String(512), nullable=True)
-    timezone = Column(String(64), default="Asia/Kolkata")
-    business_hours_start = Column(String(10), default="09:00")
-    business_hours_end = Column(String(10), default="19:00")
-    is_access_approved = Column(Boolean, default=True)  # True for seeded orgs; False for new signups pending approval
-    subscription_status = Column(String(32), default="ACTIVE")  # ACTIVE, PENDING_APPROVAL, SUSPENDED
+    timezone = Column(String(64), nullable=True)
+    business_hours_start = Column(String(10), nullable=True)
+    business_hours_end = Column(String(10), nullable=True)
+    is_access_approved = Column(Boolean, default=True)
+    subscription_status = Column(String(32), default="ACTIVE")
+    auto_call_new_leads = Column(Boolean, default=False)
+    auto_call_delay_seconds = Column(Integer, nullable=True)
+    auto_call_sources = Column(JSON, nullable=True)
+    platform_permissions = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
     projects = relationship("Project", back_populates="organization", cascade="all, delete-orphan")
@@ -159,7 +160,20 @@ class Lead(Base):
     requirement = Column(String(512), nullable=True)
     source = Column(String(64), default="Website Form")  # Website Form, Google Ads, Meta Ads, Referral, CSV Import
     status = Column(String(64), default="NEW")  # NEW, CONTACTED, INTERESTED, QUALIFIED, APPOINTMENT_BOOKED, NOT_INTERESTED, CONVERTED, UNREACHABLE
+    preferred_language = Column(String(32), nullable=True)
     custom_fields = Column(JSON, default=dict)
+    idempotency_key = Column(String(128), nullable=True, unique=True, index=True)
+    is_dnc = Column(Boolean, default=False, index=True)
+    dnc_reason = Column(String(255), nullable=True)
+    dnc_at = Column(DateTime, nullable=True)
+    consent_text = Column(Text, nullable=True)
+    consent_hash = Column(String(64), nullable=True)
+    consent_timestamp = Column(DateTime, nullable=True)
+    consent_ip_hash = Column(String(64), nullable=True)
+    consent_user_agent = Column(String(512), nullable=True)
+    last_called_at = Column(DateTime, nullable=True)
+    call_status = Column(String(64), default="IDLE")
+    call_skip_reason = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=utc_now)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
@@ -178,6 +192,9 @@ class CallSession(Base):
     project_id = Column(String(64), ForeignKey("projects.id"), nullable=True, index=True)
     lead_id = Column(String(64), ForeignKey("leads.id"), nullable=False)
     provider_call_id = Column(String(128), nullable=True)
+    voice_call_id = Column(String(128), nullable=True, unique=True, index=True)
+    voice_snapshot = Column(JSON, nullable=True)
+    voice_snapshot_at = Column(DateTime, nullable=True)
     direction = Column(String(16), default="OUTBOUND")  # OUTBOUND, INBOUND
     # Original call-flow source retained across all views:
     # NUMBER_CALL (inbound), INSTANT_AUTO (form/webhook), INSTANT_MANUAL (CRM dialer)
@@ -186,6 +203,7 @@ class CallSession(Base):
     platform_source = Column(String(128), nullable=True)  # Website / Meta / Google / Manual Dialer
     form_submission_id = Column(String(64), nullable=True)
     idempotency_key = Column(String(128), nullable=True, unique=True, index=True)
+    language = Column(String(32), nullable=True)
 
     started_at = Column(DateTime, default=utc_now)
     answered_at = Column(DateTime, nullable=True)
@@ -405,8 +423,8 @@ class IntegrationConfig(Base):
     __tablename__ = "integration_configs"
 
     id = Column(String(64), primary_key=True, default=generate_uuid)
-    category = Column(String(64), nullable=False)  # Telephony, Speech-to-Text, LLM, Text-to-Speech, Realtime, Firebase, Storage, Calendar
-    provider = Column(String(128), nullable=False)  # Exotel, Whisper, OpenAI, ElevenLabs, Google Cloud, Firebase
+    category = Column(String(64), nullable=False)  # Telephony, Speech-to-Text, LLM, Text-to-Speech, Realtime, Database, Storage, Calendar
+    provider = Column(String(128), nullable=False)  # Exotel, Whisper, OpenAI, ElevenLabs, PostgreSQL, etc.
     status = Column(String(32), default="DISCONNECTED")  # CONNECTED, DEGRADED, DISCONNECTED
     config_masked = Column(JSON, default=dict)  # {"api_key": "••••••••••••7F92", "endpoint": "https://..."}
     config_secrets = Column(JSON, default=dict)  # stored credentials (never returned to clients)
@@ -620,7 +638,7 @@ class FollowUpMessage(Base):
 
 
 class SubscriptionEnquiry(Base):
-    """Client subscription access request enquiry (mirrored in Firestore)."""
+    """Client subscription access request enquiry (PostgreSQL)."""
     __tablename__ = "subscription_enquiries"
 
     id = Column(String(64), primary_key=True, default=generate_uuid)
@@ -648,4 +666,115 @@ class SubscriptionEnquiry(Base):
 
     organization = relationship("Organization", back_populates="enquiries")
     user = relationship("User")
+
+
+class BusinessProfile(Base):
+    """Working-copy business knowledge pack for the voice agent (per organization)."""
+    __tablename__ = "business_profiles"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, unique=True, index=True)
+    business_name_en = Column(String(255), nullable=False, default="")
+    business_name_te = Column(String(255), nullable=True)
+    about_en = Column(Text, nullable=True)
+    service_areas = Column(Text, nullable=True)
+    agent_name = Column(String(64), default="మాయ")
+    call_goal = Column(String(32), default="both")
+    visit_hours_text = Column(Text, nullable=True)
+    free_pickup_text = Column(Text, nullable=True)
+    qualifying_questions_en = Column(JSON, default=list)
+    never_say_en = Column(JSON, default=list)
+    share_contact = Column(Boolean, default=False)
+    sales_contact_name = Column(String(255), nullable=True)
+    sales_contact_phone = Column(String(32), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    projects = relationship(
+        "BusinessProfileProject",
+        back_populates="profile",
+        cascade="all, delete-orphan",
+        order_by="BusinessProfileProject.order_index.asc()",
+    )
+
+
+class BusinessProfileProject(Base):
+    """Project facts attached to a business profile working copy."""
+    __tablename__ = "business_profile_projects"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    profile_id = Column(String(64), ForeignKey("business_profiles.id"), nullable=False, index=True)
+    crm_project_id = Column(String(128), nullable=True)
+    project_name_en = Column(String(255), nullable=False, default="")
+    project_name_te = Column(String(255), nullable=True)
+    location_en = Column(Text, nullable=True)
+    nearby_places_en = Column(Text, nullable=True)
+    unit_types = Column(JSON, default=list)
+    price_text_en = Column(Text, nullable=True)
+    approvals_text_en = Column(Text, nullable=True)
+    possession_text_en = Column(Text, nullable=True)
+    amenities_en = Column(Text, nullable=True)
+    loan_text_en = Column(Text, nullable=True)
+    booking_amount_text_en = Column(Text, nullable=True)
+    maintenance_text_en = Column(Text, nullable=True)
+    parking_and_power_text_en = Column(Text, nullable=True)
+    extra_facts_en = Column(JSON, default=list)
+    is_default = Column(Boolean, default=False)
+    facts_te = Column(Text, nullable=True)
+    english_lines = Column(JSON, default=list)
+    order_index = Column(Integer, default=0)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    profile = relationship("BusinessProfile", back_populates="projects")
+
+
+class CrmProfileVersion(Base):
+    """Published snapshot of a business profile pushed to the voice platform."""
+    __tablename__ = "crm_profile_versions"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    version = Column(Integer, nullable=False, default=1)
+    published_by = Column(String(255), nullable=True)
+    published_at = Column(DateTime, default=utc_now)
+    project_count = Column(Integer, default=0)
+    facts_hash = Column(String(128), nullable=True)
+    snapshot = Column(JSON, default=dict)
+    status = Column(String(32), default="ACTIVE")  # ACTIVE | SUPERSEDED | ROLLED_BACK
+    created_at = Column(DateTime, default=utc_now)
+
+
+class ApiKey(Base):
+    """Scoped API keys for public lead intake / integrations (never store raw key)."""
+    __tablename__ = "api_keys"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    name = Column(String(128), nullable=False)
+    key_type = Column(String(32), default="publishable")  # secret | publishable
+    key_prefix = Column(String(32), nullable=False, index=True)
+    key_hash = Column(String(128), nullable=False)
+    scopes = Column(JSON, default=list)
+    allowed_origins = Column(JSON, default=list)
+    active = Column(Boolean, default=True)
+    created_by = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    last_used_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+
+
+class DncAuditLog(Base):
+    """Audit trail for Do-Not-Call list changes."""
+    __tablename__ = "dnc_audit_logs"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    phone = Column(String(32), nullable=False, index=True)
+    action = Column(String(16), nullable=False)  # ADD | REMOVE
+    reason = Column(Text, nullable=True)
+    actor_type = Column(String(32), default="USER")  # USER | VOICE_PLATFORM | SYSTEM
+    actor_id = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
 

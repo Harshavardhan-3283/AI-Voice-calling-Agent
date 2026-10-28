@@ -169,15 +169,17 @@ def test_admin_bootstrap_without_password_changes_nothing(monkeypatch):
     db = SessionLocal()
     try:
         admin = db.query(AdminUser).first()
-        before = admin.password_hash
+        before = admin.password_hash if admin else None
     finally:
         db.close()
     monkeypatch.setenv("ADMIN_BOOTSTRAP_PASSWORD", "")
-    monkeypatch.setattr("app.services.admin_bootstrap._PRIMARY_ADMIN_PASSWORD", "")
+    monkeypatch.setenv("ADMIN_BOOTSTRAP_EMAIL", "")
     ensure_admin_passwords()
     db = SessionLocal()
     try:
-        assert db.query(AdminUser).first().password_hash == before
+        row = db.query(AdminUser).first()
+        if before is not None:
+            assert row is not None and row.password_hash == before
     finally:
         db.close()
     assert os.environ.get("ADMIN_BOOTSTRAP_PASSWORD") == ""

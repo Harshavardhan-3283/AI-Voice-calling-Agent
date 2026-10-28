@@ -8,11 +8,12 @@ from datetime import datetime, timezone
 from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_client_org_id
+from app.core.validation import normalize_email, normalize_phone, require_non_empty
 from app.models.models import ClientRole, Organization, Project, User
 from app.services.auth_service import hash_password
 from app.services.team_service import (
@@ -49,6 +50,23 @@ class UserCreatePayload(BaseModel):
     client_role_id: str = Field(min_length=1)
     permissions: Optional[PermissionsPayload] = None
 
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str) -> str:
+        return require_non_empty(v, "Name")
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        return normalize_email(v, required=True) or ""
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not str(v).strip():
+            return ""
+        return normalize_phone(str(v), required=True) or ""
+
 
 class UserUpdatePayload(BaseModel):
     name: Optional[str] = None
@@ -57,6 +75,13 @@ class UserUpdatePayload(BaseModel):
     status: Optional[str] = None  # ACTIVE | INACTIVE
     permissions: Optional[PermissionsPayload] = None  # per-user "Edit Permissions" override
     clear_permission_overrides: bool = False
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not str(v).strip():
+            return v
+        return normalize_phone(str(v), required=True)
 
 
 def _require_manager(db: Session, user: User) -> None:
@@ -121,6 +146,12 @@ def create_role(
     current_user: User = Depends(get_current_user),
 ):
     _require_manager(db, current_user)
+    from app.services.platform_permissions import assert_can_create_role
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if org:
+        assert_can_create_role(db, org)
+
     name = payload.name.strip()
     dup = (
         db.query(ClientRole)
@@ -205,6 +236,12 @@ def create_user(
     current_user: User = Depends(get_current_user),
 ):
     _require_manager(db, current_user)
+    from app.services.platform_permissions import assert_can_create_user
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if org:
+        assert_can_create_user(db, org)
+
     email = payload.email.strip().lower()
     if db.query(User).filter(User.email.ilike(email)).first():
         raise HTTPException(status_code=409, detail="A user with this email already exists")

@@ -1,120 +1,126 @@
-"""Ensure platform admin accounts have usable password hashes (non-destructive for other admins)."""
+"""Create the primary Master admin from environment variables only.
+
+No emails, names, or passwords are hardcoded. If ADMIN_BOOTSTRAP_EMAIL /
+ADMIN_BOOTSTRAP_PASSWORD are unset, nothing is created.
+"""
 from __future__ import annotations
 
 import logging
 import os
+import re
+import uuid
 
 from app.core.database import SessionLocal
 from app.models.models import AdminUser
-from app.services.auth_service import hash_password
+from app.services.auth_service import hash_password, verify_password
 
 logger = logging.getLogger(__name__)
 
-# Primary super-admin — override with env in production if needed.
-_PRIMARY_ADMIN_ID = "adm_harsha"
-_PRIMARY_ADMIN_EMAIL = os.getenv(
-    "ADMIN_BOOTSTRAP_EMAIL", "kondasaniharshavardhan@gmail.com"
-).strip().lower()
-_PRIMARY_ADMIN_PASSWORD = os.getenv("ADMIN_HARSHA_PASSWORD", "Harsha@3283").strip()
-_PRIMARY_ADMIN_NAME = os.getenv("ADMIN_BOOTSTRAP_NAME", "Harsha Vardhan")
 
-# Secondary platform admin — override via env; no product logic depends on this email.
-_PHANI_ADMIN_ID = "adm_phani"
-_PHANI_ADMIN_EMAIL = os.getenv("ADMIN_PHANI_EMAIL", "phaninarni1912@gmail.com").strip().lower()
-_PHANI_ADMIN_PASSWORD = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "Phani@1912").strip()
-_PHANI_ADMIN_NAME = os.getenv("ADMIN_PHANI_NAME", "Phani Narni")
+def _env(name: str) -> str:
+    return (os.getenv(name) or "").strip()
 
 
-def ensure_admin_passwords() -> None:
+def primary_admin_email() -> str:
+    return _env("ADMIN_BOOTSTRAP_EMAIL").lower()
+
+
+def resolve_primary_admin_password() -> str:
+    return _env("ADMIN_BOOTSTRAP_PASSWORD")
+
+
+def primary_admin_name() -> str:
+    return _env("ADMIN_BOOTSTRAP_NAME") or "Admin"
+
+
+def primary_admin_id() -> str:
+    configured = _env("ADMIN_BOOTSTRAP_ID")
+    if configured:
+        return configured
+    email = primary_admin_email()
+    if not email:
+        return ""
+    slug = re.sub(r"[^a-z0-9]+", "_", email.split("@", 1)[0].lower()).strip("_")
+    return f"adm_{slug}"[:64] or f"adm_{uuid.uuid4().hex[:12]}"
+
+
+def ensure_admin_passwords(*, force_password_sync: bool | None = None) -> bool:
+    """Ensure primary admin row exists from .env. Does not overwrite password
+    unless force_password_sync is True or ADMIN_BOOTSTRAP_FORCE_SYNC=1.
+    """
     from app.core.config import is_leaked_default
 
-    harsha_pwd = os.getenv("ADMIN_HARSHA_PASSWORD", "Harsha@3283").strip() or _PRIMARY_ADMIN_PASSWORD
-    phani_pwd = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "Phani@1912").strip() or _PHANI_ADMIN_PASSWORD
+    email = primary_admin_email()
+    password = resolve_primary_admin_password()
+    if not email or not password:
+        logger.warning(
+            "[admin] ADMIN_BOOTSTRAP_EMAIL and ADMIN_BOOTSTRAP_PASSWORD must both be set in .env"
+        )
+        return False
 
-    if is_leaked_default(harsha_pwd) or is_leaked_default(phani_pwd):
-        logger.error("[admin] One of the admin bootstrap passwords is a former hardcoded default; refusing to use it")
-        return
+    if is_leaked_default(password):
+        logger.error("[admin] Bootstrap password rejected (known leaked default)")
+        return False
+
+    if force_password_sync is None:
+        force_password_sync = _env("ADMIN_BOOTSTRAP_FORCE_SYNC").lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+
+    admin_id = primary_admin_id()
+    name = primary_admin_name()
 
     db = SessionLocal()
     try:
-        primary = db.query(AdminUser).filter(AdminUser.id == _PRIMARY_ADMIN_ID).first()
-        if not primary:
-            primary = (
-                db.query(AdminUser)
-                .filter(AdminUser.email.ilike("harsha@agent.com"))
-                .first()
-            )
-        if not primary:
-            primary = (
-                db.query(AdminUser)
-                .filter(AdminUser.email.ilike(_PRIMARY_ADMIN_EMAIL))
-                .first()
-            )
+        primary = (
+            db.query(AdminUser).filter(AdminUser.email.ilike(email)).first()
+            or db.query(AdminUser).filter(AdminUser.id == admin_id).first()
+        )
 
         if not primary:
             primary = AdminUser(
-                id=_PRIMARY_ADMIN_ID,
-                name=_PRIMARY_ADMIN_NAME,
-                email=_PRIMARY_ADMIN_EMAIL,
-                password_hash=hash_password(harsha_pwd),
+                id=admin_id,
+                name=name,
+                email=email,
+                password_hash=hash_password(password),
                 role="SUPER_ADMIN",
                 status="ACTIVE",
             )
             db.add(primary)
             db.commit()
-            logger.info("[admin] Created bootstrap admin %s", _PRIMARY_ADMIN_EMAIL)
-            return
+            logger.info("[admin] Created primary admin %s", email)
+            return True
 
         changed = False
-        if (primary.email or "").lower() != _PRIMARY_ADMIN_EMAIL:
-            primary.email = _PRIMARY_ADMIN_EMAIL
+        if (primary.email or "").lower() != email:
+            primary.email = email
             changed = True
-        if (primary.name or "") != _PRIMARY_ADMIN_NAME:
-            primary.name = _PRIMARY_ADMIN_NAME
+        if name and (primary.name or "") != name:
+            primary.name = name
             changed = True
         if (primary.status or "").upper() != "ACTIVE":
             primary.status = "ACTIVE"
             changed = True
-        # Always align primary admin password to Harsha bootstrap credential
-        primary.password_hash = hash_password(harsha_pwd)
-        changed = True
         if primary.role != "SUPER_ADMIN":
             primary.role = "SUPER_ADMIN"
             changed = True
 
-        # Ensure Phani admin exists as well
-        phani_admin = db.query(AdminUser).filter(AdminUser.email.ilike(_PHANI_ADMIN_EMAIL)).first()
-        if not phani_admin:
-            phani_admin = AdminUser(
-                id=_PHANI_ADMIN_ID,
-                name=_PHANI_ADMIN_NAME,
-                email=_PHANI_ADMIN_EMAIL,
-                password_hash=hash_password(phani_pwd),
-                role="SUPER_ADMIN",
-                status="ACTIVE",
-            )
-            db.add(phani_admin)
+        if force_password_sync or not primary.password_hash:
+            primary.password_hash = hash_password(password)
             changed = True
-        else:
-            phani_admin.password_hash = hash_password(phani_pwd)
-            phani_admin.status = "ACTIVE"
-            phani_admin.role = "SUPER_ADMIN"
+        elif not verify_password(password, primary.password_hash) and force_password_sync:
+            primary.password_hash = hash_password(password)
             changed = True
-
-        # Any other admins with empty password hashes get a usable hash
-        for admin in db.query(AdminUser).all():
-            if admin.id in (primary.id, _PHANI_ADMIN_ID):
-                continue
-            if not admin.password_hash:
-                admin.password_hash = hash_password(harsha_pwd)
-                changed = True
 
         if changed:
             db.commit()
-            logger.info("[admin] Synced bootstrap admin credentials for %s and %s", _PRIMARY_ADMIN_EMAIL, _PHANI_ADMIN_EMAIL)
+            logger.info("[admin] Updated primary admin %s", email)
+        return True
     except Exception:
-        logger.exception("[admin] Failed to ensure admin passwords")
+        logger.exception("[admin] Failed to ensure admin account")
         db.rollback()
+        return False
     finally:
         db.close()
-

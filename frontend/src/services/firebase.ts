@@ -1,3 +1,8 @@
+/**
+ * Optional Firebase / Firestore client.
+ * CRM primary data is PostgreSQL via the FastAPI backend.
+ * Set VITE_USE_FIREBASE=true only if you intentionally re-enable Firestore mirrors.
+ */
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import { getAuth, signOut } from 'firebase/auth';
 import {
@@ -7,171 +12,136 @@ import {
   onSnapshot,
   query,
   orderBy,
-  where,
   limit,
   Unsubscribe,
 } from 'firebase/firestore';
-import { FirebaseConfig, CallSession, Lead, Appointment } from '../types';
-import { getClientOrganizationId } from './clientContext';
 
 const STORAGE_KEY = 'knp_firebase_web_config';
+const USE_FIREBASE =
+  String(import.meta.env.VITE_USE_FIREBASE || 'false').toLowerCase() === 'true';
 
-const defaultFirebaseConfig: FirebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyA_VOICE_AGENT_16078',
+const defaultConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'voice-agent-16078.firebaseapp.com',
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'voice-agent-16078',
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'voice-agent-16078.appspot.com',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '160780000000',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:160780000000:web:voiceagent16078',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
 };
 
-export function getSavedFirebaseConfig(): FirebaseConfig {
+function readSavedConfig(): Record<string, string> | null {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      return { ...defaultFirebaseConfig, ...JSON.parse(saved) };
-    }
-  } catch (e) {
-    console.warn('Error reading saved Firebase config:', e);
-  }
-  return defaultFirebaseConfig;
-}
-
-export function saveFirebaseWebConfig(config: FirebaseConfig): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
-  } catch (e) {
-    console.error('Error saving Firebase config:', e);
+    return saved ? (JSON.parse(saved) as Record<string, string>) : null;
+  } catch {
+    return null;
   }
 }
 
 let app: FirebaseApp | null = null;
 let db: Firestore | null = null;
 
+export function isFirebaseEnabled(): boolean {
+  return USE_FIREBASE;
+}
+
 export function getFirebaseClient(): { app: FirebaseApp; db: Firestore } | null {
+  if (!USE_FIREBASE) return null;
   try {
-    const config = getSavedFirebaseConfig();
     if (!getApps().length) {
-      app = initializeApp(config);
+      const cfg = { ...defaultConfig, ...(readSavedConfig() || {}) };
+      if (!cfg.apiKey) return null;
+      app = initializeApp(cfg);
     } else {
       app = getApp();
     }
     db = getFirestore(app);
     return { app, db };
   } catch (err) {
-    console.warn('[Firebase] Firestore client initialization notice:', err);
+    console.warn('[Firebase] disabled / unavailable:', err);
     return null;
   }
 }
 
-/** Signs out any active Firebase Auth user session on client logout. */
 export async function signOutFirebase(): Promise<void> {
+  if (!USE_FIREBASE) return;
   try {
     const client = getFirebaseClient();
-    if (client?.app) {
-      const auth = getAuth(client.app);
-      if (auth.currentUser) {
-        await signOut(auth);
-      }
-    }
-  } catch (err) {
-    console.warn('[Firebase] Auth signout notice:', err);
+    if (!client) return;
+    await signOut(getAuth(client.app));
+  } catch {
+    /* ignore */
   }
 }
 
-/** Real-time calls for the authenticated client only */
 export function subscribeToFirestoreCalls(
-  onData: (calls: CallSession[]) => void,
-  onError?: (err: Error) => void,
-  organizationId?: string
-): Unsubscribe {
+  _orgId: string,
+  _onData: (rows: unknown[]) => void,
+  _onError?: (e: unknown) => void
+): Unsubscribe | null {
+  if (!USE_FIREBASE) return null;
+  const client = getFirebaseClient();
+  if (!client) return null;
   try {
-    const client = getFirebaseClient();
-    if (!client?.db) return () => {};
-    const orgId = organizationId || getClientOrganizationId();
-    const q = query(
-      collection(client.db, 'call_sessions'),
-      where('organization_id', '==', orgId),
-      orderBy('started_at', 'desc'),
-      limit(100)
-    );
+    const q = query(collection(client.db, 'call_sessions'), orderBy('created_at', 'desc'), limit(100));
     return onSnapshot(
       q,
-      (snapshot) => {
-        const calls: CallSession[] = [];
-        snapshot.forEach((doc) => calls.push(doc.data() as CallSession));
-        onData(calls);
-      },
+      (snap) => _onData(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
       (error) => {
         console.warn('[Firestore] Calls snapshot notice:', error);
-        onError?.(error);
+        _onError?.(error);
       }
     );
   } catch (e) {
     console.warn('[Firestore] Calls listener error:', e);
-    return () => {};
+    return null;
   }
 }
 
 export function subscribeToFirestoreLeads(
-  onData: (leads: Lead[]) => void,
-  onError?: (err: Error) => void,
-  organizationId?: string
-): Unsubscribe {
+  _orgId: string,
+  _onData: (rows: unknown[]) => void,
+  _onError?: (e: unknown) => void
+): Unsubscribe | null {
+  if (!USE_FIREBASE) return null;
+  const client = getFirebaseClient();
+  if (!client) return null;
   try {
-    const client = getFirebaseClient();
-    if (!client?.db) return () => {};
-    const orgId = organizationId || getClientOrganizationId();
-    const q = query(
-      collection(client.db, 'leads'),
-      where('organization_id', '==', orgId),
-      limit(100)
-    );
+    const q = query(collection(client.db, 'leads'), orderBy('created_at', 'desc'), limit(100));
     return onSnapshot(
       q,
-      (snapshot) => {
-        const leads: Lead[] = [];
-        snapshot.forEach((doc) => leads.push(doc.data() as Lead));
-        onData(leads);
-      },
+      (snap) => _onData(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
       (error) => {
         console.warn('[Firestore] Leads snapshot notice:', error);
-        onError?.(error);
+        _onError?.(error);
       }
     );
   } catch (e) {
-    return () => {};
+    console.warn('[Firestore] Leads listener error:', e);
+    return null;
   }
 }
 
 export function subscribeToFirestoreAppointments(
-  onData: (appointments: Appointment[]) => void,
-  onError?: (err: Error) => void,
-  organizationId?: string
-): Unsubscribe {
+  _orgId: string,
+  _onData: (rows: unknown[]) => void,
+  _onError?: (e: unknown) => void
+): Unsubscribe | null {
+  if (!USE_FIREBASE) return null;
+  const client = getFirebaseClient();
+  if (!client) return null;
   try {
-    const client = getFirebaseClient();
-    if (!client?.db) return () => {};
-    const orgId = organizationId || getClientOrganizationId();
-    const q = query(
-      collection(client.db, 'appointments'),
-      where('organization_id', '==', orgId),
-      orderBy('scheduled_at', 'desc'),
-      limit(100)
-    );
+    const q = query(collection(client.db, 'appointments'), orderBy('created_at', 'desc'), limit(100));
     return onSnapshot(
       q,
-      (snapshot) => {
-        const apts: Appointment[] = [];
-        snapshot.forEach((doc) => apts.push(doc.data() as Appointment));
-        onData(apts);
-      },
+      (snap) => _onData(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
       (error) => {
         console.warn('[Firestore] Appointments snapshot notice:', error);
-        onError?.(error);
+        _onError?.(error);
       }
     );
   } catch (e) {
-    return () => {};
+    console.warn('[Firestore] Appointments listener error:', e);
+    return null;
   }
 }

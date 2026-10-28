@@ -1,4 +1,7 @@
-"""Lightweight SQLite column adds for evolving models (no Alembic)."""
+﻿"""Lightweight column adds for evolving models (no Alembic).
+
+Works for both SQLite and PostgreSQL. DDL snippets are dialect-normalized.
+"""
 from __future__ import annotations
 
 import logging
@@ -8,6 +11,22 @@ from sqlalchemy import inspect, text
 from app.core.database import engine
 
 logger = logging.getLogger(__name__)
+
+
+def _dialect_name() -> str:
+    try:
+        return (engine.dialect.name or "").lower()
+    except Exception:
+        return "sqlite"
+
+
+def _normalize_ddl(ddl: str) -> str:
+    """Make SQLite-oriented DDL acceptable on PostgreSQL."""
+    if _dialect_name() == "postgresql":
+        ddl = ddl.replace("DATETIME", "TIMESTAMP")
+        ddl = ddl.replace("BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT TRUE")
+        ddl = ddl.replace("BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT FALSE")
+    return ddl
 
 _USER_AUTH_COLUMNS = {
     "password_hash": "ALTER TABLE users ADD COLUMN password_hash VARCHAR(255)",
@@ -45,7 +64,7 @@ def ensure_auth_schema() -> None:
         with engine.begin() as conn:
             for col, ddl in _USER_AUTH_COLUMNS.items():
                 if col not in existing:
-                    conn.execute(text(ddl))
+                    conn.execute(text(_normalize_ddl(ddl)))
                     logger.info("[schema] Added users.%s", col)
     except Exception:
         logger.exception("[schema] Failed to ensure auth columns")
@@ -61,7 +80,7 @@ def ensure_integrations_schema() -> None:
         with engine.begin() as conn:
             for col, ddl in _INTEGRATION_COLUMNS.items():
                 if col not in existing:
-                    conn.execute(text(ddl))
+                    conn.execute(text(_normalize_ddl(ddl)))
                     logger.info("[schema] Added integration_configs.%s", col)
     except Exception:
         logger.exception("[schema] Failed to ensure integration columns")
@@ -77,7 +96,7 @@ def ensure_admin_users_schema() -> None:
         with engine.begin() as conn:
             for col, ddl in _ADMIN_USER_COLUMNS.items():
                 if col not in existing:
-                    conn.execute(text(ddl))
+                    conn.execute(text(_normalize_ddl(ddl)))
                     logger.info("[schema] Added admin_users.%s", col)
     except Exception:
         logger.exception("[schema] Failed to ensure admin_users columns")
@@ -107,14 +126,14 @@ def ensure_projects_schema() -> None:
             if "projects" in tables:
                 proj_cols = {c["name"] for c in insp.get_columns("projects")}
                 if "training_profile" not in proj_cols:
-                    conn.execute(text("ALTER TABLE projects ADD COLUMN training_profile JSON"))
+                    conn.execute(text(_normalize_ddl("ALTER TABLE projects ADD COLUMN training_profile JSON")))
                     logger.info("[schema] Added projects.training_profile")
             for table, ddl in _PROJECT_COLUMNS.items():
                 if table not in tables:
                     continue
                 existing = {c["name"] for c in insp.get_columns(table)}
                 if "project_id" not in existing:
-                    conn.execute(text(ddl))
+                    conn.execute(text(_normalize_ddl(ddl)))
                     logger.info("[schema] Added %s.project_id", table)
         # Backfill: one Default project per org + assign legacy NULL rows
         try:
@@ -157,7 +176,7 @@ def ensure_retry_schema() -> None:
         with engine.begin() as conn:
             for col, ddl in _CALL_SESSION_RETRY_COLUMNS.items():
                 if col not in existing:
-                    conn.execute(text(ddl))
+                    conn.execute(text(_normalize_ddl(ddl)))
                     logger.info("[schema] Added call_sessions.%s", col)
     except Exception:
         logger.exception("[schema] Failed to ensure retry schema")
@@ -178,7 +197,7 @@ _SUBSCRIPTION_ENQUIRY_COLUMNS = {
     "email_address": "ALTER TABLE subscription_enquiries ADD COLUMN email_address VARCHAR(255) DEFAULT ''",
     "company_address": "ALTER TABLE subscription_enquiries ADD COLUMN company_address TEXT",
     "selected_plan": "ALTER TABLE subscription_enquiries ADD COLUMN selected_plan VARCHAR(64) DEFAULT 'Growth'",
-    "subscription_amount": "ALTER TABLE subscription_enquiries ADD COLUMN subscription_amount VARCHAR(64) DEFAULT '₹7,999'",
+    "subscription_amount": "ALTER TABLE subscription_enquiries ADD COLUMN subscription_amount VARCHAR(64) DEFAULT 'â‚¹7,999'",
     "billing_period": "ALTER TABLE subscription_enquiries ADD COLUMN billing_period VARCHAR(32) DEFAULT 'Monthly'",
     "status": "ALTER TABLE subscription_enquiries ADD COLUMN status VARCHAR(32) DEFAULT 'PENDING'",
     "admin_notes": "ALTER TABLE subscription_enquiries ADD COLUMN admin_notes TEXT",
@@ -190,13 +209,13 @@ _SUBSCRIPTION_ENQUIRY_COLUMNS = {
 def _backfill_subscription_billing_modes(conn) -> None:
     """Keep PAYG (admin Master Creations) vs SUBSCRIPTION (self-signup) correct.
 
-    Never convert an org to SUBSCRIPTION just because plan_tier is GROWTH/STARTER —
+    Never convert an org to SUBSCRIPTION just because plan_tier is GROWTH/STARTER â€”
     admin-created clients often used those labels while still billed per minute.
     """
     try:
         from app.services.plan_quota_service import PLAN_INCLUDED_MINUTES
 
-        # 1) Master Creations / rate-linked orgs → always PAYG with restored rate
+        # 1) Master Creations / PAYG plan labels → always PAYG (rate lives on rate_per_minute)
         conn.execute(
             text(
                 """
@@ -204,21 +223,18 @@ def _backfill_subscription_billing_modes(conn) -> None:
                 SET billing_mode = 'PAYG',
                     included_minutes = NULL,
                     plan_tier = 'PAY_AS_YOU_GO',
-                    rate_per_minute = COALESCE(
-                        (SELECT client_rate FROM finance_rates
-                         WHERE finance_rates.id = organizations.selected_rate_id),
-                        CASE WHEN rate_per_minute IS NULL OR rate_per_minute <= 0
-                             THEN 4.5 ELSE rate_per_minute END
-                    )
-                WHERE selected_rate_id IS NOT NULL
-                   OR UPPER(REPLACE(COALESCE(plan_tier, ''), '-', '_')) IN
+                    rate_per_minute = CASE
+                        WHEN rate_per_minute IS NULL OR rate_per_minute <= 0 THEN 4.5
+                        ELSE rate_per_minute
+                    END
+                WHERE UPPER(REPLACE(COALESCE(plan_tier, ''), '-', '_')) IN
                       ('PAY_AS_YOU_GO', 'PAYG', 'PAY_AS_YOUGO')
                 """
             )
         )
 
         # 2) Orgs that are NOT from a subscription enquiry and were wrongly stamped
-        #    SUBSCRIPTION → restore PAYG (admin / seed clients).
+        #    SUBSCRIPTION â†’ restore PAYG (admin / seed clients).
         #    Signup clients stay SUBSCRIPTION via enquiry email / company match below.
         conn.execute(
             text(
@@ -242,7 +258,7 @@ def _backfill_subscription_billing_modes(conn) -> None:
             )
         )
 
-        # 3) True signup enquiries → SUBSCRIPTION + included minutes
+        # 3) True signup enquiries â†’ SUBSCRIPTION + included minutes
         for tier, minutes in PLAN_INCLUDED_MINUTES.items():
             conn.execute(
                 text(
@@ -299,14 +315,14 @@ def ensure_enquiries_schema() -> None:
                 org_cols = {c["name"] for c in insp.get_columns("organizations")}
                 for col, ddl in _ORGANIZATION_ENQUIRY_COLUMNS.items():
                     if col not in org_cols:
-                        conn.execute(text(ddl))
+                        conn.execute(text(_normalize_ddl(ddl)))
                         logger.info("[schema] Added organizations.%s", col)
                 _backfill_subscription_billing_modes(conn)
             if "subscription_enquiries" in tables:
                 enq_cols = {c["name"] for c in insp.get_columns("subscription_enquiries")}
                 for col, ddl in _SUBSCRIPTION_ENQUIRY_COLUMNS.items():
                     if col not in enq_cols:
-                        conn.execute(text(ddl))
+                        conn.execute(text(_normalize_ddl(ddl)))
                         logger.info("[schema] Added subscription_enquiries.%s", col)
     except Exception:
         logger.exception("[schema] Failed to ensure enquiries schema")
@@ -322,7 +338,7 @@ def ensure_voice_call_schema() -> None:
         with engine.begin() as conn:
             for col, ddl in _VOICE_CALL_COLUMNS.items():
                 if col not in existing:
-                    conn.execute(text(ddl))
+                    conn.execute(text(_normalize_ddl(ddl)))
                     logger.info("[schema] Added call_sessions.%s", col)
             conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_call_sessions_voice_call_id ON call_sessions (voice_call_id)"))
     except Exception:
@@ -369,11 +385,12 @@ def ensure_api_keys_and_lead_intake_schema() -> None:
                 "auto_call_new_leads": "ALTER TABLE organizations ADD COLUMN auto_call_new_leads BOOLEAN DEFAULT 0",
                 "auto_call_delay_seconds": "ALTER TABLE organizations ADD COLUMN auto_call_delay_seconds INTEGER DEFAULT 30",
                 "auto_call_sources": "ALTER TABLE organizations ADD COLUMN auto_call_sources JSON DEFAULT '[\"website\"]'",
+                "platform_permissions": "ALTER TABLE organizations ADD COLUMN platform_permissions JSON",
             }
             with engine.begin() as conn:
                 for col, ddl in org_additions.items():
                     if col not in org_cols:
-                        conn.execute(text(ddl))
+                        conn.execute(text(_normalize_ddl(ddl)))
                         logger.info("[schema] Added organizations.%s", col)
 
         # Add missing columns to leads
@@ -396,7 +413,7 @@ def ensure_api_keys_and_lead_intake_schema() -> None:
             with engine.begin() as conn:
                 for col, ddl in lead_additions.items():
                     if col not in lead_cols:
-                        conn.execute(text(ddl))
+                        conn.execute(text(_normalize_ddl(ddl)))
                         logger.info("[schema] Added leads.%s", col)
                 conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_leads_idempotency_key ON leads (idempotency_key)"))
                 conn.execute(text("CREATE INDEX IF NOT EXISTS ix_leads_phone ON leads (phone)"))
@@ -426,6 +443,22 @@ def ensure_multilingual_schema() -> None:
 
 
 def ensure_all_schema() -> None:
+    """
+    Schema changes live in database/*.sql — not hardcoded ALTER strings here.
+
+    PostgreSQL (voice_crm): apply database/database.sql (single file).
+    SQLite / legacy: fall back to older ensure_* helpers for local tests only.
+    """
+    url = str(engine.url)
+    if url.startswith("postgresql"):
+        try:
+            from app.core.sql_runner import apply_crm_sql_files
+
+            apply_crm_sql_files(engine)
+            return
+        except Exception:
+            logger.exception("[schema] Failed applying database/database.sql — falling back to legacy helpers")
+
     ensure_auth_schema()
     ensure_integrations_schema()
     ensure_admin_users_schema()

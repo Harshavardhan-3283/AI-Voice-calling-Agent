@@ -9,7 +9,7 @@ from app.services.seed_data import seed_database
 from app.api.v1 import (
     analytics, calls, leads, appointments, agent,
     settings as settings_routes, webhooks, storage,
-    firebase_routes, integrations, campaigns, applications, company, auth,
+    integrations, campaigns, applications, company, auth,
     follow_up, projects, team, overall_dashboard, calling_settings, enquiries,
     business_profile, api_keys, public_leads, voice_events,
 )
@@ -90,7 +90,6 @@ app.include_router(calling_settings.router, prefix="/api/v1/settings/calling", t
 app.include_router(projects.router, prefix="/api/v1/projects", tags=["Projects"])
 app.include_router(team.router, prefix="/api/v1/team", tags=["Client Team"])
 app.include_router(follow_up.router, prefix="/api/v1/follow-up", tags=["Post-Call Follow-up"])
-app.include_router(firebase_routes.router, prefix="/api/v1/firebase", tags=["Firebase"])
 app.include_router(webhooks.router, prefix="/api/v1/webhooks", tags=["Webhooks"])
 app.include_router(storage.router, prefix="/api/v1/storage", tags=["Storage"])
 app.include_router(enquiries.router, prefix="/api/v1/enquiries", tags=["Enquiries"])

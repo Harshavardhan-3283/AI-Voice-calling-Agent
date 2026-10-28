@@ -212,18 +212,22 @@ async def trigger_instant_lead_call(
     org_id: str = Depends(require_client_org_id),
 ):
     """
-    Manual Instant Call: validates lead, saves to Firebase, triggers outgoing AI call.
+    Manual Instant Call: validates lead, saves to PostgreSQL, triggers outgoing AI call.
     Organization is always taken from the JWT — body organization_id is ignored if spoofed.
     """
+    from app.core.validation import normalize_email, normalize_phone, require_non_empty
     from app.services.lead_orchestrator import lead_orchestrator
 
     if payload.organization_id and payload.organization_id not in ("", org_id):
         raise HTTPException(status_code=403, detail="Cannot place calls for another organization")
 
-    if not payload.name or not payload.name.strip():
-        raise HTTPException(status_code=400, detail="Lead name is required")
-    if not payload.phone or len(payload.phone.strip().replace("+", "").replace(" ", "")) < 10:
-        raise HTTPException(status_code=400, detail="Valid phone number is required")
+    try:
+        require_non_empty(payload.name, "Lead name")
+        normalize_phone(payload.phone, required=True)
+        if payload.email and str(payload.email).strip():
+            normalize_email(payload.email, required=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     call_source = (payload.call_source or "INSTANT_MANUAL").upper()
     if call_source not in ("INSTANT_MANUAL", "INSTANT_AUTO"):
