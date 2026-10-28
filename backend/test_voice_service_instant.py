@@ -96,16 +96,28 @@ def test_final_voice_detail_is_snapshotted_and_recording_range_is_proxied(monkey
             {"seq": 2, "speaker": "customer", "text": "చెప్పండి", "started_ms": 1200, "ended_ms": 1800},
         ]},
     }
-    monkeypatch.setattr(voice, "get_call", lambda _id: voice.VoiceServiceResult(True, 200, payload))
+    seen_orgs = []
+
+    def fake_get_call(_id, org_id=None):
+        seen_orgs.append(org_id)
+        return voice.VoiceServiceResult(True, 200, payload)
+
+    monkeypatch.setattr(voice, "get_call", fake_get_call)
     detail = client.get(f"/api/v1/calls/{created['call_id']}", headers={"Authorization": f"Bearer {_token()}"})
     assert detail.status_code == 200, detail.text
     assert [m["text"] for m in detail.json()["messages"]] == ["నమస్తే", "చెప్పండి"]
-    monkeypatch.setattr(voice, "get_call", lambda _id: pytest.fail("final call should read CRM snapshot"))
+    # The platform only shows a call to its own organization, so the call's org must be sent.
+    assert seen_orgs == [ORG]
+    monkeypatch.setattr(voice, "get_call", lambda _id, org_id=None: pytest.fail("final call should read CRM snapshot"))
     assert client.get(f"/api/v1/calls/{created['call_id']}", headers={"Authorization": f"Bearer {_token()}"}).status_code == 200
 
     monkeypatch.setattr(
         voice, "get_recording",
-        lambda _id, range_header: (voice.VoiceServiceResult(True, 206, {}), b"bc", {"content-range": "bytes 1-2/3", "content-type": "audio/wav"}),
+        lambda _id, range_header, org_id=None: (
+            (voice.VoiceServiceResult(True, 206, {}), b"bc", {"content-range": "bytes 1-2/3", "content-type": "audio/wav"})
+            if org_id == ORG
+            else pytest.fail(f"recording requested for org {org_id!r}, expected {ORG!r}")
+        ),
     )
     recording = client.get(
         f"/api/v1/calls/{created['call_id']}/recording", headers={"Authorization": f"Bearer {_token()}", "Range": "bytes=1-2"}

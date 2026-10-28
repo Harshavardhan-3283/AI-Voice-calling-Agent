@@ -109,11 +109,17 @@ async def sync_training_concept(payload: Dict[str, Any], org_id: Optional[str] =
 _detail_cache: Dict[str, tuple[float, VoiceServiceResult]] = {}
 
 
-def get_call(voice_call_id: str, after_seq: Optional[int] = None) -> VoiceServiceResult:
-    """Read a call detail, caching complete-detail reads for one second."""
+def get_call(
+    voice_call_id: str, after_seq: Optional[int] = None, org_id: Optional[str] = None
+) -> VoiceServiceResult:
+    """Read a call detail, caching complete-detail reads for one second.
+
+    org_id must be the call's own organization: the platform only shows a call
+    to the tenant linked to that organization.
+    """
     if not _configured():
         return VoiceServiceResult(False, 0, {}, "Voice service unavailable")
-    cache_key = f"{voice_call_id}:{after_seq if after_seq is not None else ''}"
+    cache_key = f"{org_id or ''}:{voice_call_id}:{after_seq if after_seq is not None else ''}"
     cached = _detail_cache.get(cache_key)
     now = time.monotonic()
     if cached and now - cached[0] < 1.0:
@@ -123,7 +129,9 @@ def get_call(voice_call_id: str, after_seq: Optional[int] = None) -> VoiceServic
         try:
             with httpx.Client(timeout=settings.VOICE_TIMEOUT_SECONDS) as client:
                 response = client.get(
-                    f"{settings.VOICE_API_URL}/service/calls/{voice_call_id}", headers=_headers(), params=params
+                    f"{settings.VOICE_API_URL}/service/calls/{voice_call_id}",
+                    headers=_headers(org_id=org_id),
+                    params=params,
                 )
             result = _result(response)
             _detail_cache[cache_key] = (time.monotonic(), result)
@@ -136,8 +144,10 @@ def get_call(voice_call_id: str, after_seq: Optional[int] = None) -> VoiceServic
     return VoiceServiceResult(False, 0, {}, "Voice service unavailable")
 
 
-def get_recording(voice_call_id: str, range_header: Optional[str]) -> tuple[VoiceServiceResult, bytes, Dict[str, str]]:
-    """Fetch a recording for a CRM-owned call and preserve safe Range headers."""
+def get_recording(
+    voice_call_id: str, range_header: Optional[str], org_id: Optional[str] = None
+) -> tuple[VoiceServiceResult, bytes, Dict[str, str]]:
+    """Fetch a recording for a CRM-owned call (org_id: the call's organization) and preserve safe Range headers."""
     if not _configured():
         return VoiceServiceResult(False, 0, {}, "Voice service unavailable"), b"", {}
     for attempt in range(3):
@@ -145,7 +155,7 @@ def get_recording(voice_call_id: str, range_header: Optional[str]) -> tuple[Voic
             with httpx.Client(timeout=settings.VOICE_TIMEOUT_SECONDS) as client:
                 response = client.get(
                     f"{settings.VOICE_API_URL}/service/calls/{voice_call_id}/recording",
-                    headers=_headers(range_header),
+                    headers=_headers(range_header, org_id=org_id),
                 )
             result = _result(response)
             forwarded = {
