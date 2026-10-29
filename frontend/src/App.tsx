@@ -39,6 +39,7 @@ import {
   canUseWebsiteIntegrations,
 } from './services/platformAccess';
 import { api } from './services/api';
+import { useVisitEpoch } from './hooks/useVisitEpoch';
 
 const VALID_CLIENT_PAGES = [
   'projects',
@@ -181,6 +182,7 @@ export function getFirstAllowedPage(user: AuthUser | null, projectId: string = '
 }
 
 export function App() {
+  const visitEpoch = useVisitEpoch();
   const getInitialClientPage = (): string => {
     try {
       const user = getAuthUser();
@@ -740,7 +742,11 @@ export function App() {
           )}
 
           <main
-            key={accessGated ? 'subscription-access-gate' : projectWorkspaceKey}
+            key={
+              accessGated
+                ? 'subscription-access-gate'
+                : `${projectWorkspaceKey}-${currentPage}-${visitEpoch}`
+            }
             className={`flex-1 p-4 sm:p-6 md:p-8 w-full mx-auto relative ${
               accessGated ? 'max-w-2xl' : 'max-w-7xl'
             }`}

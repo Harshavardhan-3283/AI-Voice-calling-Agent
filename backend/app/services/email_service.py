@@ -508,7 +508,7 @@ def send_client_onboarding_email(
     """
     Send onboarding credentials when a Client organization is onboarded by Admin.
     """
-    portal_url = login_url or settings.FRONTEND_CLIENT_URL or "http://localhost:3000/login"
+    portal_url = login_url or settings.FRONTEND_CLIENT_URL or "http://localhost:3002/login"
     subject = f"🔐 Your {business_name} Portal Login Credentials"
     text, html = _build_email_bodies(
         recipient_name=client_name,
@@ -533,7 +533,7 @@ def send_user_onboarding_email(
     """
     Send onboarding credentials when a Client Super Admin creates a Sub-Admin user in the portal.
     """
-    portal_url = login_url or settings.FRONTEND_CLIENT_URL or "http://localhost:3000/login"
+    portal_url = login_url or settings.FRONTEND_CLIENT_URL or "http://localhost:3002/login"
     subject = f"🔐 Your {organization_name} Sub-Admin Login Credentials"
     text, html = _build_email_bodies(
         recipient_name=user_name,

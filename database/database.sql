@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS organizations (
 	business_hours_end VARCHAR(10), 
 	is_access_approved BOOLEAN, 
 	subscription_status VARCHAR(32), 
+	subscription_activated_at TIMESTAMP WITHOUT TIME ZONE, 
 	auto_call_new_leads BOOLEAN, 
 	auto_call_delay_seconds INTEGER, 
 	auto_call_sources JSON, 
@@ -555,6 +556,8 @@ CREATE TABLE IF NOT EXISTS users (
 	permission_overrides JSON, 
 	avatar_url VARCHAR(512), 
 	password_hash VARCHAR(255), 
+	google_sub VARCHAR(255), 
+	google_issuer VARCHAR(255), 
 	must_change_password BOOLEAN, 
 	password_changed_at TIMESTAMP WITHOUT TIME ZONE, 
 	last_login TIMESTAMP WITHOUT TIME ZONE, 
@@ -566,6 +569,8 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS ix_users_client_role_id ON users (client_role_id);
+CREATE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_google_identity ON users (google_issuer, google_sub);
 
 -- ------------------------------------------------------------------------------
 -- TABLE: call_jobs

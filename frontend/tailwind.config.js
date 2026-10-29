@@ -1,4 +1,15 @@
 /** @type {import('tailwindcss').Config} */
+const interStack = [
+  'Inter',
+  '-apple-system',
+  'BlinkMacSystemFont',
+  'Segoe UI',
+  'Roboto',
+  'Helvetica',
+  'Arial',
+  'sans-serif',
+];
+
 export default {
   content: [
     "./index.html",
@@ -22,8 +33,19 @@ export default {
           active: '#18181b',
         }
       },
+      // Inter is the sole platform typeface (including former mono usages)
       fontFamily: {
-        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+        sans: interStack,
+        mono: interStack,
+        serif: interStack,
+      },
+      fontWeight: {
+        normal: '400',
+        medium: '500',
+        semibold: '600',
+        bold: '700',
+        extrabold: '700',
+        black: '700',
       },
       boxShadow: {
         'subtle': '0 1px 2px 0 rgba(0, 0, 0, 0.05)',

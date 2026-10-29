@@ -207,16 +207,52 @@ export const api = {
     }),
 
   signup: (payload: {
-    name: string;
     email: string;
     password: string;
+    name?: string;
     business_name?: string;
+    account_type?: 'COMPANY' | 'INDIVIDUAL';
     plan?: string;
     price?: string;
   }) =>
-    fetchJson<import('./authContext').LoginResponse & { selected_plan?: string }>(`${API_BASE}/auth/signup`, {
+    fetchJson<import('./authContext').LoginResponse & { selected_plan?: string; account_type?: string }>(
+      `${API_BASE}/auth/signup`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  /** Browser redirect into backend Google OAuth start (authorization code + state). */
+  googleStartUrl: (opts: { mode: 'signup' | 'login'; plan?: string; return_to?: string }) => {
+    const sp = new URLSearchParams();
+    sp.set('mode', opts.mode);
+    if (opts.plan) sp.set('plan', opts.plan);
+    if (opts.return_to) sp.set('return_to', opts.return_to);
+    return `${API_BASE}/auth/google/start?${sp.toString()}`;
+  },
+
+  /** Authenticated: start Google account linking (returns authorize_url). */
+  googleLinkStart: (return_to?: string) => {
+    const sp = new URLSearchParams();
+    if (return_to) sp.set('return_to', return_to);
+    const q = sp.toString();
+    return fetchJson<{ success: boolean; authorize_url: string }>(
+      `${API_BASE}/auth/google/link/start${q ? `?${q}` : ''}`,
+      { method: 'POST' }
+    );
+  },
+
+  /** Exchange one-time ticket from OAuth callback for JWT session. */
+  googleExchange: (ticket: string) =>
+    fetchJson<
+      import('./authContext').LoginResponse & {
+        selected_plan?: string;
+        created?: boolean;
+      }
+    >(`${API_BASE}/auth/google/exchange`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ticket }),
     }),
 
   adminLogin: (email: string, password: string) =>
@@ -1027,9 +1063,11 @@ export const api = {
       statistics: {
         total: number;
         pending: number;
-        under_review: number;
-        approved: number;
+        activate: number;
         rejected: number;
+        plan_expired: number;
+        under_review?: number;
+        approved?: number;
       };
       enquiries: Array<{
         id: string;
@@ -1043,7 +1081,7 @@ export const api = {
         selected_plan: string;
         subscription_amount: string;
         billing_period: string;
-        status: 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED';
+        status: 'PENDING' | 'ACTIVATE' | 'REJECTED' | 'PLAN_EXPIRED';
         organization_id?: string;
         user_id?: string;
         admin_notes?: string;

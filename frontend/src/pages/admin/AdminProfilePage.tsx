@@ -91,14 +91,16 @@ export const AdminProfilePage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-xl">
-      <div className="bg-white p-6 rounded-2xl border border-zinc-200/90 shadow-xs">
-        <div className="flex items-center gap-2 mb-1">
-          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-zinc-100 text-zinc-800 border border-zinc-200">
-            Profile
-          </span>
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-zinc-100 text-zinc-800 border border-zinc-200">
+              Profile
+            </span>
+          </div>
+          <h1 className="text-xl font-bold tracking-tight text-zinc-900">Admin Profile</h1>
+          <p className="text-xs text-zinc-600 mt-0.5">Your account details only — not platform settings.</p>
         </div>
-        <h1 className="text-xl font-bold tracking-tight text-zinc-900">Admin Profile</h1>
-        <p className="text-xs text-zinc-500 mt-0.5">Your account details only — not platform settings.</p>
       </div>
 
       {loadError && (
@@ -108,7 +110,7 @@ export const AdminProfilePage: React.FC = () => {
         </div>
       )}
 
-      <div className="bg-white p-6 rounded-2xl border border-zinc-200/90 shadow-xs space-y-4">
+      <div className="space-y-4">
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-sm font-bold">
             {(admin?.name || 'A').slice(0, 2).toUpperCase()}
@@ -136,7 +138,7 @@ export const AdminProfilePage: React.FC = () => {
         </div>
       </div>
 
-      <div className="bg-white p-6 rounded-2xl border border-zinc-200/90 shadow-xs">
+      <div className="bg-white rounded-2xl border border-zinc-200 p-5 shadow-xs">
         <h2 className="text-sm font-bold text-zinc-900 flex items-center gap-2 mb-4">
           <KeyRound className="w-4 h-4 text-zinc-600" />
           Change password

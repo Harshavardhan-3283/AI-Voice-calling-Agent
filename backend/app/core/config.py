@@ -6,26 +6,71 @@ from pathlib import Path
 from typing import Any, List, Optional
 from pydantic import BaseModel
 
-# Load .env if present (root and backend folders)
-for env_path in [
-    Path(__file__).resolve().parent.parent.parent.parent / ".env",
-    Path(__file__).resolve().parent.parent.parent / ".env",
-]:
-    if env_path.exists():
-        try:
-            with open(env_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if line and not line.startswith("#") and "=" in line:
-                        key, val = line.split("=", 1)
-                        val = val.strip().strip('"').strip("'")
-                        if key.strip() not in os.environ:
-                            os.environ[key.strip()] = val
-        except Exception:
-            pass
-
 _logger = logging.getLogger(__name__)
 _DEV_RANDOM_SECRET = secrets.token_urlsafe(48)
+
+# Paths: config.py lives at backend/app/core/config.py → backend/.env and repo-root/.env
+_REPO_ROOT_ENV = Path(__file__).resolve().parent.parent.parent.parent / ".env"
+_BACKEND_ENV = Path(__file__).resolve().parent.parent.parent / ".env"
+_PROCESS_ENV_KEYS: set[str] = set(os.environ.keys())
+_file_sourced_keys: set[str] = set()
+_env_files_loaded = False
+
+
+def _apply_env_file(env_path: Path, *, override_prior_file: bool) -> None:
+    if not env_path.exists():
+        return
+    try:
+        with open(env_path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                val = val.strip().strip('"').strip("'")
+                if not key or key in _PROCESS_ENV_KEYS:
+                    continue
+                if key in os.environ and not (
+                    override_prior_file and key in _file_sourced_keys
+                ):
+                    continue
+                os.environ[key] = val
+                _file_sourced_keys.add(key)
+    except Exception:
+        _logger.exception("[config] Failed reading env file %s", env_path)
+
+
+def load_dotenv_files(*, force: bool = False) -> None:
+    """Load repo-root .env then backend/.env (backend wins for file-sourced keys).
+
+    Real process/environment variables always win. Safe to call again on startup so
+    local .env edits are visible after an API restart without relying on import order.
+    """
+    global _env_files_loaded, _PROCESS_ENV_KEYS
+    if _env_files_loaded and not force:
+        return
+    # Snapshot process keys only on first load so force-reload can refresh file values
+    if not _env_files_loaded:
+        _PROCESS_ENV_KEYS = set(os.environ.keys())
+    else:
+        # Drop prior file-sourced values so backend/.env can be re-applied cleanly
+        for key in list(_file_sourced_keys):
+            if key not in _PROCESS_ENV_KEYS:
+                os.environ.pop(key, None)
+        _file_sourced_keys.clear()
+    # Also accept cwd/.env when the process is started from backend/
+    cwd_env = Path.cwd() / ".env"
+    for env_path, override in (
+        (_REPO_ROOT_ENV, False),
+        (_BACKEND_ENV, True),
+        (cwd_env, True),
+    ):
+        _apply_env_file(env_path, override_prior_file=override)
+    _env_files_loaded = True
+
+
+load_dotenv_files()
 # sha256 of credentials that were once hardcoded defaults in this repository; never accept them.
 LEAKED_DEFAULT_SHA256 = {
     "54e75a447cc610dc9aa4b0cfe2166218118f3b683bc7cee26539a98093a557ec",  # former SECRET_KEY default
@@ -60,13 +105,23 @@ class Settings(BaseModel):
     )
     APP_ENV: str = (os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "development").strip().lower()
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
-    FRONTEND_CLIENT_URL: str = os.getenv("FRONTEND_CLIENT_URL", "http://localhost:3000")
+    # Client CRM portal (local default :3002; Voice API uses :3000)
+    FRONTEND_CLIENT_URL: str = os.getenv("FRONTEND_CLIENT_URL", "http://localhost:3002")
     FRONTEND_ADMIN_URL: str = os.getenv("FRONTEND_ADMIN_URL", "http://localhost:3001")
+    # Google OAuth 2.0 (authorization code). Client secret never leaves the backend.
+    GOOGLE_CLIENT_ID: str = (os.getenv("GOOGLE_CLIENT_ID") or "").strip()
+    GOOGLE_CLIENT_SECRET: str = (os.getenv("GOOGLE_CLIENT_SECRET") or "").strip()
+    # Must match an Authorized redirect URI in Google Cloud Console
+    GOOGLE_REDIRECT_URI: str = (os.getenv("GOOGLE_REDIRECT_URI") or "").strip()
+    # Public base URL of this API (used to derive redirect URI when GOOGLE_REDIRECT_URI unset)
+    PUBLIC_API_URL: str = (os.getenv("PUBLIC_API_URL") or "").rstrip("/")
+
+
     # Comma-separated extra origins; empty uses client+admin defaults only
     CORS_ORIGINS: str = os.getenv(
         "CORS_ORIGINS",
-        "http://localhost:3000,http://localhost:3001,http://localhost:5000,"
-        "http://127.0.0.1:3000,http://127.0.0.1:3001,http://127.0.0.1:5000",
+        "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:5000,"
+        "http://127.0.0.1:3000,http://127.0.0.1:3001,http://127.0.0.1:3002,http://127.0.0.1:5000",
     )
     # Telugu voice platform (real calls). When both are set, "Call now" and the agent settings go to
     # the voice platform's CRM API (/crm/v1) instead of the built-in simulator.
@@ -152,6 +207,26 @@ class Settings(BaseModel):
 settings = Settings()
 
 
+def sync_oauth_settings_from_environ(s: "Settings" = settings) -> None:
+    """Re-read Google OAuth vars from the environment into the live Settings object."""
+    s.GOOGLE_CLIENT_ID = (os.getenv("GOOGLE_CLIENT_ID") or "").strip()
+    s.GOOGLE_CLIENT_SECRET = (os.getenv("GOOGLE_CLIENT_SECRET") or "").strip()
+    s.GOOGLE_REDIRECT_URI = (os.getenv("GOOGLE_REDIRECT_URI") or "").strip()
+    s.PUBLIC_API_URL = (os.getenv("PUBLIC_API_URL") or "").rstrip("/")
+
+
+def log_oauth_config_status(s: "Settings" = settings) -> None:
+    """Startup diagnostic: configured yes/no only — never log secret values."""
+    _logger.info(
+        "[config] Google OAuth: GOOGLE_CLIENT_ID=%s GOOGLE_CLIENT_SECRET=%s "
+        "GOOGLE_REDIRECT_URI=%s PUBLIC_API_URL=%s backend_env=%s",
+        "configured" if s.GOOGLE_CLIENT_ID else "missing",
+        "configured" if s.GOOGLE_CLIENT_SECRET else "missing",
+        "configured" if s.GOOGLE_REDIRECT_URI else "missing",
+        "configured" if s.PUBLIC_API_URL else "missing",
+        "found" if _BACKEND_ENV.exists() else "missing",
+    )
+
 
 def production_problems(s: "Settings" = settings, env: "os._Environ[str] | dict" = os.environ) -> List[str]:
     """Names of settings that make a production start unsafe (values are never returned)."""
@@ -171,6 +246,11 @@ def production_problems(s: "Settings" = settings, env: "os._Environ[str] | dict"
 
 def check_startup_settings(s: "Settings" = settings, env: "Optional[Any]" = None) -> None:
     """Refuses to start outside development with unsafe or missing secrets."""
+    # Re-load file env then sync OAuth settings so a restarted API always sees backend/.env
+    load_dotenv_files(force=True)
+    sync_oauth_settings_from_environ(s)
+    log_oauth_config_status(s)
+
     if env is None:
         env = os.environ
     env_name = (
@@ -199,3 +279,8 @@ def check_startup_settings(s: "Settings" = settings, env: "Optional[Any]" = None
     else:
         if not (env.get("SECRET_KEY") or "").strip():
             _logger.info("[config] Development mode: Generated a random secret at start (logins reset on restart)")
+        if not s.GOOGLE_CLIENT_ID or not s.GOOGLE_CLIENT_SECRET:
+            _logger.warning(
+                "[config] Google Sign-In disabled until GOOGLE_CLIENT_ID and "
+                "GOOGLE_CLIENT_SECRET are set in backend/.env (or the process environment)"
+            )

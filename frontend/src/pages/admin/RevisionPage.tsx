@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Building2,
   Calendar,
   PhoneCall,
   Clock,
@@ -18,6 +17,7 @@ import {
   CalendarX,
   Layers
 } from 'lucide-react';
+import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import {
   AreaChart,
   Area,
@@ -80,7 +80,7 @@ export const RevisionPage: React.FC<RevisionPageProps> = ({ initialClientId = 'A
   return (
     <div className="space-y-6">
       {/* Header & Controls Toolbar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-zinc-200/90 shadow-xs">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-purple-50 text-purple-800 border border-purple-200">
@@ -98,21 +98,22 @@ export const RevisionPage: React.FC<RevisionPageProps> = ({ initialClientId = 'A
 
         {/* Client & Date Selectors */}
         <div className="flex flex-wrap items-center gap-3">
-          {/* Client Selector */}
-          <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 text-xs">
-            <Building2 className="w-3.5 h-3.5 text-zinc-500" />
-            <select
+          {/* Client Selector — type to search in the same field */}
+          <div className="flex items-center gap-2 text-xs">
+            <SearchableSelect
               value={selectedClientId}
-              onChange={(e) => setSelectedClientId(e.target.value)}
-              className="bg-transparent text-xs font-semibold text-zinc-800 focus:outline-none cursor-pointer"
-            >
-              <option value="ALL">All Clients (Platform Wide)</option>
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.client_name} ({c.client_id})
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedClientId}
+              placeholder="All Clients"
+              showBuildingIcon
+              options={[
+                { value: 'ALL', label: 'All Clients (Platform Wide)' },
+                ...clients.map((c) => ({
+                  value: c.id,
+                  label: c.client_name || 'Client',
+                })),
+              ]}
+              className="min-w-[220px]"
+            />
           </div>
 
           {/* Date Selector */}

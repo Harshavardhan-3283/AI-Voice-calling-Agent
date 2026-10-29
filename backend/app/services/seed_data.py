@@ -1,10 +1,11 @@
 """
-Database bootstrap — schema only. No demo / mock data.
+Database helpers for tests / rare manual cleanup.
 
-Master-created clients and admin-created finance rates are the only business data.
-Automated-test fixtures and legacy mock seeds are purged on every startup.
+App startup must NEVER call purge_* — only Base.metadata.create_all / schema migrate.
+seed_database() is schema-only (no deletes).
 """
 from typing import Optional
+import logging
 
 from sqlalchemy.orm import Session
 from app.core.database import SessionLocal, Base, engine
@@ -22,7 +23,10 @@ from app.models.models import (
     WebhookEvent,
 )
 
-# Legacy seeded demo tenants + automated-test fixture IDs.
+logger = logging.getLogger(__name__)
+
+# Legacy seeded demo tenants + automated-test fixture IDs ONLY.
+# Do NOT include CLI-* — Master Creations assigns CLI-101, CLI-102, … to real clients.
 DEMO_ORG_IDS = (
     "org_agent_01",
     "org_aura_realty",
@@ -41,16 +45,11 @@ DEMO_ORG_IDS = (
     "b82b8abb-e91f-4d8a-9d78-019d6f034233",
 )
 
+# Name markers for disposable test fixtures only (substring match on org.name).
+# Keep this list narrow — broad markers previously deleted real clients.
 DEMO_ORG_NAME_MARKERS = (
     "test client",
     "iso tenant",
-    "apollo care",
-    "apollo super",
-    "devdoes",
-    "phani exports",
-    "gagan exports",
-    "asus",
-    "arunya",
 )
 
 # Mock admin accounts from older seeds (keep only env-bootstrapped admins).
@@ -98,6 +97,21 @@ def _delete_org_by_id(db: Session, org_id: str) -> bool:
         DncAuditLog,
     )
 
+    from app.models.models import (
+        ConversationMessage,
+        CallRecording,
+        CallOutcomeIntelligence,
+    )
+    # Delete grandchild rows tied to CallSession before deleting CallSession
+    try:
+        session_ids = [s[0] for s in db.query(CallSession.id).filter(CallSession.organization_id == org_id).all()]
+        if session_ids:
+            db.query(ConversationMessage).filter(ConversationMessage.call_session_id.in_(session_ids)).delete(synchronize_session=False)
+            db.query(CallRecording).filter(CallRecording.call_session_id.in_(session_ids)).delete(synchronize_session=False)
+            db.query(CallOutcomeIntelligence).filter(CallOutcomeIntelligence.call_session_id.in_(session_ids)).delete(synchronize_session=False)
+    except Exception:
+        pass
+
     child_models = (
         Invoice,
         AuditLog,
@@ -135,24 +149,19 @@ def _delete_org_by_id(db: Session, org_id: str) -> bool:
 
 
 def _collect_purge_ids(db: Session) -> list[str]:
+    """IDs safe to delete on startup — never Master Creations CLI-* tenants."""
     ids: set[str] = set(DEMO_ORG_IDS)
     for org in db.query(Organization).all():
         oid = org.id or ""
         name = (org.name or "").strip().lower()
+        # Explicit automated-test prefix only
         if oid.startswith("org_test_"):
             ids.add(oid)
+            continue
+        # Never purge real signup / Master Creations tenants
+        if oid.startswith("CLI-"):
+            continue
         if any(marker in name for marker in DEMO_ORG_NAME_MARKERS):
-            ids.add(oid)
-        if oid.startswith("CLI-CLI-"):
-            ids.add(oid)
-        if oid.startswith("CLI-") and oid[4:].isdigit():
-            try:
-                n = int(oid[4:])
-                if 109 <= n <= 200:
-                    ids.add(oid)
-            except ValueError:
-                pass
-        if name == "harsha":
             ids.add(oid)
     return sorted(ids)
 
@@ -257,27 +266,51 @@ def purge_mock_finance_and_platform_data(
                     db.delete(rate)
                     counts["finance_rates"] += 1
 
-        counts["invoices"] = db.query(Invoice).delete(synchronize_session=False)
-        # Orphan payment rows for deleted demo orgs / all leftover mock periods
+        # Only wipe invoices tied to known demo / missing orgs — never blast all invoices
+        for inv in db.query(Invoice).all():
+            org_id = inv.organization_id or ""
+            if (
+                org_id in DEMO_ORG_IDS
+                or org_id.startswith("org_test_")
+                or not db.query(Organization).filter(Organization.id == org_id).first()
+            ):
+                db.delete(inv)
+                counts["invoices"] += 1
+        # Orphan payment rows for deleted demo orgs / leftover mock periods
         for period in db.query(ClientPaymentPeriod).all():
             org_id = period.organization_id or ""
             if (
                 org_id in DEMO_ORG_IDS
                 or org_id.startswith("org_test_")
                 or org_id.startswith("org_kar_")
-                or (org_id.startswith("CLI-") and org_id[4:].isdigit() and 109 <= int(org_id[4:]) <= 200)
                 or not db.query(Organization).filter(Organization.id == org_id).first()
             ):
                 db.delete(period)
                 counts["payment_periods"] += 1
 
-        counts["audit_logs"] = db.query(AuditLog).delete(synchronize_session=False)
+        # Do not delete the entire audit log on every startup
+        for log in db.query(AuditLog).all():
+            org_id = getattr(log, "organization_id", None) or ""
+            if (
+                org_id in DEMO_ORG_IDS
+                or str(org_id).startswith("org_test_")
+                or (
+                    org_id
+                    and not db.query(Organization).filter(Organization.id == org_id).first()
+                )
+            ):
+                db.delete(log)
+                counts["audit_logs"] += 1
         # Jobs / webhooks tied to missing orgs
         for job in db.query(CallJob).all():
             if not db.query(Organization).filter(Organization.id == job.organization_id).first():
                 db.delete(job)
                 counts["call_jobs"] += 1
-        counts["webhook_events"] = db.query(WebhookEvent).delete(synchronize_session=False)
+        for ev in db.query(WebhookEvent).all():
+            org_id = getattr(ev, "organization_id", None) or ""
+            if org_id and not db.query(Organization).filter(Organization.id == org_id).first():
+                db.delete(ev)
+                counts["webhook_events"] += 1
 
         for admin_id in DEMO_ADMIN_IDS:
             n = db.query(AdminUser).filter(AdminUser.id == admin_id).delete(synchronize_session=False)
@@ -336,19 +369,18 @@ def ensure_test_organization(
 
 
 def seed_database():
-    """Ensure tables exist; purge legacy mock orgs and finance rates."""
+    """Ensure SQLAlchemy tables exist. Never deletes organizations, users, or CRM data.
+
+    Purge helpers in this module are opt-in only (manual CLI / tests) — they must
+    not run on API process start or uvicorn reload.
+    """
     Base.metadata.create_all(bind=engine)
-    db: Session = SessionLocal()
-    try:
-        purge_demo_organizations(db)
-        purge_mock_finance_and_platform_data(db)
-    except Exception:
-        db.rollback()
-    finally:
-        db.close()
+    logger.info("[seed] Schema ensured — no data purge on startup")
 
 
 if __name__ == "__main__":
-    n = purge_all_organizations()
-    f = purge_mock_finance_and_platform_data(wipe_all_finance_rates=True)
-    print(f"Clean slate: orgs={n}, finance/platform={f}")
+    print(
+        "Refusing automatic wipe. seed_database() only creates tables.\n"
+        "To purge demo fixtures intentionally, call purge_demo_organizations() "
+        "or purge_all_organizations() from a one-off script — never from app startup."
+    )

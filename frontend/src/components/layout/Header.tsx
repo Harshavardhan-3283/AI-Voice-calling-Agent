@@ -46,6 +46,7 @@ export const Header: React.FC<HeaderProps> = ({
   const used = Number(authUser?.minutes_used || 0);
   const remaining = authUser?.minutes_remaining;
   const quotaExhausted = Boolean(authUser?.quota_exhausted);
+  const subscriptionExpired = Boolean(authUser?.subscription_expired);
 
   // Initials for avatar
   const initials = (() => {
@@ -82,7 +83,11 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Middle: Calling minutes — subscription shows quota, PAYG shows usage only */}
       <div className="flex items-center justify-center gap-1.5 text-sm text-zinc-800 select-none">
-        {isSubscription && included > 0 ? (
+        {isSubscription && subscriptionExpired ? (
+          <span className="text-[10px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
+            Subscription expired — AI calling paused
+          </span>
+        ) : isSubscription && included > 0 ? (
           <>
             <span className="font-medium text-zinc-600">Plan minutes:</span>
             <span className={`font-bold font-mono ${quotaExhausted ? 'text-rose-600' : 'text-zinc-950'}`}>

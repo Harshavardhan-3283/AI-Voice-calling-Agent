@@ -21,6 +21,7 @@ import {
   AdminOverallCompanyItem,
   OverallDashboardStats,
 } from '../../types';
+import { SearchableSelect } from '../../components/ui/SearchableSelect';
 
 export const AdminOverallDashboardPage: React.FC = () => {
   const [data, setData] = useState<AdminOverallDashboardResponse | null>(null);
@@ -139,25 +140,24 @@ export const AdminOverallDashboardPage: React.FC = () => {
       </div>
 
       {/* Filter Row: Company Wise Filter + Status Filter + View Mode Switcher */}
-      <div className="bg-white rounded-xl border border-zinc-200 p-4 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          {/* Company Wise Filter */}
+          {/* Company Wise Filter — type to search in the same field */}
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
               <Building2 className="w-3.5 h-3.5 text-emerald-600" />
               Company:
             </span>
-            <select
+            <SearchableSelect
               value={selectedCompanyId}
-              onChange={(e) => setSelectedCompanyId(e.target.value)}
-              className="text-xs font-semibold bg-zinc-50 text-zinc-900 border border-zinc-200 rounded-lg px-3 py-2 focus:outline-hidden focus:ring-2 focus:ring-emerald-600 cursor-pointer"
-            >
-              {companies.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} {c.id !== 'ALL' ? `(${c.code || c.id})` : ''}
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedCompanyId}
+              placeholder="All Companies"
+              options={companies.map((c) => ({
+                value: c.id,
+                label: c.name || 'Company',
+              }))}
+              className="min-w-[200px]"
+            />
           </div>
 
           {/* Status Filter (Dropdown) */}

@@ -24,14 +24,9 @@ export const ConversationTranscript: React.FC<ConversationTranscriptProps> = ({
   return (
     <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-card space-y-4">
       <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-        <div>
-          <h3 className="text-sm font-semibold text-zinc-900 tracking-tight">
-            Conversation Transcript
-          </h3>
-          <p className="text-xs text-zinc-500">
-            Acoustic Telugu transcription with timestamp synchronization
-          </p>
-        </div>
+        <h3 className="text-sm font-semibold text-zinc-900 tracking-tight">
+          Conversation Transcript
+        </h3>
 
         <button
           onClick={() => setShowEnglishTranslation(!showEnglishTranslation)}
@@ -40,10 +35,10 @@ export const ConversationTranscript: React.FC<ConversationTranscriptProps> = ({
               ? 'bg-zinc-900 text-white border-zinc-900'
               : 'bg-zinc-100 text-zinc-700 border-zinc-200 hover:bg-zinc-200'
           }`}
-          title="Toggle English translation subtitles"
+          title="Toggle English translation"
         >
           <Languages className="w-3.5 h-3.5" />
-          <span>{showEnglishTranslation ? 'EN Translation: On' : 'EN Translation: Off'}</span>
+          <span>EN</span>
         </button>
       </div>
 

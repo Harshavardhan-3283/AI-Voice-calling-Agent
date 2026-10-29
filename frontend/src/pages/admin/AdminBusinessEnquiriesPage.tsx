@@ -234,7 +234,6 @@ export const AdminBusinessEnquiriesPage: React.FC<AdminBusinessEnquiriesPageProp
           <table className="w-full text-xs">
             <thead className="bg-zinc-50 border-b border-zinc-200 text-left text-zinc-500">
               <tr>
-                <th className="px-3 py-2.5 font-semibold">Enquiry ID</th>
                 <th className="px-3 py-2.5 font-semibold">Company</th>
                 <th className="px-3 py-2.5 font-semibold">Contact</th>
                 <th className="px-3 py-2.5 font-semibold">Mobile</th>
@@ -248,20 +247,19 @@ export const AdminBusinessEnquiriesPage: React.FC<AdminBusinessEnquiriesPageProp
             <tbody>
               {loading && enquiries.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-3 py-10 text-center text-zinc-400">
+                  <td colSpan={8} className="px-3 py-10 text-center text-zinc-400">
                     Loading enquiries…
                   </td>
                 </tr>
               ) : enquiries.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-3 py-10 text-center text-zinc-400">
+                  <td colSpan={8} className="px-3 py-10 text-center text-zinc-400">
                     No business enquiries found.
                   </td>
                 </tr>
               ) : (
                 enquiries.map((row) => (
                   <tr key={row.id} className="border-t border-zinc-100 hover:bg-zinc-50/80">
-                    <td className="px-3 py-2.5 font-mono text-[11px] text-zinc-700">{row.id}</td>
                     <td className="px-3 py-2.5 font-semibold text-zinc-900">{row.company_name}</td>
                     <td className="px-3 py-2.5 text-zinc-800">{row.contact_name}</td>
                     <td className="px-3 py-2.5 font-mono text-zinc-700">{row.mobile_number}</td>
@@ -334,7 +332,6 @@ export const AdminBusinessEnquiriesPage: React.FC<AdminBusinessEnquiriesPageProp
                   Enquiry detail
                 </div>
                 <h2 className="text-base font-bold text-zinc-900">{selected.company_name}</h2>
-                <p className="text-[11px] font-mono text-zinc-500 mt-0.5">{selected.id}</p>
               </div>
               <button
                 type="button"

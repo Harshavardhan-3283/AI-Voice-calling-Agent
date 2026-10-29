@@ -219,7 +219,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
 
   return (
     <div className="space-y-6 pb-12">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
             <Briefcase className="w-5 h-5 text-emerald-600" /> Projects

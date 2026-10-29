@@ -59,16 +59,6 @@ interface MasterClientsPageProps {
   onSwitchToWorkspace?: (clientId: string) => void;
 }
 
-/** Display code for a real org id — never remap to hardcoded mock CLI-101…108 tenants. */
-export const formatClientId = (id?: string | null): string => {
-  if (!id) return '—';
-  if (/^CLI-\d+$/i.test(id)) return id.toUpperCase();
-  if (/^CLI-/i.test(id)) return id.toUpperCase();
-  const clean = id.replace(/^(org_|cli_|client_)/i, '').replace(/[^a-zA-Z0-9]/g, '-').toUpperCase();
-  if (/^\d+$/.test(clean)) return `CLI-${clean}`;
-  return id.length <= 16 ? id.toUpperCase() : `CLI-${clean.slice(0, 8)}`;
-};
-
 export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
   const [clients, setClients] = useState<MasterClientItem[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
@@ -132,8 +122,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
   };
 
   const handleOpenDetails = async (client: MasterClientItem) => {
-    const formattedId = formatClientId(client.client_id || client.id);
-    setSelectedClientId(formattedId);
+    setSelectedClientId(client.id);
     setActiveDrawerView('view');
     setSaveSuccess(null);
 
@@ -147,7 +136,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
           ...data,
           client_info: {
             ...data.client_info,
-            client_id: formatClientId(data.client_info.client_id || client.id),
+            client_id: data.client_info.client_id || client.client_id || client.id,
             name: data.client_info.name || client.name || client.client_name,
             email: data.client_info.email || client.email,
             phone: data.client_info.phone || client.phone,
@@ -179,7 +168,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
       } else {
         setClientDetails({
           client_info: {
-            client_id: formattedId,
+            client_id: client.client_id || client.id,
             id: client.id,
             name: client.name || client.client_name || '',
             client_name: client.client_name || client.name || '',
@@ -284,7 +273,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
       await api.updateClientStatus(client.id, newStatus);
       setStatusModalClient(null);
       await fetchClients();
-      if (selectedClientId === formatClientId(client.client_id || client.id)) {
+      if (selectedClientId === client.id) {
         handleOpenDetails(client);
       }
     } catch (err) {
@@ -297,7 +286,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white p-4 md:p-5 rounded-2xl border border-zinc-200/90 shadow-xs">
+      <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-zinc-100 text-zinc-700 border border-zinc-200">
@@ -325,13 +314,13 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
       </div>
 
       {/* TOP FILTERS: Range (Monthly / Yearly) & Status (All / Active / Deactivated) */}
-      <div className="bg-white p-3.5 rounded-xl border border-zinc-200/90 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         {/* Search */}
         <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-md">
           <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Search by client ID, business name, business type..."
+            placeholder="Search by business name, business type..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-9 pr-4 py-1.5 bg-zinc-50 border border-zinc-200 rounded-lg text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900"
@@ -401,7 +390,6 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
           <table className="w-full text-left text-xs text-zinc-600 border-collapse">
             <thead className="sticky top-0 z-20 bg-zinc-100 border-b border-zinc-200 text-zinc-700 font-semibold uppercase tracking-wider text-[11px] shadow-2xs">
               <tr>
-                <th className="py-2.5 px-3 bg-zinc-100 whitespace-nowrap">Client ID</th>
                 <th className="py-2.5 px-3 bg-zinc-100 min-w-[200px]">Business Name</th>
                 <th className="py-2.5 px-3 bg-zinc-100 whitespace-nowrap">Business Type</th>
                 <th className="py-2.5 px-2.5 bg-zinc-100 text-right whitespace-nowrap">Total Calls</th>
@@ -416,31 +404,23 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
             <tbody className="divide-y divide-zinc-100 font-sans">
               {loading ? (
                 <tr>
-                  <td colSpan={10} className="py-16 text-center text-zinc-400 text-xs">
+                  <td colSpan={9} className="py-16 text-center text-zinc-400 text-xs">
                     <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-zinc-500" />
                     Loading clients...
                   </td>
                 </tr>
               ) : clients.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-16 text-center text-zinc-400 text-xs">
+                  <td colSpan={9} className="py-16 text-center text-zinc-400 text-xs">
                     No clients found matching filter criteria.
                   </td>
                 </tr>
               ) : (
                 clients.map((client) => {
                   const isActive = client.status === 'Active' || client.raw_status === 'ACTIVE' || client.status === 'ACTIVE';
-                  const formattedId = formatClientId(client.client_id || client.id);
 
                   return (
                     <tr key={client.id} className="hover:bg-zinc-50/80 transition">
-                      {/* Client ID (Code Format Badge) */}
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span className="font-mono font-bold text-zinc-900 bg-zinc-100 border border-zinc-200/90 px-2 py-0.5 rounded text-[11px] inline-block tracking-tight">
-                          {formattedId}
-                        </span>
-                      </td>
-
                       {/* Business Name */}
                       <td className="py-2.5 px-3 font-semibold text-zinc-900 min-w-[200px]">
                         {client.business_name}
@@ -536,9 +516,6 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
             <div className="p-5 border-b border-zinc-200 flex items-center justify-between bg-zinc-50">
               <div>
                 <div className="flex items-center gap-2 mb-1">
-                  <span className="font-mono text-xs font-bold text-zinc-900 bg-zinc-200/80 px-2 py-0.5 rounded border border-zinc-300">
-                    {clientDetails?.client_info.client_id || selectedClientId}
-                  </span>
                   <span
                     className={`text-[10px] px-2.5 py-0.5 rounded-full font-semibold ${
                       clientDetails?.client_info.status === 'Active' || clientDetails?.client_info.raw_status === 'ACTIVE'
@@ -578,9 +555,6 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
                         <User className="w-4 h-4 text-zinc-600" />
                         <span>Primary Contact & Client Profile</span>
                       </h3>
-                      <span className="text-[11px] font-mono text-zinc-500">
-                        {clientDetails.client_info.client_id}
-                      </span>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">

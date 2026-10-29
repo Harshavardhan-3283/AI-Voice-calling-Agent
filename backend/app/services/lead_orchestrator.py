@@ -286,12 +286,17 @@ class LeadOrchestrator:
         )
 
         # 5b. Auto-Calling / Retry Scheduling (Busy, Not Answered, Call Failed, Connection Issue)
-        from app.models.models import CallingSettings, CallJob
+        # Platform policy: always on for every org, fixed 60-minute delay.
+        from app.core.calling_policy import (
+            AUTO_RETRY_DELAY_MINUTES,
+            AUTO_RETRY_FAILED_ATTEMPTS,
+            AUTO_RETRY_MAX_ATTEMPTS,
+        )
+        from app.models.models import CallJob
 
-        c_settings = db_sql.query(CallingSettings).filter(CallingSettings.organization_id == org_id).first()
-        auto_enabled = bool(c_settings and c_settings.auto_call_failed_attempts)
-        delay_mins = int(c_settings.retry_delay_minutes) if c_settings else 10
-        max_retries = int(c_settings.max_retry_attempts) if c_settings else 3
+        auto_enabled = AUTO_RETRY_FAILED_ATTEMPTS
+        delay_mins = AUTO_RETRY_DELAY_MINUTES
+        max_retries = AUTO_RETRY_MAX_ATTEMPTS
 
         is_retryable = self._is_retryable_outcome(outcome_code, status_label)
 

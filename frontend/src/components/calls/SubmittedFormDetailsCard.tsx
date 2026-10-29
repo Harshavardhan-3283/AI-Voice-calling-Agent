@@ -7,18 +7,6 @@ interface SubmittedFormDetailsCardProps {
   callSource?: string;
 }
 
-function formatLabel(key: string) {
-  return key
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
-function formatValue(value: unknown): string {
-  if (value == null || value === '') return '—';
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
-}
-
 /**
  * Replaces AI Summary / Conversation Intelligence for Instant Auto & Manual calls.
  * Shows the enquiry / dialer form fields that triggered the call.
@@ -28,18 +16,6 @@ export const SubmittedFormDetailsCard: React.FC<SubmittedFormDetailsCardProps> =
   callSource,
 }) => {
   const isAuto = (callSource || form?.call_source || '').toUpperCase() === 'INSTANT_AUTO';
-  const extraEntries = Object.entries(form?.form_data || {}).filter(([key]) => {
-    const skip = new Set([
-      'city',
-      'requirement',
-      'inquiry',
-      'notes',
-      'target_goal',
-      'preferred_voice',
-      'dialect',
-    ]);
-    return !skip.has(key);
-  });
 
   return (
     <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-card space-y-4">
@@ -140,27 +116,6 @@ export const SubmittedFormDetailsCard: React.FC<SubmittedFormDetailsCardProps> =
               >
                 {form.source_url}
               </a>
-            </div>
-          )}
-
-          {extraEntries.length > 0 && (
-            <div className="space-y-2">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                Additional form fields
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {extraEntries.map(([key, value]) => (
-                  <div
-                    key={key}
-                    className="flex justify-between gap-3 px-3 py-2 rounded-lg border border-zinc-100 bg-white text-xs"
-                  >
-                    <span className="text-zinc-500 shrink-0">{formatLabel(key)}</span>
-                    <span className="font-medium text-zinc-900 text-right break-all">
-                      {formatValue(value)}
-                    </span>
-                  </div>
-                ))}
-              </div>
             </div>
           )}
 

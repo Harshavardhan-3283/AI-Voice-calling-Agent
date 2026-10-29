@@ -6,14 +6,12 @@ import {
   Check,
   CheckCircle2,
   ChevronRight,
-  ClipboardList,
   Copy,
   GraduationCap,
   Link2,
   ListChecks,
   Loader2,
   MapPin,
-  Phone,
   Plus,
   Power,
   Save,
@@ -141,18 +139,6 @@ export const TrainingRoomPage = () => {
 
   const activeProjectId = info?.project?.id || getSelectedProjectId();
   const enabledFields = collectFields.filter((f) => f.enabled);
-
-  const completion = useMemo(() => {
-    const checks = [
-      { id: 'name', tab: 'profile' as TabKey, label: 'Project name', done: Boolean(projectName.trim()) },
-      { id: 'desc', tab: 'profile' as TabKey, label: 'Project description (20+ chars)', done: description.trim().length >= 20 },
-      { id: 'loc', tab: 'profile' as TabKey, label: 'Location or category', done: Boolean(location.trim() || details.category?.trim()) },
-      { id: 'leads', tab: 'leads' as TabKey, label: enabledFields.length > 0 ? `Lead capture fields (${enabledFields.length} active)` : 'Lead capture fields', done: true },
-      { id: 'agent', tab: 'concept' as TabKey, label: 'AI voice agent name', done: Boolean(agentName.trim()) },
-      { id: 'concept', tab: 'concept' as TabKey, label: 'AI speaking concept (40+ chars)', done: concept.trim().length >= 40 },
-    ];
-    return { checks, pct: Math.round((checks.filter((c) => c.done).length / checks.length) * 100) };
-  }, [projectName, agentName, description, location, details, enabledFields, concept]);
 
   const patchField = (key: string, patch: Partial<LeadCollectField>) =>
     setCollectFields((prev) => prev.map((f) => (f.key === key ? { ...f, ...patch } : f)));
@@ -392,10 +378,8 @@ export const TrainingRoomPage = () => {
       </div>
       )}
 
-      {/* Main Two-Column Layout */}
-      <div className="grid lg:grid-cols-[1fr_310px] gap-6 items-start">
-        {/* Left Column: Active Tab Content */}
-        <div className="space-y-5 min-w-0">
+      {/* Main content */}
+      <div className="space-y-5 min-w-0 max-w-4xl">
 
           {/* TAB 1: PROJECT PROFILE (platform step1) */}
           {activeTab === 'profile' && canAccessTrainingStep('step1', authUser) && (
@@ -449,21 +433,6 @@ export const TrainingRoomPage = () => {
                         value={location}
                         onChange={(e) => setLocation(e.target.value)}
                         placeholder="e.g. Kokapet, Hyderabad"
-                        className={`${inputCls} pl-9`}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Receiving Phone Number (Incoming calls land here)
-                    </label>
-                    <div className="relative">
-                      <Phone size={15} className="absolute left-3 top-3 text-slate-400" />
-                      <input
-                        value={receiving}
-                        onChange={(e) => setReceiving(e.target.value)}
-                        placeholder="+91 98765 43210"
                         className={`${inputCls} pl-9`}
                       />
                     </div>
@@ -874,84 +843,6 @@ export const TrainingRoomPage = () => {
             </div>
           )}
 
-        </div>
-
-        {/* Right Column: Training Readiness & Call Summary */}
-        <div className="space-y-4 lg:sticky lg:top-6">
-          {/* Readiness Card */}
-          <div className="bg-slate-900 text-white rounded-2xl p-5 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                Training Readiness
-              </span>
-              <span className="text-xs font-bold text-emerald-400">
-                {completion.pct}%
-              </span>
-            </div>
-
-            <div className="mt-2.5 h-2 rounded-full bg-white/10 overflow-hidden">
-              <div
-                className="h-full bg-emerald-500 rounded-full transition-all duration-500"
-                style={{ width: `${completion.pct}%` }}
-              />
-            </div>
-
-            <div className="mt-4 space-y-2">
-              {completion.checks.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setActiveTab(c.tab)}
-                  className="w-full flex items-center justify-between text-left text-xs py-1 group transition"
-                >
-                  <span className="flex items-center gap-2 truncate">
-                    <CheckCircle2
-                      size={14}
-                      className={c.done ? 'text-emerald-400 shrink-0' : 'text-white/20 shrink-0'}
-                    />
-                    <span className={c.done ? 'text-slate-200' : 'text-slate-400 group-hover:text-white'}>
-                      {c.label}
-                    </span>
-                  </span>
-                  <ChevronRight size={12} className="text-white/30 group-hover:text-white shrink-0" />
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Active Call Lead Summary Card */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <ClipboardList size={14} className="text-emerald-600" />
-                AI Will Collect
-              </h3>
-              <span className="text-[11px] font-semibold text-emerald-600">
-                {enabledFields.length} tags
-              </span>
-            </div>
-
-            {enabledFields.length === 0 ? (
-              <p className="text-xs text-slate-400">
-                No lead tags active. Switch to the <b>Lead Capture</b> tab to enable details.
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {enabledFields.map((f) => (
-                  <span
-                    key={f.key}
-                    className="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80"
-                  >
-                    {f.label} *
-                  </span>
-                ))}
-              </div>
-            )}
-            <p className="text-[10px] text-slate-400 pt-1 border-t border-slate-100">
-              * Required to collect conversationally on every call.
-            </p>
-          </div>
-        </div>
       </div>
     </div>
   );

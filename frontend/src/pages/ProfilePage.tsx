@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  UserRound,
   Building2,
   Mail,
   Phone,
@@ -10,7 +9,6 @@ import {
   RefreshCw,
   CheckCircle2,
   AlertCircle,
-  Clock,
   Eye,
   EyeOff,
 } from 'lucide-react';
@@ -58,6 +56,8 @@ export const ProfilePage: React.FC = () => {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [pwdLoading, setPwdLoading] = useState(false);
   const [pwdMsg, setPwdMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [googleLinkLoading, setGoogleLinkLoading] = useState(false);
+  const [googleLinkMsg, setGoogleLinkMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const loadProfile = async () => {
     setLoading(true);
@@ -79,7 +79,49 @@ export const ProfilePage: React.FC = () => {
 
   useEffect(() => {
     loadProfile();
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('google_linked') === '1') {
+        setGoogleLinkMsg({ type: 'ok', text: 'Google account linked successfully.' });
+        sp.delete('google_linked');
+        const next = `${window.location.pathname}${sp.toString() ? `?${sp}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', next);
+      }
+      const gErr = sp.get('google_error');
+      if (gErr) {
+        const messages: Record<string, string> = {
+          cancelled: 'Google linking was cancelled.',
+          email_mismatch: 'Google email must match your account email to link.',
+          email_conflict: 'This Google account is already linked elsewhere.',
+          account_exists: 'Could not link Google to this account.',
+          auth_failed: 'Google linking failed. Please try again.',
+          not_configured: 'Google sign-in is not configured on the server.',
+        };
+        setGoogleLinkMsg({ type: 'err', text: messages[gErr] || messages.auth_failed });
+        sp.delete('google_error');
+        const next = `${window.location.pathname}${sp.toString() ? `?${sp}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', next);
+      }
+    } catch {
+      /* ignore */
+    }
   }, []);
+
+  const handleLinkGoogle = async () => {
+    setGoogleLinkMsg(null);
+    setGoogleLinkLoading(true);
+    try {
+      const returnTo = `${window.location.origin}/profile`;
+      const res = await api.googleLinkStart(returnTo);
+      if (!res?.authorize_url) {
+        throw new Error('Google linking is unavailable.');
+      }
+      window.location.href = res.authorize_url;
+    } catch (err: any) {
+      setGoogleLinkMsg({ type: 'err', text: err?.message || 'Could not start Google linking.' });
+      setGoogleLinkLoading(false);
+    }
+  };
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,25 +167,18 @@ export const ProfilePage: React.FC = () => {
   return (
     <div className="space-y-4 pb-12 max-w-5xl">
       {/* Header */}
-      <div className="flex items-center justify-between bg-white px-4 py-3 rounded-xl border border-zinc-200/80 shadow-subtle">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-zinc-100 flex items-center justify-center font-bold">
-            <UserRound className="w-3.5 h-3.5 text-zinc-700" />
-          </div>
-          <div>
-            <h2 className="text-xs font-bold text-zinc-950 tracking-tight">
-              Client Profile
-            </h2>
-            <p className="text-[11px] text-zinc-500">
-              Your account and business details for this CRM portal
-            </p>
-          </div>
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight text-zinc-950">Client Profile</h2>
+          <p className="text-xs text-zinc-600 mt-0.5">
+            Your account and business details for this CRM portal
+          </p>
         </div>
         <button
           type="button"
           onClick={loadProfile}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-medium transition disabled:opacity-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-800 text-xs font-medium transition disabled:opacity-50 cursor-pointer self-start"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           Refresh
@@ -194,6 +229,40 @@ export const ProfilePage: React.FC = () => {
               {user?.organization_name || org?.name || '—'}
             </p>
           </div>
+          <div className="sm:col-span-2 pt-1 border-t border-zinc-100">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
+              Google sign-in
+            </p>
+            {googleLinkMsg && (
+              <div
+                className={`mb-2 text-[11px] rounded-lg px-2.5 py-2 border ${
+                  googleLinkMsg.type === 'ok'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-red-50 border-red-200 text-red-800'
+                }`}
+              >
+                {googleLinkMsg.text}
+              </div>
+            )}
+            {user?.google_linked ? (
+              <p className="text-xs text-emerald-800 font-medium flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Google account linked
+              </p>
+            ) : (
+              <button
+                type="button"
+                onClick={handleLinkGoogle}
+                disabled={googleLinkLoading}
+                className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-semibold text-zinc-800 transition disabled:opacity-60 cursor-pointer"
+              >
+                {googleLinkLoading ? 'Redirecting to Google…' : 'Link Google account'}
+              </button>
+            )}
+            <p className="text-[10px] text-zinc-500 mt-1.5">
+              Linking requires the same verified Google email as this account. It never grants admin access.
+            </p>
+          </div>
         </div>
       </div>
 
@@ -230,11 +299,6 @@ export const ProfilePage: React.FC = () => {
               value={org.contact_phone}
               icon={<Phone className="w-3 h-3 text-zinc-400" />}
             />
-            <ProfileField
-              label="AI calling number"
-              value={org.receiving_phone_number}
-              icon={<Phone className="w-3 h-3 text-zinc-400" />}
-            />
             <div className="sm:col-span-2">
               <ProfileField
                 label="Address"
@@ -242,17 +306,6 @@ export const ProfilePage: React.FC = () => {
                 icon={<MapPin className="w-3 h-3 text-zinc-400" />}
               />
             </div>
-            <ProfileField
-              label="Business hours"
-              value={
-                org.business_hours_start && org.business_hours_end
-                  ? `${org.business_hours_start} – ${org.business_hours_end}${
-                      org.timezone ? ` (${org.timezone})` : ''
-                    }`
-                  : org.timezone || null
-              }
-              icon={<Clock className="w-3 h-3 text-zinc-400" />}
-            />
             <ProfileField
               label="Account status"
               value={org.status === 'ACTIVE' ? 'Active' : org.status || '—'}

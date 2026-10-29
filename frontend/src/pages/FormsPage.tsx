@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Globe,
   Key,
   Copy,
   Check,
@@ -128,19 +127,18 @@ export const FormsPage: React.FC<FormsPageProps> = () => {
 
   return (
     <div className="space-y-6 max-w-4xl">
-      <div className="bg-white p-6 rounded-2xl border border-zinc-200 shadow-xs">
-        <div className="flex items-center gap-2 mb-1">
-          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200">
-            Website Forms
-          </span>
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200">
+              Website Forms
+            </span>
+          </div>
+          <h1 className="text-xl font-bold text-zinc-900 tracking-tight">Form integration</h1>
+          <p className="text-xs text-zinc-600 mt-0.5">
+            Server-issued API key for your organization only — no mock or shared keys.
+          </p>
         </div>
-        <h1 className="text-xl font-bold text-zinc-900 tracking-tight flex items-center gap-2">
-          <Globe className="w-5 h-5" />
-          Form integration
-        </h1>
-        <p className="text-xs text-zinc-500 mt-0.5">
-          Server-issued API key for your organization only — no mock or shared keys.
-        </p>
       </div>
 
       {error && (

@@ -1,7 +1,6 @@
 import React from 'react';
-import { Building2, KeyRound, Sliders } from 'lucide-react';
+import { Building2, KeyRound } from 'lucide-react';
 import { FollowUpSettingsSection } from '../components/settings/FollowUpSettingsSection';
-import { CallingSettingsSection } from '../components/settings/CallingSettingsSection';
 import { getAuthUser } from '../services/authContext';
 import { canUseWebsiteIntegrations } from '../services/platformAccess';
 
@@ -12,24 +11,15 @@ export const SettingsPage: React.FC = () => {
 
   return (
     <div className="space-y-4 pb-12 max-w-5xl">
-      <div className="flex items-center justify-between bg-white px-4 py-3 rounded-xl border border-zinc-200/80 shadow-subtle">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold shadow-2xs">
-            <Sliders className="w-3.5 h-3.5 text-emerald-600" />
-          </div>
-          <div>
-            <h2 className="text-xs font-bold text-zinc-950 tracking-tight">
-              Calling &amp; Follow-up Settings
-            </h2>
-            <p className="text-[11px] text-zinc-500">
-              Configure automated retry schedules
-              {whatsappOn ? ', and WhatsApp post-call follow-ups' : ''}
-            </p>
-          </div>
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight text-zinc-950">Follow-up Settings</h2>
+          <p className="text-xs text-zinc-600 mt-0.5">
+            Busy, not answered, failed, and connection-issue calls retry automatically after 1 hour
+            {whatsappOn ? '. Configure WhatsApp post-call follow-ups below' : ''}
+          </p>
         </div>
       </div>
-
-      <CallingSettingsSection />
 
       {/* Post-Call WhatsApp Follow-up */}
       {whatsappOn ? (

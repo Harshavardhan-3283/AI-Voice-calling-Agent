@@ -230,7 +230,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
   return (
     <div className="space-y-6 pb-12">
       {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-subtle">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight">
             Leads & Voice Calling Attempts

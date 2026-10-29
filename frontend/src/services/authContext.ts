@@ -27,6 +27,8 @@ export interface AuthUser {
   avatar_url?: string | null;
   phone?: string;
   status?: string;
+  /** True when this client user has a linked Google identity (sub+issuer). */
+  google_linked?: boolean;
   is_super_admin?: boolean;
   client_role_id?: string | null;
   client_role_name?: string | null;
@@ -43,6 +45,14 @@ export interface AuthUser {
   minutes_used?: number;
   minutes_remaining?: number | null;
   quota_exhausted?: boolean;
+  /** ISO start of current 30-day AI-calling window (subscription clients). */
+  subscription_activated_at?: string | null;
+  /** ISO end of current 30-day AI-calling window. */
+  subscription_expires_at?: string | null;
+  /** True when 30-day window ended — inbound/outbound AI calling blocked; CRM stays open. */
+  subscription_expired?: boolean;
+  subscription_days_remaining?: number | null;
+  subscription_validity_days?: number;
   platform_permissions?: import('../types').PlatformPermissions | null;
 }
 

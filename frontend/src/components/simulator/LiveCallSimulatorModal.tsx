@@ -226,8 +226,8 @@ export const LiveCallSimulatorModal: React.FC<LiveCallSimulatorModalProps> = ({
             </div>
           </div>
 
-          <div className="text-xs text-zinc-400 font-mono">
-            {callState.call_code || 'IDLE'}
+          <div className="text-xs text-zinc-400 font-mono uppercase tracking-wider">
+            {callState.stage || 'IDLE'}
           </div>
         </div>
 

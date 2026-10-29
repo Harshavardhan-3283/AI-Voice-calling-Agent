@@ -468,7 +468,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
 
   return (
     <div className="space-y-6 pb-12">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div>
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
             <PhoneCall className="w-5 h-5 text-emerald-600" />
@@ -488,7 +488,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
         </div>
 
       {/* Filter bar — search left, filters right */}
-      <div className="bg-white border border-zinc-200/80 rounded-xl p-4 shadow-sm space-y-3">
+      <div className="space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
           <div className="relative flex-1 min-w-0 max-w-xs">
             <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />

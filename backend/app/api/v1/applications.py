@@ -362,34 +362,45 @@ async def submit_website_form(
     db.commit()
 
     call_res: Dict[str, Any] = {}
+    calling_blocked: Optional[str] = None
     if payload.auto_call:
-        lead_notes = f"Submitted {payload.form_name}. " + " ".join(
-            [f"{k}: {v}" for k, v in (payload.form_data or {}).items()]
-        )
-        call_res = await lead_orchestrator.execute_instant_lead_call(
-            db_sql=db,
-            name=payload.customer_name,
-            phone=clean_phone,
-            email=payload.email,
-            city=(payload.form_data or {}).get("city", "Hyderabad"),
-            lead_context=lead_notes,
-            target_goal="Book Site Visit",
-            voice_speaker="pavithra",
-            dialect="Telugu (Standard)",
-            organization_id=org_id,
-            project_id=resolved_project_id,
-            source=platform,
-            call_source="INSTANT_AUTO",
-            direction="OUTBOUND",
-            platform_source=platform,
-            form_submission_id=app_id,
-            idempotency_key=f"call_{event_id}",
-            book_appointment=True,
-        )
-        if call_res.get("call_id"):
-            new_app.call_session_id = call_res["call_id"]
-            new_app.call_outcome = call_res.get("outcome", "APPOINTMENT_BOOKED")
-            new_app.ai_call_status = "COMPLETED"
+        from app.services.plan_quota_service import assert_org_can_place_calls
+
+        # Persist the form lead always; block only the outbound AI dial when expired/exhausted.
+        try:
+            assert_org_can_place_calls(db, matched_org)
+            lead_notes = f"Submitted {payload.form_name}. " + " ".join(
+                [f"{k}: {v}" for k, v in (payload.form_data or {}).items()]
+            )
+            call_res = await lead_orchestrator.execute_instant_lead_call(
+                db_sql=db,
+                name=payload.customer_name,
+                phone=clean_phone,
+                email=payload.email,
+                city=(payload.form_data or {}).get("city", "Hyderabad"),
+                lead_context=lead_notes,
+                target_goal="Book Site Visit",
+                voice_speaker="pavithra",
+                dialect="Telugu (Standard)",
+                organization_id=org_id,
+                project_id=resolved_project_id,
+                source=platform,
+                call_source="INSTANT_AUTO",
+                direction="OUTBOUND",
+                platform_source=platform,
+                form_submission_id=app_id,
+                idempotency_key=f"call_{event_id}",
+                book_appointment=True,
+            )
+            if call_res.get("call_id"):
+                new_app.call_session_id = call_res["call_id"]
+                new_app.call_outcome = call_res.get("outcome", "APPOINTMENT_BOOKED")
+                new_app.ai_call_status = "COMPLETED"
+                db.commit()
+        except HTTPException as he:
+            calling_blocked = str(he.detail)
+            new_app.ai_call_status = "BLOCKED"
+            new_app.call_outcome = "SUBSCRIPTION_BLOCKED"
             db.commit()
 
     return {
@@ -406,10 +417,16 @@ async def submit_website_form(
         "call_code": call_res.get("call_code"),
         "appointment_id": call_res.get("appointment_id"),
         "appointment_time": call_res.get("appointment_time"),
+        "calling_blocked": bool(calling_blocked),
+        "calling_block_reason": calling_blocked,
         "message": (
-            f"Website form received for {payload.customer_name}. Instant Auto call triggered."
-            if payload.auto_call
-            else f"Website form received for {payload.customer_name}. Lead saved (auto_call disabled)."
+            f"Website form received for {payload.customer_name}. AI call blocked: {calling_blocked}"
+            if calling_blocked
+            else (
+                f"Website form received for {payload.customer_name}. Instant Auto call triggered."
+                if payload.auto_call
+                else f"Website form received for {payload.customer_name}. Lead saved (auto_call disabled)."
+            )
         ),
     }
 

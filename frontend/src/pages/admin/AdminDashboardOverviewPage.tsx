@@ -4,10 +4,9 @@ import {
   PhoneCall,
   IndianRupee,
   CheckCircle2,
-  PhoneOff,
+  Clock,
   RefreshCw,
   ArrowRight,
-  ShieldCheck
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { AdminDashboardOverviewData } from '../../types';
@@ -45,33 +44,34 @@ export const AdminDashboardOverviewPage: React.FC<AdminDashboardOverviewPageProp
   }, []);
 
   const kpis = data?.top_kpis;
+  const callingMinutes =
+    kpis?.total_calling_minutes ?? data?.usage_overview?.total_calling_minutes ?? 0;
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
       {/* Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-zinc-900 border border-zinc-800 rounded-2xl p-6 text-white shadow-sm">
+      <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200">
               Operations Control
             </span>
-            <span className="text-xs text-zinc-400 font-mono">Company Admin</span>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">
+          <h1 className="text-xl font-bold tracking-tight text-zinc-950">
             AI Voice Calling Platform Dashboard
           </h1>
-          <p className="text-xs text-zinc-300 mt-1 max-w-2xl">
+          <p className="text-xs text-zinc-600 mt-0.5 max-w-2xl">
             Internal executive dashboard for client account management, autonomous calling telemetry, and billing overview.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 self-start">
           <button
             onClick={fetchOverview}
             disabled={loading}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-xl text-xs font-medium border border-zinc-700 transition"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-zinc-50 text-zinc-700 rounded-lg text-xs font-medium border border-zinc-200 transition"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-emerald-400' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-emerald-600' : ''}`} />
             <span>Refresh</span>
           </button>
         </div>
@@ -90,7 +90,7 @@ export const AdminDashboardOverviewPage: React.FC<AdminDashboardOverviewPageProp
         {/* 1. Total Clients */}
         <div
           onClick={() => onNavigateToSection('master-clients')}
-          className="bg-white p-5 rounded-2xl border border-zinc-200/90 shadow-xs hover:border-zinc-400 transition cursor-pointer flex flex-col justify-between"
+          className="hover:border-zinc-400 transition cursor-pointer flex flex-col justify-between"
         >
           <div className="flex items-center justify-between text-zinc-500 mb-3">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
@@ -112,7 +112,7 @@ export const AdminDashboardOverviewPage: React.FC<AdminDashboardOverviewPageProp
         {/* 2. Active Clients */}
         <div
           onClick={() => onNavigateToSection('master-clients')}
-          className="bg-white p-5 rounded-2xl border border-zinc-200/90 shadow-xs hover:border-emerald-300 transition cursor-pointer flex flex-col justify-between"
+          className="hover:border-emerald-300 transition cursor-pointer flex flex-col justify-between"
         >
           <div className="flex items-center justify-between text-emerald-600 mb-3">
             <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
@@ -131,32 +131,10 @@ export const AdminDashboardOverviewPage: React.FC<AdminDashboardOverviewPageProp
           </div>
         </div>
 
-        {/* 3. Deactivated Clients */}
-        <div
-          onClick={() => onNavigateToSection('master-clients')}
-          className="bg-white p-5 rounded-2xl border border-zinc-200/90 shadow-xs hover:border-zinc-400 transition cursor-pointer flex flex-col justify-between"
-        >
-          <div className="flex items-center justify-between text-zinc-500 mb-3">
-            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
-              Deactivated Clients
-            </span>
-            <div className="w-8 h-8 rounded-xl bg-zinc-100 flex items-center justify-center text-zinc-500">
-              <PhoneOff className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-3xl font-bold text-zinc-600 tracking-tight">
-            {loading ? '—' : kpis?.deactivated_clients ?? 0}
-          </div>
-          <div className="text-xs text-zinc-400 mt-2 flex items-center justify-between">
-            <span>Preserved data</span>
-            <ArrowRight className="w-3.5 h-3.5 text-zinc-300" />
-          </div>
-        </div>
-
-        {/* 4. Total AI Calls */}
+        {/* 3. Total AI Calls */}
         <div
           onClick={() => onNavigateToSection('revision-billing')}
-          className="bg-white p-5 rounded-2xl border border-zinc-200/90 shadow-xs hover:border-emerald-300 transition cursor-pointer flex flex-col justify-between"
+          className="hover:border-emerald-300 transition cursor-pointer flex flex-col justify-between"
         >
           <div className="flex items-center justify-between text-emerald-600 mb-3">
             <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
@@ -175,14 +153,36 @@ export const AdminDashboardOverviewPage: React.FC<AdminDashboardOverviewPageProp
           </div>
         </div>
 
-        {/* 5. Current Billing */}
+        {/* 4. Total Calling Minutes */}
+        <div
+          onClick={() => onNavigateToSection('revision-billing')}
+          className="hover:border-zinc-400 transition cursor-pointer flex flex-col justify-between"
+        >
+          <div className="flex items-center justify-between text-zinc-500 mb-3">
+            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+              Total Calling Minutes
+            </span>
+            <div className="w-8 h-8 rounded-xl bg-zinc-100 flex items-center justify-center text-zinc-700">
+              <Clock className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="text-3xl font-bold text-zinc-900 tracking-tight">
+            {loading ? '—' : `${Number(callingMinutes).toLocaleString('en-IN')}m`}
+          </div>
+          <div className="text-xs text-zinc-500 mt-2 flex items-center justify-between">
+            <span>Conversation time</span>
+            <ArrowRight className="w-3.5 h-3.5 text-zinc-400" />
+          </div>
+        </div>
+
+        {/* 5. Overall Billing */}
         <div
           onClick={() => onNavigateToSection('revision-billing')}
           className="bg-white p-5 rounded-2xl border border-emerald-200 shadow-xs hover:border-emerald-400 bg-emerald-50/20 transition cursor-pointer flex flex-col justify-between"
         >
           <div className="flex items-center justify-between text-emerald-800 mb-3">
             <span className="text-xs font-semibold uppercase tracking-wider">
-              Current Billing
+              Overall Billing
             </span>
             <div className="w-8 h-8 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-800">
               <IndianRupee className="w-4 h-4" />
@@ -198,47 +198,6 @@ export const AdminDashboardOverviewPage: React.FC<AdminDashboardOverviewPageProp
         </div>
       </div>
 
-      {/* Quick Navigation Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
-        <div
-          onClick={() => onNavigateToSection('master-clients')}
-          className="p-5 bg-white rounded-2xl border border-zinc-200 hover:border-zinc-400 transition cursor-pointer shadow-xs space-y-2"
-        >
-          <div className="text-xs font-bold text-zinc-900 flex items-center justify-between">
-            <span>Master → Clients</span>
-            <ArrowRight className="w-4 h-4 text-zinc-400" />
-          </div>
-          <p className="text-xs text-zinc-500">
-            View 12-column client table, toggle active/deactivated status, and inspect individual client usage metrics.
-          </p>
-        </div>
-
-        <div
-          onClick={() => onNavigateToSection('master-creations')}
-          className="p-5 bg-white rounded-2xl border border-zinc-200 hover:border-zinc-400 transition cursor-pointer shadow-xs space-y-2"
-        >
-          <div className="text-xs font-bold text-zinc-900 flex items-center justify-between">
-            <span>Master → Master Creations</span>
-            <ArrowRight className="w-4 h-4 text-zinc-400" />
-          </div>
-          <p className="text-xs text-zinc-500">
-            Onboard clients with business details, rate, and platform permissions (projects, users, calling minutes). Email is the portal login; share the one-time password after create.
-          </p>
-        </div>
-
-        <div
-          onClick={() => onNavigateToSection('revision-billing')}
-          className="p-5 bg-white rounded-2xl border border-zinc-200 hover:border-zinc-400 transition cursor-pointer shadow-xs space-y-2"
-        >
-          <div className="text-xs font-bold text-zinc-900 flex items-center justify-between">
-            <span>Revision & Billing</span>
-            <ArrowRight className="w-4 h-4 text-zinc-400" />
-          </div>
-          <p className="text-xs text-zinc-500">
-            Switch clients from the dropdown to view call usage like the client Calls page, with read-only payment status.
-          </p>
-        </div>
-      </div>
     </div>
   );
 };

@@ -13,7 +13,6 @@ import {
   ChevronDown,
   FolderOpen,
   GraduationCap,
-  LogIn,
   LogOut,
   LayoutGrid,
   Inbox,
@@ -39,6 +38,7 @@ import {
   isAdminAuthenticated,
 } from './services/adminAuth';
 import { api } from './services/api';
+import { useVisitEpoch } from './hooks/useVisitEpoch';
 
 const VALID_ADMIN_PAGES = [
   'dashboard',
@@ -54,6 +54,7 @@ const VALID_ADMIN_PAGES = [
 ];
 
 export function CompanyAdminApp() {
+  const visitEpoch = useVisitEpoch();
   const getInitialAdminPage = (): string => {
     try {
       const hash = window.location.hash.replace('#', '');
@@ -640,19 +641,6 @@ export function CompanyAdminApp() {
             )}
           </button>
 
-          {/* Quick link to Client Portal Login */}
-          <a
-            href="/login"
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium text-emerald-400 hover:text-emerald-300 hover:bg-emerald-950/40 border border-emerald-500/20 transition mt-2 ${
-              isSidebarCollapsed ? 'justify-center px-0' : ''
-            }`}
-            title="Open Client Portal Login"
-          >
-            <LogIn className="w-4 h-4 shrink-0" />
-            {!isSidebarCollapsed && (
-              <span className="truncate flex-1 text-left font-semibold">Client Portal Login ➔</span>
-            )}
-          </a>
         </div>
 
         {/* Footer — profile gear opens profile only (no Settings nav item) */}
@@ -737,8 +725,11 @@ export function CompanyAdminApp() {
           </h1>
         </header>
 
-        {/* Page Content Body */}
-        <main className="flex-1 p-4 md:p-6 w-full max-w-full overflow-x-hidden box-border">
+        {/* Page Content Body — remount on nav / tab return so lists refetch */}
+        <main
+          key={`${currentPage}-${enquiriesTab}-${visitEpoch}`}
+          className="flex-1 p-4 md:p-6 w-full max-w-full overflow-x-hidden box-border"
+        >
           {renderPageContent()}
         </main>
       </div>

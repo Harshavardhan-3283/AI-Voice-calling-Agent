@@ -71,7 +71,7 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({ onSelectCa
   return (
     <div className="space-y-6 pb-12">
       {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-subtle">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight">
             Conversation Intelligence
@@ -161,10 +161,8 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({ onSelectCa
                         <div className="font-bold text-xs text-zinc-900 group-hover:text-black">
                           {call.lead_name || 'Lead Conversation'}
                         </div>
-                        <div className="text-[11px] text-zinc-600 font-mono flex items-center gap-2">
-                          <span>{call.call_code}</span>
-                          <span>•</span>
-                          <span>{call.lead_phone}</span>
+                        <div className="text-[11px] text-zinc-600 font-mono">
+                          {call.lead_phone}
                         </div>
                       </div>
                     </div>

@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   CalendarCheck,
   RefreshCw,
@@ -191,7 +191,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
 
   return (
     <div className="space-y-6 pb-12">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
             <CalendarCheck className="w-5 h-5 text-emerald-600" />
@@ -228,7 +228,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
       </div>
 
       {/* Search left, filters right */}
-      <div className="bg-white border border-zinc-200/80 rounded-xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
         <div className="relative flex-1 min-w-0 max-w-md">
           <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input

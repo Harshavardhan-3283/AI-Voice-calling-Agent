@@ -149,29 +149,58 @@ async def telephony_webhook(
 
         if org:
             event.organization_id = org.id
+            # Hard-block inbound AI answering when subscription 30-day window expired
+            # (CRM / history remain available — only calling stops).
+            try:
+                from app.services.plan_quota_service import assert_org_can_place_calls
+
+                assert_org_can_place_calls(db, org)
+            except HTTPException as he:
+                event.status = "REJECTED_SUBSCRIPTION"
+                db.commit()
+                result.update({
+                    "routed": False,
+                    "organization_id": org.id,
+                    "calling_blocked": True,
+                    "error": str(he.detail),
+                    "called_number": called_number,
+                })
+                return result
+
             event.status = "PROCESSED"
             db.commit()
 
             from app.services.lead_orchestrator import lead_orchestrator
             caller_name = payload.get("caller_name") or f"Caller {_normalize_phone(caller_number)[-4:]}"
-            call_res = await lead_orchestrator.execute_instant_lead_call(
-                db_sql=db,
-                name=caller_name,
-                phone=_normalize_phone(caller_number),
-                email=None,
-                city="Hyderabad",
-                lead_context=payload.get("summary") or "Inbound Number Call — AI answered company line",
-                target_goal="Book Consultation",
-                organization_id=org.id,
-                project_id=routed_project.id if routed_project else None,
-                source="Number Call (Inbound)",
-                call_source="NUMBER_CALL",
-                direction="INBOUND",
-                called_number=_normalize_phone(called_number) or org.receiving_phone_number or org.contact_phone,
-                platform_source="Inbound Telephony",
-                idempotency_key=idempotency_key or f"inbound_{org.id}_{_normalize_phone(caller_number)}_{int(time.time()) // 30}",
-                book_appointment=True,
-            )
+            try:
+                call_res = await lead_orchestrator.execute_instant_lead_call(
+                    db_sql=db,
+                    name=caller_name,
+                    phone=_normalize_phone(caller_number),
+                    email=None,
+                    city="Hyderabad",
+                    lead_context=payload.get("summary") or "Inbound Number Call — AI answered company line",
+                    target_goal="Book Consultation",
+                    organization_id=org.id,
+                    project_id=routed_project.id if routed_project else None,
+                    source="Number Call (Inbound)",
+                    call_source="NUMBER_CALL",
+                    direction="INBOUND",
+                    called_number=_normalize_phone(called_number) or org.receiving_phone_number or org.contact_phone,
+                    platform_source="Inbound Telephony",
+                    idempotency_key=idempotency_key or f"inbound_{org.id}_{_normalize_phone(caller_number)}_{int(time.time()) // 30}",
+                    book_appointment=True,
+                )
+            except HTTPException as he:
+                event.status = "REJECTED_SUBSCRIPTION"
+                db.commit()
+                result.update({
+                    "routed": False,
+                    "organization_id": org.id,
+                    "calling_blocked": True,
+                    "error": str(he.detail),
+                })
+                return result
             result.update({
                 "routed": True,
                 "organization_id": org.id,

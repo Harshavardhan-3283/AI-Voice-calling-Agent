@@ -116,7 +116,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold tracking-tight text-zinc-950">Overall Dashboard</h2>
@@ -146,7 +146,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
       </div>
 
       {/* Filter Row & View Mode Switcher */}
-      <div className="bg-white rounded-xl border border-zinc-200/80 p-3 sm:p-3.5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           {/* Project Filter */}
           <div className="flex items-center gap-1.5">
@@ -364,8 +364,18 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           </div>
           <div className="mt-2.5 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
             <span>Calling</span>
-            <span className={`font-semibold ${authUser?.quota_exhausted ? 'text-rose-600' : 'text-emerald-700'}`}>
-              {authUser?.quota_exhausted ? 'Paused — quota exhausted' : 'Active'}
+            <span
+              className={`font-semibold ${
+                authUser?.subscription_expired || authUser?.quota_exhausted
+                  ? 'text-rose-600'
+                  : 'text-emerald-700'
+              }`}
+            >
+              {authUser?.subscription_expired
+                ? 'Paused — subscription expired'
+                : authUser?.quota_exhausted
+                  ? 'Paused — quota exhausted'
+                  : 'Active'}
             </span>
           </div>
         </div>
@@ -390,7 +400,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
             <p className="text-[11px] text-zinc-500 mt-0.5">
               {selectedProjectId === 'ALL'
                 ? 'Showing consolidated records across all configured projects'
-                : `Filtered for project: ${data?.selected_project_name || selectedProjectId}`}
+                : `Filtered for project: ${data?.selected_project_name || 'Selected project'}`}
             </p>
           </div>
           <div className="flex items-center gap-2">

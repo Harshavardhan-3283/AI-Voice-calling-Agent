@@ -101,7 +101,7 @@ export const TrainingRoomPage: React.FC = () => {
 
   return (
     <div className="space-y-4 max-w-6xl mx-auto">
-      <div className="bg-white p-5 rounded-2xl border border-zinc-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-violet-50 text-violet-800 border border-violet-200">
@@ -181,7 +181,7 @@ export const TrainingRoomPage: React.FC = () => {
                               )}
                             </div>
                             <p className="text-[10px] text-zinc-500 truncate mt-0.5">
-                              {c.client_id} · {c.business_type}
+                              {c.business_type}
                             </p>
                             <p className="text-[10px] text-zinc-400 truncate">
                               {c.has_concept ? 'Concept saved' : 'No concept yet'}
@@ -213,9 +213,7 @@ export const TrainingRoomPage: React.FC = () => {
                 <div className="min-w-0">
                   <h2 className="text-sm font-bold text-zinc-900 truncate">{selected.business_name}</h2>
                   <p className="text-[11px] text-zinc-500 mt-0.5">
-                    {selected.client_id}
-                    {selected.language ? ` · ${selected.language}` : ''}
-                    {selected.agent_name ? ` · ${selected.agent_name}` : ''}
+                    {[selected.language, selected.agent_name].filter(Boolean).join(' · ')}
                   </p>
                 </div>
                 <button

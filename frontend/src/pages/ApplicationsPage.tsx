@@ -116,7 +116,7 @@ export const ApplicationsPage: React.FC<ApplicationsPageProps> = ({ onSelectCall
       </div>
 
       {/* Action Header & Filter Controls */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-4 rounded-xl border border-zinc-200 shadow-sm">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
           <div className="relative flex-1 sm:w-72">
             <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
@@ -379,9 +379,7 @@ export const ApplicationsPage: React.FC<ApplicationsPageProps> = ({ onSelectCall
                                 <Bot className="w-4 h-4" />
                               </div>
                               <div>
-                                <span className="font-mono text-xs font-bold text-white">
-                                  {appDetail.call_session.call_code}
-                                </span>
+                                <span className="text-xs font-bold text-white">AI Call Session</span>
                                 <span className="text-[11px] text-zinc-400 ml-2">
                                   Duration: {appDetail.call_session.duration_seconds}s
                                 </span>

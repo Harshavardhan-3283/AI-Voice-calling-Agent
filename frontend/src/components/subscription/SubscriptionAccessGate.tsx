@@ -92,7 +92,7 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
     resolvedPlanAmount = PLAN_RATES.growth.amount;
   }
 
-  // Prepopulate from user
+  // Prepopulate from user + signup account type (Business / Individual)
   useEffect(() => {
     if (user) {
       if (user.email) setEmailAddress(user.email);
@@ -101,6 +101,13 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
       if (user.organization_name && user.organization_name !== 'Client Portal') {
         setCompanyName(user.organization_name);
       }
+    }
+    try {
+      const stored = (localStorage.getItem('signup_account_type') || '').toUpperCase();
+      if (stored === 'INDIVIDUAL') setAccountType('INDIVIDUAL');
+      else if (stored === 'COMPANY' || stored === 'BUSINESS') setAccountType('COMPANY');
+    } catch {
+      /* ignore */
     }
   }, [user]);
 
@@ -300,7 +307,7 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
                 <>
                   <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-red-50 text-red-700 text-[10px] font-semibold border border-red-100 mb-2">
                     <XCircle className="w-3 h-3" />
-                    Request rejected
+                    Rejected
                   </div>
                   <h1 className="text-lg font-bold tracking-tight text-zinc-950">
                     Access request declined
@@ -310,11 +317,38 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
                     Contact your administrator or resubmit an updated request.
                   </p>
                 </>
+              ) : enquiryStatus === 'PLAN_EXPIRED' ? (
+                <>
+                  <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 text-[10px] font-semibold border border-rose-100 mb-2">
+                    <AlertCircle className="w-3 h-3" />
+                    Plan Expired
+                  </div>
+                  <h1 className="text-lg font-bold tracking-tight text-zinc-950">
+                    Subscription plan expired
+                  </h1>
+                  <p className="text-xs text-zinc-600 mt-2 leading-relaxed">
+                    Your 30-day calling period has ended. Inbound and outbound AI calling are paused until
+                    an administrator renews your subscription. CRM access, history, and reports remain available.
+                  </p>
+                </>
+              ) : enquiryStatus === 'ACTIVATE' || enquiryStatus === 'APPROVED' ? (
+                <>
+                  <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-100 mb-2">
+                    <Sparkles className="w-3 h-3" />
+                    Activate
+                  </div>
+                  <h1 className="text-lg font-bold tracking-tight text-zinc-950">
+                    Subscription active
+                  </h1>
+                  <p className="text-xs text-zinc-600 mt-2 leading-relaxed">
+                    Your subscription is activated. Refresh if pages have not unlocked yet.
+                  </p>
+                </>
               ) : (
                 <>
                   <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 text-[10px] font-semibold border border-amber-100 mb-2">
                     <Hourglass className="w-3 h-3" />
-                    Awaiting administrator approval
+                    Pending
                   </div>
                   <h1 className="text-lg font-bold tracking-tight text-zinc-950">
                     Request submitted successfully
@@ -322,7 +356,7 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
                   <p className="text-xs text-zinc-600 mt-2 leading-relaxed">
                     Your subscription access request has been submitted successfully. Please wait while our
                     administrator reviews your request and activates your account. You will gain access to
-                    your subscribed features once approval is complete.
+                    your subscribed features once activation is complete.
                   </p>
                 </>
               )}

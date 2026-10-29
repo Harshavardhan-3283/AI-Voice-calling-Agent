@@ -219,9 +219,9 @@ def get_company_overview(
     Returns the exact 5 core KPIs required for the Company Admin Dashboard:
     - Total Clients
     - Active Clients
-    - Deactivated Clients
     - Total AI Calls
-    - Current Billing
+    - Total Calling Minutes
+    - Overall Billing
     """
     orgs = db.query(Organization).all()
     total_clients = len(orgs)
@@ -229,6 +229,8 @@ def get_company_overview(
     deactivated_clients = len([o for o in orgs if o.status == "DEACTIVATED"])
 
     total_ai_calls = db.query(func.count(CallSession.id)).scalar() or 0
+    total_duration_sec = db.query(func.sum(CallSession.duration_seconds)).scalar() or 0
+    total_calling_minutes = round(float(total_duration_sec) / 60.0, 1)
 
     current_billing_inr = 0.0
     for org in orgs:
@@ -247,12 +249,14 @@ def get_company_overview(
             "active_clients": active_clients,
             "deactivated_clients": deactivated_clients,
             "total_ai_calls": total_ai_calls,
+            "total_calling_minutes": total_calling_minutes,
             "current_billing_inr": current_billing_inr,
             "total_appointments": total_appointments,
         },
         # Kept for backward-compatible admin UI / tests — derived from live DB counts only
         "usage_overview": {
             "total_calls": total_ai_calls,
+            "total_calling_minutes": total_calling_minutes,
             "total_appointments": total_appointments,
             "billable_inr": current_billing_inr,
         },
@@ -525,7 +529,7 @@ def create_master_client(
             client_name=payload.name,
             business_name=display_name,
             one_time_password=one_time_password,
-            login_url=f"{settings.FRONTEND_CLIENT_URL}/login" if settings.FRONTEND_CLIENT_URL else "http://localhost:3000/login",
+            login_url=f"{settings.FRONTEND_CLIENT_URL}/login" if settings.FRONTEND_CLIENT_URL else "http://localhost:3002/login",
         )
     else:
         email_detail = "Onboarding email disabled. Client logs in with the password set by admin."
@@ -2990,8 +2994,124 @@ def get_admin_overall_dashboard(
 # ==========================================
 
 class EnquiryStatusUpdatePayload(BaseModel):
-    status: str  # PENDING | UNDER_REVIEW | APPROVED | REJECTED
+    status: str  # PENDING | ACTIVATE | REJECTED | PLAN_EXPIRED
     admin_notes: Optional[str] = None
+
+
+# Canonical subscription-access statuses (UI: Pending / Activate / Rejected / Plan Expired)
+_SUBSCRIPTION_ENQUIRY_STATUSES = ("PENDING", "ACTIVATE", "REJECTED", "PLAN_EXPIRED")
+
+
+def _normalize_enquiry_status(raw: Optional[str]) -> str:
+    """Map legacy statuses onto the 4 canonical values."""
+    st = (raw or "PENDING").strip().upper().replace("-", "_").replace(" ", "_")
+    if st in ("APPROVED", "ACTIVE", "ACTIVATED"):
+        return "ACTIVATE"
+    if st in ("UNDER_REVIEW", "UNDERREVIEW", "REVIEW"):
+        return "PENDING"
+    if st in ("EXPIRED", "PLAN_EXPIRED", "SUBSCRIPTION_EXPIRED"):
+        return "PLAN_EXPIRED"
+    if st in ("REJECTED", "REJECT"):
+        return "REJECTED"
+    if st == "ACTIVATE":
+        return "ACTIVATE"
+    if st == "PENDING":
+        return "PENDING"
+    return st if st in _SUBSCRIPTION_ENQUIRY_STATUSES else "PENDING"
+
+
+def _status_filter_values(status_filter: str) -> list:
+    """Expand filter to include legacy DB values for the same canonical status."""
+    st = _normalize_enquiry_status(status_filter)
+    if st == "ACTIVATE":
+        return ["ACTIVATE", "APPROVED", "ACTIVE", "ACTIVATED"]
+    if st == "PENDING":
+        return ["PENDING", "UNDER_REVIEW"]
+    if st == "PLAN_EXPIRED":
+        return ["PLAN_EXPIRED", "EXPIRED"]
+    if st == "REJECTED":
+        return ["REJECTED"]
+    return [st]
+
+
+def _sync_enquiry_plan_expired(db: Session, enq: SubscriptionEnquiry) -> str:
+    """If activated org's 30-day calling window ended, stamp PLAN_EXPIRED on the enquiry."""
+    from app.services.plan_quota_service import is_subscription_calling_expired
+
+    canonical = _normalize_enquiry_status(enq.status)
+    if canonical not in ("ACTIVATE", "PLAN_EXPIRED"):
+        return canonical
+    if not enq.organization_id:
+        return canonical
+    org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
+    if not org:
+        return canonical
+    if is_subscription_calling_expired(org):
+        if (enq.status or "").upper() != "PLAN_EXPIRED":
+            enq.status = "PLAN_EXPIRED"
+        return "PLAN_EXPIRED"
+    return canonical
+
+
+def _activate_subscription_enquiry(
+    db: Session,
+    enq: SubscriptionEnquiry,
+    admin: AdminUser,
+    *,
+    now: Optional[datetime] = None,
+    admin_notes: Optional[str] = None,
+) -> Optional[str]:
+    """Activate / renew subscription access + 30-day calling window. Returns plan key if applied."""
+    from app.services.subscription_plans import (
+        apply_plan_entitlements,
+        resolve_plan_key,
+        trusted_price_label,
+    )
+    from app.services.platform_permissions import record_permission_history
+    from app.services.plan_quota_service import activate_subscription_calling_window
+
+    ts = now or datetime.now(timezone.utc)
+    enq.status = "ACTIVATE"
+    enq.reviewed_by = admin.name or admin.email
+    enq.reviewed_at = ts
+    enq.updated_at = ts
+    if admin_notes is not None:
+        enq.admin_notes = admin_notes
+
+    plan_applied = None
+    if not enq.organization_id:
+        return plan_applied
+
+    org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
+    if not org:
+        return plan_applied
+
+    previous = getattr(org, "platform_permissions", None)
+    previous_rate = float(org.rate_per_minute or 0)
+    plan_key = resolve_plan_key(org.plan_tier or enq.selected_plan or "GROWTH")
+    apply_plan_entitlements(org, plan_key)
+    if plan_key == "STARTER":
+        enq.selected_plan = "Starter"
+    elif plan_key == "BUSINESS":
+        enq.selected_plan = "Business"
+    else:
+        enq.selected_plan = "Growth"
+    enq.subscription_amount = trusted_price_label(plan_key)
+    org.is_access_approved = True
+    org.subscription_status = "ACTIVE"
+    org.billing_status = "ACTIVE"
+    activate_subscription_calling_window(org, activated_at=ts)
+    record_permission_history(
+        db,
+        organization_id=org.id,
+        previous=previous if isinstance(previous, dict) else None,
+        current=dict(org.platform_permissions or {}),
+        previous_rate=previous_rate,
+        current_rate=float(org.rate_per_minute or 0),
+        changed_by=admin.name or admin.email,
+        notes=f"Subscription enquiry activated ({plan_key})",
+    )
+    return plan_key
 
 
 @router.get("/enquiries")
@@ -3006,10 +3126,22 @@ def get_admin_subscription_enquiries(
     admin: AdminUser = Depends(get_current_admin),
 ) -> Dict[str, Any]:
     """List subscription access request enquiries with filters, pagination, and KPI metrics."""
+    # Sync PLAN_EXPIRED from live 30-day calling windows before filtering/stats
+    dirty = False
+    for enq in db.query(SubscriptionEnquiry).filter(
+        SubscriptionEnquiry.status.in_(["ACTIVATE", "APPROVED", "ACTIVE", "ACTIVATED", "PLAN_EXPIRED", "EXPIRED"])
+    ).all():
+        before = enq.status
+        _sync_enquiry_plan_expired(db, enq)
+        if enq.status != before:
+            dirty = True
+    if dirty:
+        db.commit()
+
     q = db.query(SubscriptionEnquiry)
 
     if status_filter and status_filter.upper() != "ALL":
-        q = q.filter(SubscriptionEnquiry.status == status_filter.upper())
+        q = q.filter(SubscriptionEnquiry.status.in_(_status_filter_values(status_filter)))
     if account_type and account_type.upper() != "ALL":
         q = q.filter(SubscriptionEnquiry.account_type == account_type.upper())
     if plan and plan.upper() != "ALL":
@@ -3025,14 +3157,19 @@ def get_admin_subscription_enquiries(
             | (SubscriptionEnquiry.id.ilike(term))
         )
 
-    # Compute KPI statistics over all enquiries
+    # Compute KPI statistics over all enquiries (canonical 4 statuses)
     all_enqs = db.query(SubscriptionEnquiry).all()
+    norm_statuses = [_normalize_enquiry_status(e.status) for e in all_enqs]
+    # Re-check plan expired for ACTIVATE rows already synced above
     stats = {
         "total": len(all_enqs),
-        "pending": sum(1 for e in all_enqs if e.status == "PENDING"),
-        "under_review": sum(1 for e in all_enqs if e.status == "UNDER_REVIEW"),
-        "approved": sum(1 for e in all_enqs if e.status == "APPROVED"),
-        "rejected": sum(1 for e in all_enqs if e.status == "REJECTED"),
+        "pending": sum(1 for s in norm_statuses if s == "PENDING"),
+        "activate": sum(1 for s in norm_statuses if s == "ACTIVATE"),
+        "rejected": sum(1 for s in norm_statuses if s == "REJECTED"),
+        "plan_expired": sum(1 for s in norm_statuses if s == "PLAN_EXPIRED"),
+        # Backward-compatible aliases for older admin UI builds
+        "under_review": 0,
+        "approved": sum(1 for s in norm_statuses if s == "ACTIVATE"),
     }
 
     total_count = q.count()
@@ -3062,7 +3199,7 @@ def get_admin_subscription_enquiries(
             "selected_plan": enq.selected_plan or plan_name,
             "subscription_amount": trusted_price_label(plan_key),
             "billing_period": enq.billing_period or "Monthly",
-            "status": enq.status or "PENDING",
+            "status": _normalize_enquiry_status(enq.status),
             "organization_id": enq.organization_id,
             "user_id": enq.user_id,
             "admin_notes": enq.admin_notes,
@@ -3096,56 +3233,55 @@ def update_admin_subscription_enquiry_status(
     if not enq:
         raise HTTPException(status_code=404, detail="Subscription enquiry not found")
 
-    new_st = payload.status.upper()
-    if new_st not in ("PENDING", "UNDER_REVIEW", "APPROVED", "REJECTED"):
-        raise HTTPException(status_code=400, detail="Invalid status value")
+    new_st = _normalize_enquiry_status(payload.status)
+    # Accept legacy APPROVED as ACTIVATE
+    if payload.status and payload.status.upper() in ("APPROVED", "ACTIVE", "ACTIVATED"):
+        new_st = "ACTIVATE"
+    if new_st not in _SUBSCRIPTION_ENQUIRY_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid status. Allowed: PENDING, ACTIVATE, REJECTED, PLAN_EXPIRED",
+        )
 
     now = datetime.now(timezone.utc)
-    enq.status = new_st
-    if payload.admin_notes is not None:
-        enq.admin_notes = payload.admin_notes
-    enq.reviewed_by = admin.name or admin.email
-    enq.reviewed_at = now
-    enq.updated_at = now
 
-    # If status is set to APPROVED, activate org + stamp plan entitlements
-    if new_st == "APPROVED" and enq.organization_id:
-        org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
-        if org:
-            from app.services.subscription_plans import apply_plan_entitlements, trusted_price_label
-            from app.services.platform_permissions import record_permission_history
+    if new_st == "ACTIVATE":
+        _activate_subscription_enquiry(
+            db, enq, admin, now=now, admin_notes=payload.admin_notes
+        )
+    else:
+        enq.status = new_st
+        if payload.admin_notes is not None:
+            enq.admin_notes = payload.admin_notes
+        enq.reviewed_by = admin.name or admin.email
+        enq.reviewed_at = now
+        enq.updated_at = now
 
-            previous = getattr(org, "platform_permissions", None)
-            previous_rate = float(org.rate_per_minute or 0)
-            apply_plan_entitlements(org, org.plan_tier or enq.selected_plan or "GROWTH")
-            enq.subscription_amount = trusted_price_label(org.plan_tier)
-            org.is_access_approved = True
-            org.subscription_status = "ACTIVE"
-            org.billing_status = "ACTIVE"
-            record_permission_history(
-                db,
-                organization_id=org.id,
-                previous=previous if isinstance(previous, dict) else None,
-                current=dict(org.platform_permissions or {}),
-                previous_rate=previous_rate,
-                current_rate=float(org.rate_per_minute or 0),
-                changed_by=admin.name or admin.email,
-                notes=f"Subscription enquiry approved ({enq.selected_plan})",
-            )
-    elif new_st == "REJECTED" and enq.organization_id:
-        org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
-        if org:
-            org.is_access_approved = False
-            org.subscription_status = "REJECTED"
+        if new_st == "REJECTED" and enq.organization_id:
+            org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
+            if org:
+                # Reject blocks new approval; CRM history remains; calling stays blocked
+                org.is_access_approved = False
+                org.subscription_status = "REJECTED"
+        elif new_st == "PLAN_EXPIRED" and enq.organization_id:
+            org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
+            if org:
+                # Calling stops; CRM access stays (is_access_approved remains True)
+                org.subscription_status = "EXPIRED"
+        elif new_st == "PENDING" and enq.organization_id:
+            org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
+            if org:
+                org.is_access_approved = False
+                org.subscription_status = "PENDING_APPROVAL"
 
     db.commit()
     db.refresh(enq)
 
     return {
         "success": True,
-        "message": f"Enquiry status updated to {new_st}",
+        "message": f"Enquiry status updated to {enq.status}",
         "enquiry_id": enq.id,
-        "status": enq.status,
+        "status": _normalize_enquiry_status(enq.status),
     }
 
 
@@ -3155,63 +3291,23 @@ def approve_admin_subscription_enquiry(
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(get_current_admin),
 ) -> Dict[str, Any]:
-    """One-click approval: activates subscription plan entitlements and unlocks CRM access."""
+    """One-click activate: unlocks CRM access and starts a fresh 30-day calling window."""
     enq = db.query(SubscriptionEnquiry).filter(SubscriptionEnquiry.id == enquiry_id).first()
     if not enq:
         raise HTTPException(status_code=404, detail="Subscription enquiry not found")
 
     now = datetime.now(timezone.utc)
-    enq.status = "APPROVED"
-    enq.reviewed_by = admin.name or admin.email
-    enq.reviewed_at = now
-    enq.updated_at = now
-
-    org_unlocked = False
-    plan_applied = None
-    if enq.organization_id:
-        org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
-        if org:
-            from app.services.subscription_plans import (
-                apply_plan_entitlements,
-                resolve_plan_key,
-                trusted_price_label,
-            )
-            from app.services.platform_permissions import record_permission_history
-
-            previous = getattr(org, "platform_permissions", None)
-            previous_rate = float(org.rate_per_minute or 0)
-            plan_key = resolve_plan_key(org.plan_tier or enq.selected_plan or "GROWTH")
-            apply_plan_entitlements(org, plan_key)
-            enq.selected_plan = plan_key.capitalize() if plan_key != "STARTER" else "Starter"
-            if plan_key == "GROWTH":
-                enq.selected_plan = "Growth"
-            elif plan_key == "BUSINESS":
-                enq.selected_plan = "Business"
-            enq.subscription_amount = trusted_price_label(plan_key)
-            org.is_access_approved = True
-            org.subscription_status = "ACTIVE"
-            org.billing_status = "ACTIVE"
-            record_permission_history(
-                db,
-                organization_id=org.id,
-                previous=previous if isinstance(previous, dict) else None,
-                current=dict(org.platform_permissions or {}),
-                previous_rate=previous_rate,
-                current_rate=float(org.rate_per_minute or 0),
-                changed_by=admin.name or admin.email,
-                notes=f"Subscription enquiry approved ({plan_key})",
-            )
-            org_unlocked = True
-            plan_applied = plan_key
+    plan_applied = _activate_subscription_enquiry(db, enq, admin, now=now)
+    org_unlocked = bool(enq.organization_id and plan_applied)
 
     db.commit()
     db.refresh(enq)
 
     return {
         "success": True,
-        "message": "Subscription access approved successfully. Organization portal access unlocked.",
+        "message": "Subscription activated. Portal access unlocked and 30-day calling window started.",
         "enquiry_id": enq.id,
-        "status": enq.status,
+        "status": _normalize_enquiry_status(enq.status),
         "organization_unlocked": org_unlocked,
         "plan_applied": plan_applied,
     }

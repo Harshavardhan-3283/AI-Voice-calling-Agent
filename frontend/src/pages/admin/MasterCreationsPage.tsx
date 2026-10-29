@@ -175,10 +175,6 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
         </div>
         <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-200 text-left space-y-2 text-xs">
           <div className="flex justify-between gap-2">
-            <span className="text-zinc-500">Client ID</span>
-            <span className="font-mono font-bold text-zinc-900">{successResult.client_id}</span>
-          </div>
-          <div className="flex justify-between gap-2">
             <span className="text-zinc-500">Login email</span>
             <span className="font-mono font-bold text-zinc-900 break-all text-right">
               {successResult.login_email || formData.email}
@@ -224,14 +220,13 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
           <div>
             <div className="font-semibold">Prefill from business enquiry</div>
             <p className="text-emerald-800/80 mt-0.5">
-              Enquiry <span className="font-mono font-bold">{sourceEnquiryId}</span> details are loaded
-              below. Review and complete remaining fields, then submit to create the client. Cancelling
-              leaves the enquiry unchanged.
+              Enquiry details are loaded below. Review and complete remaining fields, then submit to
+              create the client. Cancelling leaves the enquiry unchanged.
             </p>
           </div>
         </div>
       )}
-      <div className="bg-white p-6 rounded-2xl border border-zinc-200/90 shadow-xs flex items-center justify-between gap-4">
+      <div className="flex items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200">

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { MasterClientItem } from '../../types';
+import { SearchableSelect } from '../../components/ui/SearchableSelect';
 
 export interface CompanyApiKeyRecord {
   id: string;
@@ -287,7 +288,7 @@ export const AdminClientFormsPage: React.FC = () => {
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Top Banner / Hero */}
-      <div className="bg-white rounded-2xl border border-zinc-200/80 p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="text-xs font-semibold px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -738,19 +739,17 @@ export const AdminClientFormsPage: React.FC = () => {
                 <label className="block text-xs font-semibold text-zinc-800 mb-1.5">
                   Select Company / Client <span className="text-red-500">*</span>
                 </label>
-                <select
+                <SearchableSelect
                   value={selectedCompanyId}
-                  onChange={(e) => setSelectedCompanyId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-white border border-zinc-300 rounded-xl text-xs font-medium text-zinc-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
-                  required
-                >
-                  <option value="" disabled>-- Select a company from directory --</option>
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.business_name || c.client_name || c.name} ({c.client_id || 'Client'})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSelectedCompanyId}
+                  placeholder="Select a company from directory…"
+                  options={clients.map((c) => ({
+                    value: c.id,
+                    label: c.business_name || c.client_name || c.name || 'Client',
+                  }))}
+                  className="w-full"
+                  inputClassName="py-1 font-medium"
+                />
                 <p className="text-[10px] text-zinc-400 mt-1">
                   API calls and voice triggers will automatically be scoped and billed to this organization.
                 </p>

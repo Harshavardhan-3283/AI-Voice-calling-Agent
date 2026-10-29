@@ -90,7 +90,7 @@ export const AIAnalyticsPage: React.FC = () => {
   return (
     <div className="space-y-6 pb-12">
       {/* Header — matches Client Profile */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-subtle">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
             <BarChart3 className="w-5 h-5 text-zinc-700" />

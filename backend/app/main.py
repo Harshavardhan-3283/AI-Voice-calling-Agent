@@ -5,7 +5,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.core.config import settings
 from app.core.database import Base, engine
-from app.services.seed_data import seed_database
 from app.api.v1 import (
     analytics, calls, leads, appointments, agent,
     settings as settings_routes, webhooks, storage,
@@ -25,9 +24,11 @@ def _cors_origins() -> list:
     for o in (
         "http://localhost:3000",
         "http://localhost:3001",
+        "http://localhost:3002",
         "http://localhost:5000",
         "http://127.0.0.1:3000",
         "http://127.0.0.1:3001",
+        "http://127.0.0.1:3002",
         "http://127.0.0.1:5000",
     ):
         if o not in origins:
@@ -37,7 +38,7 @@ def _cors_origins() -> list:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Initialize Database & Seed (does NOT wipe existing clients)
+    # Schema only — never seed/purge or delete client data on start or reload.
     from app.core.schema_migrate import ensure_all_schema
     from app.services.admin_bootstrap import ensure_admin_passwords
     from app.services.call_queue_service import start_call_queue_worker, stop_call_queue_worker
@@ -47,7 +48,6 @@ async def lifespan(app: FastAPI):
     check_startup_settings()  # APP_ENV=production refuses unsafe secrets
     Base.metadata.create_all(bind=engine)
     ensure_all_schema()
-    seed_database()
     ensure_admin_passwords()
     if settings.CALL_QUEUE_WORKER_ENABLED:
         start_call_queue_worker()
@@ -116,3 +116,16 @@ if os.path.exists(_embed_dir):
 @app.get("/health")
 def health_check():
     return {"status": "healthy", "service": "Voice AI CRM Portal", "version": settings.VERSION}
+
+
+@app.get("/health/database")
+def health_database():
+    """Sanitized DB identity for ops (no credentials, no customer data)."""
+    from app.core.database import sanitized_database_identity
+
+    identity = sanitized_database_identity()
+    ok = identity.get("probe_error") is None
+    return {
+        "status": "ok" if ok else "error",
+        "database": identity,
+    }

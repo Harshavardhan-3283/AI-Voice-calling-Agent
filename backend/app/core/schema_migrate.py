@@ -1,4 +1,4 @@
-﻿"""Lightweight column adds for evolving models (no Alembic).
+"""Lightweight column adds for evolving models (no Alembic).
 
 Works for both SQLite and PostgreSQL. DDL snippets are dialect-normalized.
 """
@@ -37,6 +37,8 @@ _USER_AUTH_COLUMNS = {
     "status": "ALTER TABLE users ADD COLUMN status VARCHAR(32) DEFAULT 'ACTIVE'",
     "client_role_id": "ALTER TABLE users ADD COLUMN client_role_id VARCHAR(64)",
     "permission_overrides": "ALTER TABLE users ADD COLUMN permission_overrides JSON",
+    "google_sub": "ALTER TABLE users ADD COLUMN google_sub VARCHAR(255)",
+    "google_issuer": "ALTER TABLE users ADD COLUMN google_issuer VARCHAR(255)",
 }
 
 _INTEGRATION_COLUMNS = {
@@ -66,6 +68,25 @@ def ensure_auth_schema() -> None:
                 if col not in existing:
                     conn.execute(text(_normalize_ddl(ddl)))
                     logger.info("[schema] Added users.%s", col)
+            # Stable Google identity: unique (issuer, sub) when linked
+            try:
+                if _dialect_name() == "postgresql":
+                    conn.execute(
+                        text(
+                            "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_google_identity "
+                            "ON users (google_issuer, google_sub) "
+                            "WHERE google_sub IS NOT NULL"
+                        )
+                    )
+                else:
+                    conn.execute(
+                        text(
+                            "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_google_identity "
+                            "ON users (google_issuer, google_sub)"
+                        )
+                    )
+            except Exception:
+                logger.debug("[schema] google identity index skipped", exc_info=True)
     except Exception:
         logger.exception("[schema] Failed to ensure auth columns")
 
@@ -187,6 +208,7 @@ _ORGANIZATION_ENQUIRY_COLUMNS = {
     "subscription_status": "ALTER TABLE organizations ADD COLUMN subscription_status VARCHAR(32) DEFAULT 'ACTIVE'",
     "billing_mode": "ALTER TABLE organizations ADD COLUMN billing_mode VARCHAR(32) DEFAULT 'PAYG'",
     "included_minutes": "ALTER TABLE organizations ADD COLUMN included_minutes INTEGER",
+    "subscription_activated_at": "ALTER TABLE organizations ADD COLUMN subscription_activated_at DATETIME",
 }
 
 _SUBSCRIPTION_ENQUIRY_COLUMNS = {
@@ -318,6 +340,22 @@ def ensure_enquiries_schema() -> None:
                         conn.execute(text(_normalize_ddl(ddl)))
                         logger.info("[schema] Added organizations.%s", col)
                 _backfill_subscription_billing_modes(conn)
+                # Existing approved subscription tenants: start a fresh 30-day calling window
+                # from migration time so deploy does not instantly expire live clients.
+                try:
+                    conn.execute(
+                        text(
+                            """
+                            UPDATE organizations
+                            SET subscription_activated_at = CURRENT_TIMESTAMP
+                            WHERE COALESCE(billing_mode, '') = 'SUBSCRIPTION'
+                              AND COALESCE(is_access_approved, TRUE) = TRUE
+                              AND subscription_activated_at IS NULL
+                            """
+                        )
+                    )
+                except Exception:
+                    logger.exception("[schema] subscription_activated_at backfill failed (non-fatal)")
             if "subscription_enquiries" in tables:
                 enq_cols = {c["name"] for c in insp.get_columns("subscription_enquiries")}
                 for col, ddl in _SUBSCRIPTION_ENQUIRY_COLUMNS.items():
@@ -455,7 +493,6 @@ def ensure_all_schema() -> None:
             from app.core.sql_runner import apply_crm_sql_files
 
             apply_crm_sql_files(engine)
-            return
         except Exception:
             logger.exception("[schema] Failed applying database/database.sql — falling back to legacy helpers")
 

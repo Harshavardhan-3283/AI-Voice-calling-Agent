@@ -32,7 +32,7 @@ interface EnquiryRow {
   selected_plan: string;
   subscription_amount: string;
   billing_period: string;
-  status: 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED';
+  status: 'PENDING' | 'ACTIVATE' | 'REJECTED' | 'PLAN_EXPIRED';
   organization_id?: string;
   user_id?: string;
   admin_notes?: string;
@@ -41,14 +41,29 @@ interface EnquiryRow {
   created_at?: string;
 }
 
+const ENQUIRY_STATUSES = ['PENDING', 'ACTIVATE', 'REJECTED', 'PLAN_EXPIRED'] as const;
+
+const statusLabel = (st: string) => {
+  switch ((st || '').toUpperCase()) {
+    case 'ACTIVATE':
+      return 'Activate';
+    case 'REJECTED':
+      return 'Rejected';
+    case 'PLAN_EXPIRED':
+      return 'Plan Expired';
+    default:
+      return 'Pending';
+  }
+};
+
 export const AdminEnquiriesPage: React.FC = () => {
   const [enquiries, setEnquiries] = useState<EnquiryRow[]>([]);
   const [statistics, setStatistics] = useState({
     total: 0,
     pending: 0,
-    under_review: 0,
-    approved: 0,
+    activate: 0,
     rejected: 0,
+    plan_expired: 0,
   });
 
   const [loading, setLoading] = useState(true);
@@ -87,7 +102,13 @@ export const AdminEnquiriesPage: React.FC = () => {
       if (res?.success) {
         setEnquiries(res.enquiries || []);
         if (res.statistics) {
-          setStatistics(res.statistics);
+          setStatistics({
+            total: res.statistics.total ?? 0,
+            pending: res.statistics.pending ?? 0,
+            activate: res.statistics.activate ?? res.statistics.approved ?? 0,
+            rejected: res.statistics.rejected ?? 0,
+            plan_expired: res.statistics.plan_expired ?? 0,
+          });
         }
         if (res.pagination) {
           setTotalPages(res.pagination.total_pages || 1);
@@ -113,7 +134,7 @@ export const AdminEnquiriesPage: React.FC = () => {
   };
 
   const handleQuickApprove = async (enquiryId: string) => {
-    if (!confirm('Approve this subscription access request and unlock CRM client portal access?')) {
+    if (!confirm('Activate this subscription and start a fresh 30-day AI calling window?')) {
       return;
     }
     setSavingAction(true);
@@ -121,11 +142,11 @@ export const AdminEnquiriesPage: React.FC = () => {
       await api.approveAdminEnquiry(enquiryId);
       await fetchEnquiries();
       if (selectedEnquiry && selectedEnquiry.id === enquiryId) {
-        setSelectedEnquiry((prev) => prev ? { ...prev, status: 'APPROVED' } : null);
-        setActionSuccess('Subscription approved and access unlocked.');
+        setSelectedEnquiry((prev) => (prev ? { ...prev, status: 'ACTIVATE' } : null));
+        setActionSuccess('Subscription activated. Portal access unlocked and 30-day calling window started.');
       }
     } catch (err: any) {
-      alert(err?.message || 'Approval failed.');
+      alert(err?.message || 'Activation failed.');
     } finally {
       setSavingAction(false);
     }
@@ -136,12 +157,12 @@ export const AdminEnquiriesPage: React.FC = () => {
     setSavingAction(true);
     setActionSuccess(null);
     try {
-      if (reviewStatus === 'APPROVED') {
+      if (reviewStatus === 'ACTIVATE') {
         await api.approveAdminEnquiry(selectedEnquiry.id);
       } else {
         await api.updateAdminEnquiryStatus(selectedEnquiry.id, reviewStatus, adminNotes);
       }
-      setActionSuccess(`Enquiry updated to ${reviewStatus}.`);
+      setActionSuccess(`Enquiry updated to ${statusLabel(reviewStatus)}.`);
       await fetchEnquiries();
       setTimeout(() => {
         setSelectedEnquiry(null);
@@ -154,19 +175,19 @@ export const AdminEnquiriesPage: React.FC = () => {
   };
 
   const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'APPROVED':
+    switch ((status || '').toUpperCase()) {
+      case 'ACTIVATE':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
             <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-            Approved
+            Activate
           </span>
         );
-      case 'UNDER_REVIEW':
+      case 'PLAN_EXPIRED':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-            <Clock className="w-3 h-3 text-blue-600" />
-            Under Review
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+            <AlertCircle className="w-3 h-3 text-rose-600" />
+            Plan Expired
           </span>
         );
       case 'REJECTED':
@@ -216,25 +237,25 @@ export const AdminEnquiriesPage: React.FC = () => {
           <div className="text-2xl font-black text-zinc-900 mt-1">{statistics.total}</div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-amber-200/80 bg-amber-50/20 shadow-xs">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700">Pending Review</div>
+          <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700">Pending</div>
           <div className="text-2xl font-black text-amber-900 mt-1">{statistics.pending}</div>
         </div>
-        <div className="bg-white p-4 rounded-2xl border border-blue-200/80 bg-blue-50/20 shadow-xs">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-blue-700">Under Review</div>
-          <div className="text-2xl font-black text-blue-900 mt-1">{statistics.under_review}</div>
-        </div>
         <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 bg-emerald-50/20 shadow-xs">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Approved & Active</div>
-          <div className="text-2xl font-black text-emerald-900 mt-1">{statistics.approved}</div>
+          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Activate</div>
+          <div className="text-2xl font-black text-emerald-900 mt-1">{statistics.activate}</div>
         </div>
-        <div className="bg-white p-4 rounded-2xl border border-red-200/80 bg-red-50/20 shadow-xs col-span-2 sm:col-span-1">
+        <div className="bg-white p-4 rounded-2xl border border-red-200/80 bg-red-50/20 shadow-xs">
           <div className="text-[11px] font-bold uppercase tracking-wider text-red-700">Rejected</div>
           <div className="text-2xl font-black text-red-900 mt-1">{statistics.rejected}</div>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-rose-200/80 bg-rose-50/20 shadow-xs col-span-2 sm:col-span-1">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-rose-700">Plan Expired</div>
+          <div className="text-2xl font-black text-rose-900 mt-1">{statistics.plan_expired}</div>
         </div>
       </div>
 
       {/* Toolbar: Search & Filters */}
-      <div className="bg-white p-4 rounded-2xl border border-zinc-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex-1 min-w-[240px] relative">
           <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -263,9 +284,9 @@ export const AdminEnquiriesPage: React.FC = () => {
             >
               <option value="ALL">All Statuses</option>
               <option value="PENDING">Pending</option>
-              <option value="UNDER_REVIEW">Under Review</option>
-              <option value="APPROVED">Approved</option>
+              <option value="ACTIVATE">Activate</option>
               <option value="REJECTED">Rejected</option>
+              <option value="PLAN_EXPIRED">Plan Expired</option>
             </select>
           </div>
 
@@ -317,7 +338,6 @@ export const AdminEnquiriesPage: React.FC = () => {
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-zinc-50/80 border-b border-zinc-200 text-zinc-600 font-bold uppercase tracking-wider text-[10px]">
-                <th className="py-3 px-3.5">Enquiry ID</th>
                 <th className="py-3 px-3">Type</th>
                 <th className="py-3 px-3.5">Name / Company</th>
                 <th className="py-3 px-3">Mobile Number</th>
@@ -333,14 +353,14 @@ export const AdminEnquiriesPage: React.FC = () => {
             <tbody className="divide-y divide-zinc-100">
               {loading && enquiries.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-12 text-center text-zinc-400">
+                  <td colSpan={10} className="py-12 text-center text-zinc-400">
                     <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-zinc-500" />
                     <span>Loading enquiries...</span>
                   </td>
                 </tr>
               ) : enquiries.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-12 text-center text-zinc-400">
+                  <td colSpan={10} className="py-12 text-center text-zinc-400">
                     <Inbox className="w-8 h-8 mx-auto mb-2 text-zinc-300" />
                     <span>No subscription enquiries found matching criteria.</span>
                   </td>
@@ -348,11 +368,6 @@ export const AdminEnquiriesPage: React.FC = () => {
               ) : (
                 enquiries.map((enq) => (
                   <tr key={enq.id} className="hover:bg-zinc-50/70 transition-colors">
-                    {/* Enquiry ID */}
-                    <td className="py-3 px-3.5 font-mono text-[11px] text-zinc-600 font-semibold">
-                      {enq.id.slice(0, 10)}…
-                    </td>
-
                     {/* Account Type */}
                     <td className="py-3 px-3">
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-700 bg-zinc-100 px-2 py-0.5 rounded-md">
@@ -419,15 +434,15 @@ export const AdminEnquiriesPage: React.FC = () => {
                         >
                           <Eye className="w-4 h-4" />
                         </button>
-                        {enq.status !== 'APPROVED' && (
+                        {enq.status !== 'ACTIVATE' && (
                           <button
                             type="button"
                             onClick={() => handleQuickApprove(enq.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition cursor-pointer shadow-2xs"
-                            title="Approve & Activate"
+                            title={enq.status === 'PLAN_EXPIRED' ? 'Renew & Activate' : 'Activate'}
                           >
                             <Check className="w-3 h-3" />
-                            <span>Approve</span>
+                            <span>{enq.status === 'PLAN_EXPIRED' ? 'Renew' : 'Activate'}</span>
                           </button>
                         )}
                       </div>
@@ -487,7 +502,6 @@ export const AdminEnquiriesPage: React.FC = () => {
                     <FileText className="w-5 h-5 text-zinc-700" />
                     <span>Review Access Enquiry</span>
                   </h2>
-                  <div className="text-xs text-zinc-500 font-mono mt-0.5">ID: {selectedEnquiry.id}</div>
                 </div>
                 <div>{getStatusBadge(selectedEnquiry.status)}</div>
               </div>
@@ -529,12 +543,6 @@ export const AdminEnquiriesPage: React.FC = () => {
                       <span className="text-zinc-800">{selectedEnquiry.company_address}</span>
                     </div>
                   )}
-                  {selectedEnquiry.organization_id && (
-                    <div>
-                      <span className="text-zinc-400 block text-[10.5px]">Organization ID</span>
-                      <span className="font-mono text-zinc-600">{selectedEnquiry.organization_id}</span>
-                    </div>
-                  )}
                   {selectedEnquiry.created_at && (
                     <div>
                       <span className="text-zinc-400 block text-[10.5px]">Submitted At</span>
@@ -566,25 +574,25 @@ export const AdminEnquiriesPage: React.FC = () => {
                 <label className="block text-xs font-bold text-zinc-700 uppercase tracking-wider">
                   Update Request Status
                 </label>
-                <div className="grid grid-cols-4 gap-2">
-                  {(['PENDING', 'UNDER_REVIEW', 'APPROVED', 'REJECTED'] as const).map((st) => (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {ENQUIRY_STATUSES.map((st) => (
                     <button
                       key={st}
                       type="button"
                       onClick={() => setReviewStatus(st)}
                       className={`py-2 px-2 text-xs font-bold rounded-xl border text-center transition cursor-pointer ${
                         reviewStatus === st
-                          ? st === 'APPROVED'
+                          ? st === 'ACTIVATE'
                             ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                             : st === 'REJECTED'
                             ? 'bg-red-600 text-white border-red-600 shadow-sm'
-                            : st === 'UNDER_REVIEW'
-                            ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                            : st === 'PLAN_EXPIRED'
+                            ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
                             : 'bg-zinc-900 text-white border-zinc-900 shadow-sm'
                           : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
                       }`}
                     >
-                      {st.replace('_', ' ')}
+                      {statusLabel(st)}
                     </button>
                   ))}
                 </div>
@@ -613,7 +621,7 @@ export const AdminEnquiriesPage: React.FC = () => {
                   Cancel
                 </button>
                 <div className="flex items-center gap-2">
-                  {selectedEnquiry.status !== 'APPROVED' && (
+                  {selectedEnquiry.status !== 'ACTIVATE' && (
                     <button
                       type="button"
                       disabled={savingAction}
@@ -621,7 +629,13 @@ export const AdminEnquiriesPage: React.FC = () => {
                       className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
                     >
                       <ShieldCheck className="w-4 h-4" />
-                      <span>{savingAction ? 'Processing...' : 'Approve & Activate Access'}</span>
+                      <span>
+                        {savingAction
+                          ? 'Processing...'
+                          : selectedEnquiry.status === 'PLAN_EXPIRED'
+                            ? 'Renew & Activate Access'
+                            : 'Activate Access'}
+                      </span>
                     </button>
                   )}
                   <button

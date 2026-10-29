@@ -1547,7 +1547,7 @@ export const TeamPage = () => {
       {tab === 'users' && (
         <div className="space-y-4">
           {/* Header Card */}
-          <div className="bg-white rounded-2xl border border-zinc-200/80 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-4 shadow-xs">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-xl bg-zinc-100 border border-zinc-200 flex items-center justify-center text-zinc-800 shrink-0">
                 <Users size={18} />
@@ -1761,7 +1761,7 @@ export const TeamPage = () => {
       {tab === 'roles' && (
         <div className="space-y-4">
           {/* Header Card */}
-          <div className="bg-white rounded-2xl border border-zinc-200/80 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-4 shadow-xs">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-xl bg-zinc-100 border border-zinc-200 flex items-center justify-center text-zinc-800 shrink-0">
                 <ShieldCheck size={19} />

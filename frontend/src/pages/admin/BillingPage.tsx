@@ -25,6 +25,7 @@ import {
   InvoiceItem,
   MasterClientItem
 } from '../../types';
+import { SearchableSelect } from '../../components/ui/SearchableSelect';
 
 interface BillingPageProps {
   initialClientId?: string;
@@ -119,7 +120,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ initialClientId }) => 
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-zinc-200/90 shadow-xs">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200">
@@ -163,7 +164,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ initialClientId }) => 
       {/* TOP 5 BILLING KPIS */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         {/* 1. Total Billable Minutes */}
-        <div className="bg-white p-4 rounded-xl border border-zinc-200/90 shadow-xs">
+        <div className="bg-white p-4 rounded-2xl border border-zinc-200 shadow-xs">
           <div className="flex items-center justify-between text-zinc-500 mb-1.5">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-purple-700">Billable Minutes</span>
             <Clock className="w-4 h-4 text-purple-600" />
@@ -175,7 +176,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ initialClientId }) => 
         </div>
 
         {/* 2. Total Client Charges */}
-        <div className="bg-white p-4 rounded-xl border border-zinc-200/90 shadow-xs bg-emerald-50/20">
+        <div className="bg-white p-4 rounded-2xl border border-emerald-200 shadow-xs bg-emerald-50/20">
           <div className="flex items-center justify-between text-emerald-800 mb-1.5">
             <span className="text-[10px] font-semibold uppercase tracking-wider">Total Charges</span>
             <IndianRupee className="w-4 h-4 text-emerald-700" />
@@ -187,7 +188,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ initialClientId }) => 
         </div>
 
         {/* 3. Paid Amount */}
-        <div className="bg-white p-4 rounded-xl border border-zinc-200/90 shadow-xs">
+        <div className="bg-white p-4 rounded-2xl border border-emerald-200 shadow-xs">
           <div className="flex items-center justify-between text-emerald-600 mb-1.5">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">Paid Amount</span>
             <CheckCircle2 className="w-4 h-4" />
@@ -199,7 +200,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ initialClientId }) => 
         </div>
 
         {/* 4. Pending Amount */}
-        <div className="bg-white p-4 rounded-xl border border-zinc-200/90 shadow-xs">
+        <div className="bg-white p-4 rounded-2xl border border-amber-200 shadow-xs">
           <div className="flex items-center justify-between text-amber-600 mb-1.5">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-700">Pending</span>
             <Clock3 className="w-4 h-4" />
@@ -211,7 +212,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ initialClientId }) => 
         </div>
 
         {/* 5. Overdue Amount */}
-        <div className="bg-white p-4 rounded-xl border border-zinc-200/90 shadow-xs">
+        <div className="bg-white p-4 rounded-2xl border border-red-200 shadow-xs">
           <div className="flex items-center justify-between text-red-600 mb-1.5">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-red-700">Overdue</span>
             <AlertCircle className="w-4 h-4" />
@@ -265,7 +266,6 @@ export const BillingPage: React.FC<BillingPageProps> = ({ initialClientId }) => 
                   <tr key={row.client_id} className="hover:bg-zinc-50/70 transition">
                     <td className="py-3.5 px-4 font-bold text-zinc-900">
                       {row.client_name}
-                      <div className="text-[10px] text-zinc-400 font-mono font-normal">{row.client_id}</div>
                     </td>
                     <td className="py-3.5 px-3 text-zinc-600">{row.billing_period}</td>
                     <td className="py-3.5 px-2.5 text-right font-semibold text-emerald-700">{row.ai_calls}</td>
@@ -402,7 +402,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ initialClientId }) => 
                 <h3 className="text-sm font-bold text-zinc-900">
                   Billing Breakdown: {selectedBillingRow.client_name}
                 </h3>
-                <p className="text-xs text-zinc-500 font-mono">{selectedBillingRow.client_id} • {selectedBillingRow.billing_period}</p>
+                <p className="text-xs text-zinc-500">{selectedBillingRow.billing_period}</p>
               </div>
               <button onClick={() => setSelectedBillingRow(null)} className="text-zinc-400 hover:text-zinc-700">
                 <X className="w-4 h-4" />
@@ -470,18 +470,16 @@ export const BillingPage: React.FC<BillingPageProps> = ({ initialClientId }) => 
             <form onSubmit={handleGenerateInvoice} className="space-y-3 text-xs">
               <div>
                 <label className="block text-zinc-700 font-semibold mb-1">Select Client *</label>
-                <select
+                <SearchableSelect
                   value={generateForm.organization_id}
-                  onChange={(e) => setGenerateForm({ ...generateForm, organization_id: e.target.value })}
-                  className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-900 focus:outline-none"
-                  required
-                >
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.client_name} ({c.client_id})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(id) => setGenerateForm({ ...generateForm, organization_id: id })}
+                  placeholder="Search client…"
+                  options={clients.map((c) => ({
+                    value: c.id,
+                    label: c.client_name || 'Client',
+                  }))}
+                  className="w-full"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -618,7 +616,6 @@ export const BillingPage: React.FC<BillingPageProps> = ({ initialClientId }) => 
                 <div>
                   <div className="text-[10px] uppercase font-bold text-zinc-400 tracking-wider">Bill To Client:</div>
                   <div className="text-sm font-bold text-zinc-900 mt-0.5">{viewingInvoice.client_name}</div>
-                  <div className="text-zinc-500 font-mono text-[11px]">Client ID: {viewingInvoice.client_id}</div>
                   <div className="text-zinc-500 text-[11px]">Billing Period: {viewingInvoice.billing_period}</div>
                 </div>
               </div>

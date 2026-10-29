@@ -2,6 +2,12 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { api } from '../services/api';
 import type { CallingSettings } from '../types';
 
+/**
+ * Platform policy: auto-retry is always on (1 hour) for Busy / Not Answered /
+ * Failed / Connection Issue. The Settings UI for this was removed.
+ */
+const PLATFORM_AUTO_CALLING = true;
+
 interface CallingSettingsContextType {
   settings: CallingSettings | null;
   autoCallingEnabled: boolean;
@@ -17,7 +23,6 @@ export const CALLING_SETTINGS_UPDATED_EVENT = 'devdoes_calling_settings_updated'
 
 export const CallingSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<CallingSettings | null>(null);
-  const [autoCallingEnabled, setAutoCallingEnabled] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,7 +31,6 @@ export const CallingSettingsProvider: React.FC<{ children: React.ReactNode }> = 
       setError(null);
       const data = await api.getCallingSettings();
       setSettings(data);
-      setAutoCallingEnabled(Boolean(data?.auto_call_failed_attempts));
       return data;
     } catch (err: any) {
       console.warn('[CallingSettingsContext] Failed to load settings:', err);
@@ -38,24 +42,13 @@ export const CallingSettingsProvider: React.FC<{ children: React.ReactNode }> = 
   }, []);
 
   const updateSettings = useCallback(
-    async (payload: Partial<CallingSettings>): Promise<CallingSettings> => {
-      // Optimistic update
-      if (typeof payload.auto_call_failed_attempts === 'boolean') {
-        setAutoCallingEnabled(payload.auto_call_failed_attempts);
+    async (_payload: Partial<CallingSettings>): Promise<CallingSettings> => {
+      // Client overrides are ignored — policy is platform-fixed.
+      const current = await refreshSettings();
+      if (!current) {
+        throw new Error('Calling settings unavailable');
       }
-      try {
-        const updated = await api.updateCallingSettings(payload);
-        setSettings(updated);
-        setAutoCallingEnabled(Boolean(updated.auto_call_failed_attempts));
-        window.dispatchEvent(
-          new CustomEvent(CALLING_SETTINGS_UPDATED_EVENT, { detail: updated })
-        );
-        return updated;
-      } catch (err: any) {
-        // Rollback
-        await refreshSettings();
-        throw err;
-      }
+      return current;
     },
     [refreshSettings]
   );
@@ -67,7 +60,6 @@ export const CallingSettingsProvider: React.FC<{ children: React.ReactNode }> = 
       const custom = evt as CustomEvent<CallingSettings>;
       if (custom.detail) {
         setSettings(custom.detail);
-        setAutoCallingEnabled(Boolean(custom.detail.auto_call_failed_attempts));
       } else {
         refreshSettings();
       }
@@ -83,7 +75,7 @@ export const CallingSettingsProvider: React.FC<{ children: React.ReactNode }> = 
     <CallingSettingsContext.Provider
       value={{
         settings,
-        autoCallingEnabled,
+        autoCallingEnabled: PLATFORM_AUTO_CALLING,
         loading,
         error,
         refreshSettings,
@@ -95,10 +87,10 @@ export const CallingSettingsProvider: React.FC<{ children: React.ReactNode }> = 
   );
 };
 
-/** Safe defaults when CallDetailDrawer (or similar) mounts outside the client portal provider — e.g. Company Admin. */
+/** Safe defaults when CallDetailDrawer mounts outside the client portal provider. */
 const FALLBACK_CALLING_SETTINGS: CallingSettingsContextType = {
   settings: null,
-  autoCallingEnabled: false,
+  autoCallingEnabled: PLATFORM_AUTO_CALLING,
   loading: false,
   error: null,
   refreshSettings: async () => null,
@@ -109,7 +101,5 @@ const FALLBACK_CALLING_SETTINGS: CallingSettingsContextType = {
 
 export function useCallingSettings(): CallingSettingsContextType {
   const context = useContext(CallingSettingsContext);
-  // Do not throw — missing provider used to blank the entire admin portal after login
-  // because CompanyAdminApp always mounts CallDetailDrawer without CallingSettingsProvider.
   return context ?? FALLBACK_CALLING_SETTINGS;
 }

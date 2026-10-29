@@ -22,6 +22,7 @@ import {
   formatBillAmount,
 } from '../services/clientContext';
 import { clientHasBilling } from '../services/authContext';
+import { SubscriptionExpiredNotice } from '../components/subscription/SubscriptionExpiredNotice';
 import { downloadExcel } from '../utils/excel';
 
 interface DirectCallPageProps {
@@ -170,7 +171,6 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
         'Call date & time': formatDateTime(call.started_at),
         Duration: formatCallDuration(call.duration_seconds),
         Status: normalizeCallStatus(call.status, call.outcome, call.duration_seconds),
-        'Call code': call.call_code || '',
         DID: call.called_number || companyNumber || '',
       };
       if (hasBilling) base.Bill = formatBillAmount(call.duration_seconds);
@@ -198,7 +198,7 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
 
   return (
     <div className="space-y-6 pb-12">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
             <PhoneIncoming className="w-5 h-5 text-emerald-600" />
@@ -218,6 +218,8 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
           </button>
         </div>
       </div>
+
+      <SubscriptionExpiredNotice />
 
       {/* Receiving number config */}
       <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-sm space-y-3">

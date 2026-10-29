@@ -228,7 +228,9 @@ export interface CallRetryHistoryItem {
 export interface CallingSettings {
   id?: string;
   organization_id: string;
+  /** Always true — platform policy (1-hour auto-retry). */
   auto_call_failed_attempts: boolean;
+  /** Always 60 — platform policy. */
   retry_delay_minutes: number;
   max_retry_attempts: number;
   calling_mode: 'AUTOMATIC' | 'MANUAL';

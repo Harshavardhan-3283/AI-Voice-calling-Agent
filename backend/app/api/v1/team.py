@@ -286,7 +286,7 @@ def create_user(
     from app.core.config import settings
     from app.services.email_service import send_user_onboarding_email
 
-    login_url = f"{settings.FRONTEND_CLIENT_URL}/login" if settings.FRONTEND_CLIENT_URL else "http://localhost:3000/login"
+    login_url = f"{settings.FRONTEND_CLIENT_URL}/login" if settings.FRONTEND_CLIENT_URL else "http://localhost:3002/login"
     email_sent = False
     email_detail = "Email skipped"
     if not settings.SKIP_ONBOARDING_EMAIL:

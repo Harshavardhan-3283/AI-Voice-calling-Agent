@@ -163,7 +163,7 @@ def submit_subscription_enquiry(
             db.query(SubscriptionEnquiry)
             .filter(
                 SubscriptionEnquiry.organization_id == org_id,
-                SubscriptionEnquiry.status.in_(["PENDING", "UNDER_REVIEW"]),
+                SubscriptionEnquiry.status.in_(["PENDING", "UNDER_REVIEW", "PLAN_EXPIRED"]),
             )
             .order_by(SubscriptionEnquiry.created_at.desc())
             .first()
@@ -173,7 +173,7 @@ def submit_subscription_enquiry(
             db.query(SubscriptionEnquiry)
             .filter(
                 SubscriptionEnquiry.user_id == user_id,
-                SubscriptionEnquiry.status.in_(["PENDING", "UNDER_REVIEW"]),
+                SubscriptionEnquiry.status.in_(["PENDING", "UNDER_REVIEW", "PLAN_EXPIRED"]),
             )
             .order_by(SubscriptionEnquiry.created_at.desc())
             .first()
@@ -284,6 +284,30 @@ def get_my_enquiry_status(
         raw_approved = getattr(org, "is_access_approved", None)
         approved = True if raw_approved is None else bool(raw_approved)
 
+    # Canonical enquiry status: PENDING | ACTIVATE | REJECTED | PLAN_EXPIRED
+    enquiry_status = "ACTIVATE" if approved else "PENDING"
+    if enquiry:
+        st = (enquiry.status or "PENDING").strip().upper().replace("-", "_")
+        if st in ("APPROVED", "ACTIVE", "ACTIVATED"):
+            enquiry_status = "ACTIVATE"
+        elif st in ("UNDER_REVIEW",):
+            enquiry_status = "PENDING"
+        elif st in ("EXPIRED", "PLAN_EXPIRED"):
+            enquiry_status = "PLAN_EXPIRED"
+        elif st in ("REJECTED",):
+            enquiry_status = "REJECTED"
+        elif st in ("PENDING", "ACTIVATE", "PLAN_EXPIRED"):
+            enquiry_status = st
+        # Live 30-day window → Plan Expired (CRM stays open; calling blocked elsewhere)
+        if enquiry_status == "ACTIVATE" and org:
+            from app.services.plan_quota_service import is_subscription_calling_expired
+
+            if is_subscription_calling_expired(org):
+                enquiry_status = "PLAN_EXPIRED"
+                if (enquiry.status or "").upper() != "PLAN_EXPIRED":
+                    enquiry.status = "PLAN_EXPIRED"
+                    db.commit()
+
     return {
         "is_access_approved": approved,
         "subscription_status": getattr(org, "subscription_status", "ACTIVE"),
@@ -303,9 +327,7 @@ def get_my_enquiry_status(
                 else amount
             ),
             "billing_period": enquiry.billing_period if enquiry else "Monthly",
-            "status": enquiry.status if enquiry else (
-                "APPROVED" if approved else "PENDING"
-            ),
+            "status": enquiry_status,
             "admin_notes": enquiry.admin_notes if enquiry else None,
             "created_at": enquiry.created_at.isoformat() if enquiry and enquiry.created_at else None,
             "reviewed_at": enquiry.reviewed_at.isoformat() if enquiry and enquiry.reviewed_at else None,

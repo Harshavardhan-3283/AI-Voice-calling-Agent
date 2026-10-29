@@ -82,6 +82,8 @@ class Organization(Base):
     business_hours_end = Column(String(10), nullable=True)
     is_access_approved = Column(Boolean, default=True)
     subscription_status = Column(String(32), default="ACTIVE")
+    # Start of the current 30-day AI-calling window (subscription orgs). Reset on renew/reactivate.
+    subscription_activated_at = Column(DateTime, nullable=True)
     auto_call_new_leads = Column(Boolean, default=False)
     auto_call_delay_seconds = Column(Integer, nullable=True)
     auto_call_sources = Column(JSON, nullable=True)
@@ -138,6 +140,9 @@ class User(Base):
     permission_overrides = Column(JSON, nullable=True)
     avatar_url = Column(String(512), nullable=True)
     password_hash = Column(String(255), nullable=True)
+    # Google OAuth identity (stable subject + issuer). Never grant AdminUser via Google.
+    google_sub = Column(String(255), nullable=True, index=True)
+    google_issuer = Column(String(255), nullable=True)
     must_change_password = Column(Boolean, default=True)
     password_changed_at = Column(DateTime, nullable=True)
     last_login = Column(DateTime, nullable=True)
@@ -145,6 +150,7 @@ class User(Base):
 
     organization = relationship("Organization", back_populates="users")
     client_role = relationship("ClientRole", back_populates="users")
+
 
 
 class Lead(Base):
@@ -551,9 +557,11 @@ class CallingSettings(Base):
     id = Column(String(64), primary_key=True, default=generate_uuid)
     organization_id = Column(String(64), ForeignKey("organizations.id"), unique=True, nullable=False, index=True)
 
-    auto_call_failed_attempts = Column(Boolean, default=False)
-    retry_delay_minutes = Column(Integer, default=10)  # 5, 10, 15, 30
-    max_retry_attempts = Column(Integer, default=3)   # 1, 2, 3, 4, 5
+    # Platform policy: always auto-retry after 60 minutes (see calling_policy.py).
+    # Columns retained for compatibility; runtime code ignores client overrides.
+    auto_call_failed_attempts = Column(Boolean, default=True)
+    retry_delay_minutes = Column(Integer, default=60)
+    max_retry_attempts = Column(Integer, default=3)
 
     created_at = Column(DateTime, default=utc_now)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)

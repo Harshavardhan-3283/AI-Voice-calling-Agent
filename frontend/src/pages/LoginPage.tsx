@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Lock, Mail, Building, User, Sparkles, Check, Eye, EyeOff } from 'lucide-react';
+import { Lock, Mail, Sparkles, Eye, EyeOff } from 'lucide-react';
 import { api } from '../services/api';
 import { persistSession } from '../services/authContext';
 
@@ -29,7 +29,6 @@ const PLAN_MAP: Record<string, PlanMeta> = {
     price: '₹19,999 / month',
     subtitle: '2,500 AI calling minutes • No per-minute billing • Unlimited projects',
   },
-  // Backward compatibility aliases
   basic: {
     name: 'Starter Plan',
     price: '₹1,999 / month',
@@ -47,19 +46,54 @@ const PLAN_MAP: Record<string, PlanMeta> = {
   },
 };
 
+const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
+  cancelled: 'Google sign-in was cancelled.',
+  auth_failed: 'Google sign-in failed. Please try again.',
+  missing_code: 'Google did not return an authorization code.',
+  no_id_token: 'Google did not return a verified identity.',
+  deactivated: 'Your account is deactivated. Contact your client Super Admin.',
+  email_conflict: 'This email is already linked to a different Google account.',
+  admin_email: 'This email is a Company Admin account. Use the Admin portal (port 3001).',
+  no_account: 'No account found for this Google email. Create an account first.',
+  unverified_email: 'Your Google email is not verified.',
+  not_configured: 'Google sign-in is not configured on the server.',
+  account_exists:
+    'An account with this email already exists. Sign in with your password, then link Google from Profile.',
+  email_mismatch: 'Google email must match your account email to link.',
+};
+
+function GoogleMark({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 48 48" aria-hidden="true">
+      <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.1 8 3l5.7-5.7C34.2 6.1 29.4 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z" />
+      <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 16.1 19 12 24 12c3.1 0 5.8 1.1 8 3l5.7-5.7C34.2 6.1 29.4 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
+      <path fill="#4CAF50" d="M24 44c5.2 0 10-2 13.6-5.2l-6.3-5.3C29.2 35.1 26.7 36 24 36c-5.3 0-9.7-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z" />
+      <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.5l6.3 5.3C39.1 37.1 44 32 44 24c0-1.3-.1-2.6-.4-3.9z" />
+    </svg>
+  );
+}
+
+function stripGoogleParamsFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('google_ticket');
+    url.searchParams.delete('google_error');
+    window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+  } catch {
+    /* ignore */
+  }
+}
+
 export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
-  const [customPrice, setCustomPrice] = useState<string | null>(null);
 
-  // Form states
-  const [name, setName] = useState('');
-  const [businessName, setBusinessName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -79,17 +113,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
         if (storedPlan) setSelectedPlan(storedPlan);
       }
 
-      // Price always comes from PLAN_MAP — never trust URL/localStorage amounts
       const planKey = (urlPlan || localStorage.getItem('selected_subscription_plan') || '').toLowerCase().trim();
       const catalog = PLAN_MAP[planKey] || PLAN_MAP.growth;
       if (planKey) {
-        setCustomPrice(catalog.price);
         localStorage.setItem('selected_subscription_price', catalog.price);
       }
-      // Ignore spoofed urlPrice — catalog is authoritative
       void urlPrice;
 
-      // Plans / explicit signup → create account. Landing "Sign in" → login only (no create-account path).
       if (urlMode === 'login') {
         setMode('login');
       } else if (urlMode === 'signup' || isSignupPath || Boolean(urlPlan)) {
@@ -101,6 +131,54 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
       /* ignore */
     }
   }, []);
+
+  // Complete Google OAuth redirect (one-time ticket → JWT)
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      try {
+        const searchParams = new URLSearchParams(window.location.search);
+        const ticket = searchParams.get('google_ticket');
+        const googleError = searchParams.get('google_error');
+        if (googleError) {
+          setError(GOOGLE_ERROR_MESSAGES[googleError] || GOOGLE_ERROR_MESSAGES.auth_failed);
+          stripGoogleParamsFromUrl();
+          return;
+        }
+        if (!ticket) return;
+        setGoogleLoading(true);
+        setError(null);
+        const res = await api.googleExchange(ticket);
+        if (cancelled) return;
+        stripGoogleParamsFromUrl();
+        persistSession(res);
+        onLoggedIn(Boolean(res.must_change_password));
+      } catch (err: any) {
+        if (!cancelled) {
+          setError(err?.message || 'Google sign-in failed. Please try again.');
+          stripGoogleParamsFromUrl();
+        }
+      } finally {
+        if (!cancelled) setGoogleLoading(false);
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [onLoggedIn]);
+
+  const startGoogle = () => {
+    setError(null);
+    setGoogleLoading(true);
+    const planKey = (selectedPlan || localStorage.getItem('selected_subscription_plan') || 'growth').toLowerCase();
+    const returnTo = `${window.location.origin}${mode === 'signup' ? '/signup' : '/login'}`;
+    window.location.href = api.googleStartUrl({
+      mode,
+      plan: planKey,
+      return_to: returnTo,
+    });
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,10 +203,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
       const planKey = (selectedPlan || 'growth').toLowerCase();
       const catalogPrice = PLAN_MAP[planKey]?.price || PLAN_MAP.growth.price;
       const res = await api.signup({
-        name: name.trim(),
         email: email.trim(),
         password,
-        business_name: businessName.trim() || undefined,
         plan: planKey,
         price: catalogPrice,
       });
@@ -149,11 +225,32 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
       }
     : null;
 
+  const googleButton = (
+    <div className="space-y-3">
+      <div className="relative flex items-center gap-3">
+        <div className="flex-1 h-px bg-zinc-200" />
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">or</span>
+        <div className="flex-1 h-px bg-zinc-200" />
+      </div>
+      <button
+        type="button"
+        onClick={startGoogle}
+        disabled={loading || googleLoading}
+        className="w-full py-2.5 bg-white hover:bg-zinc-50 disabled:opacity-60 text-zinc-800 text-sm font-semibold rounded-xl border border-zinc-200 transition cursor-pointer flex items-center justify-center gap-2.5 shadow-sm"
+      >
+        <GoogleMark className="w-4 h-4 shrink-0" />
+        {googleLoading
+          ? 'Continuing with Google…'
+          : mode === 'signup'
+            ? 'Continue with Google'
+            : 'Sign in with Google'}
+      </button>
+    </div>
+  );
+
   return (
     <div className="min-h-screen bg-zinc-100 flex items-center justify-center p-4">
       <div className="w-full max-w-sm bg-white rounded-xl border border-zinc-200 shadow-sm p-5 sm:p-6 space-y-4">
-        
-        {/* Top bar back to landing website */}
         <div className="flex items-center justify-between">
           <a
             href={(import.meta.env.VITE_LANDING_URL as string | undefined) || 'http://localhost:5000'}
@@ -163,7 +260,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
           </a>
         </div>
 
-        {/* Selected Plan Banner — signup / pricing CTA only */}
         {mode === 'signup' && planInfo && (
           <div className="rounded-xl bg-emerald-50 border border-emerald-200/80 p-3.5 flex items-start gap-3">
             <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 mt-0.5">
@@ -185,7 +281,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
           </div>
         )}
 
-        {/* Header Title */}
         <div className="space-y-1 text-center">
           <h1 className="text-lg font-bold text-zinc-900 tracking-tight">
             {mode === 'login' ? 'Client Portal Sign In' : 'Create Your Account'}
@@ -193,18 +288,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
           <p className="text-[11px] text-zinc-500 leading-relaxed">
             {mode === 'login'
               ? 'Sign in with your registered email and password.'
-              : 'Create your account to continue with the selected plan.'}
+              : 'Create your account with email and password, or continue with Google.'}
           </p>
         </div>
 
-        {/* Error Notification */}
         {error && (
           <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2.5 leading-relaxed">
             {error}
           </div>
         )}
 
-        {/* FORM */}
         {mode === 'login' ? (
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
@@ -248,45 +341,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || googleLoading}
               className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition cursor-pointer"
             >
               {loading ? 'Signing in…' : 'Sign In'}
             </button>
+
+            {googleButton}
           </form>
         ) : (
           <form onSubmit={handleSignup} className="space-y-3.5">
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Your Full Name</label>
-              <div className="relative">
-                <User className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. John Doe"
-                  className="w-full pl-10 pr-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Business Name</label>
-              <div className="relative">
-                <Building className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={businessName}
-                  onChange={(e) => setBusinessName(e.target.value)}
-                  placeholder="e.g. Acme Properties"
-                  className="w-full pl-10 pr-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Work Email</label>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Email</label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -294,7 +360,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@company.com"
+                  placeholder="you@email.com"
                   className="w-full pl-10 pr-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
                 />
               </div>
@@ -327,15 +393,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || googleLoading}
               className="w-full py-2.5 mt-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition cursor-pointer shadow-xs"
             >
               {loading ? 'Creating account…' : planInfo ? `Activate ${planInfo.name} & Get Started` : 'Create Account & Get Started'}
             </button>
+
+            {googleButton}
           </form>
         )}
 
-        {/* Signup-only footer — login from landing has no "Create an account" */}
         {mode === 'signup' && (
           <div className="pt-2 border-t border-zinc-100 text-center text-xs text-zinc-500">
             <p>

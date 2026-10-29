@@ -239,10 +239,10 @@ class CallSessionDetailOut(CallSessionOut):
 class CallingSettingsOut(BaseSchema):
     id: str
     organization_id: str
-    auto_call_failed_attempts: bool = False
-    retry_delay_minutes: int = 10
+    auto_call_failed_attempts: bool = True
+    retry_delay_minutes: int = 60
     max_retry_attempts: int = 3
-    calling_mode: str = "MANUAL"
+    calling_mode: str = "AUTOMATIC"
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

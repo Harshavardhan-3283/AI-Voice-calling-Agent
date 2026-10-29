@@ -93,7 +93,6 @@ export const RecentCallsTable: React.FC<RecentCallsTableProps> = ({
                   <div className="font-semibold text-zinc-900 group-hover:text-black">
                     {call.lead_name || 'Anonymous Lead'}
                   </div>
-                  <div className="text-[11px] text-zinc-400 font-mono">{call.call_code}</div>
                 </td>
 
                 {/* Phone Number */}

@@ -465,84 +465,12 @@ async def retry_call(
     org_id: str = Depends(require_client_org_id),
 ):
     """
-    Manually retry an eligible Busy, Not Answered, Call Failed, or Connection Issue call.
-    Places a genuine AI call using the existing agent instructions and voice settings.
-    Saves a separate linked CallSession record.
+    Manual retry is disabled. Busy / Not Answered / Failed / Connection Issue
+    calls are always re-dialed automatically after 1 hour.
     """
-    from app.services.lead_orchestrator import lead_orchestrator
-
-    call = _owned_call(db, call_id, org_id)
-
-    # 0. Check Auto-Calling Setting: manual retry only available when Auto-Calling is disabled
-    from app.models.models import CallingSettings
-    c_set = db.query(CallingSettings).filter(CallingSettings.organization_id == org_id).first()
-    if c_set and c_set.auto_call_failed_attempts:
-        raise HTTPException(
-            status_code=400,
-            detail="Auto-calling is enabled for this organization. Calls are scheduled and retried automatically by the AI calling system. Manual retry is available only when Auto-Calling is disabled."
-        )
-
-    # 1. Eligibility Check
-    if not lead_orchestrator._is_retryable_outcome(call.outcome, call.status):
-        raise HTTPException(
-            status_code=400,
-            detail=f"Call with status '{call.status}' ({call.outcome}) is not eligible for retry. "
-                   f"Only Busy, Not Answered, Call Failed, and Connection Issue calls can be retried."
-        )
-
-    # 2. Per-record lock / duplicate retry prevention
-    if call.retry_status == "CALLING":
-        raise HTTPException(
-            status_code=409,
-            detail="A retry call is already in progress for this record."
-        )
-
-    # Mark current call as CALLING
-    call.retry_status = "CALLING"
-    db.commit()
-
-    lead_name = (call.lead.name if call.lead else None) or "Customer"
-    lead_phone = (call.lead.phone if call.lead else None) or call.called_number or ""
-    if not lead_phone:
-        call.retry_status = "ELIGIBLE"
-        db.commit()
-        raise HTTPException(status_code=400, detail="Cannot retry: missing phone number on record")
-
-    lead_email = call.lead.email if call.lead else None
-    lead_city = (call.lead.company if call.lead else None) or "Hyderabad"
-    lead_req = (call.lead.requirement if call.lead else None) or "Follow-up Consultation"
-    custom = (call.lead.custom_fields if call.lead and call.lead.custom_fields else {}) or {}
-    target_goal = custom.get("target_goal") or "Book Consultation"
-
-    orig_id = call.original_call_id or call.id
-    next_attempt = (call.retry_attempt or 0) + 1
-
-    try:
-        result = await lead_orchestrator.execute_instant_lead_call(
-            db_sql=db,
-            name=lead_name,
-            phone=lead_phone,
-            project_id=call.project_id,
-            email=lead_email,
-            city=lead_city,
-            lead_context=lead_req,
-            target_goal=target_goal,
-            organization_id=org_id,
-            source="Manual Retry",
-            call_source=call.call_source or "INSTANT_MANUAL",
-            direction="OUTBOUND",
-            platform_source="Manual Retry",
-            original_call_id=orig_id,
-            retry_attempt=next_attempt,
-            retry_source="MANUAL",
-            book_appointment=True,
-        )
-
-        call.retry_status = "COMPLETED"
-        db.commit()
-        return result
-    except Exception as e:
-        call.retry_status = "ELIGIBLE"
-        db.commit()
-        raise HTTPException(status_code=500, detail=f"Failed to execute retry: {str(e)}")
+    _owned_call(db, call_id, org_id)
+    raise HTTPException(
+        status_code=400,
+        detail="Calls that are Busy, Not Answered, Failed, or have a Connection Issue are retried automatically after 1 hour. Manual retry is not available.",
+    )
 

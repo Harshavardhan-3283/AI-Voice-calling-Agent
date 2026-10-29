@@ -248,7 +248,7 @@ export const ApiKeyPage: React.FC = () => {
   return (
     <div className="space-y-6 pb-16 max-w-5xl">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-zinc-200/80 shadow-subtle">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
             <Globe className="w-5 h-5 text-emerald-600" />
