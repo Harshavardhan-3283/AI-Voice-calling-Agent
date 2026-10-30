@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
@@ -12,12 +13,104 @@ from app.core.database import get_db
 from app.core.config import settings
 from app.models.models import ApiKey, Lead, Organization
 from app.services.api_key_service import verify_api_key
+from app.services.platform_permissions import assert_website_integrations_enabled
 from app.services.rate_limiter import check_lead_intake_rate_limits
-from app.services.voice_service_client import dispatch_lead
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/public", tags=["Public Lead Intake"])
+
+# Accepted names for the standard fields; the first one present wins.
+_NAME_KEYS = ("name", "full_name", "fullname", "customer_name")
+_PHONE_KEYS = ("phone", "mobile", "phone_number", "mobile_number", "contact_number")
+_EMAIL_KEYS = ("email", "email_address")
+_REQUIREMENT_KEYS = ("requirement", "requirements", "message", "notes", "enquiry", "inquiry", "comments")
+# Control fields: read by the endpoint, never stored as form data.
+_CONTROL_KEYS = {"api_key", "hp", "website_url_hp", "consent_given", "consent_text", "idempotency_key"}
+MAX_EXTRA_FIELDS = 50
+MAX_FIELD_LENGTH = 1000
+
+
+def _first(data: Dict[str, Any], keys: tuple) -> str:
+    for key in keys:
+        value = data.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    return ""
+
+
+def _extra_form_fields(data: Dict[str, Any]) -> Dict[str, str]:
+    """Every other field the website form sent, as short strings (bounded in count and size)."""
+    known = set(_NAME_KEYS + _PHONE_KEYS + _EMAIL_KEYS + _REQUIREMENT_KEYS) | _CONTROL_KEYS
+    extras: Dict[str, str] = {}
+    for key, value in data.items():
+        key = str(key).strip()[:64]
+        if not key or key in known or value is None or len(extras) >= MAX_EXTRA_FIELDS:
+            continue
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+        if text.strip():
+            extras[key] = text.strip()[:MAX_FIELD_LENGTH]
+    return extras
+
+
+def _queue_auto_call(db: Session, org: Organization, lead: Lead, consent_text: str, form_fields: Dict[str, str]) -> Dict[str, Any]:
+    """Queue the lead as an Instant Call → Auto call, honouring the org's limits and call delay."""
+    from app.api.v1.leads import InstantCallPayload, assert_org_can_call
+    from app.services.call_queue_service import enqueue_outbound_call
+
+    delay = org.auto_call_delay_seconds if org.auto_call_delay_seconds is not None else 30
+    key = f"api_lead_{lead.id}"
+    instant = InstantCallPayload(
+        name=lead.name,
+        phone=lead.phone,
+        project_id=lead.project_id,
+        email=lead.email,
+        city=form_fields.get("city"),
+        lead_context=lead.requirement or "Website enquiry",
+        call_source="INSTANT_AUTO",
+        platform_source="Website API",
+        event_id=key,
+        preferred_language=lead.preferred_language,
+        consent_given=True,
+        consent_text=consent_text,
+        consent_captured_by="Website form (API key)",
+        form_fields=form_fields,
+    )
+    try:
+        assert_org_can_call(db, org.id)
+        queued = enqueue_outbound_call(
+            db,
+            organization_id=org.id,
+            project_id=lead.project_id,
+            name=lead.name,
+            phone=lead.phone,
+            lead_id=lead.id,
+            call_source="INSTANT_AUTO",
+            idempotency_key=key,
+            payload={"instant_call": instant.model_dump(), "source": "Website API"},
+            max_attempts=1,
+            delay_seconds=delay,
+        )
+    except HTTPException as exc:
+        # The lead is kept; only the AI call is blocked (plan expired, minutes used up, ...).
+        lead.call_status = "BLOCKED"
+        lead.call_skip_reason = str(exc.detail)[:255]
+        db.commit()
+        return {"status": "BLOCKED", "reason": str(exc.detail)}
+    if not queued.get("success"):
+        lead.call_status = "BLOCKED"
+        lead.call_skip_reason = str(queued.get("error") or "Call could not be queued")[:255]
+        db.commit()
+        return {"status": "BLOCKED", "reason": lead.call_skip_reason}
+
+    lead.call_status = "QUEUED"
+    lead.call_skip_reason = None
+    db.commit()
+    return {
+        "status": "QUEUED",
+        "delay_seconds": delay,
+        "scheduled_for": (datetime.now(timezone.utc) + timedelta(seconds=delay)).isoformat(),
+    }
 
 
 def _normalise_indian_mobile(phone: str) -> Optional[str]:
@@ -121,6 +214,7 @@ async def submit_public_lead(
     org = db.query(Organization).filter(Organization.id == api_key_record.organization_id).first()
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
+    assert_website_integrations_enabled(org)
 
     # 2. Honeypot check
     honeypot = str(raw_body_data.get("hp") or raw_body_data.get("website_url_hp") or "").strip()
@@ -134,13 +228,15 @@ async def submit_public_lead(
         }
 
     # 3. Phone validation
-    raw_phone = str(raw_body_data.get("phone") or "").strip()
+    raw_phone = _first(raw_body_data, _PHONE_KEYS)
     clean_phone = _normalise_indian_mobile(raw_phone)
     if not clean_phone:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Invalid Indian mobile number. Must be a 10-digit number starting with 6, 7, 8, or 9.",
         )
+    # Stored like Instant Call stores it, so the call reuses this lead.
+    lead_phone = f"+91{clean_phone}"
 
     # 4. Consent validation
     raw_consent = raw_body_data.get("consent_given")
@@ -216,19 +312,23 @@ async def submit_public_lead(
         db.query(Lead)
         .filter(
             Lead.organization_id == org.id,
-            Lead.phone == clean_phone,
+            Lead.phone.in_([lead_phone, clean_phone]),
             Lead.created_at >= cutoff_24h,
         )
         .order_by(Lead.created_at.desc())
         .first()
     )
 
+    form_fields = _extra_form_fields(raw_body_data)
+
     if existing_recent:
-        # Update notes / requirement without triggering duplicate call
-        new_req = str(raw_body_data.get("requirement") or "").strip()
+        # Update notes / requirement and form fields without triggering a duplicate call
+        new_req = _first(raw_body_data, _REQUIREMENT_KEYS)
         if new_req and new_req not in (existing_recent.requirement or ""):
             existing_recent.requirement = f"{existing_recent.requirement}; {new_req}" if existing_recent.requirement else new_req
-            db.commit()
+        if form_fields:
+            existing_recent.custom_fields = {**(existing_recent.custom_fields or {}), **form_fields}
+        db.commit()
 
         return {
             "lead_id": existing_recent.id,
@@ -244,19 +344,24 @@ async def submit_public_lead(
     now_utc = datetime.now(timezone.utc)
     consent_h = hashlib.sha256(consent_text.encode("utf-8")).hexdigest()
 
-    lead_name = str(raw_body_data.get("name") or "Website Visitor").strip()
-    lead_email = str(raw_body_data.get("email") or "").strip() or None
+    lead_name = _first(raw_body_data, _NAME_KEYS) or "Website Visitor"
+    lead_email = _first(raw_body_data, _EMAIL_KEYS) or None
     lead_company = str(raw_body_data.get("company") or "").strip() or None
-    lead_req = str(raw_body_data.get("requirement") or "").strip() or None
-    project_name = str(raw_body_data.get("project_name") or raw_body_data.get("project") or "").strip() or None
+    lead_req = _first(raw_body_data, _REQUIREMENT_KEYS) or None
 
     new_lead = Lead(
         organization_id=org.id,
-        name=lead_name,
-        phone=clean_phone,
+        name=lead_name[:255],
+        phone=lead_phone,
         email=lead_email,
         company=lead_company,
         requirement=lead_req,
+        custom_fields={
+            **form_fields,
+            "messaging_consent": True,
+            "consent_text": consent_text,
+            "inquiry": lead_req,
+        },
         source="Website Form",
         idempotency_key=idempotency_key,
         is_dnc=False,
@@ -272,55 +377,10 @@ async def submit_public_lead(
     db.commit()
     db.refresh(new_lead)
 
-    # 10. Automatic Call Dispatch (R4)
-    auto_call_enabled = bool(getattr(org, "auto_call_new_leads", False))
-    auto_delay = int(getattr(org, "auto_call_delay_seconds", 30))
-
-    call_info: Dict[str, Any] = {"status": "IDLE"}
-
-    if auto_call_enabled:
-        dispatch_payload = {
-            "phone": clean_phone,
-            "name": new_lead.name,
-            "crm_lead_id": new_lead.id,
-            "project_name": project_name,
-            "auto_call": True,
-            "auto_call_delay_seconds": auto_delay,
-            "consent": {
-                "consent_text": consent_text,
-                "consent_hash": consent_h,
-                "timestamp": now_utc.isoformat(),
-                "ip_hash": ip_hash,
-                "user_agent": user_agent,
-            },
-        }
-
-        dispatch_res = await dispatch_lead(dispatch_payload, org_id=org.id)
-        if dispatch_res.ok:
-            call_status_str = dispatch_res.data.get("status", "queued").upper()
-            call_skip_reason = dispatch_res.data.get("reason")
-            new_lead.call_status = call_status_str
-            new_lead.call_skip_reason = call_skip_reason
-            db.commit()
-
-            call_info = {
-                "status": call_status_str,
-                "reason": call_skip_reason,
-                "delay_seconds": auto_delay if call_status_str == "QUEUED" else 0,
-                "voice_lead_id": dispatch_res.data.get("voice_lead_id"),
-                "scheduled_for": dispatch_res.data.get("scheduled_for"),
-            }
-        else:
-            # Voice service down / unavailable -> pending dispatch
-            logger.warning("[lead-intake] Voice platform dispatch failed (%s): %s", dispatch_res.status_code, dispatch_res.error)
-            new_lead.call_status = "PENDING_DISPATCH"
-            new_lead.call_skip_reason = "voice_service_offline"
-            db.commit()
-
-            call_info = {
-                "status": "PENDING_DISPATCH",
-                "reason": "Voice service unavailable, queued for automatic retry",
-            }
+    # 10. Automatic call: queued as an Instant Call → Auto call when the org enabled auto-calling
+    call_info: Dict[str, Any] = {"status": "IDLE", "reason": "Auto-call for website leads is turned off"}
+    if getattr(org, "auto_call_new_leads", False):
+        call_info = _queue_auto_call(db, org, new_lead, consent_text, form_fields)
 
     response.status_code = status.HTTP_201_CREATED
     return {

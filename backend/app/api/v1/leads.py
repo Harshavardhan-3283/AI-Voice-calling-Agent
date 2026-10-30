@@ -225,6 +225,23 @@ class InstantCallPayload(BaseModel):
     consent_given: bool = False
     consent_text: Optional[str] = None
     consent_captured_by: Optional[str] = None
+    form_fields: Optional[Dict[str, Any]] = None  # extra website-form fields, kept on the form submission
+
+
+def assert_org_can_call(db: Session, org_id: str) -> None:
+    """Subscription approval, 30-day calling window and minute quota (as the simulator path enforces)."""
+    from app.models.models import Organization
+    from app.services.plan_quota_service import assert_org_can_place_calls
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        return
+    if not getattr(org, "is_access_approved", True):
+        raise HTTPException(
+            status_code=403,
+            detail="Subscription access pending administrator approval. Operational calling is locked until approved.",
+        )
+    assert_org_can_place_calls(db, org)
 
 
 def _normalise_indian_mobile(phone: str) -> Optional[str]:
@@ -234,8 +251,18 @@ def _normalise_indian_mobile(phone: str) -> Optional[str]:
     return f"+91{match.group(1)}" if match else None
 
 
-async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, org_id: str) -> Dict[str, Any]:
-    """Create the CRM row first, then submit its idempotent /service request."""
+async def _trigger_voice_service_call(
+    payload: InstantCallPayload,
+    db: Session,
+    org_id: str,
+    retry_of: Optional[Any] = None,
+    retry_attempt: int = 0,
+) -> Dict[str, Any]:
+    """Create the CRM row first, then submit its idempotent /service request.
+
+    retry_of: the CallSession this call automatically retries (call queue worker).
+    The new call joins that call's retry chain and reuses its form submission.
+    """
     from app.models.models import Lead, CallSession, Organization, AgentConfig
     from app.services import voice_service_client as voice_service
 
@@ -260,6 +287,8 @@ async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, 
                 "status": existing.status,
                 "outcome": existing.outcome,
             }
+
+    assert_org_can_call(db, org_id)
 
     now = datetime.now(timezone.utc)
     lead = db.query(Lead).filter(Lead.organization_id == org_id, Lead.phone == phone).first()
@@ -307,7 +336,7 @@ async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, 
     if call_source not in ("INSTANT_MANUAL", "INSTANT_AUTO"):
         call_source = "INSTANT_MANUAL"
     call_id = f"call_{int(time.time())}_{uuid.uuid4().hex[:8]}"
-    app_id = f"app_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    app_id = retry_of.form_submission_id if retry_of is not None else f"app_{int(time.time())}_{uuid.uuid4().hex[:6]}"
 
     chosen_lang = payload.preferred_language or payload.language or payload.language_mode or lead.preferred_language
     if chosen_lang:
@@ -334,10 +363,16 @@ async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, 
         ai_participated=True,
         created_at=now,
     )
+    if retry_of is not None:
+        call.original_call_id = retry_of.original_call_id or retry_of.id
+        call.retry_attempt = retry_attempt
+        call.retry_count = retry_attempt
+        call.retry_source = "AUTOMATIC"
+        call.retry_status = "NONE"
     db.add(call)
     db.flush()
 
-    app = Application(
+    app = None if retry_of is not None else Application(
         id=app_id,
         organization_id=org_id,
         customer_name=payload.name.strip(),
@@ -346,6 +381,7 @@ async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, 
         form_name="Manual Lead Entry" if call_source == "INSTANT_MANUAL" else (payload.platform_source or "Website Form"),
         platform_source=payload.platform_source or "Manual Dialer",
         form_data={
+            **(payload.form_fields or {}),
             "lead_name": payload.name.strip(),
             "customer_name": payload.name.strip(),
             "phone": phone,
@@ -359,7 +395,8 @@ async def _trigger_voice_service_call(payload: InstantCallPayload, db: Session, 
         submitted_at=now,
         created_at=now,
     )
-    db.add(app)
+    if app is not None:
+        db.add(app)
     try:
         db.commit()
     except Exception as exc:
@@ -454,8 +491,6 @@ async def trigger_instant_lead_call(
     Organization is always taken from the JWT — body organization_id is ignored if spoofed.
     """
     from app.core.validation import normalize_email, normalize_phone, require_non_empty
-    from app.services.lead_orchestrator import lead_orchestrator
-    from app.services import voice_service_client as voice_service
 
     if payload.organization_id and payload.organization_id not in ("", org_id):
         raise HTTPException(status_code=403, detail="Cannot place calls for another organization")
@@ -467,6 +502,14 @@ async def trigger_instant_lead_call(
             normalize_email(payload.email, required=True)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await place_instant_call(payload, db, org_id)
+
+
+async def place_instant_call(payload: InstantCallPayload, db: Session, org_id: str) -> Dict[str, Any]:
+    """Place an Instant Call for an already-authorised organization (CRM dialer, website API leads)."""
+    from app.services.lead_orchestrator import lead_orchestrator
+    from app.services import voice_service_client as voice_service
+
     # New /service calls are opt-in.  With the flag off the simulation and the
     # pre-existing /crm/v1 integration below are intentionally untouched.
     if voice_service.is_enabled():

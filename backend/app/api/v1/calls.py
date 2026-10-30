@@ -24,6 +24,7 @@ def _voice_turns(payload: dict) -> list[dict]:
 
 def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
     """Persist the final voice-owned result once; never make the browser a service client."""
+    first_final = not call.voice_snapshot
     status = str(payload.get("status") or call.status).upper()
     call.status = status
     call.outcome = str(payload.get("outcome") or call.outcome or "PENDING").upper()
@@ -75,6 +76,11 @@ def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
                     location_or_link=str(booking.get("location") or "Site visit"),
                 ))
     db.commit()
+    if first_final and call.voice_snapshot and status == "COMPLETED":
+        # Post-call WhatsApp follow-up (idempotent per call, so a second final sync never resends)
+        from app.services.follow_up_service import schedule_voice_call_follow_up
+
+        schedule_voice_call_follow_up(call.id)
 
 
 def _voice_message_out(call: CallSession, turn: dict, index: int) -> ConversationMessageOut:

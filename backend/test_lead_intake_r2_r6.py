@@ -220,7 +220,7 @@ def test_public_leads_honeypot_discard():
     # Verify no lead created in DB
     db = SessionLocal()
     try:
-        found = db.query(Lead).filter(Lead.phone == "9876500002").first()
+        found = db.query(Lead).filter(Lead.phone.in_(["+919876500002", "9876500002"])).first()
         assert found is None
     finally:
         db.close()
@@ -282,7 +282,7 @@ def test_public_leads_consent_and_validation():
     try:
         lead = db.query(Lead).filter(Lead.id == lead_id).first()
         assert lead is not None
-        assert lead.phone == "9876500004"
+        assert lead.phone == "+919876500004"  # stored like Instant Call stores it
         assert lead.consent_hash is not None
         assert len(lead.consent_hash) == 64
         assert lead.consent_ip_hash is not None

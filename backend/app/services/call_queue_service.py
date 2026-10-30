@@ -33,6 +33,14 @@ STALE_RUNNING_SECONDS = 15 * 60
 POLL_INTERVAL_SECONDS = 2.0
 MAX_ATTEMPTS_DEFAULT = 3
 
+# The voice platform notifies the CRM only when a call completes, so unfinished
+# voice calls are read back on this interval to see Busy / No answer / Failed.
+VOICE_SYNC_INTERVAL_SECONDS = 60
+VOICE_SYNC_MAX_AGE_HOURS = 24
+VOICE_SYNC_BATCH = 20
+_FINAL_CALL_STATUSES = ("COMPLETED", "FAILED", "BUSY", "NO-ANSWER", "NO_ANSWER", "BLOCKED", "CANCELLED")
+_last_voice_sync = 0.0
+
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -51,8 +59,9 @@ def enqueue_outbound_call(
     batch_id: Optional[str] = None,
     payload: Optional[Dict[str, Any]] = None,
     max_attempts: int = MAX_ATTEMPTS_DEFAULT,
+    delay_seconds: int = 0,
 ) -> Dict[str, Any]:
-    """Insert a QUEUED job. Duplicate idempotency_key returns existing job."""
+    """Insert a QUEUED job (claimable after delay_seconds). Duplicate idempotency_key returns existing job."""
     from app.models.models import Organization
     from app.services.plan_quota_service import assert_org_can_place_calls
 
@@ -96,7 +105,7 @@ def enqueue_outbound_call(
         call_source=(call_source or "INSTANT_MANUAL").upper(),
         attempts=0,
         max_attempts=max_attempts,
-        next_attempt_at=_utcnow(),
+        next_attempt_at=_utcnow() + timedelta(seconds=max(0, int(delay_seconds or 0))),
         payload=payload or {},
         batch_id=batch_id,
         created_at=_utcnow(),
@@ -346,6 +355,124 @@ def claim_next_jobs(db: Session, limit: int = 20) -> list[CallJob]:
     return claimed
 
 
+def _is_voice_platform_call(call: Any) -> bool:
+    """True for calls placed through the voice platform (/service), not the simulator."""
+    if call is None:
+        return False
+    return bool(call.voice_call_id) or str(call.outcome or "").upper().startswith("VOICE_")
+
+
+async def _place_voice_retry(db: Session, job: CallJob, payload: Dict[str, Any], original: Any) -> Dict[str, Any]:
+    """Re-dial a voice-platform call through the voice platform, like Instant Call does.
+
+    Consent comes from the original call: the voice path refuses to place a call
+    without it, so a voice-platform call in the chain proves it was given.
+    """
+    from app.api.v1.leads import InstantCallPayload, _trigger_voice_service_call
+
+    lead = db.query(Lead).filter(Lead.id == job.lead_id).first() if job.lead_id else None
+    # Prefer what the lead already holds: the voice path writes these back onto the lead.
+    custom = (lead.custom_fields or {}) if lead else {}
+    consent_text = custom.get("consent_text") or "Consent captured on the original call; automatic retry."
+    call_payload = InstantCallPayload(
+        name=job.name or (lead.name if lead else "Customer"),
+        phone=job.phone,
+        email=(lead.email if lead else None) or payload.get("email"),
+        city=custom.get("city") or payload.get("city"),
+        lead_context=custom.get("inquiry") or (lead.requirement if lead else None) or payload.get("lead_context"),
+        target_goal=custom.get("target_goal") or payload.get("target_goal"),
+        call_source=job.call_source or original.call_source or "INSTANT_MANUAL",
+        platform_source="Auto Retry",
+        event_id=job.idempotency_key,
+        preferred_language=original.language or (lead.preferred_language if lead else None),
+        consent_given=True,
+        consent_text=consent_text,
+        consent_captured_by=f"Auto retry of call {original.call_code or original.id}",
+    )
+    return await _trigger_voice_service_call(
+        call_payload, db, job.organization_id,
+        retry_of=original, retry_attempt=int(payload.get("retry_attempt", 1)),
+    )
+
+
+async def _finish_instant_call_job(db: Session, job: CallJob, placing: Any) -> None:
+    """Await an Instant Call placement for a job and record the outcome on the job and lead."""
+    try:
+        result = await placing
+    except HTTPException as he:
+        # Refused (limits, blocked number, org not linked, service down). A CallSession, when
+        # one was created, records why; the retry scheduler decides whether to try again.
+        db.rollback()
+        job.status = "FAILED"
+        job.last_error = str(he.detail)[:2000]
+        job.completed_at = _utcnow()
+        job.updated_at = _utcnow()
+        if job.lead_id:
+            lead = db.query(Lead).filter(Lead.id == job.lead_id).first()
+            if lead:
+                lead.call_status = "BLOCKED"
+                lead.call_skip_reason = str(he.detail)[:255]
+        db.commit()
+        logger.info("[CallQueue] Instant call job %s refused: %s", job.id, he.detail)
+        return
+    job.status = "COMPLETED"
+    job.call_session_id = result.get("call_id")
+    job.completed_at = _utcnow()
+    job.updated_at = _utcnow()
+    job.last_error = None
+    if job.lead_id:
+        lead = db.query(Lead).filter(Lead.id == job.lead_id).first()
+        if lead:
+            lead.call_status = str(result.get("status") or "QUEUED").upper()
+            lead.call_skip_reason = None
+            lead.last_called_at = _utcnow()
+    db.commit()
+    logger.info("[CallQueue] Instant call job %s placed call=%s", job.id, job.call_session_id)
+
+
+def sync_unfinished_voice_calls() -> int:
+    """Read back voice calls the CRM has no final result for (runs in a worker thread).
+
+    Includes completed calls that only got the call.completed event (no final detail yet,
+    which the post-call follow-up needs) and calls a missing-organization lookup wrongly
+    marked VOICE_CALL_NOT_FOUND.
+    """
+    from sqlalchemy import or_
+    from app.api.v1.calls import _sync_voice_snapshot
+    from app.models.models import CallSession
+    from app.services import voice_service_client as voice_service
+
+    if not voice_service.is_enabled():
+        return 0
+    now = _utcnow()
+    db = SessionLocal()
+    try:
+        calls = (
+            db.query(CallSession)
+            .filter(CallSession.voice_call_id.isnot(None))
+            .filter(CallSession.created_at >= now - timedelta(hours=VOICE_SYNC_MAX_AGE_HOURS))
+            .filter(or_(
+                CallSession.status.notin_(_FINAL_CALL_STATUSES),
+                CallSession.outcome == "VOICE_CALL_NOT_FOUND",
+                CallSession.voice_snapshot.is_(None),
+            ))
+            .order_by(CallSession.created_at.desc())
+            .limit(VOICE_SYNC_BATCH)
+            .all()
+        )
+        synced = 0
+        for call in calls:
+            result = voice_service.get_call(call.voice_call_id, org_id=call.organization_id)
+            if result.ok:
+                _sync_voice_snapshot(db, call, result.data)
+                synced += 1
+        if synced:
+            logger.info("[CallQueue] Synced %d voice call results", synced)
+        return synced
+    finally:
+        db.close()
+
+
 async def process_job(job_id: str) -> None:
     from app.services.lead_orchestrator import lead_orchestrator
 
@@ -375,6 +502,14 @@ async def process_job(job_id: str) -> None:
         except Exception:
             pass
 
+        # Website API lead (public intake): an Instant Call → Auto call, placed like the CRM dialer does.
+        if payload.get("instant_call"):
+            from app.api.v1.leads import InstantCallPayload, place_instant_call
+
+            instant = InstantCallPayload(**payload["instant_call"])
+            await _finish_instant_call_job(db, job, place_instant_call(instant, db, job.organization_id))
+            return
+
         # Skip auto-retry if the call chain already resolved (answered / booked / etc.)
         if payload.get("is_auto_retry") and orig_call_id:
             from app.models.models import CallSession
@@ -389,12 +524,20 @@ async def process_job(job_id: str) -> None:
                 logger.info("[CallQueue] Aborted auto-retry job %s: lead already engaged or appointment booked", job.id)
                 return
 
+        p_call = None
         if orig_call_id:
             from app.models.models import CallSession
             p_call = db.query(CallSession).filter(CallSession.id == orig_call_id).first()
             if p_call:
                 p_call.retry_status = "CALLING"
                 db.commit()
+
+        if payload.get("is_auto_retry") and _is_voice_platform_call(p_call):
+            from app.services import voice_service_client as voice_service
+
+            if voice_service.is_enabled():
+                await _finish_instant_call_job(db, job, _place_voice_retry(db, job, payload, p_call))
+                return
 
         try:
             result = await lead_orchestrator.execute_instant_lead_call(
@@ -453,7 +596,7 @@ async def process_job(job_id: str) -> None:
 
 
 async def _worker_loop() -> None:
-    global _stop
+    global _stop, _last_voice_sync
     logger.info("[CallQueue] Worker started")
     db = SessionLocal()
     try:
@@ -462,6 +605,14 @@ async def _worker_loop() -> None:
         db.close()
 
     while not _stop:
+        if time.monotonic() - _last_voice_sync >= VOICE_SYNC_INTERVAL_SECONDS:
+            _last_voice_sync = time.monotonic()
+            try:
+                # Blocking HTTP reads: keep them off the API's event loop.
+                await asyncio.to_thread(sync_unfinished_voice_calls)
+            except Exception as err:
+                logger.exception("[CallQueue] Voice result sync error: %s", err)
+
         db = SessionLocal()
         try:
             recover_stale_jobs(db)

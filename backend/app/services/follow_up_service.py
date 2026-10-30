@@ -184,9 +184,8 @@ class FollowUpService:
             secrets[dest] = text
 
         row.secrets = secrets
-        row.whatsapp_configured = bool(
-            row.whatsapp_phone_number_id and secrets.get("whatsapp_access_token")
-        ) or whatsapp_service.is_configured()
+        # Each client sends from its own WhatsApp Business number; platform-wide env credentials are not used.
+        row.whatsapp_configured = self._client_whatsapp_ready(row)
         if (row.sms_provider or "").upper() == "TWILIO":
             row.sms_configured = bool(secrets.get("twilio_account_sid") and secrets.get("twilio_auth_token"))
         else:
@@ -196,6 +195,11 @@ class FollowUpService:
         db.commit()
         db.refresh(row)
         return row
+
+    @staticmethod
+    def _client_whatsapp_ready(settings: FollowUpSettings) -> bool:
+        """The client connected its own WhatsApp Business number (phone number ID + access token)."""
+        return bool(settings.whatsapp_phone_number_id and (settings.secrets or {}).get("whatsapp_access_token"))
 
     def _channels_for(self, settings: FollowUpSettings) -> List[str]:
         pref = (settings.preferred_channel or "WHATSAPP").upper()
@@ -324,7 +328,13 @@ class FollowUpService:
         result: Dict[str, Any] = {"success": False, "status": "FAILED", "error": "Unknown channel"}
 
         try:
-            if channel == "WHATSAPP":
+            if channel == "WHATSAPP" and not self._client_whatsapp_ready(settings):
+                result = {
+                    "success": False,
+                    "status": "FAILED",
+                    "error": "Connect your WhatsApp Business number (phone number ID and access token) in Settings first.",
+                }
+            elif channel == "WHATSAPP":
                 token = secrets.get("whatsapp_access_token")
                 pnid = settings.whatsapp_phone_number_id
                 tpl = self._wa_template_name(settings, rule_type)
@@ -342,6 +352,7 @@ class FollowUpService:
                     access_token=token,
                     send_pdf=send_pdf and not tpl,
                     template_name=tpl,
+                    template_language=str((settings.templates or {}).get("wa_template_language") or "en"),
                 )
                 msg.provider = "WHATSAPP_CLOUD"
                 if result.get("document_result") and result["document_result"].get("success"):
@@ -427,12 +438,15 @@ class FollowUpService:
             if not org:
                 return {"skipped": True, "reason": "Organization not found"}
 
+            from app.services.platform_permissions import whatsapp_enabled
+
             results = []
             for channel in self._channels_for(settings):
                 # Skip channel if not configured
-                if channel == "WHATSAPP" and not (
-                    settings.whatsapp_configured or whatsapp_service.is_configured()
-                ):
+                if channel == "WHATSAPP" and not whatsapp_enabled(org):
+                    results.append({"channel": channel, "skipped": True, "reason": "WhatsApp not in plan"})
+                    continue
+                if channel == "WHATSAPP" and not self._client_whatsapp_ready(settings):
                     results.append({"channel": channel, "skipped": True, "reason": "WhatsApp not configured"})
                     continue
                 if channel == "SMS" and not settings.sms_configured:
@@ -532,6 +546,53 @@ class FollowUpService:
         success = any(r["status"] == "SENT" for r in out)
         return {"success": success, "results": out}
 
+    async def process_voice_call_completion(self, db: Session, call: Any, detail: Dict[str, Any]) -> Dict[str, Any]:
+        """Post-call follow-up for a finished voice-platform call, from its final call detail.
+
+        The voice platform reports outcome "conversation_complete", so the rule comes from
+        what happened on the call: a booking, a hot/warm lead score or a callback request.
+        """
+        from app.models.models import Application
+
+        if str(detail.get("status") or "").lower() != "completed":
+            return {"skipped": True, "reason": "Call not completed"}
+        if detail.get("dnc_requested"):
+            return {"skipped": True, "reason": "Caller asked not to be contacted"}
+
+        booking = detail.get("booking") if isinstance(detail.get("booking"), dict) else None
+        score = str(((detail.get("lead") or {}).get("score")) or "").upper()
+        if booking:
+            outcome = "APPOINTMENT_BOOKED"
+        elif score in ("HOT", "WARM") or detail.get("callback"):
+            outcome = "INTERESTED"
+        else:
+            return {"skipped": True, "reason": "No booking or interest on the call"}
+
+        lead = db.query(Lead).filter(Lead.id == call.lead_id).first() if call.lead_id else None
+        if not lead:
+            return {"skipped": True, "reason": "Call has no lead"}
+        form = (
+            db.query(Application).filter(Application.id == call.form_submission_id).first()
+            if call.form_submission_id else None
+        )
+        target_goal = ((form.form_data or {}).get("target_goal") if form else None) or "Book Site Visit"
+        appointment_time = None
+        if booking:
+            appointment_time = str(booking.get("datetime") or booking.get("scheduled_at") or "") or None
+
+        return await self.process_call_completion(
+            db,
+            organization_id=call.organization_id,
+            call_session_id=call.id,
+            lead_id=lead.id,
+            outcome=outcome,
+            to_phone=lead.phone,
+            customer_name=lead.name,
+            requirement=lead.requirement,
+            appointment_time=appointment_time,
+            target_goal=target_goal,
+        )
+
     def list_messages(
         self,
         db: Session,
@@ -602,3 +663,34 @@ class FollowUpService:
 
 
 follow_up_service = FollowUpService()
+
+
+async def run_voice_call_follow_up(call_id: str) -> Dict[str, Any]:
+    """Send the follow-up for one finished voice call, in its own DB session."""
+    from app.core.database import SessionLocal
+    from app.models.models import CallSession
+
+    db = SessionLocal()
+    try:
+        call = db.query(CallSession).filter(CallSession.id == call_id).first()
+        if not call or not call.voice_snapshot:
+            return {"skipped": True, "reason": "No final voice result"}
+        return await follow_up_service.process_voice_call_completion(db, call, call.voice_snapshot)
+    except Exception:
+        # Never break call syncing because of a follow-up problem.
+        logger.exception("[FollowUp] Voice follow-up failed for call %s", call_id)
+        return {"skipped": True, "reason": "error"}
+    finally:
+        db.close()
+
+
+def schedule_voice_call_follow_up(call_id: str) -> None:
+    """Fire-and-forget from sync or async code: the send runs on its own thread and event loop."""
+    import asyncio
+    import threading
+
+    threading.Thread(
+        target=lambda: asyncio.run(run_voice_call_follow_up(call_id)),
+        name=f"follow-up-{call_id}",
+        daemon=True,
+    ).start()
