@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import require_client_org_id, get_current_user
 from app.models.models import ApiKey, Organization, User
+from app.services.platform_permissions import assert_website_integrations_enabled
 from app.services.api_key_service import (
     create_api_key,
     revoke_api_key,
@@ -14,6 +15,17 @@ from app.services.api_key_service import (
 )
 
 router = APIRouter(prefix="/api-keys", tags=["API Keys"])
+
+
+def require_website_org_id(
+    org_id: str = Depends(require_client_org_id),
+    db: Session = Depends(get_db),
+) -> str:
+    """Client org whose plan includes website / API integrations."""
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if org:
+        assert_website_integrations_enabled(org)
+    return org_id
 
 
 class ApiKeyOut(BaseModel):
@@ -58,7 +70,7 @@ class AutoCallSettings(BaseModel):
 @router.get("/settings/auto-call", response_model=AutoCallSettings)
 def get_auto_call_settings(
     db: Session = Depends(get_db),
-    org_id: str = Depends(require_client_org_id),
+    org_id: str = Depends(require_website_org_id),
 ):
     """Retrieve auto-call configuration for caller organization."""
     org = db.query(Organization).filter(Organization.id == org_id).first()
@@ -75,7 +87,7 @@ def get_auto_call_settings(
 def update_auto_call_settings(
     payload: AutoCallSettings,
     db: Session = Depends(get_db),
-    org_id: str = Depends(require_client_org_id),
+    org_id: str = Depends(require_website_org_id),
 ):
     """Update auto-call toggle and delay seconds."""
     org = db.query(Organization).filter(Organization.id == org_id).first()
@@ -97,7 +109,7 @@ def update_auto_call_settings(
 @router.get("", response_model=List[ApiKeyOut])
 def list_api_keys(
     db: Session = Depends(get_db),
-    org_id: str = Depends(require_client_org_id),
+    org_id: str = Depends(require_website_org_id),
 ):
     """List all API keys for caller organization. Never exposes key secrets or hashes."""
     keys = (
@@ -113,7 +125,7 @@ def list_api_keys(
 def create_new_api_key(
     payload: ApiKeyCreateIn,
     db: Session = Depends(get_db),
-    org_id: str = Depends(require_client_org_id),
+    org_id: str = Depends(require_website_org_id),
     current_user: User = Depends(get_current_user),
 ):
     """Create a new API key. Raw key is returned ONLY once in this response."""
@@ -141,7 +153,7 @@ def update_api_key(
     key_id: str,
     payload: ApiKeyUpdateIn,
     db: Session = Depends(get_db),
-    org_id: str = Depends(require_client_org_id),
+    org_id: str = Depends(require_website_org_id),
 ):
     """Update API key name or allowed origins."""
     key = (
@@ -166,7 +178,7 @@ def update_api_key(
 def revoke_existing_key(
     key_id: str,
     db: Session = Depends(get_db),
-    org_id: str = Depends(require_client_org_id),
+    org_id: str = Depends(require_website_org_id),
 ):
     """Revoke an API key immediately."""
     try:
@@ -180,7 +192,7 @@ def revoke_existing_key(
 def rotate_existing_key(
     key_id: str,
     db: Session = Depends(get_db),
-    org_id: str = Depends(require_client_org_id),
+    org_id: str = Depends(require_website_org_id),
     current_user: User = Depends(get_current_user),
 ):
     """Rotate an API key. Old key enters a 24-hour grace period before expiry.

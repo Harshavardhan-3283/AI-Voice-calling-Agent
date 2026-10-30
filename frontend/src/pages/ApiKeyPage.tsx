@@ -54,7 +54,12 @@ export const ApiKeyPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'embed' | 'html'>('embed');
   const [copiedSnippet, setCopiedSnippet] = useState(false);
 
+  // API reference example tab
+  const [refTab, setRefTab] = useState<'curl' | 'js' | 'php'>('curl');
+  const [copiedRef, setCopiedRef] = useState(false);
+
   // Test form state
+  const [testApiKey, setTestApiKey] = useState('');
   const [testName, setTestName] = useState('Ravi Varma');
   const [testPhone, setTestPhone] = useState('+919848012345');
   const [testNotes, setTestNotes] = useState('Interested in 3BHK East facing unit');
@@ -132,6 +137,7 @@ export const ApiKeyPage: React.FC = () => {
       setKeyName('');
       setOriginsInput('');
       setNewlyCreatedKey({ raw_key: created.raw_key, name: created.name });
+      setTestApiKey(created.raw_key);
       await loadData();
     } catch (err: any) {
       setError(err?.message || 'Failed to generate API key');
@@ -167,6 +173,7 @@ export const ApiKeyPage: React.FC = () => {
     try {
       const rotated = await api.rotateApiKey(keyId);
       setNewlyCreatedKey({ raw_key: rotated.raw_key, name: `${name} (Rotated)` });
+      setTestApiKey(rotated.raw_key);
       await loadData();
     } catch (err: any) {
       setError(err?.message || 'Failed to rotate key');
@@ -175,10 +182,10 @@ export const ApiKeyPage: React.FC = () => {
 
   const handleRunTestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Find active publishable key
-    const pubKey = keys.find((k) => k.active && k.key_type === 'publishable');
-    if (!pubKey) {
-      setError('Please create an active Publishable API key before submitting test leads.');
+    // Only the key prefix is stored, so the full key has to come from the client.
+    const rawKey = testApiKey.trim();
+    if (!rawKey) {
+      setError('Paste your full API key (shown once when it was generated) to send a test lead.');
       return;
     }
 
@@ -196,7 +203,7 @@ export const ApiKeyPage: React.FC = () => {
             'నేను వెన్నెల హైట్స్ ప్రతినిధి నుండి వాయిస్ కాల్ ద్వారా వివరాలు పొందడానికి అంగీకరిస్తున్నాను. (I agree to receive a call regarding Vennela Heights).',
           source_url: window.location.href,
         },
-        pubKey.key_prefix + '...' // Note: in real test sender, we use public lead intake
+        rawKey
       );
       setTestResult({ success: true, data: res });
     } catch (err: any) {
@@ -245,6 +252,81 @@ export const ApiKeyPage: React.FC = () => {
     setTimeout(() => setCopiedSnippet(false), 2000);
   };
 
+  // API reference: the same endpoint the snippets above post to
+  const leadsEndpoint = `${window.location.origin}/api/v1/public/leads`;
+  const apiHeaders: [string, string, string][] = [
+    ['Content-Type', 'application/json', 'Required. Form posts (application/x-www-form-urlencoded) also work.'],
+    ['X-Api-Key', 'YOUR_API_KEY', 'Required. The full key shown once when you generated it.'],
+    ['Idempotency-Key', 'unique-id-per-submission', 'Optional. Re-sending the same id never creates a second lead or call.'],
+  ];
+  const apiFields: [string, string, string][] = [
+    ['phone', 'Required', '10-digit Indian mobile, with or without +91. Also accepted: mobile, phone_number.'],
+    ['consent_given', 'Required', 'true: the visitor agreed to be called by an AI voice agent.'],
+    ['name', 'Recommended', 'Visitor name. Also accepted: full_name.'],
+    ['email', 'Optional', 'Visitor email.'],
+    ['requirement', 'Optional', 'What they asked for. Also accepted: message, notes, enquiry.'],
+    ['consent_text', 'Optional', 'The consent wording the visitor saw.'],
+    ['any other field', 'Optional', 'Kept on the lead and shown in the call details (up to 50 fields), e.g. budget, city.'],
+  ];
+  const exampleBody = `{
+  "name": "Ravi Kumar",
+  "phone": "9848012345",
+  "email": "ravi@example.com",
+  "requirement": "3BHK, east facing",
+  "budget": "85 lakh",
+  "consent_given": true,
+  "consent_text": "I agree to receive a call from an AI voice agent."
+}`;
+  const apiExamples: Record<'curl' | 'js' | 'php', string> = {
+    curl: `curl -X POST "${leadsEndpoint}" \\
+  -H "Content-Type: application/json" \\
+  -H "X-Api-Key: YOUR_API_KEY" \\
+  -d '${exampleBody.replace(/\n\s*/g, ' ')}'`,
+    js: `// Browser (publishable key; add your website to its allowed origins)
+const form = document.querySelector('#contact-form');
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(form));
+  const res = await fetch('${leadsEndpoint}', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Api-Key': 'YOUR_API_KEY' },
+    body: JSON.stringify({ ...data, consent_given: true }),
+  });
+  const result = await res.json();
+  console.log(result.call.status); // QUEUED when auto-call is on
+});`,
+    php: `<?php // Server side (secret key): e.g. in your contact-form handler
+$payload = [
+  'name' => $_POST['name'],
+  'phone' => $_POST['phone'],
+  'email' => $_POST['email'] ?? '',
+  'requirement' => $_POST['message'] ?? '',
+  'consent_given' => true,
+];
+$ch = curl_init('${leadsEndpoint}');
+curl_setopt_array($ch, [
+  CURLOPT_POST => true,
+  CURLOPT_RETURNTRANSFER => true,
+  CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Api-Key: YOUR_API_KEY'],
+  CURLOPT_POSTFIELDS => json_encode($payload),
+]);
+$response = json_decode(curl_exec($ch), true);
+curl_close($ch);`,
+  };
+  const exampleResponse = `HTTP 201 Created
+{
+  "lead_id": "8f3c...",
+  "status": "created",
+  "message": "Lead received successfully.",
+  "call": { "status": "QUEUED", "delay_seconds": 30, "scheduled_for": "2026-10-29T10:15:30+00:00" }
+}`;
+
+  const handleCopyRef = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedRef(true);
+    setTimeout(() => setCopiedRef(false), 2000);
+  };
+
   return (
     <div className="space-y-6 pb-16 max-w-5xl">
       {/* Header */}
@@ -252,10 +334,11 @@ export const ApiKeyPage: React.FC = () => {
         <div>
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
             <Globe className="w-5 h-5 text-emerald-600" />
-            Website Intake & API Keys
+            API
           </h2>
           <p className="text-xs text-zinc-600 mt-1">
-            Connect your website forms to the AI Voice Agent CRM. Manage publishable/secret keys and configure automatic outbound calling.
+            Connect your website forms to the AI Voice Agent CRM. Manage publishable/secret keys, configure automatic
+            calling, and see the Lead API reference.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -486,6 +569,130 @@ export const ApiKeyPage: React.FC = () => {
         </div>
       </div>
 
+      {/* API Reference */}
+      <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-subtle p-6 space-y-5">
+        <div className="border-b border-zinc-100 pb-3">
+          <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
+            <Code className="w-4 h-4 text-emerald-600" />
+            Lead API
+          </h3>
+          <p className="text-[11px] text-zinc-500">
+            Send your website's contact-form leads to the CRM. Each new lead is saved to your account and, when
+            auto-call is on, called by your AI voice agent. The call appears under Instant Call → Auto.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold tracking-wide">POST</span>
+          <code className="font-mono text-xs text-zinc-900 break-all">{leadsEndpoint}</code>
+          <button
+            type="button"
+            onClick={() => handleCopyRef(leadsEndpoint)}
+            className="px-2 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-600 text-[11px] flex items-center gap-1"
+          >
+            <Copy className="w-3 h-3" /> Copy
+          </button>
+        </div>
+
+        <div>
+          <h4 className="text-xs font-semibold text-zinc-900 mb-2">Headers</h4>
+          <div className="overflow-x-auto rounded-xl border border-zinc-200">
+            <table className="w-full text-left text-xs">
+              <tbody className="divide-y divide-zinc-100">
+                {apiHeaders.map(([header, value, note]) => (
+                  <tr key={header}>
+                    <td className="py-2 px-3 font-mono text-zinc-900 whitespace-nowrap">{header}</td>
+                    <td className="py-2 px-3 font-mono text-zinc-600 whitespace-nowrap">{value}</td>
+                    <td className="py-2 px-3 text-zinc-500">{note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <h4 className="text-xs font-semibold text-zinc-900 mb-2">Body fields</h4>
+          <div className="overflow-x-auto rounded-xl border border-zinc-200">
+            <table className="w-full text-left text-xs">
+              <tbody className="divide-y divide-zinc-100">
+                {apiFields.map(([field, need, note]) => (
+                  <tr key={field}>
+                    <td className="py-2 px-3 font-mono text-zinc-900 whitespace-nowrap">{field}</td>
+                    <td className="py-2 px-3 whitespace-nowrap">
+                      <span
+                        className={`text-[10px] font-semibold ${need === 'Required' ? 'text-rose-700' : 'text-zinc-500'}`}
+                      >
+                        {need}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3 text-zinc-500">{note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+            <h4 className="text-xs font-semibold text-zinc-900">Example</h4>
+            <div className="flex items-center gap-1 bg-zinc-100 p-1 rounded-xl">
+              {(['curl', 'js', 'php'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setRefTab(tab)}
+                  className={`px-3 py-1 text-xs font-semibold rounded-lg transition ${
+                    refTab === tab ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  {tab === 'curl' ? 'cURL' : tab === 'js' ? 'JavaScript' : 'PHP'}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="relative">
+            <pre className="p-4 rounded-xl bg-zinc-900 text-emerald-300 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap leading-relaxed">
+              {apiExamples[refTab]}
+            </pre>
+            <button
+              type="button"
+              onClick={() => handleCopyRef(apiExamples[refTab])}
+              className="absolute top-3 right-3 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-medium flex items-center gap-1.5 transition"
+            >
+              {copiedRef ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedRef ? 'Copied!' : 'Copy'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <h4 className="text-xs font-semibold text-zinc-900 mb-2">Response</h4>
+          <pre className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 text-zinc-700 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap leading-relaxed">
+            {exampleResponse}
+          </pre>
+          <ul className="mt-2 text-[11px] text-zinc-500 space-y-1 list-disc pl-4">
+            <li>
+              <code className="font-mono">call.status</code>: <code className="font-mono">QUEUED</code> (called after
+              the delay set above), <code className="font-mono">IDLE</code> (auto-call is off),{' '}
+              <code className="font-mono">BLOCKED</code> (plan expired or minutes used up; the lead is still saved),{' '}
+              <code className="font-mono">deduplicated</code> (same number within 24 hours; not called again).
+            </li>
+            <li>
+              Errors: <code className="font-mono">401</code> missing or wrong key, <code className="font-mono">403</code>{' '}
+              website not in the key's allowed origins or integrations not in your plan,{' '}
+              <code className="font-mono">422</code> invalid phone or no consent, <code className="font-mono">429</code>{' '}
+              too many requests.
+            </li>
+            <li>
+              Use a publishable key in browser code (limit it to your website's origins) and a secret key only on your
+              server.
+            </li>
+          </ul>
+        </div>
+      </div>
+
       {/* Embed & Integration Guide */}
       <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-subtle p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-100 pb-3">
@@ -550,6 +757,22 @@ export const ApiKeyPage: React.FC = () => {
         </div>
 
         <form onSubmit={handleRunTestSubmit} className="space-y-4 max-w-xl">
+          <div>
+            <label className="text-[11px] font-semibold text-zinc-700 block mb-1">API Key *</label>
+            <input
+              type="password"
+              required
+              value={testApiKey}
+              onChange={(e) => setTestApiKey(e.target.value)}
+              className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 font-mono"
+              placeholder="Paste the full publishable key"
+              autoComplete="off"
+            />
+            <p className="text-[11px] text-zinc-500 mt-1">
+              Use a publishable key whose allowed origins include this page ({window.location.origin}) or all origins.
+            </p>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="text-[11px] font-semibold text-zinc-700 block mb-1">Full Name *</label>
@@ -610,7 +833,7 @@ export const ApiKeyPage: React.FC = () => {
               <span>{testingForm ? 'Submitting…' : 'Submit Test Lead'}</span>
             </button>
             <span className="text-[11px] text-zinc-500">
-              Uses active publishable key: <code className="font-mono">{activePubKey?.key_prefix || 'none'}</code>
+              With auto-call on, this places a real call to the number above.
             </span>
           </div>
 

@@ -124,3 +124,208 @@ def test_final_voice_detail_is_snapshotted_and_recording_range_is_proxied(monkey
     )
     assert recording.status_code == 206 and recording.content == b"bc"
     assert recording.headers["content-range"] == "bytes 1-2/3"
+
+
+def test_voice_no_answer_and_busy_are_retryable():
+    from app.services.lead_orchestrator import lead_orchestrator
+
+    assert lead_orchestrator._is_retryable_outcome("NO-ANSWER", "NO-ANSWER")
+    assert lead_orchestrator._is_retryable_outcome("BUSY", "BUSY")
+    assert lead_orchestrator._is_retryable_outcome("TELEPHONY_DISPATCH_ERROR", "FAILED")
+    assert not lead_orchestrator._is_retryable_outcome("CONVERSATION_COMPLETE", "COMPLETED")
+    assert not lead_orchestrator._is_retryable_outcome("BLOCKED_DNC", "BLOCKED")
+
+
+def test_unanswered_voice_call_is_read_back_and_retried_through_the_voice_platform(monkeypatch):
+    import asyncio
+    import uuid
+
+    from app.models.models import CallJob, CallSession
+    from app.services import call_queue_service as queue
+    from app.services import plan_quota_service
+    from app.services.lead_orchestrator import lead_orchestrator
+
+    received: list[dict] = []
+    run = uuid.uuid4().hex[:8]  # the SQLite test DB keeps rows between runs
+
+    async def fake_create(payload: dict) -> voice.VoiceServiceResult:
+        received.append(payload)
+        return voice.VoiceServiceResult(True, 202, {"voice_call_id": f"voice-retry-{run}-{len(received)}", "status": "queued"})
+
+    async def no_simulator(**_kwargs):
+        pytest.fail("a voice-platform call must not be retried through the simulator")
+
+    monkeypatch.setattr(voice, "create_instant_call", fake_create)
+    monkeypatch.setattr(lead_orchestrator, "execute_instant_lead_call", no_simulator)
+    monkeypatch.setattr(plan_quota_service, "assert_org_can_place_calls", lambda db, org: {})
+
+    first = _request({
+        "name": "Ravi", "phone": "9876500011", "event_id": f"voice-retry-{run}",
+        "consent_given": True, "consent_text": "Agreed on the phone",
+    }).json()
+    first_voice_id = first["voice_call_id"]
+
+    # 1. The voice platform sends no event for an unanswered call: the worker reads it back.
+    def fake_get_call(voice_call_id, after_seq=None, org_id=None):
+        if voice_call_id != first_voice_id:
+            return voice.VoiceServiceResult(False, 503, {}, "not this test's call")
+        assert org_id == ORG
+        return voice.VoiceServiceResult(True, 200, {"status": "no-answer", "outcome": "no-answer", "final": True})
+
+    monkeypatch.setattr(voice, "get_call", fake_get_call)
+    queue.sync_unfinished_voice_calls()
+
+    db = SessionLocal()
+    try:
+        original = db.query(CallSession).filter(CallSession.id == first["call_id"]).first()
+        assert original.status == "NO-ANSWER"
+
+        # 2. The retry policy schedules it, then the worker runs the job.
+        queue.schedule_eligible_auto_retries(db, ORG)
+        job = next(
+            j for j in db.query(CallJob).filter(CallJob.organization_id == ORG).all()
+            if (j.payload or {}).get("original_call_id") == original.id
+        )
+        assert job.status == "QUEUED"
+        job.status = "RUNNING"
+        db.commit()
+        job_id = job.id
+    finally:
+        db.close()
+
+    asyncio.run(queue.process_job(job_id))
+
+    # 3. The retry went to the voice platform with consent, as a new call in the same chain.
+    assert len(received) == 2
+    retry_payload = received[1]
+    assert retry_payload["phone"] == "+919876500011"
+    assert retry_payload["consent"]["given"] is True
+    db = SessionLocal()
+    try:
+        job = db.query(CallJob).filter(CallJob.id == job_id).first()
+        assert job.status == "COMPLETED", job.last_error
+        retry_call = db.query(CallSession).filter(CallSession.id == job.call_session_id).first()
+        assert retry_call.id == retry_payload["crm_call_id"]
+        assert retry_call.voice_call_id == f"voice-retry-{run}-2"
+        assert retry_call.original_call_id == first["call_id"]
+        assert retry_call.retry_attempt == 1 and retry_call.retry_source == "AUTOMATIC"
+        original = db.query(CallSession).filter(CallSession.id == first["call_id"]).first()
+        assert retry_call.form_submission_id == original.form_submission_id
+    finally:
+        db.close()
+
+
+def test_website_api_lead_is_called_through_instant_call_auto(monkeypatch):
+    """monkey.com form -> POST /public/leads -> CRM lead -> Instant Call Auto job -> voice platform call."""
+    import asyncio
+    import uuid
+
+    from app.models.models import Application, CallJob, CallSession, Lead
+    from app.services import call_queue_service as queue
+    from app.services import plan_quota_service
+    from app.services.api_key_service import create_api_key
+
+    run = uuid.uuid4().hex[:8]  # the SQLite test DB keeps rows between runs
+    org_id = f"org_web_{run}"
+    db = SessionLocal()
+    try:
+        db.add(Organization(
+            id=org_id, name="Monkey Homes", slug=f"monkey-homes-{run}",
+            auto_call_new_leads=True, auto_call_delay_seconds=0,
+        ))
+        db.commit()
+        _, raw_key = create_api_key(db, org_id, "monkey.com form", key_type="publishable", allowed_origins=["https://monkey.com"])
+    finally:
+        db.close()
+
+    placed: list[dict] = []
+
+    async def fake_create(payload: dict) -> voice.VoiceServiceResult:
+        placed.append(payload)
+        return voice.VoiceServiceResult(True, 202, {"voice_call_id": f"voice-web-{run}", "status": "queued"})
+
+    monkeypatch.setattr(voice, "create_instant_call", fake_create)
+    monkeypatch.setattr(plan_quota_service, "assert_org_can_place_calls", lambda db, org: {})
+    phone_digits = f"98{int(run, 16) % 10**8:08d}"
+
+    def submit(body: dict, key: str = raw_key):
+        return client.post(
+            "/api/v1/public/leads",
+            headers={"X-Api-Key": key, "Origin": "https://monkey.com"},
+            json=body,
+        )
+
+    form = {
+        "full_name": "Ravi Kumar", "mobile": phone_digits, "email": "ravi@example.test",
+        "message": "3BHK near Kokapet", "budget": "85 lakh", "preferred_floor": "5",
+        "consent_given": True, "consent_text": "I agree to an AI call from Monkey Homes",
+    }
+
+    # Wrong key: rejected, nothing stored.
+    assert submit(form, key="plk_pub_wrong_key_0000000000").status_code == 401
+
+    res = submit(form)
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["call"]["status"] == "QUEUED"
+
+    db = SessionLocal()
+    try:
+        lead = db.query(Lead).filter(Lead.id == body["lead_id"]).first()
+        assert lead.organization_id == org_id
+        assert lead.phone == f"+91{phone_digits}" and lead.name == "Ravi Kumar"
+        assert lead.requirement == "3BHK near Kokapet"
+        assert lead.custom_fields["budget"] == "85 lakh" and lead.custom_fields["preferred_floor"] == "5"
+        job = db.query(CallJob).filter(CallJob.lead_id == lead.id).one()
+        assert job.call_source == "INSTANT_AUTO" and job.status == "QUEUED"
+        job.status = "RUNNING"  # what claim_next_jobs does
+        db.commit()
+        job_id = job.id
+    finally:
+        db.close()
+
+    asyncio.run(queue.process_job(job_id))
+
+    # The call went through Instant Call to the voice platform, with the form's consent.
+    assert len(placed) == 1
+    assert placed[0]["phone"] == f"+91{phone_digits}"
+    assert placed[0]["consent"]["text"] == "I agree to an AI call from Monkey Homes"
+    db = SessionLocal()
+    try:
+        job = db.query(CallJob).filter(CallJob.id == job_id).first()
+        assert job.status == "COMPLETED", job.last_error
+        call = db.query(CallSession).filter(CallSession.id == job.call_session_id).first()
+        assert call.call_source == "INSTANT_AUTO"  # listed under Instant Call -> Auto
+        assert call.organization_id == org_id and call.lead_id == body["lead_id"]
+        assert call.voice_call_id == f"voice-web-{run}"
+        submission = db.query(Application).filter(Application.id == call.form_submission_id).first()
+        assert submission.form_data["budget"] == "85 lakh"
+        assert db.query(Lead).filter(Lead.organization_id == org_id).count() == 1  # no duplicate lead
+    finally:
+        db.close()
+
+    # Same visitor again within 24h: lead updated, no second call queued.
+    again = submit({**form, "message": "Also 2BHK"})
+    assert again.json()["call"]["status"] == "deduplicated"
+    db = SessionLocal()
+    try:
+        assert db.query(CallJob).filter(CallJob.organization_id == org_id).count() == 1
+    finally:
+        db.close()
+
+    # Auto-call turned off: the lead is saved, no call is queued.
+    db = SessionLocal()
+    try:
+        org = db.query(Organization).filter(Organization.id == org_id).first()
+        org.auto_call_new_leads = False
+        db.commit()
+    finally:
+        db.close()
+    other_phone = f"97{int(run, 16) % 10**8:08d}"
+    off = submit({**form, "mobile": other_phone})
+    assert off.status_code == 201 and off.json()["call"]["status"] == "IDLE"
+    db = SessionLocal()
+    try:
+        assert db.query(CallJob).filter(CallJob.organization_id == org_id).count() == 1
+    finally:
+        db.close()

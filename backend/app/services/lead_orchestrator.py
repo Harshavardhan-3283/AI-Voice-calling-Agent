@@ -640,8 +640,9 @@ class LeadOrchestrator:
     @staticmethod
     def _is_retryable_outcome(outcome_code: str, status_label: str) -> bool:
         """Checks if a call qualifies for automatic or manual retry."""
-        o = (outcome_code or "").upper().strip()
-        s = (status_label or "").lower().strip()
+        # The voice platform reports "no-answer"; treat "-", "_" and " " alike.
+        o = (outcome_code or "").upper().strip().replace("-", "_")
+        s = (status_label or "").lower().strip().replace("-", " ").replace("_", " ")
         # 1. Explicit retryable conditions: Busy, Not Answered, Call Failed, Connection Issue
         if o in ("BUSY", "NO_ANSWER", "FAILED", "CALL_FAILED", "CONNECTION_ISSUE", "NETWORK_ERROR", "TELEPHONY_ERROR"):
             return True
