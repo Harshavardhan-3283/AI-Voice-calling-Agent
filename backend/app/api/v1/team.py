@@ -247,9 +247,9 @@ def create_user(
     if org:
         assert_can_create_user(db, org)
 
-    email = payload.email.strip().lower()
-    if db.query(User).filter(User.email.ilike(email)).first():
-        raise HTTPException(status_code=409, detail="A user with this email already exists")
+    from app.services.account_guards import assert_unique_client_email
+
+    email = assert_unique_client_email(db, payload.email.strip().lower())
     role = db.query(ClientRole).filter(ClientRole.id == payload.client_role_id, ClientRole.organization_id == org_id).first()
     if not role:
         raise HTTPException(status_code=404, detail="Selected role not found — create the role first")

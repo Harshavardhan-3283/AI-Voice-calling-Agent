@@ -71,10 +71,10 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
   const [emailAddress, setEmailAddress] = useState<string>('');
   const [companyAddress, setCompanyAddress] = useState<string>('');
 
-  // Resolve plan and price
+  // Prefer plan chosen via Upgrade (localStorage) over stale signup tier
   const rawPlanKey = (
-    user?.plan_tier ||
     localStorage.getItem('selected_subscription_plan') ||
+    user?.plan_tier ||
     ''
   ).toLowerCase();
 
@@ -218,10 +218,11 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
         mobile_number: mobileNumber.trim(),
         email_address: emailAddress.trim(),
         company_address: companyAddress.trim(),
-        selected_plan: enquiry?.selected_plan || resolvedPlanName,
+        selected_plan: resolvedPlanName || enquiry?.selected_plan,
         // Amount is display-only; backend stamps the trusted catalog price
         subscription_amount: resolvedPlanAmount,
         billing_period: enquiry?.billing_period || 'Monthly',
+        plan_tier: resolvedPlanName,
       });
 
       if (res.success) {
@@ -235,7 +236,7 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
           mobile_number: mobileNumber.trim(),
           email_address: emailAddress.trim(),
           company_address: companyAddress.trim(),
-          selected_plan: enquiry?.selected_plan || resolvedPlanName,
+          selected_plan: resolvedPlanName || enquiry?.selected_plan,
           subscription_amount: resolvedPlanAmount,
           billing_period: 'Monthly',
           status: res.status || 'PENDING',
@@ -335,7 +336,7 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
                 <>
                   <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-100 mb-2">
                     <Sparkles className="w-3 h-3" />
-                    Activate
+                    Active
                   </div>
                   <h1 className="text-lg font-bold tracking-tight text-zinc-950">
                     Subscription active
@@ -375,8 +376,8 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
           <div className="px-5 py-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3">
               <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 mb-1">Selected plan</div>
-              <div className="font-bold text-zinc-900">{enquiry?.selected_plan || resolvedPlanName}</div>
-              <div className="font-mono text-emerald-700 mt-0.5">{enquiry?.subscription_amount || resolvedPlanAmount}</div>
+              <div className="font-bold text-zinc-900">{resolvedPlanName || enquiry?.selected_plan}</div>
+              <div className="font-mono text-emerald-700 mt-0.5">{resolvedPlanAmount || enquiry?.subscription_amount}</div>
             </div>
             <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3">
               <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 mb-1">Submission date</div>
@@ -640,10 +641,10 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                 <span className="font-semibold text-zinc-900">
-                  {enquiry?.selected_plan || resolvedPlanName}
+                  {resolvedPlanName || enquiry?.selected_plan}
                 </span>
                 <span className="font-mono font-semibold text-emerald-700">
-                  {enquiry?.subscription_amount || resolvedPlanAmount}
+                  {resolvedPlanAmount || enquiry?.subscription_amount}
                 </span>
                 <span className="text-zinc-500">
                   {enquiry?.billing_period || 'Monthly'}

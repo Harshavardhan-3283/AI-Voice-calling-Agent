@@ -900,7 +900,7 @@ function PermissionsCheckboxes({
                 </div>
               </label>
 
-              {/* 4. Instant Calls (AUTO & MANUAL) */}
+              {/* 4. Instant Calls (AUTO & BULK) */}
               <div className="p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="flex items-center gap-2.5 cursor-pointer select-none">
@@ -924,7 +924,7 @@ function PermissionsCheckboxes({
                       className="w-3.5 h-3.5 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
                     />
                     <span className="text-xs font-medium text-zinc-800">AUTO</span>
-                    <span className="text-[10px] text-zinc-400">(Website / enquiry form triggered)</span>
+                    <span className="text-[10px] text-zinc-400">(Website / enquiry form / lead entry)</span>
                   </label>
 
                   <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -934,8 +934,8 @@ function PermissionsCheckboxes({
                       onChange={(e) => toggleProjectModule(activeTabProjId, 'instant-call-manual', e.target.checked)}
                       className="w-3.5 h-3.5 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
                     />
-                    <span className="text-xs font-medium text-zinc-800">MANUAL</span>
-                    <span className="text-[10px] text-zinc-400">(Direct lead dialer)</span>
+                    <span className="text-xs font-medium text-zinc-800">BULK</span>
+                    <span className="text-[10px] text-zinc-400">(Excel / CSV upload)</span>
                   </label>
                 </div>
               </div>

@@ -3,6 +3,7 @@ import { ShieldAlert } from 'lucide-react';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { SubscriptionAccessGate } from './components/subscription/SubscriptionAccessGate';
+import { UpgradePlanModal } from './components/subscription/UpgradePlanModal';
 import { CallsPage } from './pages/CallsPage';
 import { FormsPage } from './pages/FormsPage';
 import { DirectCallPage } from './pages/DirectCallPage';
@@ -34,7 +35,6 @@ import {
   type AuthUser,
 } from './services/authContext';
 import {
-  canAccessTrainingStep,
   canManageSubUsers,
   canUseWebsiteIntegrations,
 } from './services/platformAccess';
@@ -119,12 +119,8 @@ export function isPageAllowed(
       return Boolean(user.is_super_admin || currentPages['overall-dashboard']);
 
     case 'training-room':
-      return (
-        Boolean(currentPages['training-room']) &&
-        (canAccessTrainingStep('step1', user) ||
-          canAccessTrainingStep('step2', user) ||
-          canAccessTrainingStep('step3', user))
-      );
+      // Full Training Room access for every client account
+      return Boolean(currentPages['training-room']);
 
     case 'number-calls':
     case 'calls-number':
@@ -213,6 +209,8 @@ export function App() {
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   const [selectedCallData, setSelectedCallData] = useState<CallSession | null>(null);
   const [isSimulatorOpen, setIsSimulatorOpen] = useState<boolean>(false);
+  const [isUpgradePlanOpen, setIsUpgradePlanOpen] = useState<boolean>(false);
+  const [accessGateEpoch, setAccessGateEpoch] = useState(0);
   const [liveCallActive, setLiveCallActive] = useState<boolean>(false);
   const [headerDuration, setHeaderDuration] = useState<{
     seconds: number;
@@ -409,18 +407,25 @@ export function App() {
 
   const [sidebarWarning, setSidebarWarning] = useState<string | null>(null);
   const [hasSubmittedEnquiry, setHasSubmittedEnquiry] = useState<boolean>(false);
+  /** Completed PENDING/UNDER_REVIEW request — no further plan changes until admin acts */
+  const [enquiryPendingLocked, setEnquiryPendingLocked] = useState<boolean>(false);
 
   useEffect(() => {
-    if (!loggedIn || !needsSubscriptionAccessGate(sessionUser)) return;
+    if (!loggedIn) return;
     api
       .getMyEnquiryStatus()
       .then((res) => {
-        if (res?.enquiry?.mobile_number && res.enquiry.mobile_number.trim() !== '') {
+        const enq = res?.enquiry;
+        const st = (enq?.status || '').toUpperCase();
+        const complete = Boolean(enq?.mobile_number && enq.mobile_number.trim() !== '');
+        const locked = complete && (st === 'PENDING' || st === 'UNDER_REVIEW');
+        setEnquiryPendingLocked(locked);
+        if (needsSubscriptionAccessGate(sessionUser) && complete) {
           setHasSubmittedEnquiry(true);
         }
       })
       .catch(() => {});
-  }, [loggedIn, sessionUser]);
+  }, [loggedIn, sessionUser, accessGateEpoch]);
 
   useEffect(() => {
     if (!needsSubscriptionAccessGate(sessionUser)) return;
@@ -705,10 +710,31 @@ export function App() {
             setIsSimulatorOpen(true);
           }}
           liveCallActive={liveCallActive}
-          onLogout={handleLogout}
+          onUpgradePlan={() => setIsUpgradePlanOpen(true)}
+          // Locked while any completed request is PENDING. Unsubmitted first-time may still change plan.
+          canUpgradePlan={!enquiryPendingLocked && (!accessGated || !hasSubmittedEnquiry)}
           isAccessApproved={!accessGated}
           hasSubmittedEnquiry={hasSubmittedEnquiry}
           showAllNavWhilePending={accessGated}
+        />
+
+        <UpgradePlanModal
+          open={isUpgradePlanOpen}
+          onClose={() => setIsUpgradePlanOpen(false)}
+          onUpdated={async (_plan, meta) => {
+            const latest = getAuthUser();
+            setSessionUser(latest);
+            if (meta?.submitted) {
+              setHasSubmittedEnquiry(true);
+              setEnquiryPendingLocked(true);
+            }
+            if (needsSubscriptionAccessGate(latest)) {
+              setAccessGateEpoch((n) => n + 1);
+            } else {
+              setAccessGateEpoch((n) => n + 1); // refresh pending-lock check
+            }
+            await refreshUser();
+          }}
         />
 
         <div
@@ -753,6 +779,7 @@ export function App() {
           >
             {accessGated ? (
               <SubscriptionAccessGate
+                key={`access-gate-${accessGateEpoch}`}
                 user={authUser}
                 pageLabel={currentPage}
                 onApproved={async () => {

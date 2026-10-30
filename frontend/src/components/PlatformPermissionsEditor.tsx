@@ -11,7 +11,7 @@ export const DEFAULT_PLATFORM_PERMISSIONS: PlatformPermissions = {
   sub_users_enabled: false,
   max_users: 0,
   max_roles: 0,
-  training_room_steps: { step1: false, step2: false, step3: false },
+  training_room_steps: { step1: true, step2: true, step3: true },
   billing_type: 'PAYG',
   minutes_restriction_enabled: false,
   calling_minutes_limit: 0,
@@ -28,11 +28,6 @@ interface PlatformPermissionsEditorProps {
   onChange: (next: PlatformPermissions) => void;
   ratePerMinute: number | '';
   onRateChange: (rate: number | '') => void;
-}
-
-function hasTrainingStep(perms: PlatformPermissions): boolean {
-  const s = perms.training_room_steps;
-  return Boolean(s?.step1 || s?.step2 || s?.step3);
 }
 
 /** Parse a required positive integer (≥ 1). Empty / invalid → 0 (fails validation). */
@@ -65,10 +60,6 @@ export function validatePlatformPermissionsForm(
       return 'Sub-user count must equal role creation slots.';
     }
   }
-  if (!hasTrainingStep(perms)) {
-    return 'Training room access — select at least one of Step 1, Step 2, or Step 3.';
-  }
-
   const rateRaw = ratePerMinute === '' || ratePerMinute === null || ratePerMinute === undefined
     ? NaN
     : Number(ratePerMinute);
@@ -99,11 +90,6 @@ export const PlatformPermissionsEditor: React.FC<PlatformPermissionsEditorProps>
     onChange({ ...perms, max_users: n, max_roles: n });
   };
 
-  const toggleTrainingStep = (key: 'step1' | 'step2' | 'step3') => {
-    const steps = perms.training_room_steps || { step1: false, step2: false, step3: false };
-    set('training_room_steps', { ...steps, [key]: !steps[key] });
-  };
-
   const projectInvalid =
     !!perms.project_creation_enabled && (!perms.max_projects || perms.max_projects < 1);
   const bulkInvalid =
@@ -115,7 +101,6 @@ export const PlatformPermissionsEditor: React.FC<PlatformPermissionsEditorProps>
   const minutesInvalid =
     (perms.billing_type || 'PAYG') === 'RESTRICTED' &&
     (!perms.calling_minutes_limit || perms.calling_minutes_limit < 1);
-  const trainingInvalid = !hasTrainingStep(perms);
 
   return (
     <div className="space-y-5 text-xs">
@@ -270,41 +255,6 @@ export const PlatformPermissionsEditor: React.FC<PlatformPermissionsEditorProps>
             When off, WhatsApp settings stay hidden in the client portal.
           </p>
         </div>
-      </div>
-
-      <div className={`space-y-2 ${trainingInvalid ? 'p-3 rounded-xl border border-rose-300 bg-rose-50/40' : ''}`}>
-        <p className="font-semibold text-zinc-700">Training room access *</p>
-        <p className="text-[10px] text-zinc-400">
-          Select at least one step (any combination: 1, 1+2, 2+3, all, etc.).
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {(
-            [
-              ['step1', 'Step 1'],
-              ['step2', 'Step 2'],
-              ['step3', 'Step 3'],
-            ] as const
-          ).map(([key, label]) => {
-            const on = !!perms.training_room_steps?.[key];
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => toggleTrainingStep(key)}
-                className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold ${
-                  on
-                    ? 'bg-zinc-900 text-white border-zinc-900'
-                    : 'bg-white text-zinc-600 border-zinc-200'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-        {trainingInvalid && (
-          <p className="text-[10px] text-rose-600">Select at least one training step.</p>
-        )}
       </div>
 
       <div className="space-y-3 border-t border-zinc-100 pt-4">

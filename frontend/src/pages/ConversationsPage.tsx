@@ -14,7 +14,12 @@ import {
 } from 'lucide-react';
 import { CallSession } from '../types';
 import { api } from '../services/api';
-import { CallStatusBadge } from '../components/calls/CallStatusBadge';
+import {
+  CallOutputBadge,
+  CallStatusBadge,
+  normalizeCallOutput,
+  normalizeCallStatus,
+} from '../components/calls/CallStatusBadge';
 
 interface ConversationsPageProps {
   onSelectCall: (call: CallSession) => void;
@@ -29,28 +34,35 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({ onSelectCa
 
   const filters = [
     { id: 'ALL', label: 'All Conversations' },
-    { id: 'AI Handled', label: '🤖 AI Handled' },
-    { id: 'Appointment Booked', label: '📅 Appointment Booked' },
-    { id: 'Callback Scheduled', label: '📞 Callback Scheduled' },
-    { id: 'Qualified', label: '🎯 Qualified' },
-    { id: 'Not Interested', label: '🚫 Not Interested' },
-    { id: 'No Answer', label: '📵 No Answer' },
+    { id: 'Answered', label: 'Answered' },
+    { id: 'Failed', label: 'Failed' },
+    { id: 'Not answered', label: 'Not answered' },
+    { id: 'Busy', label: 'Busy' },
+    { id: 'Followup', label: 'Followup' },
+    { id: 'Appointment', label: 'Appointment' },
   ];
 
   const loadConversations = () => {
     setLoading(true);
     api.getCalls({
-      status: filterType === 'ALL' ? undefined : filterType,
       search: searchQuery || undefined,
-      limit: 30,
+      limit: 50,
     })
       .then(async (callList) => {
-        setCalls(callList);
-        // Fetch detailed payload for top conversations to show transcripts & summary preview
+        const filtered =
+          filterType === 'ALL'
+            ? callList
+            : callList.filter((c) => {
+                const st = normalizeCallStatus(c.status, c.outcome, c.duration_seconds);
+                const out = normalizeCallOutput(c.outcome, c.status);
+                if (filterType === 'Followup' || filterType === 'Appointment') {
+                  return out === filterType;
+                }
+                return st === filterType;
+              });
+        setCalls(filtered);
         const details = await Promise.all(
-          callList.slice(0, 8).map((c) =>
-            api.getCallDetails(c.id).catch(() => c)
-          )
+          filtered.slice(0, 8).map((c) => api.getCallDetails(c.id).catch(() => c))
         );
         setDetailedCalls(details);
       })
@@ -167,7 +179,15 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({ onSelectCa
                       </div>
                     </div>
 
-                    <CallStatusBadge status={call.status} size="sm" />
+                    <div className="flex items-center gap-1.5">
+                      <CallStatusBadge
+                        status={call.status}
+                        outcome={call.outcome}
+                        duration_seconds={call.duration_seconds}
+                        size="sm"
+                      />
+                      <CallOutputBadge outcome={call.outcome} status={call.status} size="sm" />
+                    </div>
                   </div>
 
                   {/* Summary Snippet */}

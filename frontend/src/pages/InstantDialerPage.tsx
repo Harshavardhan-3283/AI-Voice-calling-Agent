@@ -17,7 +17,15 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { CallSession } from '../types';
-import { CallStatusBadge, normalizeCallStatus } from '../components/calls/CallStatusBadge';
+import {
+  CallOutputBadge,
+  CallStatusBadge,
+  CALL_OUTPUT_FILTER_OPTIONS,
+  CALL_STATUS_FILTER_OPTIONS,
+  isRetryableCallStatus,
+  normalizeCallOutput,
+  normalizeCallStatus,
+} from '../components/calls/CallStatusBadge';
 import { useCallingSettings, CALLING_SETTINGS_UPDATED_EVENT } from '../context/CallingSettingsContext';
 import {
   getClientOrganizationId,
@@ -26,7 +34,7 @@ import {
   formatBillAmount,
 } from '../services/clientContext';
 import { clientHasBilling, getAuthUser } from '../services/authContext';
-import { canBulkCall, DENIED_BULK, maxBulkCalling } from '../services/platformAccess';
+import { maxBulkCalling } from '../services/platformAccess';
 import { SubscriptionExpiredNotice } from '../components/subscription/SubscriptionExpiredNotice';
 import {
   downloadExcel,
@@ -64,8 +72,8 @@ function callDay(iso?: string): string {
 }
 
 /**
- * Instant Call → Auto: website/form webhooks → INSTANT_AUTO outbound AI calls
- * Instant Call → Manual: CRM form → Firebase + INSTANT_MANUAL outbound AI call
+ * Instant Call → Auto: website integrations + CRM lead form → INSTANT_AUTO
+ * Instant Call → Bulk: Excel/CSV bulk upload → INSTANT_MANUAL
  */
 export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   onSelectCall,
@@ -114,10 +122,9 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [outputFilter, setOutputFilter] = useState('ALL');
   /** YYYY-MM-DD or 'ALL' for every day — defaults to Today on load/refresh */
   const [dayFilter, setDayFilter] = useState<string>(() => localYMD());
-  /** Manual tab only: All | Direct form | Bulk Excel */
-  const [manualSourceFilter, setManualSourceFilter] = useState<'ALL' | 'DIRECT' | 'BULK'>('ALL');
   const [banner, setBanner] = useState<string | null>(null);
   /** Last bulk upload confirmation (rows / extracted / placed / failed) */
   const [bulkConfirm, setBulkConfirm] = useState<{
@@ -172,15 +179,23 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const filtered = useMemo(() => {
     return calls.filter((c) => {
       if (dayFilter !== 'ALL' && callDay(c.started_at) !== dayFilter) return false;
-      if (activeOption === 'manual' && manualSourceFilter !== 'ALL') {
-        const bulk = isBulkUploadRecord(c);
-        if (manualSourceFilter === 'BULK' && !bulk) return false;
-        if (manualSourceFilter === 'DIRECT' && bulk) return false;
+      // Bulk tab: only Excel/CSV upload records
+      if (activeOption === 'manual' && !isBulkUploadRecord(c)) return false;
+      if (
+        statusFilter !== 'ALL' &&
+        normalizeCallStatus(c.status, c.outcome, c.duration_seconds) !== statusFilter
+      ) {
+        return false;
       }
-      if (statusFilter === 'ALL') return true;
-      return normalizeCallStatus(c.status, c.outcome, c.duration_seconds) === statusFilter;
+      if (
+        outputFilter !== 'ALL' &&
+        normalizeCallOutput(c.outcome, c.status) !== outputFilter
+      ) {
+        return false;
+      }
+      return true;
     });
-  }, [calls, statusFilter, dayFilter, activeOption, manualSourceFilter]);
+  }, [calls, statusFilter, outputFilter, dayFilter, activeOption]);
 
   // —— Manual form ——
   const [name, setName] = useState('');
@@ -235,13 +250,14 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         'Date & time': formatDateTime(call.started_at),
         Duration: formatCallDuration(call.duration_seconds),
         Status: normalizeCallStatus(call.status, call.outcome, call.duration_seconds),
-        Source: activeOption === 'auto' ? 'Instant Auto' : 'Instant Manual',
+        Output: normalizeCallOutput(call.outcome, call.status) || '',
+        Source: activeOption === 'auto' ? 'Instant Auto' : 'Instant Bulk',
       };
       if (hasBilling) base.Bill = formatBillAmount(call.duration_seconds);
       return base;
     });
     downloadExcel(
-      `Instant_${activeOption === 'auto' ? 'Auto' : 'Manual'}_Calls_${new Date().toISOString().slice(0, 10)}`,
+      `Instant_${activeOption === 'auto' ? 'Auto' : 'Bulk'}_Calls_${new Date().toISOString().slice(0, 10)}`,
       rows,
       'Instant Calls'
     );
@@ -249,7 +265,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
   const downloadLeadTemplate = () => {
     downloadExcelTemplate(
-      'Instant_Manual_Leads_Template.xlsx',
+      'Instant_Bulk_Leads_Template.xlsx',
       ['Lead name', 'Phone', 'email', 'City', 'lead_context', 'target_goal'],
       {
         'Lead name': 'Ravi Kumar',
@@ -263,7 +279,6 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     );
   };
 
-  const bulkAllowed = canBulkCall(getAuthUser());
   const bulkLimit = maxBulkCalling(getAuthUser());
 
   const handleBulkUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -277,11 +292,6 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       );
       return;
     }
-    if (!bulkAllowed) {
-      setFormError(DENIED_BULK);
-      return;
-    }
-
     const lower = file.name.toLowerCase();
     if (!lower.endsWith('.xlsx') && !lower.endsWith('.xls') && !lower.endsWith('.csv')) {
       setFormError('Upload a .xlsx or .csv file');
@@ -300,7 +310,6 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       skipped: 0,
       status: 'Processing',
     });
-    setManualSourceFilter('BULK');
 
     try {
       const rows = await parseExcelOrCsv(file);
@@ -520,7 +529,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
     setIsCalling(true);
     try {
-      const eventId = `manual_${orgId}_${phone}_${Date.now()}`;
+      const eventId = `auto_form_${orgId}_${phone}_${Date.now()}`;
       const result = await api.triggerInstantCall({
         name: name.trim(),
         phone: phone.trim(),
@@ -529,8 +538,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         lead_context: leadContext.trim(),
         target_goal: targetGoal,
         organization_id: orgId,
-        call_source: 'INSTANT_MANUAL',
-        platform_source: 'Manual Dialer',
+        call_source: 'INSTANT_AUTO',
+        platform_source: 'CRM Lead Form',
         preferred_language: selectedLanguage || undefined,
         language_mode: selectedLanguage || undefined,
         event_id: eventId,
@@ -541,8 +550,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
       setBanner(
         result.duplicate
-          ? 'Duplicate submit ignored — existing Manual call already placed'
-          : `Manual Instant Call placed to ${name}. Outcome: ${result.outcome || '—'}`
+          ? 'Duplicate submit ignored — existing Instant call already placed'
+          : `Instant Call placed to ${name}. Outcome: ${result.outcome || '—'}`
       );
       setTimeout(() => setBanner(null), 5000);
 
@@ -562,7 +571,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         }
       }
     } catch (err: any) {
-      setFormError(err?.message || 'Failed to place Instant Manual call');
+      setFormError(err?.message || 'Failed to place Instant Call');
     } finally {
       setIsCalling(false);
     }
@@ -580,8 +589,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           </h2>
           <p className="text-xs text-zinc-600 mt-0.5">
             {activeOption === 'auto'
-              ? 'Auto: enquiry forms & platforms trigger an outgoing AI call'
-              : 'Manual: enter a lead or upload Excel — use Direct / Bulk filters on the list'}
+              ? 'Auto: website integrations or enter a lead below to place an AI call'
+              : 'Bulk: upload Excel/CSV to place Instant calls'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -601,7 +610,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               activeOption === 'manual' ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600'
             }`}
           >
-            <User className="w-3.5 h-3.5" /> Manual
+            <FileSpreadsheet className="w-3.5 h-3.5" /> Bulk
           </button>
         </div>
       </div>
@@ -615,35 +624,154 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           </div>
       )}
 
-      {/* Auto panel */}
+      {/* Auto: integrations + lead form */}
       {activeOption === 'auto' && (
-        <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-sm space-y-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
-            <Bot className="w-4 h-4 text-emerald-600" />
-            Website & platform form integrations
+        <div className="space-y-4">
+          <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-sm space-y-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
+              <Bot className="w-4 h-4 text-emerald-600" />
+              Website & platform form integrations
             </div>
-          <p className="text-[11px] text-zinc-500">
-            Valid enquiry submissions hit <code className="font-mono bg-zinc-100 px-1 rounded">/applications/submit</code> with
-            your API key, save the lead, and trigger an Instant Auto call. Webhook retries use{' '}
-            <code className="font-mono bg-zinc-100 px-1 rounded">event_id</code> for idempotency. Configure your key under Forms.
-                </p>
-              </div>
-      )}
+            <p className="text-[11px] text-zinc-500">
+              Valid enquiry submissions hit{' '}
+              <code className="font-mono bg-zinc-100 px-1 rounded">/applications/submit</code> with
+              your API key, save the lead, and trigger an Instant Auto call. Webhook retries use{' '}
+              <code className="font-mono bg-zinc-100 px-1 rounded">event_id</code> for idempotency.
+              Configure your key under Forms.
+            </p>
+          </div>
 
-      {/* Manual form + Excel upload */}
-      {activeOption === 'manual' && (
-        <form
-          onSubmit={handleManualSubmit}
-          className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-sm space-y-4"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <form
+            onSubmit={handleManualSubmit}
+            className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-sm space-y-4"
+          >
             <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
               <User className="w-4 h-4 text-sky-600" />
-              Manual lead entry
+              Lead entry
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              Enter a lead and place an Instant Auto call. For Excel/CSV upload, use the Bulk tab.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <label className="text-xs space-y-1">
+                <span className="text-zinc-600 font-medium">Lead name *</span>
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
+                  placeholder="Ravi Kumar"
+                  required
+                />
+              </label>
+              <label className="md:col-span-2 flex items-start gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-3 text-sm text-zinc-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={callConsent}
+                  onChange={(e) => setCallConsent(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-zinc-900"
+                  required
+                />
+                <span>I confirm this person agreed to receive a call, including from an AI voice agent.</span>
+              </label>
+              <label className="text-xs space-y-1">
+                <span className="text-zinc-600 font-medium">Phone *</span>
+                <input
+                  value={phone}
+                  onChange={handlePhoneChange}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm font-mono focus:outline-none focus:border-zinc-900"
+                  placeholder="+919848012345"
+                  required
+                />
+              </label>
+              <label className="text-xs space-y-1">
+                <span className="text-zinc-600 font-medium">Email</span>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
+                  placeholder="lead@example.com"
+                />
+              </label>
+              <label className="text-xs space-y-1">
+                <span className="text-zinc-600 font-medium">City</span>
+                <input
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
+                />
+              </label>
+              <label className="text-xs space-y-1">
+                <span className="text-zinc-600 font-medium">Spoken Language</span>
+                <select
+                  value={selectedLanguage}
+                  onChange={(e) => setSelectedLanguage(e.target.value)}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900 bg-white"
+                >
+                  <option value="">Default (Agent Setting)</option>
+                  {SUPPORTED_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs space-y-1 md:col-span-2">
+                <span className="text-zinc-600 font-medium">Enquiry details *</span>
+                <textarea
+                  value={leadContext}
+                  onChange={(e) => setLeadContext(e.target.value)}
+                  rows={3}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
+                  placeholder="3BHK consultation / GST filing / site visit…"
+                  required
+                />
+              </label>
+              <label className="text-xs space-y-1">
+                <span className="text-zinc-600 font-medium">Target goal</span>
+                <select
+                  value={targetGoal}
+                  onChange={(e) => setTargetGoal(e.target.value)}
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
+                >
+                  <option>Book Site Visit</option>
+                  <option>Book Consultation</option>
+                  <option>Lead Qualification</option>
+                  <option>Book Demo Slot</option>
+                </select>
+              </label>
+            </div>
+            {formError && (
+              <div className="text-xs text-red-600 flex items-center gap-1">
+                <AlertCircle className="w-3.5 h-3.5" />
+                {formError}
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={isCalling || subscriptionExpired}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-zinc-900 text-white text-xs font-semibold hover:bg-zinc-800 disabled:opacity-50"
+            >
+              <Phone className={`w-3.5 h-3.5 ${isCalling ? 'animate-pulse' : ''}`} />
+              {subscriptionExpired
+                ? 'Calling paused — subscription expired'
+                : isCalling
+                  ? 'Placing AI call…'
+                  : 'Call now'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Bulk: Excel / CSV upload */}
+      {activeOption === 'manual' && (
+        <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+              Bulk Excel / CSV upload
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {bulkAllowed && (
-                <>
               <select
                 value={bulkLanguage}
                 onChange={(e) => setBulkLanguage(e.target.value)}
@@ -657,23 +785,23 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   </option>
                 ))}
               </select>
-                <button
-                  type="button"
+              <button
+                type="button"
                 onClick={downloadLeadTemplate}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 text-zinc-700 hover:bg-zinc-50 text-[11px] font-medium"
-                >
+              >
                 <Download className="w-3.5 h-3.5" />
                 Download template
-                </button>
-                          <button
-                            type="button"
+              </button>
+              <button
+                type="button"
                 disabled={bulkUploading}
                 onClick={() => fileInputRef.current?.click()}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 text-[11px] font-medium"
               >
                 <Upload className={`w-3.5 h-3.5 ${bulkUploading ? 'animate-pulse' : ''}`} />
                 {bulkUploading ? 'Uploading…' : `Upload Excel / CSV (max ${bulkLimit} at a time)`}
-                          </button>
+              </button>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -681,21 +809,24 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 className="hidden"
                 onChange={handleBulkUpload}
               />
-                </>
-              )}
             </div>
           </div>
           <p className="text-[11px] text-zinc-500 flex items-start gap-1.5">
             <FileSpreadsheet className="w-3.5 h-3.5 mt-0.5 shrink-0 text-emerald-600" />
-            {bulkAllowed
-              ? 'Single lead below, or bulk upload Excel/CSV. After upload, confirmation shows rows uploaded, extracted, and call status — use the Bulk filter on the list to review those records.'
-              : 'Single lead entry only. Bulk calling is not enabled for your account.'}
+            Upload Excel/CSV to place Instant Bulk calls. Confirmation shows rows uploaded, extracted,
+            and call status for this batch.
           </p>
+          {formError && activeOption === 'manual' && (
+            <div className="text-xs text-red-600 flex items-center gap-1">
+              <AlertCircle className="w-3.5 h-3.5" />
+              {formError}
+            </div>
+          )}
           {bulkProgress && (
             <div className="text-[11px] text-sky-800 bg-sky-50 border border-sky-100 px-3 py-2 rounded-lg">
               {bulkProgress}
-        </div>
-      )}
+            </div>
+          )}
           {bulkConfirm && (
             <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -716,7 +847,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 >
                   {bulkConfirm.status}
                 </span>
-                </div>
+              </div>
               <p className="text-[10px] text-zinc-500 truncate">File: {bulkConfirm.fileName}</p>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 {[
@@ -733,120 +864,13 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                     <div className="text-sm font-bold text-zinc-900 tabular-nums">{s.value}</div>
                     <div className="text-[9px] uppercase tracking-wider text-zinc-500 font-semibold mt-0.5">
                       {s.label}
-            </div>
+                    </div>
                   </div>
                 ))}
               </div>
             </div>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <label className="text-xs space-y-1">
-              <span className="text-zinc-600 font-medium">Lead name *</span>
-                    <input
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
-                placeholder="Ravi Kumar"
-                required
-              />
-                  </label>
-            <label className="md:col-span-2 flex items-start gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-3 text-sm text-zinc-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={callConsent}
-                onChange={(e) => setCallConsent(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 accent-zinc-900"
-                required
-              />
-              <span>I confirm this person agreed to receive a call, including from an AI voice agent.</span>
-            </label>
-            <label className="text-xs space-y-1">
-              <span className="text-zinc-600 font-medium">Phone *</span>
-                    <input
-                      value={phone}
-                onChange={handlePhoneChange}
-                className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm font-mono focus:outline-none focus:border-zinc-900"
-                placeholder="+919848012345"
-                required
-              />
-                  </label>
-            <label className="text-xs space-y-1">
-              <span className="text-zinc-600 font-medium">Email</span>
-                  <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
-                placeholder="lead@example.com"
-              />
-            </label>
-            <label className="text-xs space-y-1">
-              <span className="text-zinc-600 font-medium">City</span>
-              <input
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
-              />
-                  </label>
-            <label className="text-xs space-y-1">
-              <span className="text-zinc-600 font-medium">Spoken Language</span>
-              <select
-                value={selectedLanguage}
-                onChange={(e) => setSelectedLanguage(e.target.value)}
-                className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900 bg-white"
-              >
-                <option value="">Default (Agent Setting)</option>
-                {SUPPORTED_LANGUAGES.map((l) => (
-                  <option key={l.code} value={l.code}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs space-y-1 md:col-span-2">
-              <span className="text-zinc-600 font-medium">Enquiry details *</span>
-              <textarea
-                value={leadContext}
-                onChange={(e) => setLeadContext(e.target.value)}
-                rows={3}
-                className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
-                placeholder="3BHK consultation / GST filing / site visit…"
-                required
-              />
-            </label>
-            <label className="text-xs space-y-1">
-              <span className="text-zinc-600 font-medium">Target goal</span>
-                  <select
-                    value={targetGoal}
-                    onChange={(e) => setTargetGoal(e.target.value)}
-                className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
-              >
-                <option>Book Site Visit</option>
-                <option>Book Consultation</option>
-                <option>Lead Qualification</option>
-                <option>Book Demo Slot</option>
-                  </select>
-                  </label>
-                </div>
-          {formError && (
-            <div className="text-xs text-red-600 flex items-center gap-1">
-              <AlertCircle className="w-3.5 h-3.5" />
-              {formError}
-                </div>
-          )}
-                <button
-                  type="submit"
-                  disabled={isCalling || subscriptionExpired}
-            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-zinc-900 text-white text-xs font-semibold hover:bg-zinc-800 disabled:opacity-50"
-          >
-            <Phone className={`w-3.5 h-3.5 ${isCalling ? 'animate-pulse' : ''}`} />
-            {subscriptionExpired
-              ? 'Calling paused — subscription expired'
-              : isCalling
-                ? 'Placing AI call…'
-                : 'Call now'}
-                </button>
-            </form>
+        </div>
       )}
 
       {/* Records table */}
@@ -862,23 +886,6 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             />
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
-            {activeOption === 'manual' && (
-              <label className="inline-flex items-center gap-1.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                  Source
-                </span>
-                <select
-                  value={manualSourceFilter}
-                  onChange={(e) => setManualSourceFilter(e.target.value as 'ALL' | 'DIRECT' | 'BULK')}
-                  className="px-2 py-1.5 text-xs font-semibold border border-zinc-200 rounded-lg bg-zinc-50 text-zinc-700 focus:outline-none focus:border-zinc-900 cursor-pointer"
-                  aria-label="Filter by source"
-                >
-                  <option value="ALL">All</option>
-                  <option value="DIRECT">Direct</option>
-                  <option value="BULK">Bulk</option>
-                </select>
-              </label>
-            )}
             <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Day</span>
             <button
               type="button"
@@ -903,12 +910,23 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               className="px-2 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50 font-medium text-zinc-700 cursor-pointer"
             >
               <option value="ALL">All statuses</option>
-              <option value="Not Answered">Not Answered</option>
-              <option value="Busy">Busy</option>
-              <option value="Call Failed">Call Failed</option>
-              <option value="Connection Issue">Connection Issue</option>
-              <option value="Answered">Answered</option>
-              <option value="Appointment Booked">Appointment Booked</option>
+              {CALL_STATUS_FILTER_OPTIONS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <select
+              value={outputFilter}
+              onChange={(e) => setOutputFilter(e.target.value)}
+              className="px-2 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50 font-medium text-zinc-700 cursor-pointer"
+            >
+              <option value="ALL">All outputs</option>
+              {CALL_OUTPUT_FILTER_OPTIONS.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
             </select>
                 <button
               type="button"
@@ -948,15 +966,11 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           <div className="p-12 text-center text-zinc-400 text-xs">
             {dayFilter !== 'ALL'
               ? `No Instant Calls on ${dayFilter}${
-                  manualSourceFilter === 'BULK'
-                    ? ' (Bulk)'
-                    : manualSourceFilter === 'DIRECT'
-                      ? ' (Direct)'
-                      : ''
+                  activeOption === 'manual' ? ' (Bulk)' : ''
                 }. Try another day or All days.`
-              : manualSourceFilter === 'BULK'
-                ? 'No bulk Excel uploads yet. Upload a file above to place Instant Manual calls.'
-                : `No ${activeOption === 'auto' ? 'Auto' : 'Manual'} Instant Calls yet.`}
+              : activeOption === 'manual'
+                ? 'No bulk Excel uploads yet. Upload a file above to place Instant Bulk calls.'
+                : 'No Auto Instant Calls yet.'}
           </div>
         ) : (
             <div className="overflow-x-auto">
@@ -969,6 +983,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   <th className="px-4 py-3 font-semibold">Duration</th>
                   {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
                   <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Output</th>
                   <th className="px-4 py-3 font-semibold">Action</th>
                   </tr>
                 </thead>
@@ -1015,13 +1030,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                       />
                     </td>
                     <td className="px-4 py-3">
+                      <CallOutputBadge outcome={call.outcome} status={call.status} size="sm" />
+                    </td>
+                    <td className="px-4 py-3">
                       {(() => {
                         const norm = normalizeCallStatus(call.status, call.outcome, call.duration_seconds);
-                        const isRetryable =
-                          norm === 'Not Answered' ||
-                          norm === 'Busy' ||
-                          norm === 'Call Failed' ||
-                          norm === 'Connection Issue';
+                        const isRetryable = isRetryableCallStatus(norm);
                         const isCalling = call.retry_status === 'CALLING' || retryingCallId === call.id;
                         const isScheduled = call.retry_status === 'SCHEDULED';
                         const isMaxReached = call.retry_status === 'MAX_RETRIES_REACHED';

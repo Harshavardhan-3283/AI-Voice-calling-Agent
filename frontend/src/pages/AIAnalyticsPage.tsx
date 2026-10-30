@@ -79,9 +79,9 @@ export const AIAnalyticsPage: React.FC = () => {
 
   const dist = (data?.status_distribution || {}) as Record<string, number>;
   const outcomes = [
-    { label: 'Appointment Booked', value: appointments, pct: `${bookingRate}%` },
+    { label: 'Appointment', value: appointments, pct: `${bookingRate}%` },
     { label: 'Answered / AI handled', value: Number(dist.ai_handled ?? answered), pct: `${connectedPct}%` },
-    { label: 'Not Answered', value: Number(dist.no_answer ?? overview?.no_answer_calls ?? 0), pct: totalCalls ? `${(((dist.no_answer ?? overview?.no_answer_calls ?? 0) / totalCalls) * 100).toFixed(1)}%` : '0%' },
+    { label: 'Not answered', value: Number(dist.no_answer ?? overview?.no_answer_calls ?? 0), pct: totalCalls ? `${(((dist.no_answer ?? overview?.no_answer_calls ?? 0) / totalCalls) * 100).toFixed(1)}%` : '0%' },
     { label: 'Busy', value: Number(dist.busy ?? overview?.busy_calls ?? 0), pct: totalCalls ? `${(((dist.busy ?? overview?.busy_calls ?? 0) / totalCalls) * 100).toFixed(1)}%` : '0%' },
     { label: 'Failed', value: Number(dist.failed ?? overview?.failed_calls ?? 0), pct: totalCalls ? `${(((dist.failed ?? overview?.failed_calls ?? 0) / totalCalls) * 100).toFixed(1)}%` : '0%' },
     { label: 'Not Interested', value: overview?.not_interested ?? 0, pct: totalCalls ? `${(((overview?.not_interested ?? 0) / totalCalls) * 100).toFixed(1)}%` : '0%' },
@@ -199,7 +199,7 @@ export const AIAnalyticsPage: React.FC = () => {
             Call outcomes
           </h3>
           <p className="text-[11px] text-zinc-500 mt-0.5">
-            How each AI call ended — Answered, Booked, Busy, Not Answered, etc.
+            Status: Answered, Failed, Not answered, Busy · Output: Followup, Appointment
           </p>
         </div>
         <div className="p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">

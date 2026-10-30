@@ -14,7 +14,14 @@ import {
 } from 'lucide-react';
 import { CallSession } from '../types';
 import { api } from '../services/api';
-import { CallStatusBadge, normalizeCallStatus } from '../components/calls/CallStatusBadge';
+import {
+  CallOutputBadge,
+  CallStatusBadge,
+  CALL_OUTPUT_FILTER_OPTIONS,
+  CALL_STATUS_FILTER_OPTIONS,
+  normalizeCallOutput,
+  normalizeCallStatus,
+} from '../components/calls/CallStatusBadge';
 import {
   getClientOrganizationId,
   formatCallDuration,
@@ -71,6 +78,7 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [outputFilter, setOutputFilter] = useState('ALL');
   /** YYYY-MM-DD or 'ALL' for every day — defaults to Today on load/refresh */
   const [dayFilter, setDayFilter] = useState<string>(() => localYMD());
 
@@ -160,9 +168,12 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
         const norm = normalizeCallStatus(c.status, c.outcome, c.duration_seconds);
         if (norm !== statusFilter) return false;
       }
+      if (outputFilter !== 'ALL') {
+        if (normalizeCallOutput(c.outcome, c.status) !== outputFilter) return false;
+      }
       return true;
     });
-  }, [calls, statusFilter, dayFilter]);
+  }, [calls, statusFilter, outputFilter, dayFilter]);
 
   const exportNumberCalls = () => {
     const rows = filtered.map((call) => {
@@ -171,6 +182,7 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
         'Call date & time': formatDateTime(call.started_at),
         Duration: formatCallDuration(call.duration_seconds),
         Status: normalizeCallStatus(call.status, call.outcome, call.duration_seconds),
+        Output: normalizeCallOutput(call.outcome, call.status) || '',
         DID: call.called_number || companyNumber || '',
       };
       if (hasBilling) base.Bill = formatBillAmount(call.duration_seconds);
@@ -186,12 +198,11 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
   const stats = useMemo(() => {
     const total = filtered.length;
     const booked = filtered.filter(
-      (c) => normalizeCallStatus(c.status, c.outcome, c.duration_seconds) === 'Appointment Booked'
+      (c) => normalizeCallOutput(c.outcome, c.status) === 'Appointment'
     ).length;
-    const answered = filtered.filter((c) => {
-      const n = normalizeCallStatus(c.status, c.outcome, c.duration_seconds);
-      return n === 'Answered' || n === 'Appointment Booked';
-    }).length;
+    const answered = filtered.filter(
+      (c) => normalizeCallStatus(c.status, c.outcome, c.duration_seconds) === 'Answered'
+    ).length;
     const secs = filtered.reduce((a, c) => a + (c.duration_seconds || 0), 0);
     return { total, booked, answered, secs };
   }, [filtered]);
@@ -330,10 +341,23 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
               className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs cursor-pointer"
             >
               <option value="ALL">All statuses</option>
-              <option value="Appointment Booked">Appointment Booked</option>
-              <option value="Answered">Answered</option>
-              <option value="Not Answered">Not Answered</option>
-              <option value="Busy">Busy</option>
+              {CALL_STATUS_FILTER_OPTIONS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <select
+              value={outputFilter}
+              onChange={(e) => setOutputFilter(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs cursor-pointer"
+            >
+              <option value="ALL">All outputs</option>
+              {CALL_OUTPUT_FILTER_OPTIONS.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
             </select>
             <button
               type="button"
@@ -385,6 +409,7 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
                   <th className="px-4 py-3 font-semibold">Duration</th>
                   {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
                   <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Output</th>
                   <th className="px-4 py-3 font-semibold">Action</th>
                 </tr>
               </thead>
@@ -416,6 +441,9 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
                         duration_seconds={call.duration_seconds}
                         size="sm"
                       />
+                    </td>
+                    <td className="px-4 py-3">
+                      <CallOutputBadge outcome={call.outcome} status={call.status} size="sm" />
                     </td>
                     <td className="px-4 py-3">
                       <button

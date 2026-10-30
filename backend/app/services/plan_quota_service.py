@@ -70,6 +70,52 @@ def is_subscription_org(org: Optional[Organization]) -> bool:
     return not is_payg_org(org)
 
 
+def counts_as_platform_client(org: Optional[Organization]) -> bool:
+    """True when the org belongs in Master → Clients and All Clients KPI.
+
+    Subscription self-signups create an Organization immediately for login/enquiry
+    linkage, but they must NOT appear as clients until admin activates them.
+    Once activated (subscription_activated_at set), they remain in All Clients
+    even after deactivate or plan expiry.
+    """
+    if not org:
+        return False
+    activated = getattr(org, "subscription_activated_at", None) is not None
+    approved = bool(getattr(org, "is_access_approved", True))
+    sub = (getattr(org, "subscription_status", None) or "").upper()
+
+    # Signup shell / rejected enquiry — never activated
+    if not activated and not approved:
+        return False
+    if not activated and sub in ("PENDING_APPROVAL", "PENDING", "REJECTED"):
+        return False
+
+    # PAYG Master Creations, activated subscriptions, or approved legacy rows
+    return True
+
+
+def is_active_platform_client(org: Optional[Organization], *, now: Optional[datetime] = None) -> bool:
+    """True for Active Clients KPI: onboarded client, account ACTIVE, calling window live.
+
+    Deactivated accounts and subscription plan-expired orgs stay in All Clients
+    but are excluded here.
+    """
+    if not counts_as_platform_client(org):
+        return False
+    if (getattr(org, "status", None) or "").upper() != "ACTIVE":
+        return False
+    if not is_subscription_org(org):
+        return True
+    if not getattr(org, "is_access_approved", True):
+        return False
+    sub = (getattr(org, "subscription_status", None) or "").upper()
+    if sub in ("EXPIRED", "PLAN_EXPIRED", "REJECTED", "PENDING_APPROVAL", "PENDING"):
+        return False
+    if is_subscription_calling_expired(org, now=now):
+        return False
+    return True
+
+
 def included_minutes_for_plan(plan_tier: Optional[str], override: Optional[int] = None) -> int:
     if override is not None and override > 0:
         return int(override)

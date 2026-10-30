@@ -679,6 +679,8 @@ class SubscriptionEnquiry(Base):
     selected_plan = Column(String(64), default="Growth")  # Starter, Growth, Business
     subscription_amount = Column(String(64), default="₹7,999")
     billing_period = Column(String(32), default="Monthly")
+    # [{plan, amount, event, at, by?}] — prior plans when client re-submits / upgrades
+    plan_history = Column(JSON, nullable=True)
 
     status = Column(String(32), default="PENDING")  # PENDING, UNDER_REVIEW, APPROVED, REJECTED
     admin_notes = Column(Text, nullable=True)

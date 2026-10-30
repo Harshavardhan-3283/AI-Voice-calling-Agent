@@ -38,15 +38,16 @@ export function maxProjectsAllowed(user: AuthUser | null = getAuthUser()): numbe
   return Math.max(0, Number(p?.max_projects) || 0);
 }
 
-export function canBulkCall(user: AuthUser | null = getAuthUser()): boolean {
-  const p = getPlatformPermissions(user);
-  if (!p) return false;
-  return p.bulk_calling_enabled === true && Number(p.max_bulk_calling || 0) >= 1;
+/** Excel / CSV bulk upload on Instant Call — available to all client accounts. */
+const DEFAULT_BULK_LIMIT = 100;
+
+export function canBulkCall(_user: AuthUser | null = getAuthUser()): boolean {
+  return true;
 }
 
 export function maxBulkCalling(user: AuthUser | null = getAuthUser()): number {
-  if (!canBulkCall(user)) return 0;
-  return Math.max(0, Number(getPlatformPermissions(user)?.max_bulk_calling) || 0);
+  const configured = Number(getPlatformPermissions(user)?.max_bulk_calling) || 0;
+  return configured >= 1 ? configured : DEFAULT_BULK_LIMIT;
 }
 
 export function canManageSubUsers(user: AuthUser | null = getAuthUser()): boolean {
@@ -77,12 +78,11 @@ export function canUseWebsiteIntegrations(user: AuthUser | null = getAuthUser())
 }
 
 export function canAccessTrainingStep(
-  step: TrainingStepKey,
-  user: AuthUser | null = getAuthUser()
+  _step: TrainingStepKey,
+  _user: AuthUser | null = getAuthUser()
 ): boolean {
-  const p = getPlatformPermissions(user);
-  if (!p?.training_room_steps) return false;
-  return p.training_room_steps[step] === true;
+  // All client accounts get full Training Room access (Step 1–3).
+  return true;
 }
 
 export function allowedTrainingSteps(

@@ -1,7 +1,6 @@
-from datetime import datetime, timezone, timedelta
-from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -20,6 +19,53 @@ def format_duration(seconds: int) -> str:
     if hours > 0:
         return f"{hours}h {minutes:02d}m"
     return f"{minutes}m {secs:02d}s"
+
+
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def account_usage_start(org: Optional[Organization], *, now: Optional[datetime] = None) -> datetime:
+    """First calendar month for usage rows = subscription activation, else org created_at."""
+    current = _as_utc(now) or datetime.now(timezone.utc)
+    start = current
+    if org is not None:
+        activated = _as_utc(getattr(org, "subscription_activated_at", None))
+        created = _as_utc(getattr(org, "created_at", None))
+        start = activated or created or current
+    return datetime(start.year, start.month, 1, 0, 0, 0, tzinfo=timezone.utc)
+
+
+def iter_months_desc(end: datetime, start_floor: datetime) -> List[Tuple[datetime, datetime, str, str]]:
+    """Months from end down to start_floor (inclusive), newest first. No skipped months."""
+    rows: List[Tuple[datetime, datetime, str, str]] = []
+    y, m = end.year, end.month
+    floor = datetime(start_floor.year, start_floor.month, 1, tzinfo=timezone.utc)
+    while True:
+        m_start = datetime(y, m, 1, 0, 0, 0, tzinfo=timezone.utc)
+        if m_start < floor:
+            break
+        if m == 12:
+            m_end = datetime(y + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        else:
+            m_end = datetime(y, m + 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        rows.append(
+            (
+                m_start,
+                m_end,
+                m_start.strftime("%Y-%m"),
+                m_start.strftime("%B %Y"),
+            )
+        )
+        m -= 1
+        if m == 0:
+            m = 12
+            y -= 1
+    return rows
 
 
 @router.get("/overall-dashboard")
@@ -93,22 +139,13 @@ def get_overall_dashboard(
     )
     period_status_map = {f"{p.period_mode}:{p.period_key}": (p.status or "PENDING").upper() for p in payment_periods}
 
-    # 5. Build Monthly Records (Past 12 months)
+    # 5. Monthly records from subscription / account start month → current (not a fake 12 months)
     now = datetime.now(timezone.utc)
+    usage_start = account_usage_start(org, now=now)
     monthly_rows: List[Dict[str, Any]] = []
+    month_windows = iter_months_desc(now, usage_start)
 
-    for i in range(12):
-        # Month anchor calculation
-        month_anchor = (now.replace(day=1) - timedelta(days=31 * i)).replace(day=1)
-        m_start = datetime(month_anchor.year, month_anchor.month, 1, 0, 0, 0, tzinfo=timezone.utc)
-        if month_anchor.month == 12:
-            m_end = datetime(month_anchor.year + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
-        else:
-            m_end = datetime(month_anchor.year, month_anchor.month + 1, 1, 0, 0, 0, tzinfo=timezone.utc)
-
-        m_key = month_anchor.strftime("%Y-%m")
-        period_label = month_anchor.strftime("%B %Y")
-
+    for i, (m_start, m_end, m_key, period_label) in enumerate(month_windows):
         m_calls_q = db.query(CallSession).filter(
             CallSession.organization_id == org_id,
             CallSession.started_at >= m_start,
@@ -136,8 +173,6 @@ def get_overall_dashboard(
         m_usage = round(m_mins * rate, 2)
         m_bill = round(m_usage + round(m_usage * 0.18, 2), 2)
 
-        # Status determination:
-        # Check explicit payment period status or default: past month with bill = PAID, current = PENDING / DUE
         st = period_status_map.get(f"monthly:{m_key}")
         if not st:
             if i == 0:
@@ -149,7 +184,6 @@ def get_overall_dashboard(
 
         payment_text = "Paid (Bank Transfer)" if st == "PAID" else ("Invoice Due" if st in ("DUE", "OVERDUE") else "Pending Settlement")
 
-        # Apply status filter if passed
         status_filter = (status or "ALL").upper()
         if status_filter != "ALL":
             if status_filter in ("DUE", "OVERDUE", "PENDING") and st not in ("DUE", "OVERDUE", "PENDING"):
@@ -170,11 +204,12 @@ def get_overall_dashboard(
             "payment": payment_text,
         })
 
-    # 6. Build Yearly Records (Past 5 years)
+    # 6. Yearly records from account start year → current only
     yearly_rows: List[Dict[str, Any]] = []
     current_year = now.year
+    start_year = usage_start.year
 
-    for year in range(current_year, current_year - 5, -1):
+    for year in range(current_year, start_year - 1, -1):
         y_start = datetime(year, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
         y_end = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
         y_key = str(year)
@@ -217,7 +252,6 @@ def get_overall_dashboard(
 
         payment_text = "Settled (Annual)" if st == "PAID" else ("Balance Due" if st in ("DUE", "OVERDUE") else "Current Cycle")
 
-        # Apply status filter if passed
         status_filter = (status or "ALL").upper()
         if status_filter != "ALL":
             if status_filter in ("DUE", "OVERDUE", "PENDING") and st not in ("DUE", "OVERDUE", "PENDING"):
@@ -248,6 +282,8 @@ def get_overall_dashboard(
     return {
         "organization_id": org_id,
         "organization_name": org.name if org else "",
+        "account_started_at": usage_start.isoformat(),
+        "records_from_period": usage_start.strftime("%B %Y"),
         "selected_project_id": active_project_id,
         "selected_project_name": selected_project_obj["name"] if selected_project_obj else "All Projects",
         "selected_status": status or "ALL",

@@ -1023,6 +1023,7 @@ export const api = {
     return fetchJson<{
       is_access_approved: boolean;
       subscription_status: string;
+      subscription_expired?: boolean;
       plan_tier: string;
       enquiry?: {
         id: string;
@@ -1040,6 +1041,26 @@ export const api = {
         created_at?: string;
       };
     }>(`${API_BASE}/enquiries/my-status`);
+  },
+
+  changeMySubscriptionPlan: async (payload: {
+    plan_tier?: string;
+    selected_plan?: string;
+    plan_name?: string;
+  }) => {
+    return fetchJson<{
+      success: boolean;
+      message: string;
+      plan_tier: string;
+      selected_plan: string;
+      subscription_amount: string;
+      is_access_approved: boolean;
+      enquiry_id?: string | null;
+      enquiry_status?: string | null;
+    }>(`${API_BASE}/enquiries/my-plan`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
   },
 
   getAdminEnquiries: async (params?: {

@@ -12,7 +12,7 @@ const EMPTY: PlatformPermissions = {
   sub_users_enabled: false,
   max_users: 0,
   max_roles: 0,
-  training_room_steps: { step1: false, step2: false, step3: false },
+  training_room_steps: { step1: true, step2: true, step3: true },
   billing_type: 'PAYG',
   minutes_restriction_enabled: false,
   calling_minutes_limit: 0,
@@ -83,13 +83,6 @@ export const PlatformPermissionsPanel: React.FC<PlatformPermissionsPanelProps> =
   className = '',
 }) => {
   const p = permissions || EMPTY;
-  const training = [
-    p.training_room_steps?.step1 ? 'Step 1' : null,
-    p.training_room_steps?.step2 ? 'Step 2' : null,
-    p.training_room_steps?.step3 ? 'Step 3' : null,
-  ]
-    .filter(Boolean)
-    .join(', ') || 'None';
 
   const mode = String(billingMode || '').toUpperCase();
   const isSubscription =
@@ -121,19 +114,12 @@ export const PlatformPermissionsPanel: React.FC<PlatformPermissionsPanelProps> =
           : 'Disabled (default project only)',
     },
     {
-      label: 'Bulk calling',
-      value: p.bulk_calling_enabled
-        ? `Enabled · ${p.max_bulk_calling} at a time`
-        : 'Disabled',
-    },
-    {
       label: 'Sub-users & roles',
       value: p.sub_users_enabled
         ? `Enabled · ${p.max_users} users = ${p.max_roles} roles`
         : 'Disabled',
     },
     { label: 'WhatsApp / follow-up', value: yn(!!p.whatsapp_integration) },
-    { label: 'Training room', value: training },
     {
       label: isSubscription ? 'Subscription' : 'Billing',
       value: billingValue,

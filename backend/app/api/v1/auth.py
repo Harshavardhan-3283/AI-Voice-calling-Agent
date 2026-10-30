@@ -447,6 +447,10 @@ def _complete_google_identity(
             detail="No account found for this Google email. Create an account first.",
         )
 
+    from app.services.account_guards import assert_unique_client_email
+
+    assert_unique_client_email(db, email)
+
     # New client signup — role is always client org ADMIN (not platform AdminUser)
     result = _provision_subscription_account(
         db,
@@ -595,13 +599,9 @@ def _provision_subscription_account(
 
 @router.post("/signup")
 def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    email = payload.email.strip().lower()
-    existing_user = db.query(User).filter(User.email.ilike(email)).first()
-    if existing_user:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="An account with this email already exists. Please sign in instead.",
-        )
+    from app.services.account_guards import assert_unique_client_email
+
+    email = assert_unique_client_email(db, payload.email.strip().lower())
 
     derived_name = (payload.name or "").strip() or email.split("@")[0].replace(".", " ").replace("_", " ").strip()
     if not derived_name:

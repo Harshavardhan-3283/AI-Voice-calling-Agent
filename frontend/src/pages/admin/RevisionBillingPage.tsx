@@ -18,8 +18,13 @@ import {
 import { CallSession, MasterClientItem } from '../../types';
 import { api } from '../../services/api';
 import {
+  CallOutputBadge,
   CallStatusBadge,
+  CALL_OUTPUT_FILTER_OPTIONS,
+  CALL_STATUS_FILTER_OPTIONS,
+  normalizeCallOutput,
   normalizeCallStatus,
+  PlatformCallOutput,
   PlatformCallStatus,
 } from '../../components/calls/CallStatusBadge';
 import { CallDetailDrawer } from '../../components/calls/CallDetailDrawer';
@@ -134,6 +139,7 @@ export const RevisionBillingPage: React.FC = () => {
   const [selectedDay, setSelectedDay] = useState(() => localYMD());
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | PlatformCallStatus>('ALL');
+  const [outputFilter, setOutputFilter] = useState<'ALL' | PlatformCallOutput>('ALL');
   const [paymentFilter, setPaymentFilter] = useState<'ALL' | PaymentStatus>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -144,6 +150,10 @@ export const RevisionBillingPage: React.FC = () => {
     return (
       normalizeCallStatus(c.status, c.outcome, c.duration_seconds) === statusFilter
     );
+  };
+  const matchesOutput = (c: CallSession) => {
+    if (outputFilter === 'ALL') return true;
+    return normalizeCallOutput(c.outcome, c.status) === outputFilter;
   };
   const selectedClient = clients.find((c) => c.id === selectedClientId);
 
@@ -275,8 +285,8 @@ export const RevisionBillingPage: React.FC = () => {
         } else {
       list = rawCalls;
     }
-    return list.filter(matchesStatus);
-  }, [rawCalls, periodMode, selectedDay, selectedMonth, selectedMonthKey, statusFilter]);
+    return list.filter((c) => matchesStatus(c) && matchesOutput(c));
+  }, [rawCalls, periodMode, selectedDay, selectedMonth, selectedMonthKey, statusFilter, outputFilter]);
 
   const monthlyOverviewRows: PeriodAggregate[] = useMemo(() => {
     if (!orgId || periodMode !== 'monthly' || selectedMonth != null) return [];
@@ -285,7 +295,7 @@ export const RevisionBillingPage: React.FC = () => {
     const byMonth = new Map<string, CallSession[]>();
     for (let m = 1; m <= 12; m++) byMonth.set(`${selectedYear}-${pad2(m)}`, []);
     for (const c of rawCalls) {
-      if (!matchesStatus(c)) continue;
+      if (!matchesStatus(c) || !matchesOutput(c)) continue;
       const day = callDay(c.started_at);
       if (!day.startsWith(String(selectedYear))) continue;
       const key = day.slice(0, 7);
@@ -432,6 +442,7 @@ export const RevisionBillingPage: React.FC = () => {
               <th className="px-4 py-3 font-semibold">Duration</th>
               <th className="px-4 py-3 font-semibold">Bill</th>
               <th className="px-4 py-3 font-semibold">Status</th>
+              <th className="px-4 py-3 font-semibold">Output</th>
               <th className="px-4 py-3 font-semibold">Action</th>
             </tr>
           </thead>
@@ -478,6 +489,9 @@ export const RevisionBillingPage: React.FC = () => {
                       duration_seconds={call.duration_seconds}
                       size="sm"
                     />
+                  </td>
+                  <td className="px-4 py-3">
+                    <CallOutputBadge outcome={call.outcome} status={call.status} size="sm" />
                   </td>
                   <td className="px-4 py-3">
                 <button
@@ -674,10 +688,24 @@ export const RevisionBillingPage: React.FC = () => {
               title="Filter by call status"
             >
               <option value="ALL">All statuses</option>
-              <option value="Answered">Answered</option>
-              <option value="Not Answered">Not Answered</option>
-              <option value="Busy">Busy</option>
-              <option value="Appointment Booked">Appointment Booked</option>
+              {CALL_STATUS_FILTER_OPTIONS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <select
+              value={outputFilter}
+              onChange={(e) => setOutputFilter(e.target.value as 'ALL' | PlatformCallOutput)}
+              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-medium"
+              title="Filter by call output"
+            >
+              <option value="ALL">All outputs</option>
+              {CALL_OUTPUT_FILTER_OPTIONS.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
             </select>
 
             {periodMode === 'monthly' && (

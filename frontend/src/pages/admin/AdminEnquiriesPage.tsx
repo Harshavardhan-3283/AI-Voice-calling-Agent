@@ -20,6 +20,14 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 
+interface PlanHistoryEntry {
+  plan?: string;
+  amount?: string;
+  event?: string;
+  at?: string;
+  by?: string;
+}
+
 interface EnquiryRow {
   id: string;
   account_type: string;
@@ -39,22 +47,22 @@ interface EnquiryRow {
   reviewed_by?: string;
   reviewed_at?: string;
   created_at?: string;
+  plan_history?: PlanHistoryEntry[];
 }
 
-const ENQUIRY_STATUSES = ['PENDING', 'ACTIVATE', 'REJECTED', 'PLAN_EXPIRED'] as const;
-
-const statusLabel = (st: string) => {
-  switch ((st || '').toUpperCase()) {
-    case 'ACTIVATE':
-      return 'Activate';
-    case 'REJECTED':
-      return 'Rejected';
-    case 'PLAN_EXPIRED':
-      return 'Plan Expired';
-    default:
-      return 'Pending';
-  }
-};
+/** Admin history shows only previous plans that were activated or expired. */
+function lifecyclePlanHistory(raw?: PlanHistoryEntry[] | null): PlanHistoryEntry[] {
+  return (raw || [])
+    .filter((h) => {
+      const ev = String(h?.event || '').toLowerCase();
+      return ev === 'activated' || ev === 'expired' || ev === 'plan_expired';
+    })
+    .map((h) => ({
+      ...h,
+      event:
+        String(h.event || '').toLowerCase() === 'activated' ? 'activated' : 'expired',
+    }));
+}
 
 export const AdminEnquiriesPage: React.FC = () => {
   const [enquiries, setEnquiries] = useState<EnquiryRow[]>([]);
@@ -81,7 +89,6 @@ export const AdminEnquiriesPage: React.FC = () => {
 
   // Modal Review
   const [selectedEnquiry, setSelectedEnquiry] = useState<EnquiryRow | null>(null);
-  const [reviewStatus, setReviewStatus] = useState<string>('PENDING');
   const [adminNotes, setAdminNotes] = useState('');
   const [savingAction, setSavingAction] = useState(false);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
@@ -128,47 +135,54 @@ export const AdminEnquiriesPage: React.FC = () => {
 
   const handleOpenReview = (enq: EnquiryRow) => {
     setSelectedEnquiry(enq);
-    setReviewStatus(enq.status);
     setAdminNotes(enq.admin_notes || '');
     setActionSuccess(null);
+    setError(null);
   };
 
-  const handleQuickApprove = async (enquiryId: string) => {
+  const handleActivate = async (enquiryId?: string) => {
+    const id = enquiryId || selectedEnquiry?.id;
+    if (!id) return;
     if (!confirm('Activate this subscription and start a fresh 30-day AI calling window?')) {
       return;
     }
     setSavingAction(true);
+    setError(null);
+    setActionSuccess(null);
     try {
-      await api.approveAdminEnquiry(enquiryId);
+      await api.approveAdminEnquiry(id);
       await fetchEnquiries();
-      if (selectedEnquiry && selectedEnquiry.id === enquiryId) {
-        setSelectedEnquiry((prev) => (prev ? { ...prev, status: 'ACTIVATE' } : null));
-        setActionSuccess('Subscription activated. Portal access unlocked and 30-day calling window started.');
-      }
+      setActionSuccess(
+        'Subscription activated. Portal access unlocked and 30-day calling window started.'
+      );
+      setTimeout(() => setSelectedEnquiry(null), 900);
     } catch (err: any) {
-      alert(err?.message || 'Activation failed.');
+      setError(err?.message || 'Activation failed.');
     } finally {
       setSavingAction(false);
     }
   };
 
-  const handleSaveReview = async () => {
+  const handleReject = async () => {
     if (!selectedEnquiry) return;
+    if (!(adminNotes || '').trim()) {
+      setError('Admin decision notes are required when rejecting a request.');
+      return;
+    }
     setSavingAction(true);
     setActionSuccess(null);
+    setError(null);
     try {
-      if (reviewStatus === 'ACTIVATE') {
-        await api.approveAdminEnquiry(selectedEnquiry.id);
-      } else {
-        await api.updateAdminEnquiryStatus(selectedEnquiry.id, reviewStatus, adminNotes);
-      }
-      setActionSuccess(`Enquiry updated to ${statusLabel(reviewStatus)}.`);
+      await api.updateAdminEnquiryStatus(
+        selectedEnquiry.id,
+        'REJECTED',
+        adminNotes.trim()
+      );
+      setActionSuccess('Enquiry rejected. The client was notified via status update.');
       await fetchEnquiries();
-      setTimeout(() => {
-        setSelectedEnquiry(null);
-      }, 1000);
+      setTimeout(() => setSelectedEnquiry(null), 900);
     } catch (err: any) {
-      setError(err?.message || 'Update failed.');
+      setError(err?.message || 'Reject failed.');
     } finally {
       setSavingAction(false);
     }
@@ -180,7 +194,7 @@ export const AdminEnquiriesPage: React.FC = () => {
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
             <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-            Activate
+            Active
           </span>
         );
       case 'PLAN_EXPIRED':
@@ -241,7 +255,7 @@ export const AdminEnquiriesPage: React.FC = () => {
           <div className="text-2xl font-black text-amber-900 mt-1">{statistics.pending}</div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 bg-emerald-50/20 shadow-xs">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Activate</div>
+          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Active</div>
           <div className="text-2xl font-black text-emerald-900 mt-1">{statistics.activate}</div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-red-200/80 bg-red-50/20 shadow-xs">
@@ -284,7 +298,7 @@ export const AdminEnquiriesPage: React.FC = () => {
             >
               <option value="ALL">All Statuses</option>
               <option value="PENDING">Pending</option>
-              <option value="ACTIVATE">Activate</option>
+              <option value="ACTIVATE">Active</option>
               <option value="REJECTED">Rejected</option>
               <option value="PLAN_EXPIRED">Plan Expired</option>
             </select>
@@ -437,7 +451,7 @@ export const AdminEnquiriesPage: React.FC = () => {
                         {enq.status !== 'ACTIVATE' && (
                           <button
                             type="button"
-                            onClick={() => handleQuickApprove(enq.id)}
+                            onClick={() => handleActivate(enq.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition cursor-pointer shadow-2xs"
                             title={enq.status === 'PLAN_EXPIRED' ? 'Renew & Activate' : 'Activate'}
                           >
@@ -569,85 +583,133 @@ export const AdminEnquiriesPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Status Update Options */}
-              <div className="space-y-3 pt-1">
-                <label className="block text-xs font-bold text-zinc-700 uppercase tracking-wider">
-                  Update Request Status
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {ENQUIRY_STATUSES.map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setReviewStatus(st)}
-                      className={`py-2 px-2 text-xs font-bold rounded-xl border text-center transition cursor-pointer ${
-                        reviewStatus === st
-                          ? st === 'ACTIVATE'
-                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                            : st === 'REJECTED'
-                            ? 'bg-red-600 text-white border-red-600 shadow-sm'
-                            : st === 'PLAN_EXPIRED'
-                            ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
-                            : 'bg-zinc-900 text-white border-zinc-900 shadow-sm'
-                          : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+              {(() => {
+                const history = lifecyclePlanHistory(selectedEnquiry.plan_history);
+                if (history.length === 0) return null;
+                return (
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                      Previous plan history
+                    </div>
+                    <ul className="space-y-1.5 max-h-28 overflow-y-auto">
+                      {[...history].reverse().map((h, i) => {
+                        const expired = h.event === 'expired';
+                        return (
+                          <li
+                            key={`${h.at || i}-${h.plan || ''}-${h.event}`}
+                            className="text-[11px] text-zinc-700 flex items-center justify-between gap-2"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span className="font-semibold text-zinc-900 truncate">
+                                {h.plan || '—'}
+                              </span>
+                              <span
+                                className={`shrink-0 text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded ${
+                                  expired
+                                    ? 'bg-rose-100 text-rose-700'
+                                    : 'bg-emerald-100 text-emerald-700'
+                                }`}
+                              >
+                                {expired ? 'Expired' : 'Active'}
+                              </span>
+                            </span>
+                            <span className="text-zinc-400 shrink-0">
+                              {h.at ? new Date(h.at).toLocaleString() : ''}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                );
+              })()}
+
+              {/* Actions only while awaiting decision (PENDING). Activated: no Reject. */}
+              {selectedEnquiry.status === 'PENDING' ? (
+                <>
+                  <div className="space-y-2 pt-1">
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                      Internal Admin Decision Notes
+                      <span className="text-red-500"> *</span>
+                      <span className="font-normal text-zinc-500 normal-case"> (required to reject)</span>
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={adminNotes}
+                      onChange={(e) => setAdminNotes(e.target.value)}
+                      placeholder="Required when rejecting: explain why this request is rejected..."
+                      className={`w-full p-2.5 bg-zinc-50 border rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900 ${
+                        !(adminNotes || '').trim() ? 'border-red-200' : 'border-zinc-200'
                       }`}
-                    >
-                      {statusLabel(st)}
-                    </button>
-                  ))}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    Internal Admin Decision Notes
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={adminNotes}
-                    onChange={(e) => setAdminNotes(e.target.value)}
-                    placeholder="Enter notes on verification, customer interaction, or approval rationale..."
-                    className="w-full p-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
-                  />
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex items-center justify-between gap-3 pt-3 border-t border-zinc-200">
-                <button
-                  type="button"
-                  onClick={() => setSelectedEnquiry(null)}
-                  className="px-4 py-2 border border-zinc-200 text-zinc-700 hover:bg-zinc-100 rounded-xl text-xs font-semibold transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <div className="flex items-center gap-2">
-                  {selectedEnquiry.status !== 'ACTIVATE' && (
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-zinc-200">
                     <button
                       type="button"
-                      disabled={savingAction}
-                      onClick={() => handleQuickApprove(selectedEnquiry.id)}
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      onClick={() => setSelectedEnquiry(null)}
+                      className="px-4 py-2 border border-zinc-200 text-zinc-700 hover:bg-zinc-100 rounded-xl text-xs font-semibold transition cursor-pointer"
                     >
-                      <ShieldCheck className="w-4 h-4" />
-                      <span>
-                        {savingAction
-                          ? 'Processing...'
-                          : selectedEnquiry.status === 'PLAN_EXPIRED'
-                            ? 'Renew & Activate Access'
-                            : 'Activate Access'}
-                      </span>
+                      Cancel
                     </button>
-                  )}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={savingAction || !(adminNotes || '').trim()}
+                        onClick={() => void handleReject()}
+                        className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <XCircle className="w-4 h-4" />
+                        <span>{savingAction ? 'Processing…' : 'Reject'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingAction}
+                        onClick={() => void handleActivate(selectedEnquiry.id)}
+                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>{savingAction ? 'Processing…' : 'Activate'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : selectedEnquiry.status === 'PLAN_EXPIRED' ? (
+                <div className="flex items-center justify-between gap-3 pt-3 border-t border-zinc-200">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEnquiry(null)}
+                    className="px-4 py-2 border border-zinc-200 text-zinc-700 hover:bg-zinc-100 rounded-xl text-xs font-semibold transition cursor-pointer"
+                  >
+                    Close
+                  </button>
                   <button
                     type="button"
                     disabled={savingAction}
-                    onClick={handleSaveReview}
-                    className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-xs"
+                    onClick={() => void handleActivate(selectedEnquiry.id)}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
                   >
-                    Save Changes
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>{savingAction ? 'Processing…' : 'Renew & Activate'}</span>
                   </button>
                 </div>
-              </div>
+              ) : (
+                <div className="flex items-center justify-end gap-3 pt-3 border-t border-zinc-200">
+                  <p className="text-[10px] text-zinc-500 mr-auto">
+                    {selectedEnquiry.status === 'ACTIVATE'
+                      ? 'Already activated. Activate / Reject return when the client re-submits an upgrade or renewal request.'
+                      : selectedEnquiry.status === 'REJECTED'
+                        ? 'Rejected. Client can resubmit a new access request.'
+                        : null}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEnquiry(null)}
+                    className="px-4 py-2 border border-zinc-200 text-zinc-700 hover:bg-zinc-100 rounded-xl text-xs font-semibold transition cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

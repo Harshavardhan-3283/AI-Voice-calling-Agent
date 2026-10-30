@@ -16,7 +16,16 @@ import {
 } from 'lucide-react';
 import { CallSession } from '../types';
 import { api } from '../services/api';
-import { CallStatusBadge, normalizeCallStatus, PlatformCallStatus } from '../components/calls/CallStatusBadge';
+import {
+  CallOutputBadge,
+  CallStatusBadge,
+  CALL_OUTPUT_FILTER_OPTIONS,
+  CALL_STATUS_FILTER_OPTIONS,
+  normalizeCallOutput,
+  normalizeCallStatus,
+  PlatformCallStatus,
+  PlatformCallOutput,
+} from '../components/calls/CallStatusBadge';
 import {
   getClientOrganizationId,
   callSourceLabel,
@@ -136,6 +145,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
   const [selectedDay, setSelectedDay] = useState(() => localYMD());
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | PlatformCallStatus>('ALL');
+  const [outputFilter, setOutputFilter] = useState<'ALL' | PlatformCallOutput>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [paymentTick, setPaymentTick] = useState(0);
   const [paymentMap, setPaymentMap] = useState<Record<string, PaymentStatus>>({});
@@ -242,6 +252,11 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     );
   };
 
+  const matchesOutput = (c: CallSession) => {
+    if (outputFilter === 'ALL') return true;
+    return normalizeCallOutput(c.outcome, c.status) === outputFilter;
+  };
+
   // Calls for the selected day / month — all statuses with a date/time (not appointments-only)
   const scopedCalls = useMemo(() => {
     let list: CallSession[] = [];
@@ -253,8 +268,8 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     } else {
       list = rawCalls;
     }
-    return list.filter((c) => hasCallTime(c) && matchesStatus(c));
-  }, [rawCalls, periodMode, selectedDay, selectedMonth, selectedMonthKey, statusFilter]);
+    return list.filter((c) => hasCallTime(c) && matchesStatus(c) && matchesOutput(c));
+  }, [rawCalls, periodMode, selectedDay, selectedMonth, selectedMonthKey, statusFilter, outputFilter]);
 
   /** Month-wise rows when Monthly + month = None */
   const monthlyOverviewRows: PeriodAggregate[] = useMemo(() => {
@@ -269,6 +284,12 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
       if (
         statusFilter !== 'ALL' &&
         normalizeCallStatus(c.status, c.outcome, c.duration_seconds) !== statusFilter
+      ) {
+        continue;
+      }
+      if (
+        outputFilter !== 'ALL' &&
+        normalizeCallOutput(c.outcome, c.status) !== outputFilter
       ) {
         continue;
       }
@@ -300,7 +321,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
           calls: list,
         };
       });
-  }, [rawCalls, periodMode, selectedMonth, selectedYear, orgId, paymentTick, statusFilter]);
+  }, [rawCalls, periodMode, selectedMonth, selectedYear, orgId, paymentTick, statusFilter, outputFilter]);
 
   const monthStats = useMemo(() => {
     void paymentTick;
@@ -395,6 +416,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
               <th className="px-4 py-3 font-semibold">Duration</th>
               {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
               <th className="px-4 py-3 font-semibold">Status</th>
+              <th className="px-4 py-3 font-semibold">Output</th>
               <th className="px-4 py-3 font-semibold">Action</th>
             </tr>
           </thead>
@@ -445,6 +467,9 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                     />
                   </td>
                   <td className="px-4 py-3">
+                    <CallOutputBadge outcome={call.outcome} status={call.status} size="sm" />
+                  </td>
+                  <td className="px-4 py-3">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -475,7 +500,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
             Dashboard
           </h2>
           <p className="text-xs text-zinc-600 mt-0.5">
-            All call statuses with date &amp; time — Answered, Not Answered, Busy, Appointment Booked
+            Call Status: Answered, Failed, Not answered, Busy · Call Output: Followup, Appointment
           </p>
       </div>
         <button
@@ -608,10 +633,24 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
               title="Filter by call status"
             >
               <option value="ALL">All statuses</option>
-              <option value="Answered">Answered</option>
-              <option value="Not Answered">Not Answered</option>
-              <option value="Busy">Busy</option>
-              <option value="Appointment Booked">Appointment Booked</option>
+              {CALL_STATUS_FILTER_OPTIONS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <select
+              value={outputFilter}
+              onChange={(e) => setOutputFilter(e.target.value as 'ALL' | PlatformCallOutput)}
+              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs"
+              title="Filter by call output"
+            >
+              <option value="ALL">All outputs</option>
+              {CALL_OUTPUT_FILTER_OPTIONS.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
             </select>
                             </div>
                         </div>

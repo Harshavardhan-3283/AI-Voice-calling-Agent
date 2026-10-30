@@ -1,14 +1,23 @@
 import React from 'react';
-import { CalendarCheck, PhoneCall, PhoneMissed, PhoneOff, XCircle, WifiOff } from 'lucide-react';
+import {
+  CalendarCheck,
+  PhoneCall,
+  PhoneMissed,
+  PhoneOff,
+  XCircle,
+  RefreshCw,
+} from 'lucide-react';
 
-export type PlatformCallStatus =
-  | 'Answered'
-  | 'Not Answered'
-  | 'Busy'
-  | 'Call Failed'
-  | 'Connection Issue'
-  | 'Appointment Booked';
+/** Call connection / ring result — not the conversation result. */
+export type PlatformCallStatus = 'Answered' | 'Failed' | 'Not answered' | 'Busy';
 
+/** Post-call conversation result — only these two values are shown. */
+export type PlatformCallOutput = 'Followup' | 'Appointment';
+
+/**
+ * Normalize raw session status/outcome into a call Status.
+ * Appointment / follow-up belong in Call Output, not Status.
+ */
 export function normalizeCallStatus(
   status?: string,
   outcome?: string,
@@ -17,71 +26,101 @@ export function normalizeCallStatus(
   const s = (status || '').toLowerCase();
   const o = (outcome || '').toLowerCase();
 
-  // 1. Appointment Booked
-  if (
-    s.includes('appointment') ||
-    s.includes('booked') ||
-    o.includes('appointment') ||
-    o.includes('booked')
-  ) {
-    return 'Appointment Booked';
-  }
-
-  // 2. Busy
   if (s.includes('busy') || o.includes('busy')) {
     return 'Busy';
   }
 
-  // 3. Connection Issue
   if (
+    s.includes('failed') ||
+    s.includes('fail') ||
+    o.includes('failed') ||
+    o.includes('call_failed') ||
+    o.includes('voice_call_not_found') ||
     s.includes('connection') ||
     o.includes('connection') ||
     s.includes('network') ||
     o.includes('network') ||
     s.includes('carrier') ||
-    o.includes('carrier')
+    o.includes('carrier') ||
+    o.includes('unreachable') ||
+    s.includes('unreachable')
   ) {
-    return 'Connection Issue';
+    return 'Failed';
   }
 
-  // 4. Call Failed
-  if (
-    s.includes('failed') ||
-    s.includes('call failed') ||
-    o.includes('failed') ||
-    o.includes('call_failed')
-  ) {
-    return 'Call Failed';
-  }
-
-  // 5. Not Answered
   if (
     s.includes('no answer') ||
     s.includes('not answered') ||
-    s.includes('unreached') ||
+    s.includes('no_answer') ||
     s.includes('missed') ||
     o.includes('no_answer') ||
-    o.includes('unreached')
+    o.includes('no answer') ||
+    o.includes('not_answered') ||
+    o.includes('missed')
   ) {
-    return 'Not Answered';
+    return 'Not answered';
   }
 
-  // 6. Answered (AI Handled, completed, qualified, callback, or duration > 0)
+  // Answered: completed / connected / any conversation outcome / positive duration
   if (
     s.includes('answered') ||
     s.includes('handled') ||
     s.includes('completed') ||
     s.includes('connected') ||
+    s.includes('appointment') ||
+    s.includes('booked') ||
+    o.includes('appointment') ||
+    o.includes('booked') ||
     o.includes('interested') ||
     o.includes('qualified') ||
     o.includes('callback') ||
+    o.includes('follow') ||
     (durationSeconds !== undefined && durationSeconds > 0)
   ) {
     return 'Answered';
   }
 
-  return 'Not Answered';
+  return 'Not answered';
 }
+
+/**
+ * Normalize raw outcome into Call Output.
+ * Only Followup or Appointment — otherwise null (show —).
+ */
+export function normalizeCallOutput(
+  outcome?: string,
+  status?: string
+): PlatformCallOutput | null {
+  const o = (outcome || '').toLowerCase();
+  const s = (status || '').toLowerCase();
+  const blob = `${o} ${s}`;
+
+  if (
+    blob.includes('appointment') ||
+    blob.includes('booked') ||
+    blob.includes('site_visit') ||
+    blob.includes('site visit')
+  ) {
+    return 'Appointment';
+  }
+
+  if (
+    blob.includes('follow') ||
+    blob.includes('callback') ||
+    blob.includes('call_back') ||
+    blob.includes('interested') ||
+    blob.includes('qualified') ||
+    blob.includes('followup') ||
+    blob.includes('follow_up')
+  ) {
+    return 'Followup';
+  }
+
+  return null;
+}
+
+/** @deprecated use PlatformCallStatus — kept for older imports */
+export type LegacyPlatformCallStatus = PlatformCallStatus | 'Call Failed' | 'Connection Issue' | 'Appointment Booked' | 'Not Answered';
 
 interface CallStatusBadgeProps {
   status: string;
@@ -100,18 +139,11 @@ export const CallStatusBadge: React.FC<CallStatusBadgeProps> = ({
 
   let config = {
     bg: 'bg-zinc-100 text-zinc-700 border-zinc-200',
-    icon: <PhoneOff className="w-3 h-3 text-zinc-500" />,
-    label: 'Not Answered',
+    icon: <PhoneOff className="w-3.5 h-3.5 text-zinc-500" />,
+    label: 'Not answered' as string,
   };
 
   switch (normalized) {
-    case 'Appointment Booked':
-      config = {
-        bg: 'bg-emerald-50 text-emerald-800 border-emerald-200/90',
-        icon: <CalendarCheck className="w-3.5 h-3.5 text-emerald-600" />,
-        label: 'Appointment Booked',
-      };
-      break;
     case 'Answered':
       config = {
         bg: 'bg-blue-50 text-blue-800 border-blue-200/90',
@@ -126,25 +158,19 @@ export const CallStatusBadge: React.FC<CallStatusBadgeProps> = ({
         label: 'Busy',
       };
       break;
-    case 'Call Failed':
+    case 'Failed':
       config = {
         bg: 'bg-rose-50 text-rose-800 border-rose-200/90',
         icon: <XCircle className="w-3.5 h-3.5 text-rose-600" />,
-        label: 'Call Failed',
+        label: 'Failed',
       };
       break;
-    case 'Connection Issue':
-      config = {
-        bg: 'bg-orange-50 text-orange-800 border-orange-200/90',
-        icon: <WifiOff className="w-3.5 h-3.5 text-orange-600" />,
-        label: 'Connection Issue',
-      };
-      break;
-    case 'Not Answered':
+    case 'Not answered':
+    default:
       config = {
         bg: 'bg-zinc-100 text-zinc-700 border-zinc-200',
         icon: <PhoneOff className="w-3.5 h-3.5 text-zinc-500" />,
-        label: 'Not Answered',
+        label: 'Not answered',
       };
       break;
   }
@@ -160,5 +186,61 @@ export const CallStatusBadge: React.FC<CallStatusBadgeProps> = ({
     </span>
   );
 };
+
+interface CallOutputBadgeProps {
+  outcome?: string;
+  status?: string;
+  size?: 'sm' | 'md';
+}
+
+export const CallOutputBadge: React.FC<CallOutputBadgeProps> = ({
+  outcome,
+  status,
+  size = 'md',
+}) => {
+  const output = normalizeCallOutput(outcome, status);
+  if (!output) {
+    return <span className="text-[11px] text-zinc-400">—</span>;
+  }
+
+  const padding = size === 'sm' ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs';
+
+  if (output === 'Appointment') {
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 font-semibold rounded-md border bg-emerald-50 text-emerald-800 border-emerald-200/90 ${padding} whitespace-nowrap`}
+      >
+        <CalendarCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+        <span>Appointment</span>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 font-semibold rounded-md border bg-violet-50 text-violet-800 border-violet-200/90 ${padding} whitespace-nowrap`}
+    >
+      <RefreshCw className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+      <span>Followup</span>
+    </span>
+  );
+};
+
+/** Shared filter option lists for call record UIs */
+export const CALL_STATUS_FILTER_OPTIONS: PlatformCallStatus[] = [
+  'Answered',
+  'Failed',
+  'Not answered',
+  'Busy',
+];
+
+export const CALL_OUTPUT_FILTER_OPTIONS: PlatformCallOutput[] = [
+  'Followup',
+  'Appointment',
+];
+
+export function isRetryableCallStatus(status: PlatformCallStatus): boolean {
+  return status === 'Not answered' || status === 'Busy' || status === 'Failed';
+}
 
 export default CallStatusBadge;

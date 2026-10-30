@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { Appointment, CallSession } from '../types';
 import { api } from '../services/api';
-import { CallStatusBadge } from '../components/calls/CallStatusBadge';
+import { CallOutputBadge, CallStatusBadge } from '../components/calls/CallStatusBadge';
 import {
   getClientOrganizationId,
   formatCallDuration,
@@ -149,9 +149,6 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
     }
   };
 
-  const statusLabel = (apt: Appointment) =>
-    apt.status === 'UPCOMING' ? 'Appointment Booked' : apt.status;
-
   const exportAppointments = () => {
     const stamp = new Date().toISOString().slice(0, 10);
     if (currentTab === 'number') {
@@ -160,7 +157,8 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
           Num: apt.lead_phone || '',
           'Call date & time': formatDateTime(apt.scheduled_at || apt.created_at),
           Duration: formatCallDuration(apt.call_duration_seconds),
-          Status: statusLabel(apt),
+          Status: 'Answered',
+          Output: 'Appointment',
           Source: 'Number Call',
         };
         if (hasBilling) base.Bill = formatBillAmount(apt.call_duration_seconds);
@@ -175,12 +173,13 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
         Num: apt.lead_phone || '',
         'Date & time': formatDateTime(apt.scheduled_at || apt.created_at),
         Duration: formatCallDuration(apt.call_duration_seconds),
-        Status: statusLabel(apt),
+        Status: 'Answered',
+        Output: 'Appointment',
         Source:
           apt.call_flow_source === 'INSTANT_AUTO'
             ? 'Instant Auto'
             : apt.call_flow_source === 'INSTANT_MANUAL'
-              ? 'Instant Manual'
+              ? 'Instant Bulk'
               : 'Instant Call',
       };
       if (hasBilling) base.Bill = formatBillAmount(apt.call_duration_seconds);
@@ -286,7 +285,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1">
-                    <User className="w-3 h-3" /> Manual
+                    <User className="w-3 h-3" /> Bulk
                   </span>
                 )}
               </button>
@@ -344,6 +343,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                   <th className="px-4 py-3 font-semibold">Duration</th>
                   {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
                   <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Output</th>
                   <th className="px-4 py-3 font-semibold">Action</th>
                 </tr>
               </thead>
@@ -355,7 +355,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                     onClick={() => openLinkedCall(apt)}
                   >
                     <td className="px-4 py-3 font-mono font-semibold text-zinc-900">
-                      {apt.lead_phone || 'â€”'}
+                      {apt.lead_phone || '—'}
                     </td>
                     <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
                       {formatDateTime(apt.scheduled_at || apt.created_at)}
@@ -366,11 +366,14 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                     {hasBilling && (<td className="px-4 py-3 font-mono font-medium text-zinc-900">{formatBillAmount(apt.call_duration_seconds)}</td>)}
                     <td className="px-4 py-3">
                       <CallStatusBadge
-                        status={statusLabel(apt)}
+                        status="COMPLETED"
                         outcome="APPOINTMENT_BOOKED"
-                        duration_seconds={apt.call_duration_seconds}
+                        duration_seconds={apt.call_duration_seconds || 1}
                         size="sm"
                       />
+                    </td>
+                    <td className="px-4 py-3">
+                      <CallOutputBadge outcome="APPOINTMENT_BOOKED" size="sm" />
                     </td>
                     <td className="px-4 py-3">
                       <button
@@ -402,6 +405,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                   <th className="px-4 py-3 font-semibold">Duration</th>
                   {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
                   <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Output</th>
                   <th className="px-4 py-3 font-semibold">Action</th>
                 </tr>
               </thead>
@@ -413,10 +417,10 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                     onClick={() => openLinkedCall(apt)}
                   >
                     <td className="px-4 py-3 font-medium text-zinc-900">
-                      {apt.lead_name || 'â€”'}
+                      {apt.lead_name || '—'}
                     </td>
                     <td className="px-4 py-3 font-mono font-semibold text-zinc-900">
-                      {apt.lead_phone || 'â€”'}
+                      {apt.lead_phone || '—'}
                     </td>
                     <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
                       {formatDateTime(apt.scheduled_at || apt.created_at)}
@@ -427,11 +431,14 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                     {hasBilling && (<td className="px-4 py-3 font-mono font-medium text-zinc-900">{formatBillAmount(apt.call_duration_seconds)}</td>)}
                     <td className="px-4 py-3">
                       <CallStatusBadge
-                        status={statusLabel(apt)}
+                        status="COMPLETED"
                         outcome="APPOINTMENT_BOOKED"
-                        duration_seconds={apt.call_duration_seconds}
+                        duration_seconds={apt.call_duration_seconds || 1}
                         size="sm"
                       />
+                    </td>
+                    <td className="px-4 py-3">
+                      <CallOutputBadge outcome="APPOINTMENT_BOOKED" size="sm" />
                     </td>
                     <td className="px-4 py-3">
                       <button

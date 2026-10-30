@@ -1,7 +1,7 @@
 import React from 'react';
 import { Play, Eye, PhoneOutgoing, PhoneIncoming, ArrowRight } from 'lucide-react';
 import { CallSession } from '../../types';
-import { CallStatusBadge } from '../calls/CallStatusBadge';
+import { CallOutputBadge, CallStatusBadge } from '../calls/CallStatusBadge';
 
 interface RecentCallsTableProps {
   calls: CallSession[];
@@ -34,23 +34,6 @@ export const RecentCallsTable: React.FC<RecentCallsTableProps> = ({
     }
   };
 
-  const getOutcomeBadge = (outcome: string) => {
-    switch (outcome) {
-      case 'APPOINTMENT_BOOKED':
-        return <span className="text-xs text-blue-700 font-medium">Appointment Booked</span>;
-      case 'INTERESTED':
-        return <span className="text-xs text-emerald-700 font-medium">Interested</span>;
-      case 'QUALIFIED':
-        return <span className="text-xs text-teal-700 font-medium">Qualified</span>;
-      case 'CALLBACK_REQUESTED':
-        return <span className="text-xs text-amber-700 font-medium">Callback Scheduled</span>;
-      case 'NOT_INTERESTED':
-        return <span className="text-xs text-zinc-500 font-medium">Not Interested</span>;
-      default:
-        return <span className="text-xs text-zinc-600 font-medium">{outcome}</span>;
-    }
-  };
-
   return (
     <div className="bg-white border border-zinc-200/80 rounded-xl shadow-card overflow-hidden">
       {/* Header */}
@@ -78,6 +61,7 @@ export const RecentCallsTable: React.FC<RecentCallsTableProps> = ({
               <th className="py-3 px-4">Call Date & Time</th>
               <th className="py-3 px-4 text-right">Duration</th>
               <th className="py-3 px-4">Status</th>
+              <th className="py-3 px-4">Output</th>
               <th className="py-3 px-4 text-right">Action</th>
             </tr>
           </thead>
@@ -113,6 +97,11 @@ export const RecentCallsTable: React.FC<RecentCallsTableProps> = ({
                 {/* Status */}
                 <td className="py-3 px-4 whitespace-nowrap">
                   <CallStatusBadge status={call.status} outcome={call.outcome} duration_seconds={call.duration_seconds} size="sm" />
+                </td>
+
+                {/* Output */}
+                <td className="py-3 px-4 whitespace-nowrap">
+                  <CallOutputBadge outcome={call.outcome} status={call.status} size="sm" />
                 </td>
 
                 {/* Action */}

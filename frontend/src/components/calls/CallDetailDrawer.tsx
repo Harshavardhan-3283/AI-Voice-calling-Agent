@@ -9,7 +9,7 @@ import {
   PhoneCall,
 } from 'lucide-react';
 import { CallSession, CallRetryHistoryItem } from '../../types';
-import { CallStatusBadge, normalizeCallStatus } from './CallStatusBadge';
+import { CallOutputBadge, CallStatusBadge, normalizeCallStatus } from './CallStatusBadge';
 import { AudioPlayer } from '../audio/AudioPlayer';
 import { ConversationTranscript } from './ConversationTranscript';
 import { SubmittedFormDetailsCard } from './SubmittedFormDetailsCard';
@@ -189,7 +189,12 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
               <h2 className="text-lg font-bold text-zinc-900 tracking-tight">
                 {call?.lead_name || 'Call Details'}
               </h2>
-              {call?.status && <CallStatusBadge status={call.status} outcome={call.outcome} duration_seconds={call.duration_seconds} />}
+              {call?.status && (
+                <div className="flex items-center gap-2">
+                  <CallStatusBadge status={call.status} outcome={call.outcome} duration_seconds={call.duration_seconds} />
+                  <CallOutputBadge outcome={call.outcome} status={call.status} />
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-4 text-xs text-zinc-500 mt-1.5">
@@ -403,8 +408,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
               const normStatus = normalizeCallStatus(call.status, call.outcome, call.duration_seconds);
               const isAnswered =
                 normStatus === 'Answered' ||
-                normStatus === 'Appointment Booked' ||
-                (call.duration_seconds && call.duration_seconds > 0);
+                (call.duration_seconds != null && call.duration_seconds > 0);
 
               const isWaSent = wa ? Boolean(wa.sent) : isAnswered;
 

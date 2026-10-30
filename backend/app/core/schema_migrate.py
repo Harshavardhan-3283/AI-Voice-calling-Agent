@@ -225,6 +225,7 @@ _SUBSCRIPTION_ENQUIRY_COLUMNS = {
     "admin_notes": "ALTER TABLE subscription_enquiries ADD COLUMN admin_notes TEXT",
     "reviewed_by": "ALTER TABLE subscription_enquiries ADD COLUMN reviewed_by VARCHAR(128)",
     "reviewed_at": "ALTER TABLE subscription_enquiries ADD COLUMN reviewed_at DATETIME",
+    "plan_history": "ALTER TABLE subscription_enquiries ADD COLUMN plan_history JSON",
 }
 
 

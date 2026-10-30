@@ -222,18 +222,32 @@ def get_company_overview(
     - Total AI Calls
     - Total Calling Minutes
     - Overall Billing
+
+    Pending subscription enquiries (org created at signup, not yet activated) are
+    excluded from client KPIs. Deactivate / plan-expired keep All Clients stable
+    and only reduce Active Clients.
     """
+    from app.services.plan_quota_service import (
+        counts_as_platform_client,
+        is_active_platform_client,
+        is_payg_org,
+    )
+
     orgs = db.query(Organization).all()
-    total_clients = len(orgs)
-    active_clients = len([o for o in orgs if o.status == "ACTIVE"])
-    deactivated_clients = len([o for o in orgs if o.status == "DEACTIVATED"])
+    client_orgs = [o for o in orgs if counts_as_platform_client(o)]
+    total_clients = len(client_orgs)
+    active_clients = len([o for o in client_orgs if is_active_platform_client(o)])
+    # Inactive = deactivated account or plan-expired (All Clients unchanged)
+    deactivated_clients = max(0, total_clients - active_clients)
 
     total_ai_calls = db.query(func.count(CallSession.id)).scalar() or 0
     total_duration_sec = db.query(func.sum(CallSession.duration_seconds)).scalar() or 0
     total_calling_minutes = round(float(total_duration_sec) / 60.0, 1)
 
     current_billing_inr = 0.0
-    for org in orgs:
+    for org in client_orgs:
+        if not is_payg_org(org):
+            continue
         org_sec = db.query(func.sum(CallSession.duration_seconds)).filter(
             CallSession.organization_id == org.id
         ).scalar() or 0
@@ -291,10 +305,17 @@ def list_master_clients(
     Returns table of clients for Master → Clients containing:
     Client ID (Code format), Business Name, Business Type, Total Calls, Appointments,
     Status, Created Date, AI Calling Minutes, Billing, and Contact details.
+
+    Pending subscription signups are omitted until admin activates the enquiry.
     """
+    from app.services.plan_quota_service import (
+        counts_as_platform_client,
+        is_active_platform_client,
+        is_subscription_calling_expired,
+        is_subscription_org,
+    )
+
     query = db.query(Organization)
-    if status and status != "ALL":
-        query = query.filter(Organization.status == status)
     if search:
         query = query.filter(
             (Organization.name.ilike(f"%{search}%")) |
@@ -315,7 +336,35 @@ def list_master_clients(
     elif range == "yearly":
         start_time = datetime(now.year, 1, 1, tzinfo=timezone.utc)
 
+    status_filter = (status or "ALL").upper()
+
     for org in orgs:
+        if not counts_as_platform_client(org):
+            continue
+
+        is_active = is_active_platform_client(org, now=now)
+        plan_expired = (
+            is_subscription_org(org)
+            and (
+                is_subscription_calling_expired(org, now=now)
+                or (getattr(org, "subscription_status", None) or "").upper() in ("EXPIRED", "PLAN_EXPIRED")
+            )
+        )
+        if (org.status or "").upper() == "DEACTIVATED":
+            display_status = "Deactivated"
+            raw_status = "DEACTIVATED"
+        elif plan_expired:
+            display_status = "Plan Expired"
+            raw_status = "PLAN_EXPIRED"
+        else:
+            display_status = "Active" if is_active else "Deactivated"
+            raw_status = "ACTIVE" if is_active else "DEACTIVATED"
+
+        if status_filter == "ACTIVE" and not is_active:
+            continue
+        if status_filter == "DEACTIVATED" and is_active:
+            continue
+
         call_q = db.query(CallSession).filter(CallSession.organization_id == org.id)
         appt_q = db.query(Appointment).filter(Appointment.organization_id == org.id)
         sec_q = db.query(func.sum(CallSession.duration_seconds)).filter(CallSession.organization_id == org.id)
@@ -345,8 +394,8 @@ def list_master_clients(
             "business_type": org.industry or "",
             "total_calls": calls_count,
             "appointments": appts_count,
-            "status": "Active" if org.status == "ACTIVE" else "Deactivated",
-            "raw_status": org.status,
+            "status": display_status,
+            "raw_status": raw_status,
             "created_date": org.created_at.strftime("%d %b %Y") if org.created_at else "",
             "ai_calling_minutes": mins_count,
             "calling_minutes": mins_count,
@@ -392,14 +441,13 @@ def create_master_client(
     validate_platform_permissions(platform_perms, rate_per_minute=rate)
     effective_rate = rate
 
-    # Contact email is the portal login email
+    # Contact email is the portal login email — one email → one client account
+    from app.services.account_guards import assert_unique_client_email
+
     user_email = (payload.email or "").strip().lower()
     if not user_email:
         raise HTTPException(status_code=400, detail="Email is required (used as portal login)")
-
-    existing_user = db.query(User).filter(User.email == user_email).first()
-    if existing_user:
-        raise HTTPException(status_code=400, detail=f"A portal user already exists for email: {user_email}")
+    user_email = assert_unique_client_email(db, user_email)
 
     one_time_password = (payload.initial_password or "").strip() or generate_one_time_password(12)
     calling_number = (payload.ai_calling_number or "").strip() or None
@@ -2794,20 +2842,18 @@ def get_admin_overall_dashboard(
     period_status_map = {f"{p.organization_id}:{p.period_mode}:{p.period_key}": (p.status or "PENDING").upper() for p in payment_periods}
 
     now = datetime.now(timezone.utc)
+    from app.api.v1.overall_dashboard import account_usage_start, iter_months_desc
 
-    # Monthly Records (Past 12 months)
+    if selected_org is not None:
+        usage_start = account_usage_start(selected_org, now=now)
+    elif all_orgs:
+        usage_start = min(account_usage_start(o, now=now) for o in all_orgs)
+    else:
+        usage_start = account_usage_start(None, now=now)
+
+    # Monthly records from account / subscription start → current (not a fixed 12 months)
     monthly_rows: List[Dict[str, Any]] = []
-    for i in range(12):
-        month_anchor = (now.replace(day=1) - timedelta(days=31 * i)).replace(day=1)
-        m_start = datetime(month_anchor.year, month_anchor.month, 1, 0, 0, 0, tzinfo=timezone.utc)
-        if month_anchor.month == 12:
-            m_end = datetime(month_anchor.year + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
-        else:
-            m_end = datetime(month_anchor.year, month_anchor.month + 1, 1, 0, 0, 0, tzinfo=timezone.utc)
-
-        m_key = month_anchor.strftime("%Y-%m")
-        period_label = month_anchor.strftime("%B %Y")
-
+    for i, (m_start, m_end, m_key, period_label) in enumerate(iter_months_desc(now, usage_start)):
         m_call_q = db.query(CallSession).filter(
             CallSession.started_at >= m_start,
             CallSession.started_at < m_end,
@@ -2874,12 +2920,12 @@ def get_admin_overall_dashboard(
             "payment": payment_str,
         })
 
-    # Yearly Records (Current year and past 4 years)
+    # Yearly records from account start year → current
     yearly_rows: List[Dict[str, Any]] = []
     current_year = now.year
+    start_year = usage_start.year
 
-    for y_offset in range(5):
-        yr = current_year - y_offset
+    for yr in range(current_year, start_year - 1, -1):
         y_start = datetime(yr, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
         y_end = datetime(yr + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
         y_key = str(yr)
@@ -2916,12 +2962,13 @@ def get_admin_overall_dashboard(
         y_usage = round(y_usage_raw, 2)
         y_bill = round(y_usage + round(y_usage * 0.18, 2), 2)
 
+        is_current_year = yr == current_year
         if active_company_id != "ALL":
             explicit_st = period_status_map.get(f"{active_company_id}:yearly:{y_key}")
             if explicit_st:
                 y_status = "PAID" if explicit_st == "PAID" else "DUE"
             else:
-                y_status = "DUE" if (y_offset == 0 and y_bill > 0) else "PAID"
+                y_status = "DUE" if (is_current_year and y_bill > 0) else "PAID"
         else:
             matching_statuses = [st for k, st in period_status_map.items() if k.endswith(f":yearly:{y_key}")]
             if any(s in ("DUE", "OVERDUE", "PENDING") for s in matching_statuses):
@@ -2929,13 +2976,13 @@ def get_admin_overall_dashboard(
             elif any(s == "PAID" for s in matching_statuses):
                 y_status = "PAID"
             else:
-                y_status = "DUE" if (y_offset == 0 and y_bill > 0) else "PAID"
+                y_status = "DUE" if (is_current_year and y_bill > 0) else "PAID"
 
         if y_status == "PAID":
             y_payment = "Settled (Annual)"
         else:
             y_status = "DUE"
-            y_payment = "Current Cycle Due" if y_offset == 0 else "Annual Due"
+            y_payment = "Current Cycle Due" if is_current_year else "Annual Due"
 
         yearly_rows.append({
             "year": str(yr),
@@ -2972,6 +3019,8 @@ def get_admin_overall_dashboard(
         "selected_project_name": selected_project_name,
         "selected_status": status,
         "view_mode": view_mode,
+        "account_started_at": usage_start.isoformat(),
+        "records_from_period": usage_start.strftime("%B %Y"),
         "companies": companies_list,
         "projects": projects_list,
         "statistics": {
@@ -3034,9 +3083,45 @@ def _status_filter_values(status_filter: str) -> list:
     return [st]
 
 
+def _append_enquiry_plan_lifecycle(
+    enq: SubscriptionEnquiry,
+    *,
+    plan: str,
+    amount: str,
+    event: str,
+    at: Optional[datetime] = None,
+    by: Optional[str] = None,
+) -> None:
+    """History stores only activated / expired milestones (no submit noise)."""
+    ev = (event or "").strip().lower()
+    if ev not in ("activated", "expired"):
+        return
+    hist = list(getattr(enq, "plan_history", None) or [])
+    # Avoid duplicate consecutive same plan+event
+    if hist:
+        last = hist[-1] if isinstance(hist[-1], dict) else {}
+        if (
+            str(last.get("plan") or "").strip().lower() == str(plan or "").strip().lower()
+            and str(last.get("event") or "").strip().lower() == ev
+        ):
+            return
+    ts = at or datetime.now(timezone.utc)
+    hist.append(
+        {
+            "plan": plan,
+            "amount": amount,
+            "event": ev,
+            "at": ts.isoformat() if hasattr(ts, "isoformat") else str(ts),
+            **({"by": by} if by else {}),
+        }
+    )
+    enq.plan_history = hist[-40:]
+
+
 def _sync_enquiry_plan_expired(db: Session, enq: SubscriptionEnquiry) -> str:
     """If activated org's 30-day calling window ended, stamp PLAN_EXPIRED on the enquiry."""
     from app.services.plan_quota_service import is_subscription_calling_expired
+    from app.services.subscription_plans import resolve_plan_key, trusted_price_label
 
     canonical = _normalize_enquiry_status(enq.status)
     if canonical not in ("ACTIVATE", "PLAN_EXPIRED"):
@@ -3049,6 +3134,20 @@ def _sync_enquiry_plan_expired(db: Session, enq: SubscriptionEnquiry) -> str:
     if is_subscription_calling_expired(org):
         if (enq.status or "").upper() != "PLAN_EXPIRED":
             enq.status = "PLAN_EXPIRED"
+            plan_key = resolve_plan_key(org.plan_tier or enq.selected_plan or "GROWTH")
+            plan_name = (
+                "Starter"
+                if plan_key == "STARTER"
+                else "Business"
+                if plan_key == "BUSINESS"
+                else "Growth"
+            )
+            _append_enquiry_plan_lifecycle(
+                enq,
+                plan=plan_name,
+                amount=enq.subscription_amount or trusted_price_label(plan_key),
+                event="expired",
+            )
         return "PLAN_EXPIRED"
     return canonical
 
@@ -3061,7 +3160,11 @@ def _activate_subscription_enquiry(
     now: Optional[datetime] = None,
     admin_notes: Optional[str] = None,
 ) -> Optional[str]:
-    """Activate / renew subscription access + 30-day calling window. Returns plan key if applied."""
+    """Activate / renew subscription access + 30-day calling window. Returns plan key if applied.
+
+    Same organization_id is kept. Plan switch only updates entitlements / calling window —
+    never deletes leads, projects, users, calls, or other tenant CRM data.
+    """
     from app.services.subscription_plans import (
         apply_plan_entitlements,
         resolve_plan_key,
@@ -3088,7 +3191,8 @@ def _activate_subscription_enquiry(
 
     previous = getattr(org, "platform_permissions", None)
     previous_rate = float(org.rate_per_minute or 0)
-    plan_key = resolve_plan_key(org.plan_tier or enq.selected_plan or "GROWTH")
+    # Prefer the plan on the enquiry (upgrade target); fall back to current org tier
+    plan_key = resolve_plan_key(enq.selected_plan or org.plan_tier or "GROWTH")
     apply_plan_entitlements(org, plan_key)
     if plan_key == "STARTER":
         enq.selected_plan = "Starter"
@@ -3097,6 +3201,34 @@ def _activate_subscription_enquiry(
     else:
         enq.selected_plan = "Growth"
     enq.subscription_amount = trusted_price_label(plan_key)
+    # Close prior activated plan as expired when upgrading to a different plan
+    hist = list(getattr(enq, "plan_history", None) or [])
+    for entry in reversed(hist):
+        if not isinstance(entry, dict):
+            continue
+        ev = str(entry.get("event") or "").lower()
+        if ev == "expired":
+            break
+        if ev == "activated":
+            prev_plan = str(entry.get("plan") or "").strip()
+            if prev_plan and prev_plan.lower() != (enq.selected_plan or "").lower():
+                _append_enquiry_plan_lifecycle(
+                    enq,
+                    plan=prev_plan,
+                    amount=str(entry.get("amount") or ""),
+                    event="expired",
+                    at=ts,
+                    by=admin.name or admin.email,
+                )
+            break
+    _append_enquiry_plan_lifecycle(
+        enq,
+        plan=enq.selected_plan,
+        amount=enq.subscription_amount,
+        event="activated",
+        at=ts,
+        by=admin.name or admin.email,
+    )
     org.is_access_approved = True
     org.subscription_status = "ACTIVE"
     org.billing_status = "ACTIVE"
@@ -3206,6 +3338,12 @@ def get_admin_subscription_enquiries(
             "reviewed_by": enq.reviewed_by,
             "reviewed_at": enq.reviewed_at.isoformat() if enq.reviewed_at else None,
             "created_at": enq.created_at.isoformat() if enq.created_at else None,
+            "plan_history": [
+                {**h, "event": "expired" if str(h.get("event") or "").lower() in ("expired", "plan_expired") else "activated"}
+                for h in (getattr(enq, "plan_history", None) or [])
+                if isinstance(h, dict)
+                and str(h.get("event") or "").strip().lower() in ("activated", "expired", "plan_expired")
+            ],
         })
 
     return {
@@ -3237,10 +3375,25 @@ def update_admin_subscription_enquiry_status(
     # Accept legacy APPROVED as ACTIVATE
     if payload.status and payload.status.upper() in ("APPROVED", "ACTIVE", "ACTIVATED"):
         new_st = "ACTIVATE"
-    if new_st not in _SUBSCRIPTION_ENQUIRY_STATUSES:
+    # PLAN_EXPIRED is automatic from the 30-day calling window — admins cannot set it
+    if new_st == "PLAN_EXPIRED":
         raise HTTPException(
             status_code=400,
-            detail="Invalid status. Allowed: PENDING, ACTIVATE, REJECTED, PLAN_EXPIRED",
+            detail=(
+                "Plan Expired is set automatically 30 days after activation. "
+                "Choose Pending, Activate, or Rejected."
+            ),
+        )
+    if new_st not in ("PENDING", "ACTIVATE", "REJECTED"):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid status. Allowed: PENDING, ACTIVATE, REJECTED",
+        )
+
+    if new_st == "REJECTED" and not (payload.admin_notes or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Admin decision notes are required when rejecting a request.",
         )
 
     now = datetime.now(timezone.utc)
@@ -3260,17 +3413,37 @@ def update_admin_subscription_enquiry_status(
         if new_st == "REJECTED" and enq.organization_id:
             org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
             if org:
-                # Reject blocks new approval; CRM history remains; calling stays blocked
-                org.is_access_approved = False
-                org.subscription_status = "REJECTED"
-        elif new_st == "PLAN_EXPIRED" and enq.organization_id:
-            org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
-            if org:
-                # Calling stops; CRM access stays (is_access_approved remains True)
-                org.subscription_status = "EXPIRED"
+                already_live = bool(getattr(org, "is_access_approved", False))
+                if already_live:
+                    # Upgrade/renewal reject: keep CRM + all tenant data; restore last Active plan.
+                    from app.services.subscription_plans import (
+                        apply_plan_entitlements,
+                        resolve_plan_key,
+                    )
+
+                    restore_plan = None
+                    for entry in reversed(list(getattr(enq, "plan_history", None) or [])):
+                        if not isinstance(entry, dict):
+                            continue
+                        if str(entry.get("event") or "").lower() == "activated":
+                            restore_plan = entry.get("plan")
+                            break
+                    if restore_plan:
+                        apply_plan_entitlements(org, resolve_plan_key(restore_plan))
+                        enq.selected_plan = str(restore_plan)
+                    if (getattr(org, "subscription_status", None) or "").upper() not in (
+                        "EXPIRED",
+                        "PLAN_EXPIRED",
+                    ):
+                        org.subscription_status = "ACTIVE"
+                else:
+                    # First-time reject: block approval; CRM history remains
+                    org.is_access_approved = False
+                    org.subscription_status = "REJECTED"
         elif new_st == "PENDING" and enq.organization_id:
             org = db.query(Organization).filter(Organization.id == enq.organization_id).first()
-            if org:
+            if org and not bool(getattr(org, "is_access_approved", False)):
+                # Only first-time shells go back to pending approval
                 org.is_access_approved = False
                 org.subscription_status = "PENDING_APPROVAL"
 

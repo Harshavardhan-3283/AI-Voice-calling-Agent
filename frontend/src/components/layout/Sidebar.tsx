@@ -9,14 +9,14 @@ import {
   ChevronLeft,
   ChevronRight,
   PhoneIncoming,
-  User,
+  FileSpreadsheet,
   Key,
   Briefcase,
   GraduationCap,
   Users,
   LayoutGrid,
-  LogOut,
   BookOpen,
+  ArrowUpCircle,
 } from 'lucide-react';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { getAuthUser } from '../../services/authContext';
@@ -29,7 +29,11 @@ interface SidebarProps {
   onToggleCollapse: () => void;
   onOpenSimulator: () => void;
   liveCallActive?: boolean;
+  /** @deprecated Sidebar logout removed — use header profile menu */
   onLogout?: () => void;
+  onUpgradePlan?: () => void;
+  /** When false, Upgrade is hidden (e.g. pending access request already submitted). */
+  canUpgradePlan?: boolean;
   isAccessApproved?: boolean;
   hasSubmittedEnquiry?: boolean;
   onRestrictedClick?: (itemLabel: string) => void;
@@ -44,7 +48,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
   onOpenSimulator: _onOpenSimulator,
   liveCallActive: _liveCallActive = false,
-  onLogout,
+  onLogout: _onLogout,
+  onUpgradePlan,
+  canUpgradePlan = true,
   isAccessApproved = true,
   hasSubmittedEnquiry = false,
   onRestrictedClick,
@@ -112,10 +118,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         if (item.id === 'manage-users') {
           if (!p || p.sub_users_enabled !== true) return false;
         }
-        if (item.id === 'training-room') {
-          const steps = p?.training_room_steps;
-          if (!steps?.step1 && !steps?.step2 && !steps?.step3) return false;
-        }
+        // Training Room is always available for client accounts (all steps).
         if (item.id === 'api-key') {
           if (!canUseWebsiteIntegrations(sessionUser)) return false;
         }
@@ -270,7 +273,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 )}
               </button>
 
-              {/* Sub-items for Instant Call: Auto & Manual */}
+              {/* Sub-items for Instant Call: Auto & Bulk */}
               {isInstantCall && !isCollapsed && (
                 <div className="ml-5 pl-2.5 my-1 space-y-1 border-l-2 border-zinc-800">
                   {(showAllNavWhilePending || !effectivePages || effectivePages['instant-call-auto'] !== false) && (
@@ -282,7 +285,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           ? 'bg-zinc-800/80 text-white font-semibold'
                           : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
                       }`}
-                      title="Auto: System calls directly when form submission triggered"
+                      title="Auto: form integrations or CRM lead entry"
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <Bot className={`w-3.5 h-3.5 shrink-0 ${
@@ -314,22 +317,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           ? 'bg-zinc-800/80 text-white font-semibold'
                           : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
                       }`}
-                      title="Manual: User fills form and calls lead"
+                      title="Bulk: Excel/CSV upload for Instant calls"
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <User className={`w-3.5 h-3.5 shrink-0 ${
+                        <FileSpreadsheet className={`w-3.5 h-3.5 shrink-0 ${
                           currentPage === 'instant-call-manual'
                             ? 'text-emerald-400'
                             : 'text-zinc-400'
                         }`} />
-                        <span className="truncate">Manual</span>
+                        <span className="truncate">Bulk</span>
                       </div>
                       <span className={`text-[9px] font-mono px-1 rounded ${
                         currentPage === 'instant-call-manual'
                           ? 'bg-zinc-900 text-zinc-300 border border-zinc-700/50'
                           : 'bg-zinc-900/80 text-zinc-500 border border-zinc-800'
                       }`}>
-                        Direct
+                        Excel
                       </span>
                       {currentPage === 'instant-call-manual' && (
                         <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-emerald-400 rounded-r" />
@@ -383,7 +386,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           ? 'bg-zinc-800/80 text-white font-semibold'
                           : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
                       }`}
-                      title="Instant Call: Auto (enquiry form) & Manual (CRM dialer) → appointments"
+                      title="Instant Call: Auto (enquiry form) & Bulk (Excel upload) → appointments"
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <Zap className={`w-3.5 h-3.5 shrink-0 ${
@@ -398,7 +401,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           ? 'bg-zinc-900 text-zinc-300 border border-zinc-700/50'
                           : 'bg-zinc-900/80 text-zinc-500 border border-zinc-800'
                       }`}>
-                        Auto/Manual
+                        Auto/Bulk
                       </span>
                       {currentPage === 'appointments-instant' && (
                         <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-emerald-400 rounded-r" />
@@ -412,19 +415,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </div>
 
-      {/* Bottom Logout Section */}
-      {onLogout && (
+      {/* Bottom: Upgrade (hidden while a pending access request is locked) */}
+      {onUpgradePlan && canUpgradePlan && (
         <div className="border-t border-zinc-800/80 p-3 bg-zinc-950">
           <button
             type="button"
-            onClick={onLogout}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-400 hover:text-rose-400 hover:bg-zinc-900 transition group cursor-pointer ${
+            onClick={onUpgradePlan}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-300 hover:text-emerald-300 hover:bg-zinc-900 transition group cursor-pointer ${
               isCollapsed ? 'justify-center px-0' : ''
             }`}
-            title="Logout"
+            title="Upgrade plan"
           >
-            <LogOut className="w-4 h-4 text-zinc-400 group-hover:text-rose-400 transition-colors shrink-0" />
-            {!isCollapsed && <span>Logout</span>}
+            <ArrowUpCircle className="w-4 h-4 text-zinc-400 group-hover:text-emerald-300 transition-colors shrink-0" />
+            {!isCollapsed && <span>Upgrade</span>}
           </button>
         </div>
       )}

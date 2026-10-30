@@ -401,13 +401,16 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
               {selectedProjectId === 'ALL'
                 ? 'Showing consolidated records across all configured projects'
                 : `Filtered for project: ${data?.selected_project_name || 'Selected project'}`}
+              {data?.records_from_period
+                ? ` · Since ${data.records_from_period} (subscription start)`
+                : ''}
             </p>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-medium text-zinc-600 bg-white border border-zinc-200 px-2 py-0.5 rounded-md">
               {viewMode === 'monthly'
-                ? `${data?.monthly_records?.length || 0} Months`
-                : `${data?.yearly_records?.length || 0} Years`}
+                ? `${data?.monthly_records?.length || 0} Month${(data?.monthly_records?.length || 0) === 1 ? '' : 's'}`
+                : `${data?.yearly_records?.length || 0} Year${(data?.yearly_records?.length || 0) === 1 ? '' : 's'}`}
             </span>
           </div>
         </div>

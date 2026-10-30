@@ -25,10 +25,11 @@ DEFAULT_PLATFORM_PERMISSIONS: Dict[str, Any] = {
         "busy": False,
         "not_answered": False,
     },
+    # All clients always get full Training Room (not an admin toggle)
     "training_room_steps": {
-        "step1": False,
-        "step2": False,
-        "step3": False,
+        "step1": True,
+        "step2": True,
+        "step3": True,
     },
     "billing_type": "PAYG",  # PAYG | RESTRICTED
     "minutes_restriction_enabled": False,
@@ -106,12 +107,11 @@ def normalize_platform_permissions(raw: Optional[Dict[str, Any]]) -> Dict[str, A
         "not_answered": bool(auto.get("not_answered", False)),
     }
 
-    train = raw.get("training_room_steps") if isinstance(raw.get("training_room_steps"), dict) else {}
-    # Independent steps — any combination allowed (1, 1+2, 2+3, all, none, …)
+    # Training Room is always fully enabled for every client account
     base["training_room_steps"] = {
-        "step1": bool(train.get("step1", False)),
-        "step2": bool(train.get("step2", False)),
-        "step3": bool(train.get("step3", False)),
+        "step1": True,
+        "step2": True,
+        "step3": True,
     }
 
     billing = str(raw.get("billing_type") or "PAYG").strip().upper()
@@ -162,16 +162,7 @@ def validate_platform_permissions(
                 detail="Sub-user account limit must equal role creation limit",
             )
 
-    steps = perms.get("training_room_steps") or {}
-    if not (
-        bool(steps.get("step1"))
-        or bool(steps.get("step2"))
-        or bool(steps.get("step3"))
-    ):
-        raise HTTPException(
-            status_code=400,
-            detail="Training room access — select at least one of Step 1, Step 2, or Step 3",
-        )
+    # training_room_steps is always full access — no admin selection required
 
     try:
         rate = float(rate_per_minute) if rate_per_minute is not None else 0.0
@@ -390,10 +381,11 @@ def assert_can_create_user(db: Session, org: Organization) -> None:
 
 
 def assert_bulk_calling_allowed(org: Organization, batch_size: int = 1) -> None:
+    """Excel/CSV bulk calling is available to all client accounts."""
     perms = get_org_permissions(org)
-    if not perms.get("bulk_calling_enabled"):
-        raise HTTPException(status_code=403, detail="Bulk calling is disabled for this account.")
     limit = int(perms.get("max_bulk_calling") or 0)
+    if limit < 1:
+        limit = 100
     if batch_size > limit:
         raise HTTPException(
             status_code=403,
@@ -402,22 +394,13 @@ def assert_bulk_calling_allowed(org: Organization, batch_size: int = 1) -> None:
 
 
 def training_steps_allowed(org: Organization) -> Tuple[bool, bool, bool]:
-    steps = get_org_permissions(org).get("training_room_steps") or {}
-    return bool(steps.get("step1")), bool(steps.get("step2")), bool(steps.get("step3"))
+    # Always full Training Room for every client org
+    return True, True, True
 
 
 def assert_training_step(org: Organization, step: str) -> None:
-    """step is step1 | step2 | step3 — deny unless explicitly true."""
-    s1, s2, s3 = training_steps_allowed(org)
-    allowed = {"step1": s1, "step2": s2, "step3": s3}.get(step, False)
-    if not allowed:
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                f"Training Room {step.replace('step', 'step ')} is not enabled for your account. "
-                "Please contact your administrator."
-            ),
-        )
+    """step is step1 | step2 | step3 — always allowed for client accounts."""
+    return
 
 
 def whatsapp_enabled(org: Organization) -> bool:

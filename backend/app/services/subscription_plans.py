@@ -26,7 +26,7 @@ PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
         "max_roles": 0,
         "whatsapp_integration": False,
         "website_integrations": False,
-        "training_room_steps": {"step1": True, "step2": True, "step3": False},
+        "training_room_steps": {"step1": True, "step2": True, "step3": True},
         "bulk_calling_enabled": False,
         "max_bulk_calling": 0,
     },
@@ -43,7 +43,7 @@ PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
         "max_roles": 10,
         "whatsapp_integration": True,
         "website_integrations": False,
-        "training_room_steps": {"step1": True, "step2": True, "step3": False},
+        "training_room_steps": {"step1": True, "step2": True, "step3": True},
         "bulk_calling_enabled": False,
         "max_bulk_calling": 0,
     },
@@ -80,6 +80,23 @@ def resolve_plan_key(raw: Optional[str]) -> str:
     if text in PLAN_CATALOG:
         return text
     return "GROWTH"
+
+
+# Starter < Growth < Business — active tenants may only move up until expiry
+PLAN_RANK: Dict[str, int] = {
+    "STARTER": 1,
+    "GROWTH": 2,
+    "BUSINESS": 3,
+}
+
+
+def plan_rank(raw: Optional[str]) -> int:
+    return PLAN_RANK.get(resolve_plan_key(raw), 0)
+
+
+def is_plan_upgrade(from_plan: Optional[str], to_plan: Optional[str]) -> bool:
+    """True when to_plan is strictly higher than from_plan."""
+    return plan_rank(to_plan) > plan_rank(from_plan)
 
 
 def get_plan(raw: Optional[str]) -> Dict[str, Any]:
@@ -120,14 +137,40 @@ def plan_permissions_payload(raw: Optional[str]) -> Dict[str, Any]:
     }
 
 
+# Plan switches only update these org columns — never delete CRM rows.
+_PLAN_SWITCH_ORG_FIELDS = frozenset(
+    {
+        "plan_tier",
+        "billing_mode",
+        "included_minutes",
+        "rate_per_minute",
+        "platform_permissions",
+        "subscription_status",
+        "subscription_activated_at",
+        "is_access_approved",
+        "billing_status",
+    }
+)
+
+
 def apply_plan_entitlements(org: Organization, plan_raw: Optional[str]) -> Dict[str, Any]:
-    """Activate subscription quota + platform_permissions for a landing-page plan.
+    """Apply subscription quota + platform_permissions for a landing-page plan.
 
     Only for subscription (self-signup) orgs — never rewrite admin PAYG clients.
+
+    STRICT: switching Starter ↔ Growth ↔ Business (or renewing) must NEVER erase
+    tenant CRM data. Leads, projects, users, roles, calls, recordings, appointments,
+    applications, knowledge docs, and enquiry history stay intact for the same
+    organization_id. This function only updates plan/quota/permission metadata.
+    Existing projects/users beyond a lower plan's max remain; limits only block
+    creating *new* ones.
     """
     from app.services.platform_permissions import normalize_platform_permissions
 
     plan_key = resolve_plan_key(plan_raw or org.plan_tier)
+    previous_raw = getattr(org, "platform_permissions", None)
+    previous = previous_raw if isinstance(previous_raw, dict) else {}
+
     apply_subscription_plan(org, plan_key)
     perms = normalize_platform_permissions(plan_permissions_payload(plan_key))
     plan = get_plan(plan_key)
@@ -148,6 +191,14 @@ def apply_plan_entitlements(org: Organization, plan_raw: Optional[str]) -> Dict[
     perms["max_bulk_calling"] = int(plan["max_bulk_calling"] or 0)
     perms["subscription_plan_id"] = plan["id"]
     perms["subscription_plan_name"] = plan["name"]
+    # Preserve operational dialer settings configured on this account
+    prev_auto = previous.get("auto_call_on")
+    if isinstance(prev_auto, dict) and prev_auto:
+        perms["auto_call_on"] = {
+            "connection_failed": bool(prev_auto.get("connection_failed", False)),
+            "busy": bool(prev_auto.get("busy", False)),
+            "not_answered": bool(prev_auto.get("not_answered", False)),
+        }
     org.platform_permissions = perms
     org.plan_tier = plan_key
     org.billing_mode = "SUBSCRIPTION"

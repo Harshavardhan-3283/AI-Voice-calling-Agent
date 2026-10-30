@@ -1226,6 +1226,8 @@ export interface YearlyBillingRecord {
 export interface OverallDashboardResponse {
   organization_id: string;
   organization_name: string;
+  account_started_at?: string;
+  records_from_period?: string;
   selected_project_id: string;
   selected_project_name: string;
   selected_status: string;
@@ -1251,6 +1253,8 @@ export interface AdminOverallDashboardResponse {
   selected_project_name: string;
   selected_status: string;
   view_mode: 'monthly' | 'yearly';
+  account_started_at?: string;
+  records_from_period?: string;
   companies: AdminOverallCompanyItem[];
   projects: OverallDashboardProject[];
   statistics: OverallDashboardStats;

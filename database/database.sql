@@ -675,6 +675,7 @@ CREATE TABLE IF NOT EXISTS subscription_enquiries (
 	selected_plan VARCHAR(64), 
 	subscription_amount VARCHAR(64), 
 	billing_period VARCHAR(32), 
+	plan_history JSONB, 
 	status VARCHAR(32), 
 	admin_notes TEXT, 
 	reviewed_by VARCHAR(128), 
