@@ -433,7 +433,9 @@ async def _finish_instant_call_job(db: Session, job: CallJob, placing: Any) -> N
 def sync_unfinished_voice_calls() -> int:
     """Read back voice calls the CRM has no final result for (runs in a worker thread).
 
-    Also repairs calls that a missing-organization lookup wrongly marked VOICE_CALL_NOT_FOUND.
+    Includes completed calls that only got the call.completed event (no final detail yet,
+    which the post-call follow-up needs) and calls a missing-organization lookup wrongly
+    marked VOICE_CALL_NOT_FOUND.
     """
     from sqlalchemy import or_
     from app.api.v1.calls import _sync_voice_snapshot
@@ -452,6 +454,7 @@ def sync_unfinished_voice_calls() -> int:
             .filter(or_(
                 CallSession.status.notin_(_FINAL_CALL_STATUSES),
                 CallSession.outcome == "VOICE_CALL_NOT_FOUND",
+                CallSession.voice_snapshot.is_(None),
             ))
             .order_by(CallSession.created_at.desc())
             .limit(VOICE_SYNC_BATCH)
