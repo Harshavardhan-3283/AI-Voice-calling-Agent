@@ -231,13 +231,24 @@ def get_company_overview(
         counts_as_platform_client,
         is_active_platform_client,
         is_payg_org,
+        is_subscription_org,
     )
 
     orgs = db.query(Organization).all()
-    client_orgs = [o for o in orgs if counts_as_platform_client(o)]
+    sub_org_ids = {
+        r[0]
+        for r in db.query(SubscriptionEnquiry.organization_id)
+        .filter(SubscriptionEnquiry.organization_id.isnot(None))
+        .all()
+        if r[0]
+    }
+    client_orgs = [
+        o for o in orgs
+        if o.id not in sub_org_ids and not is_subscription_org(o) and counts_as_platform_client(o, db)
+    ]
     total_clients = len(client_orgs)
     active_clients = len([o for o in client_orgs if is_active_platform_client(o)])
-    # Inactive = deactivated account or plan-expired (All Clients unchanged)
+    # Inactive = deactivated account (All Master Clients unchanged)
     deactivated_clients = max(0, total_clients - active_clients)
 
     total_ai_calls = db.query(func.count(CallSession.id)).scalar() or 0
@@ -329,6 +340,18 @@ def list_master_clients(
     results = []
     now = datetime.now(timezone.utc)
 
+    # Subscription users are managed under Subscription Access Enquiries.
+    # Master Clients must only show:
+    # 1. Rollback onboarded users through business enquiries
+    # 2. Direct created from master creations users
+    sub_org_ids = {
+        r[0]
+        for r in db.query(SubscriptionEnquiry.organization_id)
+        .filter(SubscriptionEnquiry.organization_id.isnot(None))
+        .all()
+        if r[0]
+    }
+
     # Date filter range for metrics
     start_time = None
     if range == "monthly":
@@ -339,23 +362,16 @@ def list_master_clients(
     status_filter = (status or "ALL").upper()
 
     for org in orgs:
-        if not counts_as_platform_client(org):
+        # Exclude subscription users
+        if org.id in sub_org_ids or is_subscription_org(org):
+            continue
+        if not counts_as_platform_client(org, db):
             continue
 
         is_active = is_active_platform_client(org, now=now)
-        plan_expired = (
-            is_subscription_org(org)
-            and (
-                is_subscription_calling_expired(org, now=now)
-                or (getattr(org, "subscription_status", None) or "").upper() in ("EXPIRED", "PLAN_EXPIRED")
-            )
-        )
         if (org.status or "").upper() == "DEACTIVATED":
             display_status = "Deactivated"
             raw_status = "DEACTIVATED"
-        elif plan_expired:
-            display_status = "Plan Expired"
-            raw_status = "PLAN_EXPIRED"
         else:
             display_status = "Active" if is_active else "Deactivated"
             raw_status = "ACTIVE" if is_active else "DEACTIVATED"
@@ -401,6 +417,8 @@ def list_master_clients(
             "calling_minutes": mins_count,
             "billing": billing_amount,
             "rate_per_minute": rate,
+            "billing_mode": getattr(org, "billing_mode", None) or "PAYG",
+            "plan_tier": getattr(org, "plan_tier", None) or "PAY_AS_YOU_GO",
             "address": org.address or "",
             "api_key": org.api_key
         })
@@ -560,7 +578,7 @@ def create_master_client(
     if source_enq_id:
         biz = db.query(BusinessEnquiry).filter(BusinessEnquiry.id == source_enq_id).first()
         if biz:
-            biz.status = "CONVERTED"
+            biz.status = "ACTIVE"
             biz.converted_organization_id = client_id
             biz.reviewed_by = "admin"
             biz.reviewed_at = now
@@ -3253,7 +3271,7 @@ def get_admin_subscription_enquiries(
     plan: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
-    page_size: int = Query(25, ge=1, le=100),
+    page_size: int = Query(25, ge=1, le=500),
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(get_current_admin),
 ) -> Dict[str, Any]:
@@ -3491,11 +3509,67 @@ def approve_admin_subscription_enquiry(
 # ==========================================
 
 class BusinessEnquiryStatusPayload(BaseModel):
-    status: str  # PENDING | REVIEWED | CONVERTED | REJECTED
+    status: Optional[str] = None  # REJECTED only (status is otherwise derived in real time)
     admin_notes: Optional[str] = None
 
 
-def _serialize_business_enquiry(enq: BusinessEnquiry) -> Dict[str, Any]:
+def _display_business_enquiry_status(
+    db: Session,
+    enq: BusinessEnquiry,
+    org_cache: Optional[Dict[str, Optional[Organization]]] = None,
+) -> str:
+    """PENDING | ACTIVE | REJECTED | EXPIRED — not picked in the UI.
+
+    Rejected stays rejected. Onboarded clients are Active while the plan is
+    running and Expired after it ends. New forms start as Pending.
+    """
+    stored = (enq.status or "PENDING").upper()
+    if stored == "REJECTED":
+        return "REJECTED"
+
+    org_id = enq.converted_organization_id
+    if not org_id and stored in ("CONVERTED", "ACTIVE"):
+        user = db.query(User).filter(User.email == enq.email_address).first()
+        if user and user.organization_id:
+            org_id = user.organization_id
+            enq.converted_organization_id = org_id
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+
+    if org_id:
+        org: Optional[Organization] = None
+        if org_cache is not None and org_id in org_cache:
+            org = org_cache[org_id]
+        else:
+            org = db.query(Organization).filter(Organization.id == org_id).first()
+            if org_cache is not None:
+                org_cache[org_id] = org
+
+        if org is not None:
+            from app.services.plan_quota_service import is_subscription_calling_expired
+
+            if is_subscription_calling_expired(org):
+                return "EXPIRED"
+            return "ACTIVE"
+        return "ACTIVE"
+
+    if stored in ("CONVERTED", "ACTIVE"):
+        return "ACTIVE"
+    return "PENDING"
+
+
+def _serialize_business_enquiry(
+    enq: BusinessEnquiry,
+    db: Optional[Session] = None,
+    org_cache: Optional[Dict[str, Optional[Organization]]] = None,
+) -> Dict[str, Any]:
+    status = (
+        _display_business_enquiry_status(db, enq, org_cache)
+        if db is not None
+        else (enq.status or "PENDING")
+    )
     return {
         "id": enq.id,
         "company_name": enq.company_name,
@@ -3504,7 +3578,7 @@ def _serialize_business_enquiry(enq: BusinessEnquiry) -> Dict[str, Any]:
         "mobile_number": enq.mobile_number,
         "email_address": enq.email_address,
         "monthly_lead_volume": enq.monthly_lead_volume,
-        "status": enq.status or "PENDING",
+        "status": status,
         "admin_notes": enq.admin_notes,
         "reviewed_by": enq.reviewed_by,
         "reviewed_at": enq.reviewed_at.isoformat() if enq.reviewed_at else None,
@@ -3520,45 +3594,61 @@ def list_business_enquiries(
     status_filter: Optional[str] = Query(None, alias="status"),
     search: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
-    page_size: int = Query(25, ge=1, le=100),
+    page_size: int = Query(25, ge=1, le=500),
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(get_current_admin),
 ) -> Dict[str, Any]:
-    q = db.query(BusinessEnquiry)
-    if status_filter and status_filter.upper() != "ALL":
-        q = q.filter(BusinessEnquiry.status == status_filter.upper())
-    if search and search.strip():
-        term = f"%{search.strip()}%"
-        q = q.filter(
-            (BusinessEnquiry.company_name.ilike(term))
-            | (BusinessEnquiry.contact_name.ilike(term))
-            | (BusinessEnquiry.email_address.ilike(term))
-            | (BusinessEnquiry.mobile_number.ilike(term))
-            | (BusinessEnquiry.id.ilike(term))
-        )
+    all_rows = db.query(BusinessEnquiry).order_by(BusinessEnquiry.created_at.desc()).all()
 
-    all_rows = db.query(BusinessEnquiry).all()
+    # Pre-fetch organizations to avoid N+1 queries
+    org_ids = list({e.converted_organization_id for e in all_rows if e.converted_organization_id})
+    org_cache: Dict[str, Optional[Organization]] = {}
+    if org_ids:
+        orgs = db.query(Organization).filter(Organization.id.in_(org_ids)).all()
+        for o in orgs:
+            org_cache[o.id] = o
+
     stats = {
         "total": len(all_rows),
-        "pending": sum(1 for e in all_rows if (e.status or "").upper() == "PENDING"),
-        "reviewed": sum(1 for e in all_rows if (e.status or "").upper() == "REVIEWED"),
-        "converted": sum(1 for e in all_rows if (e.status or "").upper() == "CONVERTED"),
-        "rejected": sum(1 for e in all_rows if (e.status or "").upper() == "REJECTED"),
+        "pending": 0,
+        "active": 0,
+        "rejected": 0,
+        "expired": 0,
     }
+    for e in all_rows:
+        st = _display_business_enquiry_status(db, e, org_cache).lower()
+        if st in stats:
+            stats[st] += 1
 
-    total_count = q.count()
+    filtered = all_rows
+    if search and search.strip():
+        term = search.strip().lower()
+        filtered = [
+            e
+            for e in filtered
+            if (e.company_name and term in e.company_name.lower())
+            or (e.contact_name and term in e.contact_name.lower())
+            or (e.email_address and term in e.email_address.lower())
+            or (e.mobile_number and term in e.mobile_number.lower())
+            or (e.id and term in e.id.lower())
+        ]
+
+    if status_filter and status_filter.upper() != "ALL":
+        target = status_filter.upper()
+        filtered = [
+            e
+            for e in filtered
+            if _display_business_enquiry_status(db, e, org_cache) == target
+        ]
+
+    total_count = len(filtered)
     total_pages = max(1, math.ceil(total_count / page_size))
-    items = (
-        q.order_by(BusinessEnquiry.created_at.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-        .all()
-    )
+    items = filtered[(page - 1) * page_size : page * page_size]
 
     return {
         "success": True,
         "statistics": stats,
-        "enquiries": [_serialize_business_enquiry(e) for e in items],
+        "enquiries": [_serialize_business_enquiry(e, db, org_cache) for e in items],
         "pagination": {
             "total": total_count,
             "page": page,
@@ -3577,7 +3667,7 @@ def get_business_enquiry(
     enq = db.query(BusinessEnquiry).filter(BusinessEnquiry.id == enquiry_id).first()
     if not enq:
         raise HTTPException(status_code=404, detail="Business enquiry not found")
-    return {"success": True, "enquiry": _serialize_business_enquiry(enq)}
+    return {"success": True, "enquiry": _serialize_business_enquiry(enq, db)}
 
 
 @router.patch("/business-enquiries/{enquiry_id}/status")
@@ -3591,12 +3681,16 @@ def update_business_enquiry_status(
     if not enq:
         raise HTTPException(status_code=404, detail="Business enquiry not found")
 
-    new_st = payload.status.upper()
-    if new_st not in ("PENDING", "REVIEWED", "CONVERTED", "REJECTED"):
-        raise HTTPException(status_code=400, detail="Invalid status value")
+    new_st = (payload.status or "").strip().upper()
+    if new_st:
+        if new_st not in ("REJECTED", "PENDING"):
+            raise HTTPException(
+                status_code=400,
+                detail="Status cannot be manually set. Enquiries are automatically PENDING, ACTIVE (when onboarded and plan is running), or EXPIRED (when plan expires). Only REJECTED action is permitted.",
+            )
+        enq.status = new_st
 
     now = datetime.now(timezone.utc)
-    enq.status = new_st
     if payload.admin_notes is not None:
         enq.admin_notes = payload.admin_notes
     enq.reviewed_by = admin.name or admin.email
@@ -3605,8 +3699,9 @@ def update_business_enquiry_status(
     db.commit()
     db.refresh(enq)
 
+    msg = f"Enquiry status updated to {new_st}" if new_st else "Enquiry notes updated"
     return {
         "success": True,
-        "message": f"Enquiry status updated to {new_st}",
-        "enquiry": _serialize_business_enquiry(enq),
+        "message": msg,
+        "enquiry": _serialize_business_enquiry(enq, db),
     }

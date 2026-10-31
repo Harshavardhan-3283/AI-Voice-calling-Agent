@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   MessageSquare,
   RefreshCw,
@@ -10,13 +10,29 @@ import {
   Type,
   KeyRound,
   Send,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import type { FollowUpSettings } from '../../types';
 
+const DEFAULT_MESSAGE_NAME = 'Post-call brochure';
+const DEFAULT_MESSAGE_TEXT =
+  'Hi {{name}}, thanks for speaking with {{org}} about {{requirement}}.\nWebsite: {{website}}\nBrochure: {{brochure}}';
+
+const TEMPLATE_VARS = [
+  { key: '{{name}}', label: 'name' },
+  { key: '{{org}}', label: 'org' },
+  { key: '{{requirement}}', label: 'requirement' },
+  { key: '{{website}}', label: 'website' },
+  { key: '{{brochure}}', label: 'brochure' },
+  { key: '{{maps}}', label: 'maps' },
+  { key: '{{appointment}}', label: 'appointment' },
+] as const;
+
 /**
- * WhatsApp follow-up settings: the client's own WhatsApp Business number (Meta Cloud API)
- * and the message content sent to leads after a call. Trigger rules stay server-side.
+ * WhatsApp follow-up settings: post-call message template (with {{placeholders}})
+ * plus optional Meta Cloud API connection for sending from the client's number.
  */
 export const FollowUpSettingsSection: React.FC = () => {
   const [loading, setLoading] = useState(true);
@@ -25,12 +41,11 @@ export const FollowUpSettingsSection: React.FC = () => {
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const [settings, setSettings] = useState<FollowUpSettings | null>(null);
 
-  const [messageName, setMessageName] = useState('');
-  const [messageText, setMessageText] = useState('');
+  const [messageName, setMessageName] = useState(DEFAULT_MESSAGE_NAME);
+  const [messageText, setMessageText] = useState(DEFAULT_MESSAGE_TEXT);
   const [linkUrl, setLinkUrl] = useState('');
   const [address, setAddress] = useState('');
 
-  // Client's own WhatsApp Business number (the access token is write-only)
   const [phoneNumberId, setPhoneNumberId] = useState('');
   const [businessAccountId, setBusinessAccountId] = useState('');
   const [accessToken, setAccessToken] = useState('');
@@ -41,6 +56,9 @@ export const FollowUpSettingsSection: React.FC = () => {
   const [testPhone, setTestPhone] = useState('');
   const [testing, setTesting] = useState(false);
   const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showConnection, setShowConnection] = useState(false);
+
+  const messageRef = useRef<HTMLTextAreaElement>(null);
 
   const applySettings = (s: FollowUpSettings) => {
     setSettings(s);
@@ -53,16 +71,13 @@ export const FollowUpSettingsSection: React.FC = () => {
     setTplSiteVisit(String(tpl.wa_template_site_visit || ''));
     setTplLanguage(String(tpl.wa_template_language || 'en'));
     setTestPhone(String(s.test_phone || ''));
-    setMessageName(String(tpl.message_name || tpl.wa_template_interested || '').trim());
-    setMessageText(
-      String(tpl.message_text || tpl.interested_text || '').trim()
-    );
-    setLinkUrl(
-      String(s.brochure_pdf_url || s.website_url || '').trim()
-    );
-    setAddress(
-      String(s.site_visit_address || s.maps_url || '').trim()
-    );
+    const savedName = String(tpl.message_name || '').trim();
+    const savedBody = String(tpl.message_text || tpl.interested_text || '').trim();
+    setMessageName(savedName || DEFAULT_MESSAGE_NAME);
+    setMessageText(savedBody || DEFAULT_MESSAGE_TEXT);
+    setLinkUrl(String(s.brochure_pdf_url || s.website_url || '').trim());
+    setAddress(String(s.site_visit_address || s.maps_url || '').trim());
+    if (!s.whatsapp?.configured) setShowConnection(true);
   };
 
   const load = useCallback(async () => {
@@ -81,6 +96,23 @@ export const FollowUpSettingsSection: React.FC = () => {
   useEffect(() => {
     load();
   }, [load]);
+
+  const insertVar = (token: string) => {
+    const el = messageRef.current;
+    if (!el) {
+      setMessageText((prev) => `${prev}${token}`);
+      return;
+    }
+    const start = el.selectionStart ?? messageText.length;
+    const end = el.selectionEnd ?? start;
+    const next = messageText.slice(0, start) + token + messageText.slice(end);
+    setMessageText(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + token.length;
+      el.setSelectionRange(pos, pos);
+    });
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -127,7 +159,6 @@ export const FollowUpSettingsSection: React.FC = () => {
         whatsapp_business_account_id: businessAccountId.trim() || null,
         test_phone: testPhone.trim() || null,
       };
-      // Only send a token the user typed; blank keeps the saved one.
       if (accessToken.trim()) payload.whatsapp_access_token = accessToken.trim();
 
       const res = await api.updateFollowUpSettings(payload as any);
@@ -214,16 +245,13 @@ export const FollowUpSettingsSection: React.FC = () => {
           <div className="py-10 text-center text-xs text-zinc-400">Loading…</div>
         ) : (
           <>
+            {/* Send a Test Message — matches Settings template layout */}
             <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-4 space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h4 className="flex items-center gap-1.5 text-xs font-bold text-zinc-900">
-                    <KeyRound className="w-3.5 h-3.5 text-zinc-400" />
-                    Your WhatsApp Business number
-                  </h4>
+                  <h4 className="text-xs font-bold text-zinc-900">Send a Test Message</h4>
                   <p className="text-[11px] text-zinc-500 mt-0.5">
-                    Follow-ups are sent from your own number through the WhatsApp Cloud API. Copy these from Meta
-                    Business Manager (WhatsApp Manager / API Setup).
+                    Sends your saved template from your WhatsApp Business number.
                   </p>
                 </div>
                 <span
@@ -233,89 +261,9 @@ export const FollowUpSettingsSection: React.FC = () => {
                       : 'bg-zinc-100 text-zinc-600 border-zinc-200'
                   }`}
                 >
-                  {connected ? 'CONNECTED' : 'NOT CONNECTED'}
+                  {connected ? 'SERVICE READY' : 'NOT CONNECTED'}
                 </span>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-zinc-700">Phone number ID</label>
-                  <input
-                    value={phoneNumberId}
-                    onChange={(e) => setPhoneNumberId(e.target.value)}
-                    placeholder="e.g. 105912345678901"
-                    className={`${inputClass} font-mono`}
-                    autoComplete="off"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-zinc-700">WhatsApp Business Account ID</label>
-                  <input
-                    value={businessAccountId}
-                    onChange={(e) => setBusinessAccountId(e.target.value)}
-                    placeholder="Optional"
-                    className={`${inputClass} font-mono`}
-                    autoComplete="off"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-700">Access token</label>
-                <input
-                  type="password"
-                  value={accessToken}
-                  onChange={(e) => setAccessToken(e.target.value)}
-                  placeholder={
-                    settings?.whatsapp?.has_access_token
-                      ? `Saved (${settings.whatsapp.access_token_masked || '••••'}) - leave blank to keep`
-                      : 'Permanent access token (System User token)'
-                  }
-                  className={`${inputClass} font-mono`}
-                  autoComplete="off"
-                />
-                <p className="text-[11px] text-zinc-400">Stored on the server only; never shown again.</p>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-700">Approved message templates</label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <input
-                    value={tplInterested}
-                    onChange={(e) => setTplInterested(e.target.value)}
-                    placeholder="Interested (brochure)"
-                    className={`${inputClass} font-mono`}
-                  />
-                  <input
-                    value={tplAppointment}
-                    onChange={(e) => setTplAppointment(e.target.value)}
-                    placeholder="Appointment confirmation"
-                    className={`${inputClass} font-mono`}
-                  />
-                  <input
-                    value={tplSiteVisit}
-                    onChange={(e) => setTplSiteVisit(e.target.value)}
-                    placeholder="Site visit (location)"
-                    className={`${inputClass} font-mono`}
-                  />
-                </div>
-                <div className="flex items-center gap-2">
-                  <label className="text-[11px] font-semibold text-zinc-700">Template language</label>
-                  <input
-                    value={tplLanguage}
-                    onChange={(e) => setTplLanguage(e.target.value)}
-                    placeholder="en"
-                    className="w-24 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs font-mono focus:outline-none focus:border-zinc-900"
-                  />
-                  <span className="text-[11px] text-zinc-400">e.g. en, te (Telugu), hi</span>
-                </div>
-                <p className="text-[11px] text-zinc-400">
-                  WhatsApp only allows approved templates for messages to people who have not messaged you in the last
-                  24 hours, which is usual after a call. Each template body must have two variables: {'{{1}}'}{' '}
-                  customer name and {'{{2}}'} your company name.
-                </p>
-              </div>
-
               <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                 <input
                   value={testPhone}
@@ -327,7 +275,7 @@ export const FollowUpSettingsSection: React.FC = () => {
                   type="button"
                   onClick={handleSendTest}
                   disabled={testing || !connected}
-                  title={connected ? 'Send a test message' : 'Save your WhatsApp number details first'}
+                  title={connected ? 'Send a test message' : 'Connect your WhatsApp number first'}
                   className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-800 text-xs font-semibold transition disabled:opacity-50"
                 >
                   <Send className="w-3.5 h-3.5" />
@@ -335,7 +283,9 @@ export const FollowUpSettingsSection: React.FC = () => {
                 </button>
               </div>
               {testMsg && (
-                <p className={`text-[11px] ${testMsg.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{testMsg.text}</p>
+                <p className={`text-[11px] ${testMsg.ok ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {testMsg.text}
+                </p>
               )}
             </div>
 
@@ -360,15 +310,32 @@ export const FollowUpSettingsSection: React.FC = () => {
                 Message Text <span className="text-emerald-600">*</span>
               </label>
               <textarea
+                ref={messageRef}
                 value={messageText}
                 onChange={(e) => setMessageText(e.target.value)}
-                placeholder="Write the WhatsApp message customers will receive after the call…"
+                placeholder={DEFAULT_MESSAGE_TEXT}
                 rows={5}
-                className={`${inputClass} resize-y min-h-[120px]`}
+                className={`${inputClass} resize-y min-h-[120px] font-mono text-[13px]`}
                 required
               />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 mr-0.5">
+                  Insert
+                </span>
+                {TEMPLATE_VARS.map((v) => (
+                  <button
+                    key={v.key}
+                    type="button"
+                    onClick={() => insertVar(v.key)}
+                    className="px-2 py-0.5 rounded-md border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-[10px] font-mono font-semibold text-zinc-700 transition"
+                    title={`Insert ${v.key}`}
+                  >
+                    {v.key}
+                  </button>
+                ))}
+              </div>
               <p className="text-[11px] text-zinc-400">
-                You can mention the brochure and address in the text; links below are attached automatically when present.
+                Placeholders are filled after each call. Brochure and address links below are also attached when present.
               </p>
             </div>
 
@@ -398,6 +365,108 @@ export const FollowUpSettingsSection: React.FC = () => {
                 placeholder="Plot 42, Jubilee Hills… or https://maps.google.com/…"
                 className={inputClass}
               />
+            </div>
+
+            {/* Meta connection — collapsed by default when already connected */}
+            <div className="rounded-xl border border-zinc-200 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowConnection((v) => !v)}
+                className="w-full flex items-center justify-between gap-3 px-4 py-3 bg-zinc-50/80 hover:bg-zinc-50 text-left"
+              >
+                <span className="flex items-center gap-1.5 text-xs font-bold text-zinc-900">
+                  <KeyRound className="w-3.5 h-3.5 text-zinc-400" />
+                  WhatsApp Business connection
+                </span>
+                {showConnection ? (
+                  <ChevronUp className="w-4 h-4 text-zinc-400" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-zinc-400" />
+                )}
+              </button>
+              {showConnection && (
+                <div className="p-4 space-y-3 border-t border-zinc-100">
+                  <p className="text-[11px] text-zinc-500">
+                    Follow-ups send from your own number via WhatsApp Cloud API. Copy these from Meta Business
+                    Manager (WhatsApp Manager / API Setup).
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-zinc-700">Phone number ID</label>
+                      <input
+                        value={phoneNumberId}
+                        onChange={(e) => setPhoneNumberId(e.target.value)}
+                        placeholder="e.g. 105912345678901"
+                        className={`${inputClass} font-mono`}
+                        autoComplete="off"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-zinc-700">
+                        WhatsApp Business Account ID
+                      </label>
+                      <input
+                        value={businessAccountId}
+                        onChange={(e) => setBusinessAccountId(e.target.value)}
+                        placeholder="Optional"
+                        className={`${inputClass} font-mono`}
+                        autoComplete="off"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-zinc-700">Access token</label>
+                    <input
+                      type="password"
+                      value={accessToken}
+                      onChange={(e) => setAccessToken(e.target.value)}
+                      placeholder={
+                        settings?.whatsapp?.has_access_token
+                          ? `Saved (${settings.whatsapp.access_token_masked || '••••'}) - leave blank to keep`
+                          : 'Permanent access token (System User token)'
+                      }
+                      className={`${inputClass} font-mono`}
+                      autoComplete="off"
+                    />
+                    <p className="text-[11px] text-zinc-400">Stored on the server only; never shown again.</p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-zinc-700">
+                      Approved Meta templates (optional)
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <input
+                        value={tplInterested}
+                        onChange={(e) => setTplInterested(e.target.value)}
+                        placeholder="Interested (brochure)"
+                        className={`${inputClass} font-mono`}
+                      />
+                      <input
+                        value={tplAppointment}
+                        onChange={(e) => setTplAppointment(e.target.value)}
+                        placeholder="Appointment confirmation"
+                        className={`${inputClass} font-mono`}
+                      />
+                      <input
+                        value={tplSiteVisit}
+                        onChange={(e) => setTplSiteVisit(e.target.value)}
+                        placeholder="Site visit (location)"
+                        className={`${inputClass} font-mono`}
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="text-[11px] font-semibold text-zinc-700">Template language</label>
+                      <input
+                        value={tplLanguage}
+                        onChange={(e) => setTplLanguage(e.target.value)}
+                        placeholder="en"
+                        className="w-24 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs font-mono focus:outline-none focus:border-zinc-900"
+                      />
+                      <span className="text-[11px] text-zinc-400">e.g. en, te, hi</span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end pt-2 border-t border-zinc-100">

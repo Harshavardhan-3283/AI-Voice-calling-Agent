@@ -12,8 +12,6 @@ import {
   Check,
   AlertCircle,
   RefreshCw,
-  ChevronLeft,
-  ChevronRight,
   ShieldCheck,
   X,
   FileText,
@@ -102,8 +100,8 @@ export const AdminEnquiriesPage: React.FC = () => {
         account_type: accountTypeFilter !== 'ALL' ? accountTypeFilter : undefined,
         plan: planFilter !== 'ALL' ? planFilter : undefined,
         search: search.trim() || undefined,
-        page,
-        page_size: pageSize,
+        page: 1,
+        page_size: 100,
       });
 
       if (res?.success) {
@@ -466,34 +464,6 @@ export const AdminEnquiriesPage: React.FC = () => {
               )}
             </tbody>
           </table>
-        </div>
-
-        {/* Pagination Bar */}
-        <div className="p-3 bg-zinc-50/80 border-t border-zinc-200 flex items-center justify-between text-xs text-zinc-500">
-          <div>
-            Showing <strong>{enquiries.length}</strong> of <strong>{totalCount}</strong> enquiries
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="p-1.5 bg-white border border-zinc-200 rounded-lg text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="font-semibold text-zinc-700">
-              Page {page} of {totalPages}
-            </span>
-            <button
-              type="button"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="p-1.5 bg-white border border-zinc-200 rounded-lg text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
         </div>
       </div>
 

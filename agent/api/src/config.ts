@@ -1,6 +1,7 @@
 import dotenv from "dotenv";
 import path from "path";
 import fs from "fs";
+import { normalizeIndianPhone } from "./utils/phone";
 
 // Look for .env in current directory, then parent directory (monorepo root)
 const apiEnv = path.resolve(process.cwd(), ".env");
@@ -23,11 +24,15 @@ const devDatabaseUrl =
 const testDatabaseUrl =
   process.env.TEST_DATABASE_URL || "postgresql://postgres:postgres@localhost:5434/voice_agent_test";
 
-// Parse comma-separated allowlist
+// Parse comma-separated allowlist (normalize to E.164 so formatting mismatches don't block)
 const rawAllowlist = process.env.DIAL_ALLOWLIST || "";
 const dialAllowlist = rawAllowlist
   .split(",")
-  .map((s) => s.trim())
+  .map((s) => {
+    const trimmed = s.trim();
+    if (!trimmed) return "";
+    return normalizeIndianPhone(trimmed) || trimmed;
+  })
   .filter(Boolean);
 
 // Validate TELEPHONY_BILLING_PULSE_SECONDS (Allowed values: 1 and 60, default 60)

@@ -715,6 +715,8 @@ export interface MasterClientItem {
   ai_calls?: number;
   last_activity?: string;
   monthly_budget_inr?: number;
+  billing_mode?: string;
+  plan_tier?: string;
 }
 
 /** One field the AI should collect from a lead during the call. */

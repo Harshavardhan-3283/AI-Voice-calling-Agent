@@ -2,6 +2,7 @@ import { config } from "../config";
 import { query } from "../db/index";
 import { isNumberDnc } from "../services/dncService";
 import { checkCallingWindow } from "../utils/callingWindow";
+import { normalizeIndianPhone } from "../utils/phone";
 
 export type DialGateAction = "allow" | "block" | "reschedule" | "exhaust" | "retry_10s";
 
@@ -31,7 +32,8 @@ export async function evaluateDialGate(
 ): Promise<DialGateResult> {
   // Check 1: Dev allowlist (Non-production environments must never call numbers outside allowlist)
   if (!config.isProduction) {
-    const isAllowlisted = config.dialAllowlist.includes(lead.phone_e164);
+    const phone = normalizeIndianPhone(lead.phone_e164) || lead.phone_e164;
+    const isAllowlisted = config.dialAllowlist.includes(phone);
     if (!isAllowlisted) {
       return {
         allowed: false,
