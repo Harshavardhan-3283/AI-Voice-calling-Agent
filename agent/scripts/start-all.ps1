@@ -319,7 +319,7 @@ function Start-All {
 
   # 5. Start Python Stream Server (Port 8765)
   Write-Host '[5/6] Starting Stream Server on port 8765...' -ForegroundColor White
-  Start-StackProcess 'stream' $StreamPython '-m agent.exotel_stream --host 127.0.0.1 --port 8765' $Root `
+  Start-StackProcess 'stream' $StreamPython '-m agent.call_stream --host 127.0.0.1 --port 8765' $Root `
     ($pythonEnv + @{ API_BASE_URL = 'http://127.0.0.1:3000' })
 
   # 6-7. CRM (only if a CRM checkout was found, see CRM_DIR)

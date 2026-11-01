@@ -190,10 +190,17 @@ class Settings(BaseModel):
     LIVEKIT_API_KEY: str = os.getenv("LIVEKIT_API_KEY", "")
     LIVEKIT_API_SECRET: str = os.getenv("LIVEKIT_API_SECRET", "")
 
-    # WhatsApp Cloud API (platform defaults; clients may override per-tenant)
+    # WhatsApp Cloud API (platform credentials for post-call follow-ups)
     WHATSAPP_PHONE_NUMBER_ID: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+    WHATSAPP_BUSINESS_ACCOUNT_ID: str = os.getenv("WHATSAPP_BUSINESS_ACCOUNT_ID", "")
+    WHATSAPP_GRAPH_VERSION: str = os.getenv("WHATSAPP_GRAPH_VERSION", "v25.0")
     WHATSAPP_ACCESS_TOKEN: str = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
+    WHATSAPP_APP_SECRET: str = os.getenv("WHATSAPP_APP_SECRET", "")
     WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = os.getenv("WHATSAPP_WEBHOOK_VERIFY_TOKEN", "kn_wa_verify")
+    WHATSAPP_TEMPLATE_BROCHURE: str = os.getenv("WHATSAPP_TEMPLATE_BROCHURE", "")
+    WHATSAPP_TEMPLATE_LOCATION: str = os.getenv("WHATSAPP_TEMPLATE_LOCATION", "")
+    WHATSAPP_TEMPLATE_SITE_VISIT: str = os.getenv("WHATSAPP_TEMPLATE_SITE_VISIT", "")
+    WHATSAPP_TEMPLATE_LANGUAGE: str = os.getenv("WHATSAPP_TEMPLATE_LANGUAGE", "en")
 
     # SMS providers (MSG91 / Twilio)
     SMS_PROVIDER: str = os.getenv("SMS_PROVIDER", "MSG91")

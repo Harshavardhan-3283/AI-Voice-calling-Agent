@@ -113,6 +113,28 @@ REAL_ESTATE_DICTIONARY: List[Tuple[str, str]] = [
     ("ok", "ఓకే"),
     ("tellapur", "తెల్లాపూర్"),
     ("gachibowli", "గచ్చిబౌలి"),
+    # Localities and cities: the TTS reads Latin place names with English sounds.
+    ("kokapet", "కోకాపేట్"),
+    ("narsingi", "నార్సింగి"),
+    ("kondapur", "కొండాపూర్"),
+    ("madhapur", "మాదాపూర్"),
+    ("manikonda", "మణికొండ"),
+    ("puppalaguda", "పుప్పాలగూడ"),
+    ("nanakramguda", "నానక్‌రామ్‌గూడ"),
+    ("kukatpally", "కూకట్‌పల్లి"),
+    ("miyapur", "మియాపూర్"),
+    ("bachupally", "బాచుపల్లి"),
+    ("kompally", "కొంపల్లి"),
+    ("shamshabad", "శంషాబాద్"),
+    ("secunderabad", "సికింద్రాబాద్"),
+    ("hyderabad", "హైదరాబాద్"),
+    ("vijayawada", "విజయవాడ"),
+    ("visakhapatnam", "విశాఖపట్నం"),
+    ("vizag", "వైజాగ్"),
+    ("guntur", "గుంటూరు"),
+    ("amaravati", "అమరావతి"),
+    ("tirupati", "తిరుపతి"),
+    ("warangal", "వరంగల్"),
     ("hitec city", "హైటెక్ సిటీ"),
     ("gym", "జిమ్"),
     ("cctv", "సీసీటీవీ"),
@@ -484,7 +506,8 @@ def normalize_measurements_and_percentages(text: str) -> str:
 def normalize_dictionary_words(text: str) -> str:
     """Replaces English real-estate terms with phonetic Telugu equivalents."""
     for eng, tel in REAL_ESTATE_DICTIONARY:
-        pattern = re.compile(rf"\b{re.escape(eng)}\b", re.IGNORECASE)
+        # Bounded by Latin letters/digits only, so "Vijayawadaలో" (a Telugu suffix glued on) matches too.
+        pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(eng)}(?![A-Za-z0-9])", re.IGNORECASE)
         text = pattern.sub(tel, text)
     return text
 

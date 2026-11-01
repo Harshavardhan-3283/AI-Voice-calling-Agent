@@ -1,7 +1,8 @@
 # VOICE_AGENT
 
 Telugu-first AI voice agent for real-estate builders (AP/Telangana): qualifies leads,
-books site visits, schedules callbacks. Phone calls go through Exotel (Voicebot stream).
+books site visits, schedules callbacks. Phone calls go through Vobiz (bidirectional WebSocket stream);
+Exotel and Twilio support was removed on 2026-11-01.
 
 ## Rules
 - Never print or write secret values (.env values, API keys, tokens, Authorization headers).
@@ -29,21 +30,22 @@ Local stack: `scripts/run-local.sh` or `scripts/start-all.sh`; live checks: `age
 ## Folder map
 - `agent/` Python voice worker
   - `main.py` TeluguVoiceAgent (browser/LiveKit path)
-  - `exotel_stream/` Exotel Voicebot WebSocket server (`server.py` aiohttp, `session.py`,
-    `audio_io.py`; design A: AgentSession with custom audio I/O, no LiveKit room)
-  - `tools.py`, `safety.py`, `normalizer.py`, `audio_cache.py`, `echo_guard.py`,
-    `lead_scoring.py`, `metrics_tracker.py`, `providers/sarvam.py`, `evals/` (harness)
-  - `scripts/exotel_sim.py` (stream simulator), `scripts/fake_exotel.py` (fake Exotel REST + callbacks + stream)
+  - `call_stream/` Vobiz call stream server (`server.py` aiohttp `/vobiz/stream`, `session.py`, `audio_io.py`,
+    `protocols.py`; design A: AgentSession with custom audio I/O, no LiveKit room)
+  - `tools.py`, `safety.py`, `spoken_lines.py` (LLM instructions; no fixed lines or clips), `normalizer.py`,
+    `echo_guard.py`, `lead_scoring.py`, `metrics_tracker.py`, `providers/sarvam.py` (voice per language), `evals/`
+  - `scripts/vobiz_sim.py` (stream simulator), `scripts/fake_vobiz.py` (fake Vobiz REST + callbacks + stream),
+    `scripts/make_demo_calls.py` (sample calls per language and business)
 - `api/` Node/Express/TypeScript API
   - `src/routes/internal.ts` (agent-facing, incl. `/internal/calls/stream-start`), `src/routes/telephony.ts` (status webhook),
     `src/routes/crm.ts` (CRM integration API `/crm/v1`, `CRM_API_TOKEN`)
   - `src/services/` (callService, dncService, phoneNumberService, ...)
   - `src/dialer/` (BullMQ queue, worker, gate, sweeper/reconciler, provider credit block)
-  - `src/telephony/` (provider interface, mock, exotel SIP provider - not used, exotel_stream provider)
+  - `src/telephony/` (provider interface, mock, vobiz_stream provider), `src/routes/vobiz.ts` (Vobiz webhooks)
   - `src/prompts/real_estate_prompt.ts` (system prompt, greeting templates)
   - `migrations/` (node-pg-migrate)
 - `infra/docker-compose.yml` Postgres 5434, Redis 6379
-- `docs/telephony/` Exotel/Twilio/Vobiz flow, questions, status mapping, first live call
+- `docs/telephony/` Vobiz stream protocol (`vobiz-stream.md`) and test-call runbook (`vobiz-test-call.md`)
 - `docs/crm/` CRM integration, lead intake, business profile, `analysis/`
 - `docs/ops/` database & R2, compliance, remaining work
 - `../database/database.sql` CRM portal (PostgreSQL `voice_crm`); `../database/voice_agent.sql` engine DB only

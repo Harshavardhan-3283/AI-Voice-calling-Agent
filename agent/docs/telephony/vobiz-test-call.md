@@ -33,7 +33,7 @@ npm --prefix api run migrate && npm --prefix api run seed:phone-numbers   # adds
 # terminal 1: API
 cd api && PORT=3001 npm run dev
 # terminal 2: stream server (port 8765)
-API_BASE_URL=http://127.0.0.1:3001 agent/.venv/bin/python -m agent.exotel_stream --host 127.0.0.1 --port 8765
+API_BASE_URL=http://127.0.0.1:3001 agent/.venv/bin/python -m agent.call_stream --host 127.0.0.1 --port 8765
 # terminals 3 and 4: tunnels
 cloudflared tunnel --url http://localhost:3001   # https URL -> PUBLIC_API_URL
 cloudflared tunnel --url http://localhost:8765   # https URL -> PUBLIC_STREAM_URL
@@ -45,7 +45,7 @@ change on every cloudflared restart.
 Check both tunnels (9.10: a dead tunnel makes Vobiz drop the call with 7011 "Error Reaching Answer URL" or a
 stream that never connects):
 ```
-curl -s "$PUBLIC_STREAM_URL/healthz"   # {"status": "ok", "service": "exotel_stream", ...}
+curl -s "$PUBLIC_STREAM_URL/healthz"   # {"status": "ok", "service": "call_stream", ...}
 curl -s "$PUBLIC_API_URL/health"       # {"status": "ok", ...}
 agent/.venv/bin/python scripts/live_readiness.py --provider vobiz
 ```
@@ -90,8 +90,8 @@ visit. Say goodbye; the agent ends the call (stream `stop`, then Vobiz hangs up)
 Webhooks: a present `X-Vobiz-Signature-V3/V2` must match the auth token, and outbound URLs carry a per-call token
 that is always checked. Streams: the per-call token in the stream URL / `extraHeaders`. Optional, not required:
 restrict the stream server to Vobiz's WebSocket media fleet with
-`EXOTEL_STREAM_ALLOWED_CIDRS=3.110.99.6/32,65.1.145.87/32,13.234.214.51/32,13.200.197.87/32,13.202.13.57/32,18.96.230.96/28,18.96.230.112/28,18.96.230.208/29,18.96.232.168/29`
-and `EXOTEL_STREAM_TRUST_PROXY=1` behind a tunnel. The list can change (docs: concepts/ip-whitelisting).
+`STREAM_ALLOWED_CIDRS=3.110.99.6/32,65.1.145.87/32,13.234.214.51/32,13.200.197.87/32,13.202.13.57/32,18.96.230.96/28,18.96.230.112/28,18.96.230.208/29,18.96.232.168/29`
+and `STREAM_TRUST_PROXY=1` behind a tunnel. The list can change (docs: concepts/ip-whitelisting).
 
 ## 9. Inbound test (verified account, non-trial number)
 
@@ -103,7 +103,7 @@ and `EXOTEL_STREAM_TRUST_PROXY=1` behind a tunnel. The list can change (docs: co
 4. Call your Vobiz number from your phone. Inbound calls have no calling-hours or allowlist rule; an unknown "to"
    number gets a short apology and hang-up, a DNC caller or full capacity gets the Telugu apology.
 
-## 10. Switch back to Twilio or Exotel
+## 10. Local testing without Vobiz
 
-Set `TELEPHONY_PROVIDER=twilio_stream` (docs/telephony/twilio-test-call.md) or `exotel_stream` (docs/telephony/first-live-call.md),
-restart the API. The stream server serves `/exotel/stream`, `/twilio/stream` and `/vobiz/stream` at the same time.
+Set `TELEPHONY_PROVIDER=mock` and restart the API: calls are simulated and nothing is dialed. Vobiz is the only
+real provider (Exotel and Twilio support was removed on 2026-11-01).

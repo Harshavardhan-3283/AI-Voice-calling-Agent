@@ -5,7 +5,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from agent.api_client import ApiClient
-from agent.audio_cache import default_audio_cache
 from agent.echo_guard import EchoGuard
 from agent.main import TeluguVoiceAgent
 from agent.metrics_tracker import TurnMetricsTracker
@@ -16,16 +15,6 @@ from livekit.agents import Agent
 
 @pytest.fixture
 def agent_setup(tmp_path):
-    cache_dir = tmp_path / "audio_cache"
-    default_audio_cache.cache_dir = cache_dir
-    default_audio_cache.ensure_cache(
-        voice="roopa",
-        pace=1.0,
-        sample_rate=16000,
-        temperature=0.3,
-        api_key=None,  # triggers synthetic mock frames
-    )
-
     api_client = MagicMock(spec=ApiClient)
     tracker = TurnMetricsTracker(
         call_id="test_node_call",
@@ -60,64 +49,6 @@ async def test_agent_flush_stt(agent_setup):
     # When no active stream, doesn't raise
     agent._active_stt_stream = None
     agent.flush_stt()
-
-
-@pytest.mark.asyncio
-async def test_tts_node_cached_acknowledgement(agent_setup):
-    agent, tracker = agent_setup
-
-    async def mock_text_generator():
-        yield "సరే అండి."
-        yield " రేపు సాయంత్రం నాలుగు గంటలకి బుక్ చేయమంటారా అండి?"
-
-    mock_activity = MagicMock()
-    mock_tts = MagicMock()
-    mock_activity.tts = mock_tts
-    mock_activity._resolve_expressive_options.return_value = None
-
-    class MockStream:
-        def __init__(self):
-            self.push_text = MagicMock()
-            self.end_input = MagicMock()
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc_val, exc_tb):
-            return None
-
-        def __aiter__(self):
-            async def _gen():
-                await asyncio.sleep(0.01)
-                frame = rtc.AudioFrame(
-                    data=b"\x00" * 640,
-                    sample_rate=16000,
-                    num_channels=1,
-                    samples_per_channel=320,
-                )
-                yield MagicMock(frame=frame)
-
-            return _gen()
-
-    mock_stream = MockStream()
-    mock_tts.stream.return_value = mock_stream
-    mock_activity.session.conn_options.tts_conn_options = MagicMock()
-
-    with patch.object(agent, "_get_activity_or_raise", return_value=mock_activity):
-        yielded_frames = []
-        async for frame in agent.tts_node(mock_text_generator(), MagicMock()):
-            yielded_frames.append(frame)
-
-        # First frames must be the cached acknowledgement frames
-        assert len(yielded_frames) > 0
-        assert tracker.first_chunk_text == "సరే అండి."
-        assert tracker.t_tts_audio_first is not None
-        # Remainder should have been pushed to tts stream
-        assert mock_stream.push_text.called
-        assert mock_stream.end_input.called
-        # Verify characters saved by cache vs billed to live TTS
-        assert tracker.chars_saved_by_cache == len("సరే అండి.")
-        assert tracker.tts_characters == len("రేపు సాయంత్రం నాలుగు గంటలకి బుక్ చేయమంటారా అండి?")
 
 
 @pytest.mark.asyncio
@@ -737,7 +668,7 @@ async def test_llm_node_error_fallback(agent_setup):
 
 
 @pytest.mark.asyncio
-async def test_llm_node_fallback_apology_when_all_fail(agent_setup):
+async def test_llm_node_says_nothing_fixed_when_all_fail(agent_setup):
     """When even default llm_node fails, llm_node yields apology Telugu text instead of going silent."""
     from livekit.agents import llm
     agent, tracker = agent_setup
@@ -751,6 +682,6 @@ async def test_llm_node_fallback_apology_when_all_fail(agent_setup):
         async for chunk in agent.llm_node(ctx, [], MagicMock()):
             chunks.append(chunk)
 
-        assert chunks == ["క్షమించండి, ఒక్కసారి మళ్ళీ చెప్తారా అండి?"]
+        assert chunks == []  # no fixed apology line: every word comes from the LLM
 
 

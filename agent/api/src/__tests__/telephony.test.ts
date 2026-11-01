@@ -6,7 +6,7 @@ import { seed } from "../db/seed";
 import { config, maskPhoneNumber, logAllowlistWarnings } from "../config";
 import { getTelephonyProvider } from "../telephony";
 import { MockProvider } from "../telephony/mock.provider";
-import { ExotelProvider } from "../telephony/exotel.provider";
+import { VobizStreamProvider } from "../telephony/vobiz_stream.provider";
 
 describe("Telephony Provider, Webhooks & Safety Rules", () => {
   const testSecret = config.telephonyWebhookSecret || "test_telephony_secret_key_12345";
@@ -27,40 +27,16 @@ describe("Telephony Provider, Webhooks & Safety Rules", () => {
     await pool.end();
   });
 
-  describe("1. Provider Selection & Trunk ID Gating", () => {
+  describe("1. Provider Selection", () => {
     it("returns MockProvider when TELEPHONY_PROVIDER=mock", () => {
       const provider = getTelephonyProvider("mock");
       expect(provider).toBeInstanceOf(MockProvider);
       expect(provider.name).toBe("mock");
     });
 
-    it("returns ExotelProvider when TELEPHONY_PROVIDER=exotel", () => {
-      const provider = getTelephonyProvider("exotel");
-      expect(provider).toBeInstanceOf(ExotelProvider);
-      expect(provider.name).toBe("exotel");
-    });
-
-    it("fails with 'LIVEKIT_SIP_TRUNK_ID is not set' when trunk ID is missing", async () => {
-      const provider = new ExotelProvider();
-      const originalTrunkId = config.livekitSipTrunkId;
-      try {
-        config.livekitSipTrunkId = "";
-        await expect(
-          provider.startOutboundCall({
-            callId: "test_call_missing_trunk",
-            lead: {
-              id: "00000000-0000-0000-0000-000000000001",
-              tenant_id: tenantId,
-              name: "Trunk Test Lead",
-              phone_e164: allowlistedPhone,
-              attempts: 0,
-              status: "pending",
-            },
-          })
-        ).rejects.toThrow("LIVEKIT_SIP_TRUNK_ID is not set");
-      } finally {
-        config.livekitSipTrunkId = originalTrunkId;
-      }
+    it("returns VobizStreamProvider when TELEPHONY_PROVIDER=vobiz_stream", () => {
+      const provider = getTelephonyProvider("vobiz_stream");
+      expect(provider).toBeInstanceOf(VobizStreamProvider);
     });
   });
 
@@ -113,7 +89,7 @@ describe("Telephony Provider, Webhooks & Safety Rules", () => {
   describe("3. Status Mapping, Idempotency & Cost Measurements", () => {
     let testLeadId: string;
     let testCallId: string;
-    const providerCallSid = `exotel_test_${Date.now()}`;
+    const providerCallSid = `provider_test_${Date.now()}`;
 
     beforeAll(async () => {
       // Create lead
@@ -161,8 +137,8 @@ describe("Telephony Provider, Webhooks & Safety Rules", () => {
       expect(events.rows[0].payload_json.dial_to_ringing_ms).toBeGreaterThanOrEqual(0);
     });
 
-    it("maps 'in-progress' to 'answered' per Exotel documentation", async () => {
-      const inProgressSid = `exotel_inprogress_${Date.now()}`;
+    it("maps 'in-progress' to 'answered'", async () => {
+      const inProgressSid = `provider_inprogress_${Date.now()}`;
       await query(
         `INSERT INTO calls (tenant_id, lead_id, status, provider_call_id, created_at, started_at)
          VALUES ($1, $2, 'ringing', $3, NOW() - INTERVAL '4 seconds', NOW() - INTERVAL '2 seconds')`,
@@ -239,7 +215,7 @@ describe("Telephony Provider, Webhooks & Safety Rules", () => {
             CallSid: providerCallSid,
             Status: "completed",
             ConversationDuration: `${durationSeconds}`,
-            RecordingUrl: "https://exotel.test/recordings/call_123.mp3",
+            RecordingUrl: "https://provider.test/recordings/call_123.mp3",
           });
 
         expect(res.status).toBe(200);
@@ -367,7 +343,7 @@ describe("Telephony Provider, Webhooks & Safety Rules", () => {
         .post(`/webhooks/telephony/status?secret=${testSecret}`)
         .send({
           CallSid: unknownSid,
-          Status: "some_unrecognized_exotel_code",
+          Status: "some_unrecognized_provider_code",
           CustomField: "extra_telephony_meta",
         });
 
@@ -388,7 +364,7 @@ describe("Telephony Provider, Webhooks & Safety Rules", () => {
         [unknownCallId]
       );
       expect(events.rows.length).toBe(1);
-      expect(events.rows[0].payload_json.raw_status).toBe("some_unrecognized_exotel_code");
+      expect(events.rows[0].payload_json.raw_status).toBe("some_unrecognized_provider_code");
       expect(events.rows[0].payload_json.payload.CustomField).toBe("extra_telephony_meta");
     });
 
@@ -462,8 +438,8 @@ describe("Telephony Provider, Webhooks & Safety Rules", () => {
   });
 
   describe("5. Dev Allowlist Enforcement & Masking", () => {
-    it("blocks numbers not in DIAL_ALLOWLIST when dialing via ExotelProvider", async () => {
-      const provider = new ExotelProvider();
+    it("blocks numbers not in DIAL_ALLOWLIST when dialing via Vobiz", async () => {
+      const provider = new VobizStreamProvider();
 
       const nonAllowlistedLead = {
         id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",

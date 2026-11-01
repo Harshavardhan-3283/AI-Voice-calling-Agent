@@ -4,7 +4,7 @@ import struct
 import warnings
 
 import pytest
-from agent.exotel_stream.g711 import pcm16_to_ulaw, ulaw_to_pcm16
+from agent.call_stream.g711 import pcm16_to_ulaw, ulaw_to_pcm16
 
 
 def _pcm(*samples: int) -> bytes:

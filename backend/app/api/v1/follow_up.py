@@ -1,7 +1,11 @@
 """Client-scoped Post-Call Follow-up settings, test sends, history, and provider webhooks."""
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import logging
+import os
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -152,8 +156,29 @@ async def whatsapp_webhook_events(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Delivery / read / failure + inbound reply stubs from Meta Cloud API."""
+    raw_body = await request.body()
+    signature = request.headers.get("x-hub-signature-256") or request.headers.get("X-Hub-Signature-256")
+
+    from app.core.config import settings as app_settings
+    is_prod = (getattr(app_settings, "APP_ENV", "development") or "development").strip().lower() == "production"
+    app_secret = os.getenv("WHATSAPP_APP_SECRET") or getattr(app_settings, "WHATSAPP_APP_SECRET", "") or getattr(whatsapp_service, "app_secret", "")
+
+    if not app_secret:
+        if is_prod:
+            logger.error("[FollowUp] WhatsApp webhook rejected: WHATSAPP_APP_SECRET is unset in production")
+            raise HTTPException(status_code=403, detail="Webhook secret not configured")
+    else:
+        if not signature or not signature.startswith("sha256="):
+            logger.warning("[FollowUp] WhatsApp webhook rejected: missing or invalid signature header")
+            raise HTTPException(status_code=403, detail="Invalid signature")
+        expected_sig = signature[len("sha256="):]
+        computed_sig = hmac.new(app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(computed_sig, expected_sig):
+            logger.warning("[FollowUp] WhatsApp webhook rejected: signature mismatch")
+            raise HTTPException(status_code=403, detail="Signature mismatch")
+
     try:
-        body = await request.json()
+        body = json.loads(raw_body.decode("utf-8")) if raw_body else {}
     except Exception:
         body = {}
     try:

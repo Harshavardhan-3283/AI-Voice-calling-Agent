@@ -309,3 +309,55 @@ async def test_all_caller_done_phrases(phrase):
     res = await end_tool(reason="caller_done")
     assert "Call ending" in res
     assert end_call_called == ["caller_done"]
+
+
+@pytest.mark.asyncio
+async def test_send_on_whatsapp_tool():
+    """Test send_on_whatsapp tool for brochure and location requests and validation."""
+    mock_api = AsyncMock(spec=ApiClient)
+    tools = create_call_tools("call_wa_test", mock_api)
+    wa_tool = next(t for t in tools if t.info.name == "send_on_whatsapp")
+
+    # 1. Brochure request
+    res_brochure = await wa_tool(item="brochure")
+    assert "బ్రోచర్" in res_brochure
+    mock_api.record_call_action.assert_called_with(
+        "call_wa_test",
+        "whatsapp_requested",
+        {"item": "brochure"},
+    )
+
+    # 2. Location request
+    mock_api.record_call_action.reset_mock()
+    res_location = await wa_tool(item="Location")
+    assert "లొకేషన్" in res_location
+    mock_api.record_call_action.assert_called_with(
+        "call_wa_test",
+        "whatsapp_requested",
+        {"item": "location"},
+    )
+
+    # 3. Invalid item
+    mock_api.record_call_action.reset_mock()
+    res_invalid = await wa_tool(item="something_else")
+    assert "Invalid item" in res_invalid
+    mock_api.record_call_action.assert_not_called()
+
+
+
+@pytest.mark.asyncio
+async def test_site_visit_confirmation_follows_a_whatsapp_location_request(monkeypatch):
+    """After the caller asked for the location on WhatsApp, the booking confirmation says WhatsApp."""
+    monkeypatch.delenv("WHATSAPP_FOLLOWUP_ENABLED", raising=False)
+
+    async def book(ask_location_first: bool) -> str:
+        tools = create_call_tools("call_wa_book", AsyncMock(spec=ApiClient), now_fn=lambda: FIXED_NOW)
+        if ask_location_first:
+            await next(t for t in tools if t.info.name == "send_on_whatsapp")(item="location")
+        return await next(t for t in tools if t.info.name == "book_site_visit")(date="2026-10-02", time_slot="16:00")
+
+    asked = await book(ask_location_first=True)
+    assert "వాట్సాప్" in asked and "సేల్స్ టీమ్" not in asked
+
+    not_asked = await book(ask_location_first=False)
+    assert "సేల్స్ టీమ్" in not_asked

@@ -44,10 +44,10 @@ async function logEvent(callId: string, type: string, payload: Record<string, an
 }
 
 /**
- * Handles the start event of one Exotel Voicebot stream.
+ * Handles the start event of one Vobiz stream.
  *
- * Outbound (R6.3): the stream is linked to the call row whose provider_call_id equals the start
- * event's call_sid (the Call Sid returned by the connect API). Never linked by phone number.
+ * Outbound (R6.3): the stream is linked to its call row by our call id (stream parameter) or by the
+ * provider call id stored when the call was placed. Never linked by phone number.
  * If the flow marks the stream as outbound (custom parameter direction=outbound) and no row is
  * linked yet, a 404 STREAM_LINK_NOT_FOUND is returned so the stream server can retry briefly.
  *
@@ -59,8 +59,8 @@ export async function startStreamCall(input: StreamStartInput): Promise<StreamSt
   const params = input.custom_parameters || {};
 
   // --- Outbound link ---
-  // Twilio: our call id arrives as a <Parameter> (the stream server forwards parameters only after the
-  // per-call secret matched). Exotel: link by the Call Sid stored from the connect API response.
+  // Our call id arrives as a stream parameter (the stream server forwards parameters only after the
+  // per-call token matched); otherwise link by the provider call id stored when the call was placed.
   const paramCallId = (params.call_id || "").trim();
   if (paramCallId && UUID_PATTERN.test(paramCallId) && (params.direction || "").toLowerCase() === "outbound") {
     await query(
@@ -151,7 +151,7 @@ export async function startStreamCall(input: StreamStartInput): Promise<StreamSt
     leadId = newLead.rows[0].id;
   }
 
-  // Call row (re-used if Exotel reconnects the same call)
+  // Call row (re-used if the provider reconnects the same call)
   const existing = await query<{ id: string }>(
     `SELECT id FROM calls WHERE provider_call_id = $1 AND direction = 'inbound' LIMIT 1`,
     [input.call_sid]

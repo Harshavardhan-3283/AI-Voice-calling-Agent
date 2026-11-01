@@ -40,7 +40,7 @@ export interface DispatchAgent {
 export async function getDialBlockReason(): Promise<"provider_credit" | null> {
   if (await isProviderCreditBlocked()) {
     await logCreditErrorRateLimited(
-      "[Dialer] ERROR provider_credit: Exotel rejected a call for credit/payment. " +
+      "[Dialer] ERROR provider_credit: the provider rejected a call for credit/payment. " +
         "Dialing is paused. Top up the account, then clear the block " +
         "(POST /internal/telephony/credit-block/clear)."
     );
@@ -50,8 +50,8 @@ export async function getDialBlockReason(): Promise<"provider_credit" | null> {
 }
 
 /**
- * Resolves the configured provider. A ProviderConfigError (e.g. EXOTEL_CALLER_ID or
- * EXOTEL_FLOW_URL missing) is logged with its clear message and returned as null.
+ * Resolves the configured provider. A ProviderConfigError (e.g. VOBIZ_FROM_NUMBER or
+ * VOBIZ_AUTH_ID missing) is logged with its clear message and returned as null.
  */
 export function resolveProviderOrNull(): TelephonyProvider | null {
   try {
@@ -144,7 +144,7 @@ export async function dispatchOutboundCall(params: {
 }
 
 /**
- * A retry cannot fix this (e.g. Twilio trial: number not verified; Vobiz: destination barred): the call is
+ * A retry cannot fix this (e.g. Vobiz: destination barred): the call is
  * failed with the reason as outcome, the lead is blocked, no retry. Used by dispatch and status webhooks.
  */
 export async function recordPermanentFailure(p: {

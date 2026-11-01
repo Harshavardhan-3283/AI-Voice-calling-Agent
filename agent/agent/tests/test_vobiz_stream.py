@@ -1,7 +1,7 @@
 """Vobiz stream protocol, server routes and edge cases (Prompt 25 R2-R6, R10, R11).
 
 The DOC_* messages are copied from https://www.vobiz.ai/docs/xml/stream/stream-events (opened 2026-10-24).
-Server tests run a real ExotelStreamServer with fake STT/LLM/TTS and the Vobiz client of scripts/fake_vobiz.py.
+Server tests run a real CallStreamServer with fake STT/LLM/TTS and the Vobiz client of scripts/fake_vobiz.py.
 """
 
 import asyncio
@@ -21,21 +21,19 @@ from urllib.parse import urlencode
 import aiohttp
 import pytest
 import pytest_asyncio
-from agent.exotel_stream import audio_io
-from agent.exotel_stream.audio_io import ExotelAudioOutput
-from agent.exotel_stream.fakes import FakeApiClient
-from agent.exotel_stream.protocols import (
-    ExotelProtocol,
+from agent.call_stream import audio_io
+from agent.call_stream.audio_io import StreamAudioOutput
+from agent.call_stream.fakes import FakeApiClient
+from agent.call_stream.protocols import (
     NonceCache,
-    TwilioProtocol,
     VobizProtocol,
     compact_to_uuid,
     parse_vobiz_extra_headers,
     vobiz_signature_check,
     vobiz_stream_token,
 )
-from agent.exotel_stream.server import ExotelStreamServer
-from agent.exotel_stream.session import ExotelStreamSession
+from agent.call_stream.server import MAX_MESSAGE_SIZE, CallStreamServer
+from agent.call_stream.session import CallStreamSession
 from agent.scripts.fake_vobiz import VobizStreamOptions, VobizStreamRun, sign_headers
 
 TOKEN = "unit_vobiz_token"
@@ -183,9 +181,6 @@ def test_r3_outgoing_messages_have_the_documented_shape():
     assert json.loads(proto.clear_message("S1")) == {"event": "clearAudio", "streamId": "S1"}
     assert json.loads(proto.stop_message("S1") or "") == {"event": "stop", "streamId": "S1"}
     assert proto.chunk_bytes == 320 and proto.mark_timeout_after_playback is True
-    # Exotel and Twilio keep their behaviour: no stop message, timeout from the mark send
-    for other in (ExotelProtocol(), TwilioProtocol(auth_token="t")):
-        assert other.stop_message("S1") is None and other.mark_timeout_after_playback is False
 
 
 def test_signature_check_v3_v2_invalid_and_absent():
@@ -216,13 +211,9 @@ def test_nonce_cache_and_compact_uuid():
 @pytest.mark.asyncio
 async def test_r5_agent_end_sends_stop_before_closing():
     ws = FakeWS()
-    session = ExotelStreamSession(ws=ws, call_sid="c1", stream_sid="S1", protocol=VobizProtocol(auth_token=TOKEN), api_client=FakeApiClient())
+    session = CallStreamSession(ws=ws, call_sid="c1", stream_sid="S1", protocol=VobizProtocol(auth_token=TOKEN), api_client=FakeApiClient())
     await session._close_stream(code=1000)
     assert [json.loads(m)["event"] for m in ws.sent] == ["stop"] and ws.closed
-    ws2 = FakeWS()
-    s2 = ExotelStreamSession(ws=ws2, call_sid="c2", stream_sid="S2", protocol=TwilioProtocol(auth_token="t"), api_client=FakeApiClient())
-    await s2._close_stream(code=1000)
-    assert ws2.sent == [] and ws2.closed  # Twilio unchanged
 
 
 @pytest.mark.asyncio
@@ -240,14 +231,14 @@ async def test_r4_3_missing_played_stream_times_out_after_expected_end(monkeypat
     async def clear() -> None:
         sent.append(("clear", None))
 
-    out = ExotelAudioOutput(media, mark, clear, chunk_bytes=320, min_chunk_bytes=320, lead_ms=200, pad_fn=lambda c: c, mark_timeout_after_playback=True)
+    out = StreamAudioOutput(media, mark, clear, chunk_bytes=320, min_chunk_bytes=320, lead_ms=200, pad_fn=lambda c: c, mark_timeout_after_playback=True)
     finished = asyncio.Event()
     out.on_playback_finished = lambda **kw: finished.set()  # type: ignore[method-assign]
     t0 = time.monotonic()
     for _ in range(25):  # 0.5 s of audio
         out._out_queue.put_nowait(("chunk", b"\x00" * 320))
     out._out_queue.put_nowait(("mark", "utt-x"))
-    with caplog.at_level(logging.WARNING, logger="voice_agent.exotel_stream.audio_io"):
+    with caplog.at_level(logging.WARNING, logger="voice_agent.call_stream.audio_io"):
         await asyncio.wait_for(finished.wait(), timeout=3.0)
     elapsed = time.monotonic() - t0
     assert 0.75 <= elapsed < 1.5  # ~0.5 s playback + 0.3 s timeout (not 0.3 s from the mark send)
@@ -269,7 +260,7 @@ async def test_r4_1_played_stream_finishes_playback_before_timeout(monkeypatch):
     async def clear() -> None:
         pass
 
-    out = ExotelAudioOutput(media, mark, clear, chunk_bytes=320, min_chunk_bytes=320, pad_fn=lambda c: c, mark_timeout_after_playback=True)
+    out = StreamAudioOutput(media, mark, clear, chunk_bytes=320, min_chunk_bytes=320, pad_fn=lambda c: c, mark_timeout_after_playback=True)
     finished = asyncio.Event()
     out.on_playback_finished = lambda **kw: finished.set()  # type: ignore[method-assign]
     out._out_queue.put_nowait(("chunk", b"\x00" * 320))
@@ -302,7 +293,7 @@ async def server(monkeypatch):
     monkeypatch.setenv("VOBIZ_AUTH_TOKEN", TOKEN)
     monkeypatch.delenv("VOBIZ_REQUIRE_SIGNATURE", raising=False)
     api = RecordingApi()
-    srv = ExotelStreamServer(host="127.0.0.1", port=0, api_client=api, fake_providers=True)
+    srv = CallStreamServer(host="127.0.0.1", port=0, api_client=api, fake_providers=True)
     await srv.start()
     port = srv._site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
     base = f"http://127.0.0.1:{port}"
@@ -351,6 +342,31 @@ async def test_9_7_close_during_agent_speech_finalizes_once(server):
 
 
 @pytest.mark.asyncio
+async def test_9_3_at_capacity_the_caller_hears_an_apology_and_the_stream_closes_1000(server):
+    """MAX_CONCURRENT_CALLS reached: a short apology, then close 1000 (not 1013, which asks the carrier to retry)."""
+    server.max_concurrent_calls = 1
+    server.active_sessions["call_existing"] = MagicMock()
+    call_uuid = str(uuid.uuid4())
+    try:
+        r = await _run(server.test_base, call_uuid, max_seconds=15).run()
+        assert r.agent_bytes > 0 and r.close_code == 1000
+        assert call_uuid not in server.active_sessions
+    finally:
+        server.active_sessions.pop("call_existing", None)
+
+
+@pytest.mark.asyncio
+async def test_9_4_message_larger_than_256_kb_closes_1009(server):
+    assert MAX_MESSAGE_SIZE == 256 * 1024
+    async with aiohttp.ClientSession() as http:
+        async with http.ws_connect(f"{server.test_base}/vobiz/stream") as ws:
+            await ws.send_str('{"event": "media", "media": {"payload": "' + "A" * (MAX_MESSAGE_SIZE + 10) + '"}}')
+            msg = await asyncio.wait_for(ws.receive(), timeout=5.0)
+            assert msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING)
+            assert ws.close_code == 1009
+
+
+@pytest.mark.asyncio
 async def test_9_4_and_r6_bad_stream_token_closes_1008(server):
     r = await _run(server.test_base, str(uuid.uuid4()), params={"token": "0" * 32}, max_seconds=5).run()
     assert r.close_code == 1008 and r.agent_bytes == 0
@@ -365,7 +381,7 @@ async def test_9_8_media_before_start_is_ignored_with_warn(server, caplog):
     media["media"]["payload"] = ULAW_160
     start = json.loads(DOC_START)
     start["start"].update({"callId": call_uuid, "mediaFormat": {"encoding": "audio/x-mulaw", "sampleRate": 8000}})
-    with caplog.at_level(logging.WARNING, logger="voice_agent.exotel_stream.server"):
+    with caplog.at_level(logging.WARNING, logger="voice_agent.call_stream.server"):
         async with aiohttp.ClientSession() as http:
             ws = await http.ws_connect(f"{server.test_base}/vobiz/stream?{q}")
             await ws.send_json(media)
@@ -437,7 +453,7 @@ def _load(name: str, rel: str) -> Any:
         ({"VOBIZ_TEST_TO_NUMBER": "+919000000001", "DIAL_ALLOWLIST": "+919000000002", "TELEPHONY_PROVIDER": "vobiz_stream"}, False),
         ({"VOBIZ_TEST_TO_NUMBER": "+919000000001", "DIAL_ALLOWLIST": "+919000000001,+919000000002", "TELEPHONY_PROVIDER": "vobiz_stream"}, False),
         ({"VOBIZ_TEST_TO_NUMBER": "", "DIAL_ALLOWLIST": "+919000000001", "TELEPHONY_PROVIDER": "vobiz_stream"}, False),
-        ({"VOBIZ_TEST_TO_NUMBER": "+919000000001", "DIAL_ALLOWLIST": "+919000000001", "TELEPHONY_PROVIDER": "twilio_stream"}, False),
+        ({"VOBIZ_TEST_TO_NUMBER": "+919000000001", "DIAL_ALLOWLIST": "+919000000001", "TELEPHONY_PROVIDER": "mock"}, False),
     ],
 )
 def test_9_1_test_call_script_refuses(environ, ok):

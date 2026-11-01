@@ -7,7 +7,7 @@ chat completions endpoint (with reasoning OFF).
 
 import logging
 import os
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 from livekit.agents import llm, stt, tokenize, tts
@@ -130,26 +130,26 @@ class SarvamLLMProvider(LLMProvider):
         )
 
 
-DEFAULT_LANGUAGE_SPEAKERS_V3: dict[str, str] = {
-    "te-IN": "roopa",
-    "kn-IN": "kavitha",
-    "hi-IN": "shreya",
-    "ta-IN": "kavitha",
-    "en-IN": "amelia",
-    "mr-IN": "shreya",
-    "bn-IN": "roopa",
-    "ml-IN": "kavitha",
+# One voice per call language: (model, speaker). Each was synthesized on the Sarvam account on 2026-10-31.
+# v4-flash conversational personas where Sarvam has one for the language; Malayalam and Odia have none yet,
+# Tamil only narration/advertising ones, so those stay on v3. Telugu follows TTS_MODEL / TTS_VOICE (the
+# owner's choice by ear: bulbul:v3 kavitha). TTS_VOICE_<LANG> (e.g. TTS_VOICE_HI=ritu_hi_customer_warm)
+# overrides one language; a name with "_" is a v4-flash persona, any other a v3 speaker.
+LANGUAGE_VOICES: dict[str, tuple[str, str]] = {
+    "te-IN": ("bulbul:v3", "kavitha"),
+    "hi-IN": ("bulbul:v4-flash", "aparna_hi_customer"),
+    "kn-IN": ("bulbul:v4-flash", "chaitra_kn_conversation"),
+    "ta-IN": ("bulbul:v3", "ishita"),
+    "ml-IN": ("bulbul:v3", "pooja"),
+    "mr-IN": ("bulbul:v4-flash", "ishita_mr_conversational"),
+    "bn-IN": ("bulbul:v4-flash", "roopa_bn_conversational"),
+    "gu-IN": ("bulbul:v4-flash", "pooja_gu_conversational"),
+    "pa-IN": ("bulbul:v3", "roopa"),
+    "od-IN": ("bulbul:v3", "ritu"),
+    "en-IN": ("bulbul:v4-flash", "aparna_en_companion"),
 }
 
-DEFAULT_LANGUAGE_SPEAKERS_V4: dict[str, str] = {
-    "te-IN": "kavitha_te_conversation",
-    "kn-IN": "chaitra_kn_conversation",
-    "hi-IN": "ritu_hi_conversation",
-    "ta-IN": "gokul_ta_narration",
-    "en-IN": "simran_en_conversation",
-    "mr-IN": "ishita_mr_conversational",
-    "bn-IN": "arnab_bn_conversation",
-}
+V4_MODEL = "bulbul:v4-flash"
 
 INVALID_SPEAKER_NAMES = frozenset({
     "bulbul-v3",
@@ -162,33 +162,89 @@ INVALID_SPEAKER_NAMES = frozenset({
     "",
 })
 
+_LANGUAGE_NAMES = {
+    "telugu": "te-IN", "hindi": "hi-IN", "kannada": "kn-IN", "tamil": "ta-IN", "malayalam": "ml-IN",
+    "marathi": "mr-IN", "bengali": "bn-IN", "gujarati": "gu-IN", "punjabi": "pa-IN", "odia": "od-IN",
+    "oriya": "od-IN", "english": "en-IN",
+}
+
+
+def normalize_tts_language(language: Optional[str]) -> str:
+    """'hi-IN', 'Hindi (हिन्दी)', 'or-IN' -> Sarvam's code ('hi-IN', 'hi-IN', 'od-IN'); Telugu when unknown."""
+    raw = (language or "").strip().lower()
+    for name, code in _LANGUAGE_NAMES.items():
+        if raw.startswith(name):
+            return code
+    prefix = "od" if raw[:2] == "or" else raw[:2]
+    return next((code for code in LANGUAGE_VOICES if code[:2] == prefix), "te-IN")
+
+
+def _fit_telugu_voice(raw_voice: str, model: str) -> str:
+    """Maps a configured Telugu voice to one the model accepts (v3 names <-> v4 personas)."""
+    if "v4" in model:
+        if raw_voice in ("kavitha", "roopa"):
+            return "kavitha_te_conversation"
+        if raw_voice == "pooja":
+            return "pooja_te_conversation"
+        return raw_voice if "_te_" in raw_voice else "kavitha_te_conversation"
+    if raw_voice in ("kavitha_te_conversation", "kavitha_te_narration"):
+        return "kavitha"
+    if raw_voice in ("pooja_te_conversation", "roopa_te_conversational", "roopa_hi_companion"):
+        return "roopa"
+    return raw_voice if "_" not in raw_voice else "kavitha"
+
+
+def voice_for_language(language: Optional[str], telugu_voice: Optional[str] = None) -> tuple[str, str]:
+    """(model, speaker) for the call language. telugu_voice (the tenant's voice) applies to Telugu only:
+    it was chosen for Telugu, and a Telugu persona reading Hindi sounds foreign."""
+    lang = normalize_tts_language(language)
+    override = os.environ.get(f"TTS_VOICE_{lang[:2].upper()}", "").strip()
+    if override:
+        return (V4_MODEL if "_" in override else "bulbul:v3"), override
+    if lang == "te-IN":
+        model = os.environ.get("TTS_MODEL", "bulbul:v3")
+        raw = telugu_voice if telugu_voice and telugu_voice not in INVALID_SPEAKER_NAMES else None
+        raw = raw or os.environ.get("TTS_VOICE") or LANGUAGE_VOICES["te-IN"][1]
+        return model, _fit_telugu_voice(raw, model)
+    return LANGUAGE_VOICES[lang]
+
 
 def get_language_appropriate_speaker(
     language: str,
     current_speaker: Optional[str] = None,
     model: str = "bulbul:v3",
 ) -> str:
-    """Returns a natural, high-fidelity conversational speaker for the target language and model."""
-    is_v4 = "v4" in (model or "")
-    speaker_map = DEFAULT_LANGUAGE_SPEAKERS_V4 if is_v4 else DEFAULT_LANGUAGE_SPEAKERS_V3
-    norm_lang = "te-IN"
-    lang_lower = (language or "").lower()
-    for code in ("kn-IN", "hi-IN", "ta-IN", "en-IN", "mr-IN", "bn-IN", "ml-IN", "te-IN"):
-        if code.lower().startswith(lang_lower[:2]):
-            norm_lang = code
-            break
+    """Speaker for the language (kept for callers that only switch the speaker)."""
+    return voice_for_language(language)[1]
 
-    # If current speaker is valid and explicitly compatible, retain it
-    if current_speaker and current_speaker not in INVALID_SPEAKER_NAMES:
-        if not is_v4 and current_speaker in ("roopa", "kavitha", "priya", "shreya", "aditya"):
-            return current_speaker
-        if is_v4:
-            # Check if speaker matches language prefix
-            lang_prefix = norm_lang[:2].lower()
-            if f"_{lang_prefix}_" in current_speaker:
-                return current_speaker
 
-    return speaker_map.get(norm_lang, "roopa" if not is_v4 else "kavitha_te_conversation")
+def switch_tts_language(tts_instance: Any, language: str, telugu_voice: Optional[str] = None) -> bool:
+    """In-call language switch: language, model and speaker of a live Sarvam TTS. Returns True when
+    something changed. A model change drops the pooled WebSocket (its URL carries the model)."""
+    opts = getattr(tts_instance, "_opts", None)
+    if opts is None:
+        return False
+    lang = normalize_tts_language(language)
+    current_model = str(getattr(opts, "model", "") or "")
+    if current_model.startswith("bulbul:v3"):
+        # v3 speakers speak every language: keep the voice the caller already knows, change the language only
+        model, speaker = current_model, getattr(opts, "speaker", None)
+    else:
+        model, speaker = voice_for_language(lang, telugu_voice)  # v4 personas are tied to one language
+    changed = False
+    if getattr(opts, "target_language_code", None) != lang:
+        opts.target_language_code = lang
+        changed = True
+    if getattr(opts, "model", None) != model:
+        opts.model = model
+        pool = getattr(tts_instance, "_pool", None)
+        if pool is not None:
+            pool.invalidate()
+        changed = True
+    if getattr(opts, "speaker", None) != speaker:
+        opts.speaker = speaker
+        changed = True
+    return changed
 
 
 def validate_tts_pace(pace: float) -> float:
@@ -212,42 +268,9 @@ class SarvamTTSProvider(TTSProvider):
         temperature: Optional[float] = None,
         language: Optional[str] = None,
     ) -> tts.TTS:
-        selected_model = os.environ.get("TTS_MODEL", "bulbul:v3")
-        target_lang = language or os.environ.get("TTS_LANGUAGE", "te-IN")
+        target_lang = normalize_tts_language(language or os.environ.get("TTS_LANGUAGE", "te-IN"))
+        selected_model, selected_voice = voice_for_language(target_lang, telugu_voice=voice)
         is_v4 = "v4" in selected_model
-
-        # Determine appropriate speaker
-        if voice and voice not in INVALID_SPEAKER_NAMES:
-            raw_voice = voice
-        elif target_lang.startswith("te"):
-            raw_voice = os.environ.get("TTS_VOICE") or get_language_appropriate_speaker(target_lang, model=selected_model)
-        else:
-            raw_voice = get_language_appropriate_speaker(target_lang, model=selected_model)
-
-        if is_v4:
-            if raw_voice in ("kavitha", "roopa"):
-                selected_voice = "kavitha_te_conversation"
-            elif raw_voice == "pooja":
-                selected_voice = "pooja_te_conversation"
-            elif raw_voice:
-                selected_voice = raw_voice
-            else:
-                selected_voice = get_language_appropriate_speaker(target_lang, model=selected_model)
-        else:
-            if raw_voice in ("kavitha_te_conversation", "kavitha_te_narration"):
-                selected_voice = "kavitha"
-            elif raw_voice in ("pooja_te_conversation", "roopa_te_conversational", "roopa_hi_companion"):
-                selected_voice = "roopa"
-            elif raw_voice in ("chaitra_kn_conversation", "chetan_kn_conversation", "suchitra_kn_narration"):
-                selected_voice = "kavitha"
-            elif raw_voice in ("ritu_hi_conversation", "ritu_hi_customer", "aditya_hi_conversational", "simran_hi_conversation"):
-                selected_voice = "shreya"
-            elif raw_voice in ("simran_en_conversation", "dev_en_conversational", "amelia_en_conversational"):
-                selected_voice = "amelia"
-            elif raw_voice:
-                selected_voice = raw_voice
-            else:
-                selected_voice = get_language_appropriate_speaker(target_lang, model=selected_model)
 
         sr = sample_rate or int(os.environ.get("TTS_SAMPLE_RATE", "8000"))
         env_pace = float(os.environ.get("TTS_PACE", "1.0"))

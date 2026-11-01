@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -117,7 +118,7 @@ class FollowUpService:
             "whatsapp": {
                 "phone_number_id": row.whatsapp_phone_number_id,
                 "business_account_id": row.whatsapp_business_account_id,
-                "configured": bool(row.whatsapp_configured),
+                "configured": bool(whatsapp_service.is_configured()),
                 "access_token_masked": _mask_secret(secrets.get("whatsapp_access_token")),
                 "has_access_token": bool(secrets.get("whatsapp_access_token")),
             },
@@ -184,8 +185,8 @@ class FollowUpService:
             secrets[dest] = text
 
         row.secrets = secrets
-        # Each client sends from its own WhatsApp Business number; platform-wide env credentials are not used.
-        row.whatsapp_configured = self._client_whatsapp_ready(row)
+        # WhatsApp sends from the single platform number configured via platform environment credentials.
+        row.whatsapp_configured = bool(whatsapp_service.is_configured())
         if (row.sms_provider or "").upper() == "TWILIO":
             row.sms_configured = bool(secrets.get("twilio_account_sid") and secrets.get("twilio_auth_token"))
         else:
@@ -197,9 +198,9 @@ class FollowUpService:
         return row
 
     @staticmethod
-    def _client_whatsapp_ready(settings: FollowUpSettings) -> bool:
-        """The client connected its own WhatsApp Business number (phone number ID + access token)."""
-        return bool(settings.whatsapp_phone_number_id and (settings.secrets or {}).get("whatsapp_access_token"))
+    def _client_whatsapp_ready(settings: Optional[FollowUpSettings] = None) -> bool:
+        """WhatsApp readiness is determined by platform credentials."""
+        return bool(whatsapp_service.is_configured())
 
     def _channels_for(self, settings: FollowUpSettings) -> List[str]:
         pref = (settings.preferred_channel or "WHATSAPP").upper()
@@ -234,15 +235,17 @@ class FollowUpService:
         templates = settings.templates or DEFAULT_TEMPLATES
         key = {
             "INTERESTED": "interested_text",
+            "BROCHURE": "interested_text",
             "APPOINTMENT_BOOKED": "appointment_text",
             "SITE_VISIT": "site_visit_text",
+            "LOCATION": "site_visit_text",
             "TEST": "interested_text",
         }.get(rule_type, "interested_text")
         tpl = templates.get(key) or DEFAULT_TEMPLATES.get(key, "")
         brochure = settings.brochure_pdf_url or ""
         website = settings.website_url or ""
         maps = settings.maps_url or ""
-        if settings.site_visit_address and rule_type == "SITE_VISIT" and not maps:
+        if settings.site_visit_address and rule_type in ("SITE_VISIT", "LOCATION") and not maps:
             maps = f"https://maps.google.com/?q={settings.site_visit_address.replace(' ', '+')}"
         body = (
             tpl.replace("{{name}}", name)
@@ -253,18 +256,37 @@ class FollowUpService:
             .replace("{{maps}}", maps)
             .replace("{{website}}", website)
         )
-        send_pdf = rule_type in ("INTERESTED", "TEST") and bool(brochure)
+        send_pdf = rule_type in ("INTERESTED", "BROCHURE", "TEST") and bool(brochure)
         return body, "TEXT", send_pdf
 
-    def _wa_template_name(self, settings: FollowUpSettings, rule_type: str) -> Optional[str]:
-        templates = settings.templates or {}
-        key = {
-            "INTERESTED": "wa_template_interested",
-            "APPOINTMENT_BOOKED": "wa_template_appointment",
-            "SITE_VISIT": "wa_template_site_visit",
-            "TEST": "wa_template_interested",
-        }.get(rule_type)
-        name = templates.get(key) if key else None
+    def _wa_template_name(self, rule_type: str, settings: Optional[FollowUpSettings] = None) -> Optional[str]:
+        rule_u = (rule_type or "").upper()
+        name: Optional[str] = None
+        if rule_u in ("BROCHURE", "INTERESTED"):
+            name = os.getenv("WHATSAPP_TEMPLATE_BROCHURE")
+        elif rule_u == "LOCATION":
+            name = os.getenv("WHATSAPP_TEMPLATE_LOCATION")
+        elif rule_u in ("SITE_VISIT", "APPOINTMENT_BOOKED"):
+            name = os.getenv("WHATSAPP_TEMPLATE_SITE_VISIT") or os.getenv("WHATSAPP_TEMPLATE_LOCATION")
+        elif rule_u in ("TEST", "MANUAL"):
+            name = (
+                os.getenv("WHATSAPP_TEMPLATE_BROCHURE")
+                or os.getenv("WHATSAPP_TEMPLATE_LOCATION")
+                or os.getenv("WHATSAPP_TEMPLATE_SITE_VISIT")
+            )
+
+        if not name and settings and settings.templates:
+            key = {
+                "INTERESTED": "wa_template_interested",
+                "BROCHURE": "wa_template_interested",
+                "APPOINTMENT_BOOKED": "wa_template_appointment",
+                "SITE_VISIT": "wa_template_site_visit",
+                "LOCATION": "wa_template_site_visit",
+                "TEST": "wa_template_interested",
+                "MANUAL": "wa_template_interested",
+            }.get(rule_u)
+            name = settings.templates.get(key) if key else None
+
         return str(name).strip() if name else None
 
     async def _send_channel(
@@ -328,16 +350,28 @@ class FollowUpService:
         result: Dict[str, Any] = {"success": False, "status": "FAILED", "error": "Unknown channel"}
 
         try:
-            if channel == "WHATSAPP" and not self._client_whatsapp_ready(settings):
+            if channel == "WHATSAPP" and not whatsapp_service.is_configured():
                 result = {
                     "success": False,
                     "status": "FAILED",
-                    "error": "Connect your WhatsApp Business number (phone number ID and access token) in Settings first.",
+                    "error": "WhatsApp Cloud API not configured on platform (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN).",
                 }
             elif channel == "WHATSAPP":
-                token = secrets.get("whatsapp_access_token")
-                pnid = settings.whatsapp_phone_number_id
-                tpl = self._wa_template_name(settings, rule_type)
+                tpl = self._wa_template_name(rule_type, settings)
+                lang = os.getenv("WHATSAPP_TEMPLATE_LANGUAGE") or str((settings.templates or {}).get("wa_template_language") or "en")
+
+                rule_u = (rule_type or "").upper()
+                link_url = ""
+                if rule_u in ("BROCHURE", "INTERESTED"):
+                    link_url = settings.brochure_pdf_url or settings.website_url or ""
+                elif rule_u in ("LOCATION", "SITE_VISIT", "APPOINTMENT_BOOKED"):
+                    link_url = settings.maps_url or (
+                        f"https://maps.google.com/?q={settings.site_visit_address.replace(' ', '+')}"
+                        if settings.site_visit_address else ""
+                    ) or settings.site_visit_address or ""
+                elif rule_u in ("TEST", "MANUAL"):
+                    link_url = settings.brochure_pdf_url or settings.maps_url or settings.website_url or ""
+
                 result = await whatsapp_service.send_post_call_whatsapp(
                     to_phone=to_phone,
                     customer_name=name,
@@ -347,12 +381,13 @@ class FollowUpService:
                     brochure_url=settings.brochure_pdf_url or "",
                     location_url=settings.maps_url or "",
                     website_url=settings.website_url or "",
+                    link_url=link_url,
                     custom_body=body,
-                    phone_number_id=pnid,
-                    access_token=token,
+                    phone_number_id=None,
+                    access_token=None,
                     send_pdf=send_pdf and not tpl,
                     template_name=tpl,
-                    template_language=str((settings.templates or {}).get("wa_template_language") or "en"),
+                    template_language=lang,
                 )
                 msg.provider = "WHATSAPP_CLOUD"
                 if result.get("document_result") and result["document_result"].get("success"):
@@ -446,7 +481,7 @@ class FollowUpService:
                 if channel == "WHATSAPP" and not whatsapp_enabled(org):
                     results.append({"channel": channel, "skipped": True, "reason": "WhatsApp not in plan"})
                     continue
-                if channel == "WHATSAPP" and not self._client_whatsapp_ready(settings):
+                if channel == "WHATSAPP" and not whatsapp_service.is_configured():
                     results.append({"channel": channel, "skipped": True, "reason": "WhatsApp not configured"})
                     continue
                 if channel == "SMS" and not settings.sms_configured:
@@ -513,6 +548,10 @@ class FollowUpService:
         if channel not in ("WHATSAPP", "SMS", "BOTH"):
             return {"success": False, "error": "channel must be WHATSAPP, SMS, or BOTH"}
 
+        from app.services.platform_permissions import whatsapp_enabled
+        if channel in ("WHATSAPP", "BOTH") and not whatsapp_enabled(org):
+            return {"success": False, "error": "WhatsApp is not included in your organization's plan."}
+
         channels = ["WHATSAPP", "SMS"] if channel == "BOTH" else [channel]
         out = []
         for ch in channels:
@@ -549,49 +588,118 @@ class FollowUpService:
     async def process_voice_call_completion(self, db: Session, call: Any, detail: Dict[str, Any]) -> Dict[str, Any]:
         """Post-call follow-up for a finished voice-platform call, from its final call detail.
 
-        The voice platform reports outcome "conversation_complete", so the rule comes from
-        what happened on the call: a booking, a hot/warm lead score or a callback request.
+        Sends the items requested during the call (brochure, location) or site visit location.
         """
-        from app.models.models import Application
-
         if str(detail.get("status") or "").lower() != "completed":
             return {"skipped": True, "reason": "Call not completed"}
         if detail.get("dnc_requested"):
             return {"skipped": True, "reason": "Caller asked not to be contacted"}
 
         booking = detail.get("booking") if isinstance(detail.get("booking"), dict) else None
-        score = str(((detail.get("lead") or {}).get("score")) or "").upper()
-        if booking:
-            outcome = "APPOINTMENT_BOOKED"
-        elif score in ("HOT", "WARM") or detail.get("callback"):
-            outcome = "INTERESTED"
-        else:
-            return {"skipped": True, "reason": "No booking or interest on the call"}
+        raw_requests = detail.get("whatsapp_requests") or []
+        requested_items = [str(it).lower().strip() for it in raw_requests if it]
+
+        # Default rule: keep "site visit booked → location" and drop the automatic brochure for HOT leads
+        if booking and "location" not in requested_items:
+            requested_items.append("location")
+
+        if not requested_items:
+            return {"skipped": True, "reason": "No follow-up requested on the call"}
 
         lead = db.query(Lead).filter(Lead.id == call.lead_id).first() if call.lead_id else None
         if not lead:
             return {"skipped": True, "reason": "Call has no lead"}
-        form = (
-            db.query(Application).filter(Application.id == call.form_submission_id).first()
-            if call.form_submission_id else None
-        )
-        target_goal = ((form.form_data or {}).get("target_goal") if form else None) or "Book Site Visit"
+
+        if not lead.phone or not normalize_e164(lead.phone):
+            return {"skipped": True, "reason": "Invalid phone number"}
+
+        org = db.query(Organization).filter(Organization.id == call.organization_id).first()
+        if not org:
+            return {"skipped": True, "reason": "Organization not found"}
+
+        settings = self.get_or_create_settings(db, call.organization_id)
+        if not settings.enabled:
+            return {"skipped": True, "reason": "Follow-up disabled for this client"}
+
+        from app.services.platform_permissions import whatsapp_enabled
+        if not whatsapp_enabled(org):
+            return {
+                "skipped": True,
+                "reason": "WhatsApp not in plan",
+                "results": [{"channel": "WHATSAPP", "skipped": True, "reason": "WhatsApp not in plan"}],
+            }
+
+        if not whatsapp_service.is_configured():
+            return {
+                "skipped": True,
+                "reason": "WhatsApp not configured",
+                "results": [{"channel": "WHATSAPP", "skipped": True, "reason": "WhatsApp not configured"}],
+            }
+
+        if settings.require_messaging_consent and not lead_has_messaging_consent(lead, require_explicit=True):
+            return {"skipped": True, "reason": "Lead messaging consent missing"}
+
         appointment_time = None
         if booking:
             appointment_time = str(booking.get("datetime") or booking.get("scheduled_at") or "") or None
 
-        return await self.process_call_completion(
-            db,
-            organization_id=call.organization_id,
-            call_session_id=call.id,
-            lead_id=lead.id,
-            outcome=outcome,
-            to_phone=lead.phone,
-            customer_name=lead.name,
-            requirement=lead.requirement,
-            appointment_time=appointment_time,
-            target_goal=target_goal,
-        )
+        items_to_send: List[str] = []
+        for it in requested_items:
+            if it not in items_to_send:
+                items_to_send.append(it)
+
+        results: List[Dict[str, Any]] = []
+        for item in items_to_send:
+            if item == "brochure":
+                brochure_link = (settings.brochure_pdf_url or settings.website_url or "").strip()
+                if not brochure_link:
+                    logger.info("[FollowUp] Skipping brochure follow-up for org %s (call %s): no brochure or website link configured", call.organization_id, call.id)
+                    results.append({"item": "brochure", "skipped": True, "reason": "No brochure link configured"})
+                    continue
+                rule_type = "BROCHURE"
+            elif item == "location":
+                location_link = (
+                    settings.maps_url
+                    or (f"https://maps.google.com/?q={settings.site_visit_address.replace(' ', '+')}" if settings.site_visit_address else "")
+                    or settings.site_visit_address
+                    or ""
+                ).strip()
+                if not location_link:
+                    logger.info("[FollowUp] Skipping location follow-up for org %s (call %s): no maps link or site visit address configured", call.organization_id, call.id)
+                    results.append({"item": "location", "skipped": True, "reason": "No location link configured"})
+                    continue
+                rule_type = "LOCATION"
+            else:
+                continue
+
+            idem = f"{call.organization_id}:{call.id}:{rule_type}:WHATSAPP"
+            msg = await self._send_channel(
+                db,
+                settings=settings,
+                org=org,
+                channel="WHATSAPP",
+                rule_type=rule_type,
+                to_phone=lead.phone,
+                name=lead.name,
+                requirement=lead.requirement or "",
+                appointment_time=appointment_time,
+                call_session_id=call.id,
+                lead_id=lead.id,
+                idempotency_key=idem,
+            )
+            results.append(
+                {
+                    "item": item,
+                    "channel": "WHATSAPP",
+                    "message_id": msg.id,
+                    "status": msg.status,
+                    "provider_message_id": msg.provider_message_id,
+                    "error": msg.error_detail,
+                    "idempotent": msg.attempt_count == 1 and msg.status != "QUEUED",
+                }
+            )
+
+        return {"skipped": False, "results": results}
 
     def list_messages(
         self,

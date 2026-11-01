@@ -221,3 +221,14 @@ def test_multilingual_normalization_preservation():
     te_res = normalize_text("మా వద్ద 2BHK ఫ్లాట్లు 95 lakhs లో ఉన్నాయి")
     assert "టూ బీహెచ్కే" in te_res
     assert "తొంభై ఐదు లక్షలు" in te_res
+
+
+def test_place_names_are_spoken_in_telugu_script():
+    """The TTS reads Latin place names with English sounds; they must reach it in Telugu script."""
+    out = normalize_text("Kokapet లో ఉన్న మా ప్రాజెక్ట్, Hyderabad దగ్గర")
+    assert "కోకాపేట్" in out and "హైదరాబాద్" in out
+    assert "Kokapet" not in out and "Hyderabad" not in out
+    # A Telugu suffix glued to the English name, as the agent writes it
+    assert normalize_text("నేను Vijayawadaలో ఉంటానండి") == "నేను విజయవాడలో ఉంటానండి"
+    # Not inside other English words
+    assert "book" in normalize_text("book ఇవ్వండి")

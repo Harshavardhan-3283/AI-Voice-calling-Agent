@@ -37,7 +37,7 @@ Start the voice platform with `scripts/run-local.sh`. Start the CRM backend from
 
 ## Owner real-call checklist
 
-Do not use this checklist until the owner has opened both public tunnels and deliberately configured Twilio. Set `VOICE_PLATFORM_ENABLED=true` in the CRM backend and `RECORD_CALLS=true` in the voice platform. Log in to the CRM, use the allowlisted owner number, check consent, place the call, answer it, and verify queued/ringing/in-progress/completed status, both transcript speakers, the booking/outcome, and the stereo recording. Check only redacted application logs for the CRM call id and voice call id.
+Do not use this checklist until the owner has opened both public tunnels and configured Vobiz (`TELEPHONY_PROVIDER=vobiz_stream`). Set `VOICE_PLATFORM_ENABLED=true` in the CRM backend and `RECORD_CALLS=true` in the voice platform. Log in to the CRM, use the allowlisted owner number, check consent, place the call, answer it, and verify queued/ringing/in-progress/completed status, both transcript speakers, the booking/outcome, and the stereo recording. Check only redacted application logs for the CRM call id and voice call id.
 
 ## Privacy and limits
 

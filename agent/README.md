@@ -31,12 +31,12 @@ Inside `agent/` (all commands in this README run from here unless noted):
 │   └── eslint.config.mjs
 ├── agent/                    # Python 3.11 Voice Worker (LiveKit Agents, Sarvam STT/LLM/TTS)
 │   ├── main.py
-│   ├── exotel_stream/        # Telephony stream server (Exotel / Twilio / Vobiz)
+│   ├── call_stream/          # Call stream server (Vobiz WebSocket stream)
 │   ├── pyproject.toml
 │   └── requirements.txt
 ├── scripts/                  # start-all.sh, run-local.sh, run-crm.sh, sims, live checks, DB backup
 └── docs/
-    ├── telephony/            # Exotel, Twilio, Vobiz, first live call
+    ├── telephony/            # Vobiz stream protocol and test-call runbook
     ├── crm/                  # CRM integration, lead intake, business profile, analysis/
     └── ops/                  # Database & R2, compliance, remaining work
 ```
@@ -171,7 +171,7 @@ Share only tracked files (for example, from the repo root: `git archive --format
 - **Windows:** all scripts (`scripts/*.sh`, `../database/**/*.sh`) are bash and use `.venv/bin/python`. Run the project inside WSL2 (Ubuntu), with Docker Desktop using the WSL backend. PowerShell will not work.
 - **Install:** Node 20+, Python 3.11, Docker. Then `cd api && npm install`, and create `agent/.venv` and install `agent/requirements.txt` (see Quickstart).
 - **Database starts empty:** `docker compose -f infra/docker-compose.yml up -d`, then `cd api && npm run migrate && npm run seed`. Leads, business profiles and call history from another machine are not copied over.
-- **Exotel:** the Exotel flow points at one public stream URL (`PUBLIC_STREAM_URL`, `EXOTEL_FLOW_URL`). On a new machine, start a tunnel (`scripts/start-tunnels.sh`), update those values in `.env`, and update the Exotel dashboard. Only one machine can receive Exotel calls at a time.
+- **Vobiz:** calls reach this machine through public URLs (`PUBLIC_API_URL`, `PUBLIC_STREAM_URL`). On a new machine, start the tunnels (`scripts/start-tunnels.sh`), update those values in `.env` and the Vobiz application URLs, then restart. Only one machine can receive Vobiz calls at a time.
 - **CRM ↔ voice platform:** both sides must agree on these values (the CRM part works only after the `config.py` fix above):
 
   | CRM backend `.env` | This project's `.env` |

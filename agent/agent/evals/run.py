@@ -140,7 +140,7 @@ def build_test_context(scenario_id: Optional[str] = None) -> Dict[str, Any]:
             ],
             "greeting_templates": {
                 "website": (
-                    "నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name}, ఏఐ అసిస్టెంట్ని. "
+                    "నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
                     "మీరు {project_name} గురించి వెబ్సైట్లో ఎంక్వైరీ చేశారు కదా, రెండు నిమిషాలు మాట్లాడొచ్చా అండి?"
                 )
             },
@@ -164,7 +164,7 @@ def build_test_context(scenario_id: Optional[str] = None) -> Dict[str, Any]:
         ],
         "greeting_templates": {
             "website": (
-                "నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name}, ఏఐ అసిస్టెంట్ని. "
+                "నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
                 "మీరు {project_name} గురించి వెబ్సైట్లో ఎంక్వైరీ చేశారు కదా, రెండు నిమిషాలు మాట్లాడొచ్చా అండి?"
             )
         },

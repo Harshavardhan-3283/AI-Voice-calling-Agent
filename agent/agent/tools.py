@@ -20,12 +20,25 @@ from .lead_scoring import check_caller_evidence, validate_profile_field_and_valu
 logger = logging.getLogger("voice_agent.tools")
 
 
-def get_site_visit_confirmation_line() -> str:
-    """Returns the site visit confirmation line based on WHATSAPP_FOLLOWUP_ENABLED env var."""
+def get_site_visit_confirmation_line(location_requested_on_whatsapp: bool = False, telugu: bool = True) -> str:
+    """Returns the site visit confirmation line (Telugu, or English for any other call language).
+
+    WhatsApp when the caller already asked for the location on WhatsApp in this call
+    (send_on_whatsapp), or when WHATSAPP_FOLLOWUP_ENABLED is set; otherwise the sales team.
+    """
     val = os.environ.get("WHATSAPP_FOLLOWUP_ENABLED", "").lower().strip()
-    if val in ("true", "1", "yes"):
-        return "లొకేషన్ వివరాలు మీ వాట్సాప్‌కి పంపుతాము."
-    return "లొకేషన్ వివరాలను సేల్స్ టీమ్ మీకు చెబుతారు అండి."
+    if location_requested_on_whatsapp or val in ("true", "1", "yes"):
+        return "లొకేషన్ వివరాలు మీ వాట్సాప్‌కి పంపుతాము." if telugu else "We will send the location details to your WhatsApp."
+    return "లొకేషన్ వివరాలను సేల్స్ టీమ్ మీకు చెబుతారు అండి." if telugu else "Our sales team will share the location details with you."
+
+
+def say_in_call_language(english_line: str) -> str:
+    """Tool result for a call that is not in Telugu: the model says the line in the call's language.
+    (A Telugu sentence quoted in a tool result is repeated word for word, even in an English call.)"""
+    return (
+        f"Now tell the customer in ONE short sentence, in the language of this conversation "
+        f"(never Telugu unless the customer speaks Telugu): '{english_line}'"
+    )
 
 
 def normalize_done_text(text: str) -> str:
@@ -319,15 +332,19 @@ class CallToolsContext:
         on_tool_started: Optional[Callable[[str], Any]] = None,
         visit_hours: Tuple[str, str] = ("10:00", "18:00"),
         now_fn: Optional[Callable[[], datetime]] = None,
+        language_fn: Optional[Callable[[], str]] = None,
     ):
         self.call_id = call_id
         self.api_client = api_client
+        # The language the agent is speaking now; tool results quote Telugu lines only in Telugu calls
+        self.language_fn = language_fn or (lambda: "te-IN")
         self.on_end_call_requested = on_end_call_requested
         self.on_tool_started = on_tool_started
         self.visit_hours = visit_hours
         self.now_fn = now_fn or (lambda: datetime.now(ZoneInfo("Asia/Kolkata")))
 
         self.tools_called_in_turn: List[str] = []
+        self.whatsapp_items_requested: set[str] = set()  # for the whole call: brochure / location
         self.last_caller_text: str = ""
         self.caller_said_done: bool = False
         self.terminal_flow_active: bool = False
@@ -351,6 +368,12 @@ class CallToolsContext:
             "time": None,
             "datetime": None,
         }
+
+    def is_telugu(self) -> bool:
+        try:
+            return str(self.language_fn() or "te-IN").lower().startswith("te")
+        except Exception:  # noqa: BLE001
+            return True
 
     def get_tool_summary_state(self) -> Dict[str, Any]:
         """Returns the real state of booked visit, callback, and lead profile."""
@@ -392,6 +415,7 @@ def create_call_tools(
     on_tool_started: Optional[Callable[[str], Any]] = None,
     visit_hours: Tuple[str, str] = ("10:00", "18:00"),
     now_fn: Optional[Callable[[], datetime]] = None,
+    language_fn: Optional[Callable[[], str]] = None,
 ) -> ToolList:
     """Creates closure-bound function tools for a specific call.
 
@@ -403,6 +427,7 @@ def create_call_tools(
                          (book_site_visit, request_callback) to speak 'ఒక్క నిమిషం అండి.'
         visit_hours: Tuple of (start_time, end_time) in HH:MM format.
         now_fn: Optional callable returning current datetime (for testing).
+        language_fn: Optional callable returning the language the agent is speaking now.
 
     Returns:
         ToolList of decorated LiveKit FunctionTool instances.
@@ -414,6 +439,7 @@ def create_call_tools(
         on_tool_started=on_tool_started,
         visit_hours=visit_hours,
         now_fn=now_fn,
+        language_fn=language_fn,
     )
 
     async def _notify_tool_started(tool_name: str) -> None:
@@ -427,7 +453,8 @@ def create_call_tools(
 
     @function_tool
     async def book_site_visit(date: str, time_slot: str = "", time: str = "") -> str:
-        """Book a site visit for the customer to inspect model apartments in Tellapur.
+        """Book the visit or appointment the customer agreed to: a site visit, a demo class, a doctor
+        appointment or a sample collection, as the business in the call facts offers.
 
         Args:
             date: Booking date in YYYY-MM-DD format (resolve relative dates using today's date).
@@ -494,11 +521,24 @@ def create_call_tools(
                 "datetime": iso_dt,
             },
         )
-        confirmation_line = get_site_visit_confirmation_line()
+        location_on_whatsapp = "location" in ctx.whatsapp_items_requested
+        if not ctx.is_telugu():
+            return (
+                f"Site visit booked for {date} {time_display}. "
+                + say_in_call_language(
+                    f"Done, your site visit is confirmed for {date} at {time_display}. "
+                    + get_site_visit_confirmation_line(location_on_whatsapp, telugu=False)
+                )
+                + " If this booking is not a site visit (a doctor appointment, a demo class, a sample "
+                "collection), say that instead and leave out the location sentence. Do not end the call yet."
+            )
+        confirmation_line = get_site_visit_confirmation_line(location_on_whatsapp)
         return (
             f"సైట్ విజిట్ {date} {time_display}కి విజయవంతంగా బుక్ చేయబడింది. "
             f"మీరు ఇప్పుడు తప్పనిసరిగా కస్టమర్‌కి ఒక్క వాక్యంలో ఈ సమయాన్ని ధృవీకరించాలి: "
             f"'సరే అండి, మీ సైట్ విజిట్ కన్ఫర్మ్ చేశాము. {confirmation_line}' "
+            f"(ఇది సైట్ విజిట్ కాకుండా డాక్టర్ అపాయింట్‌మెంట్, డెమో క్లాస్ లేదా శాంపిల్ కలెక్షన్ అయితే ఆ మాటే వాడండి, "
+            f"లొకేషన్ వాక్యం వదిలేయండి.) "
             f"వెంటనే కాల్ ముగించవద్దు."
         )
 
@@ -549,6 +589,12 @@ def create_call_tools(
                 "requested_for": iso_cb,
             },
         )
+        if not ctx.is_telugu():
+            return (
+                "Callback time noted. "
+                + say_in_call_language(f"Okay, our sales team will call you on {formatted_date} at {formatted_time}.")
+                + " Then say goodbye."
+            )
         return (
             f"కాల్ బ్యాక్ సమయం నోట్ చేయబడింది. కస్టమర్‌కి ఒక్క వాక్యంలో "
             f"'సరే అండి, {formatted_date} {formatted_time} గంటలకి మా సేల్స్ టీమ్ మీకు కాల్ చేస్తుంది.' "
@@ -698,6 +744,42 @@ def create_call_tools(
         )
         return f"Lead profile updated: {clean_field}={parsed_val}"
 
+    @function_tool
+    async def send_on_whatsapp(item: str) -> str:
+        """Send brochure or project location to caller on WhatsApp after the call finishes.
+
+        Args:
+            item: What to send on WhatsApp: 'brochure' or 'location'.
+        """
+        clean_item = (item or "").strip().lower()
+        if clean_item not in ("brochure", "location"):
+            logger.warning("[Tool: send_on_whatsapp] Invalid item: %s", item)
+            return "Invalid item. Please specify 'brochure' or 'location'."
+
+        logger.info("[Tool: send_on_whatsapp] WhatsApp request for call %s: %s", call_id, clean_item)
+        ctx.tools_called_in_turn.append("send_on_whatsapp")
+        ctx.whatsapp_items_requested.add(clean_item)
+        await api_client.record_call_action(
+            call_id,
+            "whatsapp_requested",
+            {"item": clean_item},
+        )
+        if not ctx.is_telugu():
+            what = "the brochure" if clean_item == "brochure" else "the location details"
+            return f"WhatsApp request for {clean_item} noted. " + say_in_call_language(
+                f"Sure, we will send {what} to your WhatsApp right after this call."
+            )
+        if clean_item == "brochure":
+            return (
+                "బ్రోచర్ వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. "
+                "కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే బ్రోచర్ మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి."
+            )
+        else:
+            return (
+                "లొకేషన్ వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. "
+                "కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే లొకేషన్ వివరాలు మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి."
+            )
+
     tools = [
         book_site_visit,
         request_callback,
@@ -705,5 +787,6 @@ def create_call_tools(
         add_to_dnc,
         end_call,
         update_lead_profile,
+        send_on_whatsapp,
     ]
     return ToolList(tools, ctx)

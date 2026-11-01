@@ -7,7 +7,6 @@ import callsRouter from "./routes/calls";
 import internalRouter from "./routes/internal";
 import dncRouter from "./routes/dnc";
 import crmRouter from "./routes/crm";
-import twilioRouter from "./routes/twilio";
 import vobizRouter from "./routes/vobiz";
 import serviceRouter from "./routes/service";
 import { errorHandler } from "./middleware/errorHandler";
@@ -27,7 +26,6 @@ app.use(express.text({ type: ["text/csv", "text/plain"] }));
 
 // Mount Routes
 app.use("/health", healthRouter);
-app.use("/webhooks/twilio", twilioRouter);
 app.use("/webhooks/vobiz", vobizRouter);
 app.use("/webhooks", webhooksRouter);
 app.use("/leads", leadsRouter);

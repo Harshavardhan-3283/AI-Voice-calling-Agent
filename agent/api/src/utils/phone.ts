@@ -68,7 +68,7 @@ export function validateIndianPhone(input: string): PhoneValidationResult {
 }
 
 /**
- * Normalizes any phone number Exotel may send (mobile, landline ExoPhone with STD code,
+ * Normalizes any phone number a provider may send (mobile, landline with STD code,
  * or E.164) into E.164. Indian numbers without a country code get +91.
  * Returns null when the input cannot be a valid E.164 number.
  */

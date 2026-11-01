@@ -34,7 +34,7 @@ export async function saveTrainingConcept(
     concept,
   });
 
-  const greetingTemplates = buildDynamicGreetingTemplates(companyName, projectName, agentName);
+  const greetingTemplates = buildDynamicGreetingTemplates(companyName, projectName);
 
   // 2. Update tenant name
   await query("UPDATE tenants SET name = $1 WHERE id = $2", [companyName, tenantId]);

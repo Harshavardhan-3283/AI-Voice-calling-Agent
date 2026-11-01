@@ -12,12 +12,18 @@ import os
 import time
 from typing import Awaitable, Callable, Optional
 
+try:
+    from agent.spoken_lines import SILENCE_CHECK_INSTRUCTION, SILENCE_GOODBYE_INSTRUCTION, TIME_UP_INSTRUCTION
+except ImportError:
+    from spoken_lines import SILENCE_CHECK_INSTRUCTION, SILENCE_GOODBYE_INSTRUCTION, TIME_UP_INSTRUCTION
+
 logger = logging.getLogger("voice_agent.safety")
 
 SILENCE_TIMEOUT_SECONDS = float(os.environ.get("SILENCE_TIMEOUT_SECONDS", "8.0"))
-SILENCE_PROMPT_TEXT = "హలో అండి, వినిపిస్తుందా?"
-SILENCE_FAREWELL_TEXT = "మీ నుంచి స్పందన లేనందున కాల్ ముగిస్తున్నాము. ధన్యవాదాలు అండి."
-MAX_CALL_FAREWELL_TEXT = "మా సమయం పూర్తయింది అండి, ధన్యవాదాలు. మీకు మరిన్ని వివరాలు వాట్సాప్‌లో పంపుతాము."
+# Instructions, not sentences: say_fnc asks the LLM to say it in the call's language (no fixed lines)
+SILENCE_PROMPT_TEXT = SILENCE_CHECK_INSTRUCTION
+SILENCE_FAREWELL_TEXT = SILENCE_GOODBYE_INSTRUCTION
+MAX_CALL_FAREWELL_TEXT = TIME_UP_INSTRUCTION
 
 VOICEMAIL_PATTERNS = [
     # English IVR / Voicemail / Answering machine

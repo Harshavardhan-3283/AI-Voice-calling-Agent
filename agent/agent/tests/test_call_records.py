@@ -12,14 +12,11 @@ from unittest.mock import AsyncMock, MagicMock
 import numpy as np
 import pytest
 from agent.api_client import ApiClient
-from agent.exotel_stream import recorder as recorder_mod
-from agent.exotel_stream.recorder import AGENT, BYTES_PER_SECOND, CUSTOMER, CallRecorder
-from agent.exotel_stream.session import (
-    RECORDING_NOTICE_TEXT,
-    ExotelStreamSession,
-    insert_recording_notice,
-)
-from agent.exotel_stream.transcript_writer import TranscriptWriter
+from agent.call_stream import recorder as recorder_mod
+from agent.call_stream.fakes import FAKE_RECORDING_NOTICE, ScriptedFakeLLM
+from agent.call_stream.recorder import AGENT, BYTES_PER_SECOND, CUSTOMER, CallRecorder
+from agent.call_stream.session import CallStreamSession
+from agent.call_stream.transcript_writer import TranscriptWriter
 from agent.main import get_greeting_text
 from livekit import rtc
 from livekit.agents import tts
@@ -172,27 +169,27 @@ def test_recordings_dir_defaults_to_repo_root(monkeypatch: pytest.MonkeyPatch) -
 
 
 # ---------------------------------------------------------------------------
-# 2.7: recording notice placement
+# 2.7: recording notice: the LLM says it in the greeting (asked by the greeting instruction)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("source", ["website", "inbound", "callback", "facebook", ""])
-def test_recording_notice_right_after_ai_disclosure(source: str) -> None:
+def test_greeting_instruction_asks_for_the_notice_only_when_recording(source: str) -> None:
+    from agent.main import split_greeting_text
+    from agent.spoken_lines import greeting_instruction, opening_note
+
     ctx = {"lead_source": source, "lead_name": "రవి", "direction": "inbound" if source == "inbound" else "outbound"}
-    greeting = get_greeting_text(ctx)
-    with_notice = insert_recording_notice(greeting)
-    disclosure_end = with_notice.index("అసిస్టెంట్ని.") + len("అసిస్టెంట్ని.")
-    assert with_notice[disclosure_end:].lstrip().startswith(RECORDING_NOTICE_TEXT)
-    assert with_notice.replace(" " + RECORDING_NOTICE_TEXT, "", 1) == greeting
-    # The AI disclosure is still in the first sentence(s), before the notice
-    assert with_notice.index("ఏఐ అసిస్టెంట్ని") < with_notice.index(RECORDING_NOTICE_TEXT)
-
-
-def test_recording_notice_for_custom_template() -> None:
-    assert insert_recording_notice("Hello, I am an AI assistant. How are you?") == (
-        f"Hello, I am an AI assistant. {RECORDING_NOTICE_TEXT} How are you?"
-    )
-    assert insert_recording_notice("no sentence end") == f"no sentence end {RECORDING_NOTICE_TEXT}"
+    opener, intro = split_greeting_text(get_greeting_text(ctx), ctx)
+    recorded = greeting_instruction(opener, asks_for_lead=bool(intro), recorded=True)
+    assert opener in recorded
+    if intro:
+        # The name check comes first; the notice follows the introduction (system prompt opening note)
+        assert "recorded" not in recorded
+        assert "recorded for quality" in opening_note(intro, recorded=True)
+        assert "recorded" not in opening_note(intro, recorded=False)
+    else:
+        assert "recorded for quality" in recorded
+        assert "recorded" not in greeting_instruction(opener, asks_for_lead=False, recorded=False)
 
 
 # ---------------------------------------------------------------------------
@@ -237,7 +234,7 @@ async def test_transcript_writer_queue_full_drops_oldest(caplog: pytest.LogCaptu
     w = TranscriptWriter("call-full", api, t0_wall=0.0, max_queue=3, batch_size=1)
     w.add_turn("agent", "t1")
     await asyncio.sleep(0.01)  # t1 is in flight
-    with caplog.at_level(logging.WARNING, logger="voice_agent.exotel_stream.transcript"):
+    with caplog.at_level(logging.WARNING, logger="voice_agent.call_stream.transcript"):
         for i in range(2, 7):
             w.add_turn("customer", f"t{i}")
     assert w.dropped == 2
@@ -254,7 +251,7 @@ async def test_transcript_write_failure_warns_and_continues(caplog: pytest.LogCa
     api = MagicMock()
     api.save_transcript_turns = AsyncMock(side_effect=[False, RuntimeError("down"), True])
     w = TranscriptWriter("call-fail", api, t0_wall=0.0, batch_size=1)
-    with caplog.at_level(logging.WARNING, logger="voice_agent.exotel_stream.transcript"):
+    with caplog.at_level(logging.WARNING, logger="voice_agent.call_stream.transcript"):
         for i in range(3):
             w.add_turn("agent", f"x{i}")
             await asyncio.sleep(0.01)
@@ -304,7 +301,7 @@ async def test_audio_loop_overhead_under_5_ms(tmp_path: Path) -> None:
 
 
 class FakeWS:
-    """Carrier stand-in: echoes marks back like Exotel/Twilio do after playback."""
+    """Carrier stand-in: confirms checkpoints back like Vobiz does after playback (playedStream)."""
 
     def __init__(self) -> None:
         self.closed = False
@@ -316,8 +313,8 @@ class FakeWS:
             raise RuntimeError("closed")
         self.sent.append(data)
         msg = json.loads(data)
-        if msg.get("event") == "mark" and self.session is not None:
-            name = (msg.get("mark") or {}).get("name", "")
+        if msg.get("event") == "checkpoint" and self.session is not None:
+            name = msg.get("name", "")
             asyncio.get_running_loop().call_later(0.01, self.session.handle_mark, {"name": name})
 
     async def close(self, code: int = 1000, message: bytes = b"") -> bool:
@@ -380,10 +377,9 @@ async def test_session_records_both_channels_and_saves_turns(tmp_path: Path, mon
     monkeypatch.setenv("RECORD_CALLS", "true")
     monkeypatch.setenv("RECORDINGS_DIR", str(tmp_path))
     monkeypatch.setenv("RECORDING_FORMAT", "wav")
-    monkeypatch.setenv("EXOTEL_TTS_CACHE", "0")
     api = _api("call-rec-1")
     ws = FakeWS()
-    session = ExotelStreamSession(ws=ws, api_client=api, tts_provider=_TTS(), stt_provider=MagicMock(), llm_provider=MagicMock())
+    session = CallStreamSession(ws=ws, api_client=api, tts_provider=_TTS(), stt_provider=MagicMock(), llm_provider=ScriptedFakeLLM())
     ws.session = session
     await session.handle_start(_start_event())
     assert session._greeting_task is not None
@@ -402,7 +398,7 @@ async def test_session_records_both_channels_and_saves_turns(tmp_path: Path, mon
 
     turns = [t for c in api.save_transcript_turns.call_args_list for t in c.args[1]]
     assert turns and turns[0]["speaker"] == "agent" and turns[0]["seq"] == 1
-    assert RECORDING_NOTICE_TEXT in turns[0]["text"]
+    assert FAKE_RECORDING_NOTICE in turns[0]["text"]
     # the session reports completion after the outcome
     event_types = [c.args[1] for c in api.log_call_event.call_args_list]
     assert event_types[-1] == "session_finalized" and event_types.count("session_finalized") == 1
@@ -414,11 +410,10 @@ async def test_hangup_during_greeting_deletes_recording_and_marks_interrupted_tu
 ) -> None:
     monkeypatch.setenv("RECORD_CALLS", "true")
     monkeypatch.setenv("RECORDINGS_DIR", str(tmp_path))
-    monkeypatch.setenv("EXOTEL_TTS_CACHE", "0")
     api = _api("call-rec-2")
     ws = FakeWS()
-    session = ExotelStreamSession(
-        ws=ws, api_client=api, tts_provider=_TTS(frames=60, delay=0.05), stt_provider=MagicMock(), llm_provider=MagicMock()
+    session = CallStreamSession(
+        ws=ws, api_client=api, tts_provider=_TTS(frames=60, delay=0.05), stt_provider=MagicMock(), llm_provider=ScriptedFakeLLM()
     )
     ws.session = session
     await session.handle_start(_start_event())
@@ -446,28 +441,26 @@ async def test_hangup_during_greeting_deletes_recording_and_marks_interrupted_tu
 async def test_no_recording_and_unchanged_greeting_when_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("RECORD_CALLS", "false")
     monkeypatch.setenv("RECORDINGS_DIR", str(tmp_path))
-    monkeypatch.setenv("EXOTEL_TTS_CACHE", "0")
     api = _api("call-rec-3")
     ws = FakeWS()
-    session = ExotelStreamSession(ws=ws, api_client=api, tts_provider=_TTS(), stt_provider=MagicMock(), llm_provider=MagicMock())
+    session = CallStreamSession(ws=ws, api_client=api, tts_provider=_TTS(), stt_provider=MagicMock(), llm_provider=ScriptedFakeLLM())
     ws.session = session
     await session.handle_start(_start_event())
     await asyncio.wait_for(session._greeting_task, timeout=10)
     await session.handle_stop({"reason": "callended"})
     api.save_call_recording.assert_not_called()
     turns = [t for c in api.save_transcript_turns.call_args_list for t in c.args[1]]
-    assert RECORDING_NOTICE_TEXT not in turns[0]["text"]
+    assert FAKE_RECORDING_NOTICE not in turns[0]["text"]
     assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.asyncio
 async def test_transcript_failure_never_ends_the_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("RECORD_CALLS", "false")
-    monkeypatch.setenv("EXOTEL_TTS_CACHE", "0")
     api = _api("call-rec-4")
     api.save_transcript_turns = AsyncMock(side_effect=RuntimeError("api down"))
     ws = FakeWS()
-    session = ExotelStreamSession(ws=ws, api_client=api, tts_provider=_TTS(), stt_provider=MagicMock(), llm_provider=MagicMock())
+    session = CallStreamSession(ws=ws, api_client=api, tts_provider=_TTS(), stt_provider=MagicMock(), llm_provider=ScriptedFakeLLM())
     ws.session = session
     await session.handle_start(_start_event())
     await asyncio.wait_for(session._greeting_task, timeout=10)

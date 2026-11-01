@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import app from "../app";
-import { query, pool } from "../db/index";
+import { query } from "../db/index";
 import { config } from "../config";
 import { isNumberDnc, addDncNumber } from "../services/dncService";
-import { enqueueCrmEvent, deliverPendingCrmEvents } from "../services/crmOutboxService";
+import { enqueueCrmEvent } from "../services/crmOutboxService";
 
 const SERVICE_KEY = "test-service-key-leads-dnc";
 const CRM_ORG_ID = `crm_org_leads_${Date.now()}`;

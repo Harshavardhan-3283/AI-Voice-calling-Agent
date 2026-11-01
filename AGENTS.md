@@ -10,7 +10,7 @@ One repo for a Telugu-first AI voice agent for real-estate builders (AP/Telangan
 |---|---|---|
 | `backend/` | CRM backend (FastAPI, SQLite `voice_crm.db` by default), port 8000 | Harshavardhan-3283 (partner) |
 | `frontend/` | CRM frontend (React + Vite), port 3001 via `start-all.sh` | Harshavardhan-3283 (partner) |
-| `agent/` | Voice platform: `api/` (Node/TS API + dialer, port 3000), `agent/` (Python voice worker, Exotel stream server port 8765), `infra/`, `scripts/`, `docs/` | Sai Gagan |
+| `agent/` | Voice platform: `api/` (Node/TS API + dialer, port 3000), `agent/` (Python voice worker, Vobiz call stream server port 8765), `infra/`, `scripts/`, `docs/` | Sai Gagan |
 | `database/` | SQL schema / seed / recreate scripts for both databases (voice Postgres, CRM SQLite) | shared |
 
 GitHub: https://github.com/Harshavardhan-3283/Agent (`main`).
@@ -53,5 +53,5 @@ cd agent/api && npx vitest run && npx tsc --noEmit
 - **CRM database is PostgreSQL** since partner commit `281f84e`: `voice_crm` on local Postgres port 5432 (`DATABASE_URL` in `backend/.env`, default in `backend/app/core/config.py`), schema `database/database.sql`, applied by `backend/scripts/setup_postgres_crm.py` (never `--drop` a shared DB). The old SQLite `voice_crm.db` is no longer used.
 - **CRM voice integration** (`ddd7598` had the new files but not the edits to existing ones) was re-applied and merged with the partner's subscription/permission work in the commit after `5523c76`: multi-language in Instant Call/Leads, the 5 `VOICE_*` settings, admin Training Room with voice sync, real calls via `/service`.
 - **CRM client portal** opens on any port except 3001 (3001 is always the admin portal, `frontend/src/main.tsx`); locally it runs on 3002 because the voice API uses 3000.
-- 17 API tests (`agent/api`) fail; they failed identically before the move.
-- `agent/agent/requirements.txt` has minimum versions only; a fresh install misses `httpx`. Pin it from a working environment.
+- All API tests and voice-worker tests pass (2026-11-01). Calling hours and duplicate-call rules are on by default; `ENFORCE_CALLING_HOURS=false` / `ENFORCE_DUPLICATE_CHECKS=false` in `agent/.env` turn them off for testing only.
+- `agent/agent/requirements.txt` pins exact versions (2026-11-01), `httpx` included.

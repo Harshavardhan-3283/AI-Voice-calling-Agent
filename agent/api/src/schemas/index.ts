@@ -78,6 +78,7 @@ export const CallActionSchema = z.object({
     "callback_requested",
     "not_interested",
     "dnc_requested",
+    "whatsapp_requested",
   ]),
   payload: z.record(z.string(), z.any()).optional().default({}),
 });
@@ -110,7 +111,7 @@ export const CreateInboundCallSchema = z.object({
   to: z.string().min(1, "to phone is required"),
   direction: z.string().optional().default("inbound"),
   custom_field: z.string().nullable().optional(),
-  // start.custom_parameters: an object per the WebSocket protocol page; one Exotel sample sends a
+  // start.custom_parameters: an object per the WebSocket protocol page; a provider may send a
   // query string ("k=v&k2=v2"), so both are accepted and normalized to an object.
   custom_parameters: z
     .union([z.record(z.string(), z.any()), z.string()])

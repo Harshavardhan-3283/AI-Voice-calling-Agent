@@ -30,10 +30,10 @@ for p in (ROOT_DIR, os.path.join(ROOT_DIR, "agent")):
         sys.path.insert(0, p)
 
 try:
-    from agent.exotel_stream.protocols import vobiz_stream_token
+    from agent.call_stream.protocols import vobiz_stream_token
     from agent.scripts.fake_vobiz import VobizStreamOptions, VobizStreamResult, VobizStreamRun
 except ImportError:
-    from exotel_stream.protocols import vobiz_stream_token
+    from call_stream.protocols import vobiz_stream_token
     from scripts.fake_vobiz import VobizStreamOptions, VobizStreamResult, VobizStreamRun
 
 logger = logging.getLogger("vobiz_sim")

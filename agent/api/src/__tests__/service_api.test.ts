@@ -296,6 +296,47 @@ describe("CRM service API /service", () => {
     expect((await svc(request(app).get(`/service/calls/${callId}`))).body.final).toBe(true);
   });
 
+  it("records whatsapp_requested actions and exposes unique items in call detail without modifying lead status", async () => {
+    const r = await svc(request(app).post("/service/instant-calls")).send(body(newPhone()));
+    const callId = r.body.voice_call_id;
+    const internal = (p: string) => request(app).post(p).set("x-internal-token", config.internalApiToken);
+
+    // Initially whatsapp_requests is empty
+    let d = await svc(request(app).get(`/service/calls/${callId}`));
+    expect(d.body.whatsapp_requests).toEqual([]);
+
+    // Record brochure request
+    const act1 = await internal(`/internal/calls/${callId}/actions`).send({
+      action: "whatsapp_requested",
+      payload: { item: "brochure" },
+    });
+    expect(act1.status).toBe(200);
+
+    // Duplicate brochure request
+    const act2 = await internal(`/internal/calls/${callId}/actions`).send({
+      action: "whatsapp_requested",
+      payload: { item: "brochure" },
+    });
+    expect(act2.status).toBe(200);
+
+    // Location request
+    const act3 = await internal(`/internal/calls/${callId}/actions`).send({
+      action: "whatsapp_requested",
+      payload: { item: "location" },
+    });
+    expect(act3.status).toBe(200);
+
+    d = await svc(request(app).get(`/service/calls/${callId}`));
+    expect(d.body.whatsapp_requests).toEqual(["brochure", "location"]);
+
+    // Verify lead status is not modified by whatsapp_requested (remains 'calling')
+    const leadRow = await query<{ status: string }>(
+      "SELECT l.status FROM leads l JOIN calls c ON c.lead_id = l.id WHERE c.id = $1",
+      [callId]
+    );
+    expect(leadRow.rows[0].status).toBe("calling");
+  });
+
   it("answers the detail of a 200-turn call within 300 ms at p95", async () => {
     const r = await svc(request(app).post("/service/instant-calls")).send(body(newPhone()));
     const callId = r.body.voice_call_id;

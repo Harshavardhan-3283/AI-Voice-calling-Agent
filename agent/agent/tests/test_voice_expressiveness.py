@@ -6,11 +6,6 @@ clause chunk merging, and blind listening pack generator (Prompt 12).
 from pathlib import Path
 
 import pytest
-from agent.audio_cache import (
-    ACKNOWLEDGEMENT_GROUPS,
-    AudioCache,
-    classify_acknowledgement_group,
-)
 from agent.main import merge_tts_chunks
 from agent.normalizer import (
     convert_loanwords_to_latin,
@@ -23,85 +18,6 @@ from agent.scripts.voice_ab import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Test 1: 12 caller utterances (3 per group)
-# ---------------------------------------------------------------------------
-def test_acknowledgement_group_classification_12_utterances():
-    test_cases = [
-        # Group: question (3 utterances)
-        ("టూ బీహెచ్కే ఫ్లాట్ ధర ఎంత ఉంటుంది అండి?", "question"),
-        ("సైట్ విజిట్ కోసం ఎప్పుడు రావాలి?", "question"),
-        ("నాకు ప్రాజెక్ట్ వివరాలు కొంచెం చెప్పండి?", "question"),
-        # Group: concern / complaint / refusal (3 utterances)
-        ("నాకు ప్రస్తుతం కొనడం ఇష్టం లేదు అండి.", "concern"),
-        ("ధర చాలా ఎక్కువ ఉంది, నాకు బడ్జెట్ కుదరదు.", "concern"),
-        ("దయచేసి నాకు మళ్ళీ కాల్ చేయకండి, వద్దు.", "concern"),
-        # Group: positive / agreement (3 utterances)
-        ("హా సరే అండి, శనివారం తప్పకుండా వస్తాను.", "positive"),
-        ("అవును అండి, రేపు సాయంత్రం బుక్ చేయండి.", "positive"),
-        ("చాలా బాగుంది అండి, నేను వచ్చి చూస్తాను.", "positive"),
-        # Group: neutral (3 utterances)
-        ("నేను తెల్లాపూర్ లో ఉంటున్నాను.", "neutral"),
-        ("ఆరుణ్య డెవలపర్స్ గురించి విన్నాను.", "neutral"),
-        ("వెన్నెల హైట్స్ ఫోర్ పాయింట్ ఫైవ్ ఎకరాలు.", "neutral"),
-    ]
-
-    for utterance, expected_group in test_cases:
-        actual_group = classify_acknowledgement_group(utterance)
-        assert actual_group == expected_group, (
-            f"Expected group '{expected_group}' for utterance '{utterance}', got '{actual_group}'"
-        )
-
-
-# ---------------------------------------------------------------------------
-# Test 2: 50 turns without consecutive repeats and at least 4 distinct clips played
-# ---------------------------------------------------------------------------
-def test_no_consecutive_repeat_across_50_turns(tmp_path: Path):
-    cache = AudioCache(cache_dir=tmp_path)
-    cache.ensure_cache(voice="roopa", pace=1.0, sample_rate=16000, temperature=0.6, api_key="fake_key")
-
-    played_clip_ids = []
-    groups = ["neutral", "question", "positive", "concern"]
-
-    for i in range(50):
-        group = groups[i % len(groups)]
-        clip_res = cache.get_clip_for_group(group)
-        assert clip_res is not None
-        phrase, clip_id, frames = clip_res
-
-        assert len(frames) > 0
-        played_clip_ids.append(clip_id)
-
-    # 1. Verify never played the same clip twice in a row
-    for i in range(1, len(played_clip_ids)):
-        prev_clip = played_clip_ids[i - 1]
-        curr_clip = played_clip_ids[i]
-        assert prev_clip != curr_clip, (
-            f"Turn {i}: consecutive repeat detected for clip '{curr_clip}'"
-        )
-
-    # 2. Verify at least 4 distinct clips played
-    distinct_clips = set(played_clip_ids)
-    assert len(distinct_clips) >= 4, (
-        f"Expected at least 4 distinct clips across 50 turns, got {len(distinct_clips)}: {distinct_clips}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Test 3: AudioCache size stays under 5 MB limit
-# ---------------------------------------------------------------------------
-def test_audio_cache_size_under_5mb(tmp_path: Path):
-    cache = AudioCache(cache_dir=tmp_path)
-    cache.ensure_cache(voice="roopa", pace=1.0, sample_rate=16000, temperature=0.6, api_key="fake_key")
-
-    size_bytes = cache.cache_size_bytes
-    max_bytes = 5 * 1024 * 1024  # 5 MB
-    assert size_bytes < max_bytes, f"Cache size {size_bytes} exceeds 5 MB ({max_bytes})"
-    assert len(cache._variant_frames) >= len(ACKNOWLEDGEMENT_GROUPS) * 2 * 3
-
-
-# ---------------------------------------------------------------------------
-# Test 4: Latin word conversion toggle on and off
 # ---------------------------------------------------------------------------
 def test_latin_loanwords_conversion_toggle(monkeypatch):
     input_text = "మీ సైట్ విజిట్ కన్ఫర్మ్ చేశాము, బ్రోచర్ వివరాలు వాట్సాప్ కి పంపుతాము, ఈఎంఐ కూడా ఉంటుంది."

@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""Live-call readiness check for the Exotel, Twilio and Vobiz stream paths (Prompt 21 R10.2, 24, 25 R9).
+"""Live-call readiness check for the Vobiz stream path (Prompt 21 R10.2, 25 R9).
 
 Prints PASS or FAIL per item and never prints variable values (names only).
-The only Exotel request is a read-only GET .../Calls.json whose status code is printed. With --provider
-vobiz the Vobiz requests are read-only GETs: auth/me (status code), balance (rupees), numbers (match only).
+The Vobiz requests are read-only GETs: auth/me (status code), balance (rupees), numbers (match only).
 
 Usage:
-  agent/.venv/bin/python scripts/live_readiness.py               # all checks
-  agent/.venv/bin/python scripts/live_readiness.py --skip-exotel # no Exotel request
-  agent/.venv/bin/python scripts/live_readiness.py --provider vobiz [--skip-vobiz]
+  agent/.venv/bin/python scripts/live_readiness.py                # all checks
+  agent/.venv/bin/python scripts/live_readiness.py --skip-vobiz   # no Vobiz request
   agent/.venv/bin/python scripts/live_readiness.py --clear-credit-block
 
 Exit code 0 when every item passes.
@@ -17,7 +15,6 @@ Exit code 0 when every item passes.
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import os
 import sys
@@ -29,43 +26,6 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-REQUIRED_VARS = [
-    "DATABASE_URL",
-    "REDIS_URL",
-    "INTERNAL_API_TOKEN",
-    "API_BASE_URL",
-    "SARVAM_API_KEY",
-    "TELEPHONY_PROVIDER",
-    "TELEPHONY_WEBHOOK_SECRET",
-    "DIAL_ALLOWLIST",
-    "EXOTEL_ACCOUNT_SID",
-    "EXOTEL_API_KEY",
-    "EXOTEL_API_TOKEN",
-    "EXOTEL_SUBDOMAIN",
-    "EXOTEL_CALLER_ID",
-    "EXOTEL_FLOW_URL",
-    "PUBLIC_API_URL",
-    "PUBLIC_STREAM_URL",
-    "EXOTEL_STREAM_USERNAME",
-    "EXOTEL_STREAM_PASSWORD",
-]
-
-REQUIRED_VARS_TWILIO = [
-    "DATABASE_URL",
-    "REDIS_URL",
-    "INTERNAL_API_TOKEN",
-    "API_BASE_URL",
-    "SARVAM_API_KEY",
-    "TELEPHONY_PROVIDER",
-    "DIAL_ALLOWLIST",
-    "TWILIO_ACCOUNT_SID",
-    "TWILIO_AUTH_TOKEN",
-    "TWILIO_FROM_NUMBER",
-    "TWILIO_TEST_TO_NUMBER",
-    "PUBLIC_API_URL",
-    "PUBLIC_STREAM_URL",
-]
 
 REQUIRED_VARS_VOBIZ = [
     "DATABASE_URL",
@@ -120,7 +80,7 @@ def http_post(url: str, headers: dict[str, str], timeout: float = 8.0) -> int:
 
 
 def healthz_url(public_stream_url: str) -> str:
-    """wss://host/exotel/stream?x=1 -> https://host/healthz (userinfo removed)."""
+    """wss://host/vobiz/stream?x=1 -> https://host/healthz (userinfo removed)."""
     parts = urlsplit(public_stream_url)
     scheme = {"wss": "https", "ws": "http"}.get(parts.scheme, parts.scheme or "https")
     host = parts.hostname or ""
@@ -143,29 +103,6 @@ class Report:
         print(f"INFO  {name}" + (f": {detail}" if detail else ""))
 
 
-def check_required_vars(r: Report) -> None:
-    missing = [v for v in REQUIRED_VARS if not env(v)]
-    r.item("required variables present", not missing, f"missing {', '.join(missing)}" if missing else "")
-
-
-def check_exotel_login(r: Report, skip: bool) -> None:
-    if skip:
-        r.item("Exotel read-only login check (GET Calls.json)", False, "skipped (--skip-exotel)")
-        return
-    sid, key, token, sub = env("EXOTEL_ACCOUNT_SID"), env("EXOTEL_API_KEY"), env("EXOTEL_API_TOKEN"), env("EXOTEL_SUBDOMAIN")
-    if not (sid and key and token and sub):
-        r.item("Exotel read-only login check (GET Calls.json)", False, "credentials not set")
-        return
-    auth = "Basic " + base64.b64encode(f"{key}:{token}".encode()).decode()
-    status, _ = http_get(f"https://{sub}/v1/Accounts/{sid}/Calls.json", {"Authorization": auth})
-    r.item("Exotel read-only login check (GET Calls.json)", status == 200, f"HTTP {status}")
-
-
-def check_caller_and_flow(r: Report) -> None:
-    missing = [v for v in ("EXOTEL_CALLER_ID", "EXOTEL_FLOW_URL") if not env(v)]
-    r.item("EXOTEL_CALLER_ID and EXOTEL_FLOW_URL set", not missing, f"missing {', '.join(missing)}" if missing else "")
-
-
 def api_readiness() -> tuple[dict | None, str]:
     base = env("API_BASE_URL") or "http://localhost:3000"
     status, body = http_get(
@@ -179,94 +116,9 @@ def api_readiness() -> tuple[dict | None, str]:
         return None, "API readiness endpoint returned non-JSON"
 
 
-def check_phone_numbers(r: Report, readiness: dict | None, err: str) -> None:
-    if readiness is None:
-        r.item("phone_numbers has the caller ID (outbound_enabled)", False, err)
-        return
-    ok = bool(readiness.get("caller_id_in_phone_numbers"))
-    r.item(
-        "phone_numbers has the caller ID (outbound_enabled)",
-        ok,
-        "" if ok else "run `npm --prefix api run seed:phone-numbers`",
-    )
-
-
 def check_allowlist(r: Report) -> None:
     numbers = [n.strip() for n in env("DIAL_ALLOWLIST").split(",") if n.strip()]
     r.item("DIAL_ALLOWLIST contains exactly one number", len(numbers) == 1, f"{len(numbers)} numbers")
-
-
-def check_provider(r: Report) -> None:
-    ok = env("TELEPHONY_PROVIDER") == "exotel_stream"
-    r.item("TELEPHONY_PROVIDER is exotel_stream", ok, "" if ok else "TELEPHONY_PROVIDER has another value")
-
-
-def check_twilio_required_vars(r: Report) -> None:
-    missing = [v for v in REQUIRED_VARS_TWILIO if not env(v)]
-    r.item("required variables present", not missing, f"missing {', '.join(missing)}" if missing else "")
-
-
-def check_twilio_login(r: Report, skip: bool) -> None:
-    if skip:
-        r.item("Twilio read-only login check (GET Accounts/{Sid}.json)", False, "skipped (--skip-twilio)")
-        return
-    sid, token = env("TWILIO_ACCOUNT_SID"), env("TWILIO_AUTH_TOKEN")
-    if not (sid and token):
-        r.item("Twilio read-only login check (GET Accounts/{Sid}.json)", False, "credentials not set")
-        return
-    base = env("TWILIO_API_BASE_URL") or "https://api.twilio.com"
-    auth = "Basic " + base64.b64encode(f"{sid}:{token}".encode()).decode()
-    url = f"{base.rstrip('/')}/2010-04-01/Accounts/{sid}.json"
-    status, _ = http_get(url, {"Authorization": auth})
-    r.item("Twilio read-only login check (GET Accounts/{Sid}.json)", status == 200, f"HTTP {status}")
-
-
-def check_twilio_phone_numbers(r: Report, skip: bool) -> None:
-    if skip:
-        r.item("TWILIO_FROM_NUMBER is among the account's phone numbers", False, "skipped (--skip-twilio)")
-        r.item("TWILIO_TEST_TO_NUMBER is among the verified caller IDs", False, "skipped (--skip-twilio)")
-        return
-    sid, token = env("TWILIO_ACCOUNT_SID"), env("TWILIO_AUTH_TOKEN")
-    from_num = "".join(c for c in (env("TWILIO_FROM_NUMBER") or "") if c.isdigit() or c == "+")
-    to_num = "".join(c for c in (env("TWILIO_TEST_TO_NUMBER") or "") if c.isdigit() or c == "+")
-    if not (sid and token and from_num and to_num):
-        r.item("TWILIO_FROM_NUMBER is among the account's phone numbers", False, "credentials or numbers not set")
-        r.item("TWILIO_TEST_TO_NUMBER is among the verified caller IDs", False, "credentials or numbers not set")
-        return
-
-    base = env("TWILIO_API_BASE_URL") or "https://api.twilio.com"
-    auth = "Basic " + base64.b64encode(f"{sid}:{token}".encode()).decode()
-
-    # 1. IncomingPhoneNumbers
-    url_incoming = f"{base.rstrip('/')}/2010-04-01/Accounts/{sid}/IncomingPhoneNumbers.json?PhoneNumber={quote(from_num)}"
-    status, body = http_get(url_incoming, {"Authorization": auth})
-    found_incoming = False
-    if status == 200:
-        try:
-            data = json.loads(body)
-            nums = data.get("incoming_phone_numbers") or []
-            found_incoming = any(item.get("phone_number") == from_num for item in nums)
-        except Exception:  # noqa: BLE001, S110
-            pass
-    r.item("TWILIO_FROM_NUMBER is among the account's phone numbers", found_incoming, f"HTTP {status}")
-
-    # 2. OutgoingCallerIds
-    url_outgoing = f"{base.rstrip('/')}/2010-04-01/Accounts/{sid}/OutgoingCallerIds.json?PhoneNumber={quote(to_num)}"
-    status_out, body_out = http_get(url_outgoing, {"Authorization": auth})
-    found_outgoing = False
-    if status_out == 200:
-        try:
-            data_out = json.loads(body_out)
-            nums_out = data_out.get("outgoing_caller_ids") or []
-            found_outgoing = any(item.get("phone_number") == to_num for item in nums_out)
-        except Exception:  # noqa: BLE001, S110
-            pass
-    r.item("TWILIO_TEST_TO_NUMBER is among the verified caller IDs", found_outgoing, f"HTTP {status_out}")
-
-
-def check_twilio_provider(r: Report) -> None:
-    ok = env("TELEPHONY_PROVIDER") == "twilio_stream"
-    r.item("TELEPHONY_PROVIDER is twilio_stream", ok, "" if ok else "TELEPHONY_PROVIDER has another value")
 
 
 def check_vobiz_required_vars(r: Report) -> None:
@@ -354,12 +206,12 @@ def check_public_stream(r: Report, getter: Callable[..., tuple[int, str]] = http
         r.item("PUBLIC_STREAM_URL answers /healthz through the tunnel", False, "PUBLIC_STREAM_URL not set")
         return
     status, body = getter(healthz_url(url))
-    ok = status == 200 and ("exotel_stream" in body or '"status": "ok"' in body or '"status":"ok"' in body)
+    ok = status == 200 and ('"status": "ok"' in body or '"status":"ok"' in body)
     detail = f"HTTP {status}"
     if not ok:
         detail += (
-            "; if the tunnel URL changed, update PUBLIC_STREAM_URL and the Voicebot applet URL in the "
-            "Exotel flow (docs/telephony/first-live-call.md step 4)"
+            "; if the tunnel URL changed, update PUBLIC_STREAM_URL in agent/.env and restart the services "
+            "(docs/telephony/vobiz-test-call.md)"
         )
     r.item("PUBLIC_STREAM_URL answers /healthz through the tunnel", ok, detail)
 
@@ -371,16 +223,6 @@ def check_public_api(r: Report) -> None:
         return
     status, _ = http_get(f"{url.rstrip('/')}/health")
     r.item("PUBLIC_API_URL answers /health (status callbacks)", status == 200, f"HTTP {status}")
-
-
-def check_stream_credentials(r: Report) -> None:
-    user, pwd = env("EXOTEL_STREAM_USERNAME"), env("EXOTEL_STREAM_PASSWORD")
-    ok = bool(user and pwd) and user != env("EXOTEL_API_KEY") and pwd != env("EXOTEL_API_TOKEN")
-    r.item(
-        "Voicebot stream has its own credentials (not the Exotel API key)",
-        ok,
-        "" if ok else "set EXOTEL_STREAM_USERNAME / EXOTEL_STREAM_PASSWORD and use them in the applet URL",
-    )
 
 
 def check_credit_block(r: Report, readiness: dict | None, err: str) -> None:
@@ -399,21 +241,8 @@ def inside_window(now: datetime | None = None) -> bool:
     return start <= now.time() < end
 
 
-def check_window(r: Report) -> None:
-    ok = inside_window()
-    r.item("current time is inside the calling window (Asia/Kolkata)", ok, datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%H:%M IST"))
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Live-call readiness (prints names only)")
-    parser.add_argument(
-        "--provider",
-        choices=["exotel", "twilio", "vobiz"],
-        default=None,
-        help="telephony provider to check (defaults to exotel or matching TELEPHONY_PROVIDER)",
-    )
-    parser.add_argument("--skip-exotel", action="store_true", help="do not call the Exotel API")
-    parser.add_argument("--skip-twilio", action="store_true", help="do not call the Twilio API")
     parser.add_argument("--skip-vobiz", action="store_true", help="do not call the Vobiz API")
     parser.add_argument("--clear-credit-block", action="store_true", help="resume dialing after a credit top-up")
     args = parser.parse_args()
@@ -427,50 +256,22 @@ def main() -> int:
         print(f"credit block clear: HTTP {status}")
         return 0 if status == 200 else 1
 
-    provider = args.provider
-    if not provider:
-        provider = {"twilio_stream": "twilio", "vobiz_stream": "vobiz"}.get(env("TELEPHONY_PROVIDER"), "exotel")
-
     r = Report()
     readiness, err = api_readiness()
-
-    if provider == "vobiz":
-        check_vobiz_required_vars(r)
-        check_vobiz_login(r, args.skip_vobiz)
-        check_vobiz_balance(r, args.skip_vobiz)
-        check_vobiz_number(r, args.skip_vobiz)
-        check_allowlist(r)
-        check_vobiz_provider(r)
-        check_public_stream(r)
-        check_public_api(r)
-        check_vobiz_phone_numbers(r, readiness, err)
-        check_credit_block(r, readiness, err)
-        r.info(
-            "calling window (dialer only; scripts/vobiz_test_call.py bypasses it)",
-            ("inside" if inside_window() else "outside") + " " + datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%H:%M IST"),
-        )
-    elif provider == "twilio":
-        check_twilio_required_vars(r)
-        check_twilio_login(r, args.skip_twilio)
-        check_twilio_phone_numbers(r, args.skip_twilio)
-        check_allowlist(r)
-        check_twilio_provider(r)
-        check_public_stream(r)
-        check_public_api(r)
-        check_credit_block(r, readiness, err)
-        check_window(r)
-    else:
-        check_required_vars(r)
-        check_exotel_login(r, args.skip_exotel)
-        check_caller_and_flow(r)
-        check_phone_numbers(r, readiness, err)
-        check_allowlist(r)
-        check_provider(r)
-        check_public_stream(r)
-        check_public_api(r)
-        check_stream_credentials(r)
-        check_credit_block(r, readiness, err)
-        check_window(r)
+    check_vobiz_required_vars(r)
+    check_vobiz_login(r, args.skip_vobiz)
+    check_vobiz_balance(r, args.skip_vobiz)
+    check_vobiz_number(r, args.skip_vobiz)
+    check_allowlist(r)
+    check_vobiz_provider(r)
+    check_public_stream(r)
+    check_public_api(r)
+    check_vobiz_phone_numbers(r, readiness, err)
+    check_credit_block(r, readiness, err)
+    r.info(
+        "calling window (dialer only; scripts/vobiz_test_call.py bypasses it)",
+        ("inside" if inside_window() else "outside") + " " + datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%H:%M IST"),
+    )
 
     print(f"\n{'READY' if r.failed == 0 else 'NOT READY'}: {r.total - r.failed}/{r.total} passed")
     return 0 if r.failed == 0 else 1

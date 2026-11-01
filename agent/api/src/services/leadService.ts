@@ -1,4 +1,5 @@
 import { query, withTransaction } from "../db/index";
+import { config } from "../config";
 import { normalizeIndianPhone } from "../utils/phone";
 import { isNumberDnc } from "./dncService";
 import { AppError } from "../middleware/errorHandler";
@@ -115,18 +116,17 @@ export async function createLeadAndEnqueueDial(params: {
     );
   }
 
-  // 3. 24-Hour Duplicate Rule Check
-  // TEMPORARILY DISABLED for testing (Requested: allow repeated calls/leads)
-  /*
-  const dupCheck = await isDuplicateLead(tenantId, normalizedPhone);
-  if (dupCheck.isDuplicate) {
-    throw new AppError(
-      `Duplicate lead: A lead for ${normalizedPhone} was already registered within the last 24 hours (at ${dupCheck.lastCreatedAt}).`,
-      409,
-      "DUPLICATE_LEAD_24H"
-    );
+  // 3. 24-Hour Duplicate Rule Check (off with ENFORCE_DUPLICATE_CHECKS=false, for the owner's repeated tests)
+  if (config.enforceDuplicateChecks) {
+    const dupCheck = await isDuplicateLead(tenantId, normalizedPhone);
+    if (dupCheck.isDuplicate) {
+      throw new AppError(
+        `Duplicate lead: A lead for ${normalizedPhone} was already registered within the last 24 hours (at ${dupCheck.lastCreatedAt}).`,
+        409,
+        "DUPLICATE_LEAD_24H"
+      );
+    }
   }
-  */
 
   const effectiveConsentSource = consentSource || source;
   const effectiveConsentText =

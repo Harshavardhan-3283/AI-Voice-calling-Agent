@@ -131,7 +131,8 @@ def test_truly_empty_and_punctuation_always_ignored():
 
 def test_single_filler_while_agent_speaking_is_backchannel_ignored():
     """While agent is speaking: single filler is a backchannel (ignored and does not interrupt)."""
-    guard = EchoGuard()
+    # Explicit thresholds: the defaults come from the environment (agent/.env may be loaded by other tests)
+    guard = EchoGuard(min_interruption_words=2, min_interruption_duration=0.6)
     guard.on_agent_speech_started(100.0)
 
     # Telugu fillers that mean yes / acknowledgment: "ఆ", "ఊ", "ఉం", "హా", "హాఁ"

@@ -1,7 +1,9 @@
 /**
  * Calling hours window utility for India (Asia/Kolkata timezone).
  * Complies with TRAI/telephony calling window regulations (e.g. 09:00 to 21:00).
+ * ENFORCE_CALLING_HOURS=false (config.enforceCallingHours) treats every time as inside the window.
  */
+import { config } from "../config";
 
 export interface CallingWindowCheck {
   isInside: boolean;
@@ -64,9 +66,7 @@ export function checkCallingWindow(
   const startMinutes = startH * 60 + startM;
   const endMinutes = endH * 60 + endM;
 
-  // TEMPORARILY DISABLED: Removed calling window validation for testing (allow calls 24/7)
-  // const isInside = currentMinutes >= startMinutes && currentMinutes < endMinutes;
-  const isInside = true;
+  const isInside = !config.enforceCallingHours || (currentMinutes >= startMinutes && currentMinutes < endMinutes);
 
   // Compute next window start
   // Asia/Kolkata is fixed UTC+05:30 (+330 minutes)

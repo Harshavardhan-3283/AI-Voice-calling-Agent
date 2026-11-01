@@ -12,7 +12,7 @@ export interface PhoneNumberRow {
 }
 
 /**
- * Resolves the tenant and agent that own an inbound ExoPhone ("to" of the start event).
+ * Resolves the tenant and agent that own an inbound number ("to" of the start event).
  * Returns null when the number is unknown or inbound is disabled for it.
  */
 export async function findInboundNumber(rawTo: string): Promise<PhoneNumberRow | null> {
@@ -26,23 +26,6 @@ export async function findInboundNumber(rawTo: string): Promise<PhoneNumberRow |
     [e164]
   );
   return res.rows[0] || null;
-}
-
-/**
- * Returns the Exotel caller ID for outbound calls of a tenant: the oldest outbound_enabled number
- * (excluding the Twilio and Vobiz numbers, which their providers use directly from TWILIO_FROM_NUMBER /
- * VOBIZ_FROM_NUMBER).
- */
-export async function getOutboundCallerId(tenantId: string): Promise<string | null> {
-  const res = await query<{ e164: string }>(
-    // The Twilio and Vobiz numbers (labels TWILIO_FROM_NUMBER, VOBIZ_FROM_NUMBER) are never an Exotel caller ID.
-    `SELECT e164 FROM phone_numbers
-     WHERE tenant_id = $1 AND outbound_enabled = TRUE
-       AND COALESCE(label, '') NOT IN ('TWILIO_FROM_NUMBER', 'VOBIZ_FROM_NUMBER')
-     ORDER BY created_at ASC LIMIT 1`,
-    [tenantId]
-  );
-  return res.rows[0]?.e164 || null;
 }
 
 /**

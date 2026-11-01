@@ -1,0 +1,103 @@
+"""What the agent says on its own initiative (greeting, silence check, goodbye) is written by the LLM.
+
+There are no fixed sentences and no pre-recorded audio (owner's decision, 2026-11-01): the system sends
+the LLM an instruction (AgentSession.generate_reply) and the LLM says it in the call's language, in its
+own words. This module holds those instructions and the checks that read what the LLM said.
+"""
+
+
+GOODBYE_INSTRUCTION = (
+    "The call is ending now. Say a short, warm goodbye in the language of this call, in one sentence. "
+    "Do not ask anything."
+)
+SILENCE_CHECK_INSTRUCTION = (
+    "The caller has been silent for a while. In the language of this call, ask once, in a few words, "
+    "whether they can hear you."
+)
+SILENCE_GOODBYE_INSTRUCTION = (
+    "The caller has not answered for a long time. In the language of this call, say in one short sentence "
+    "that you are ending the call because you cannot hear them, and thank them."
+)
+TIME_UP_INSTRUCTION = (
+    "The call has reached its time limit. In the language of this call, thank the caller and say in one short "
+    "sentence that our team will get in touch with them. Do not promise WhatsApp messages."
+)
+
+# A call the platform cannot take (before any agent runs): the LLM writes one sentence in the caller's
+# language, which is voiced and the call ends. Each ends with a goodbye.
+REJECTION_INSTRUCTIONS: dict[str, str] = {
+    "busy": "All our lines are busy right now. Apologise, ask the caller to call again a little later, and say goodbye.",
+    "unknown_number": "This phone number is not in service at the moment. Apologise briefly and say goodbye.",
+    "dnc": "This caller's number is on our do-not-call list, so we cannot continue this call. Apologise briefly and say goodbye.",
+    "no_profile": "Our service is not available right now. Apologise, ask the caller to try again a little later, and say goodbye.",
+}
+
+
+def rejection_prompt(reason: str, language: str) -> str:
+    """The instruction for one rejection, in the caller's language (a code such as te-IN)."""
+    return (
+        f"You answer a phone call for a business. {REJECTION_INSTRUCTIONS[reason]} Speak in the language with the "
+        f"code {language}, in one or two short, polite sentences. Reply with exactly the words to say, nothing else."
+    )
+
+
+# Words that show the agent already said goodbye (then no closing goodbye is asked for)
+FAREWELL_WORDS: tuple[str, ...] = (
+    "ధన్యవాదాలు", "మంచి రోజు", "థాంక్యూ", "బై", "ఉంటానండి", "నమస్కారం",
+    "thank you", "thanks", "bye", "good day",
+    "धन्यवाद", "शुक्रिया", "ಧನ್ಯವಾದ", "நன்றி", "നന്ദി", "ধন্যবাদ", "આભાર", "ਧੰਨਵਾਦ", "ଧନ୍ୟବାଦ",
+)
+
+# "recorded" in each language: the recording notice is spoken by the LLM, so it is detected in its words
+RECORDING_WORDS: tuple[str, ...] = (
+    "రికార్డ్", "record", "रिकॉर्ड", "ರೆಕಾರ್ಡ್", "பதிவு", "റെക്കോർഡ്", "রেকর্ড", "રેકોર્ડ", "ਰਿਕਾਰਡ", "ରେକର୍ଡ",
+)
+
+
+def has_said_goodbye(text: str) -> bool:
+    lower = (text or "").lower()
+    return any(word in lower for word in FAREWELL_WORDS)
+
+
+def mentions_recording_notice(text: str) -> bool:
+    lower = (text or "").lower()
+    return any(word in lower for word in RECORDING_WORDS)
+
+
+LANGUAGE_NAMES = {
+    "te": "Telugu", "hi": "Hindi", "kn": "Kannada", "ta": "Tamil", "ml": "Malayalam", "mr": "Marathi",
+    "bn": "Bengali", "gu": "Gujarati", "pa": "Punjabi", "od": "Odia", "or": "Odia", "en": "Indian English",
+}
+
+
+def language_name(language: str) -> str:
+    return LANGUAGE_NAMES.get((language or "te").strip().lower()[:2], "Telugu")
+
+
+def greeting_instruction(opener: str, asks_for_lead: bool, recorded: bool, language: str = "te-IN") -> str:
+    """The instruction for the first thing the agent says. The greeting template guides the content (it may be in
+    another language, e.g. English for Malayalam); the LLM says it natively in the call's language."""
+    lang = language_name(language)
+    if asks_for_lead:
+        return (
+            f"The call has just been answered. Open the call now: in one short sentence, in natural spoken {lang} "
+            f"(in its own script), greet the caller and ask whether you are speaking with the person named here: "
+            f"\"{opener}\". Say nothing else, then wait for their answer."
+        )
+    notice = " Also say that this call is recorded for quality." if recorded else ""
+    return (
+        f"The call has just been answered. Open the call now, in natural spoken {lang} (in its own script), in your "
+        f"own words, in at most two short sentences, with this content: \"{opener}\".{notice}"
+    )
+
+
+def opening_note(intro: str, recorded: bool) -> str:
+    """Added to the system prompt of an outbound call that opens by asking for the lead: what to say once the
+    caller confirms. It stays for the whole call (an instruction to generate_reply lasts one reply)."""
+    notice = " Then say that this call is recorded for quality." if recorded else ""
+    return (
+        "\n\nCALL OPENING (this call): you opened by asking whether you are speaking with the lead. When the caller "
+        f"confirms, introduce yourself in the caller's language, with this content: \"{intro}\"{notice} If they say it is a "
+        "wrong number, apologise briefly and end the call. If they ask who is calling, introduce yourself and ask "
+        "again for the lead."
+    )

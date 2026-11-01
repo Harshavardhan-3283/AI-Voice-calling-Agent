@@ -8,7 +8,7 @@ export class ProviderConfigError extends Error {
   }
 }
 
-/** Exotel rejected the request for low credit / payment (HTTP 402, or 403 with a balance message). */
+/** The provider rejected the request for low credit / payment (HTTP 402, or 403 with a balance message). */
 export class ProviderCreditError extends Error {
   constructor(
     message: string,
@@ -27,7 +27,7 @@ export class ProviderTimeoutError extends Error {
   }
 }
 
-/** The carrier refused the call for a reason a retry cannot fix (e.g. Twilio 21219 unverified number). */
+/** The carrier refused the call for a reason a retry cannot fix (e.g. a barred destination). */
 export class ProviderPermanentError extends Error {
   constructor(
     message: string,
