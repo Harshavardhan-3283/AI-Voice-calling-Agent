@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   MessageSquare,
   RefreshCw,
@@ -13,6 +13,20 @@ import {
 import { api } from '../../services/api';
 import type { FollowUpSettings } from '../../types';
 
+const DEFAULT_MESSAGE_NAME = 'Post-call brochure';
+const DEFAULT_MESSAGE_TEXT =
+  'Hi {{name}}, thanks for speaking with {{org}} about {{requirement}}.\nWebsite: {{website}}\nBrochure: {{brochure}}';
+
+const TEMPLATE_VARS = [
+  { key: '{{name}}', label: 'name' },
+  { key: '{{org}}', label: 'org' },
+  { key: '{{requirement}}', label: 'requirement' },
+  { key: '{{website}}', label: 'website' },
+  { key: '{{brochure}}', label: 'brochure' },
+  { key: '{{maps}}', label: 'maps' },
+  { key: '{{appointment}}', label: 'appointment' },
+] as const;
+
 /**
  * WhatsApp follow-up settings: content sent to leads from the platform WhatsApp number.
  */
@@ -23,8 +37,8 @@ export const FollowUpSettingsSection: React.FC = () => {
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const [settings, setSettings] = useState<FollowUpSettings | null>(null);
 
-  const [messageName, setMessageName] = useState('');
-  const [messageText, setMessageText] = useState('');
+  const [messageName, setMessageName] = useState(DEFAULT_MESSAGE_NAME);
+  const [messageText, setMessageText] = useState(DEFAULT_MESSAGE_TEXT);
   const [linkUrl, setLinkUrl] = useState('');
   const [address, setAddress] = useState('');
 
@@ -32,20 +46,18 @@ export const FollowUpSettingsSection: React.FC = () => {
   const [testing, setTesting] = useState(false);
   const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+
   const applySettings = (s: FollowUpSettings) => {
     setSettings(s);
     const tpl = s.templates || {};
     setTestPhone(String(s.test_phone || ''));
-    setMessageName(String(tpl.message_name || tpl.wa_template_interested || '').trim());
-    setMessageText(
-      String(tpl.message_text || tpl.interested_text || '').trim()
-    );
-    setLinkUrl(
-      String(s.brochure_pdf_url || s.website_url || '').trim()
-    );
-    setAddress(
-      String(s.site_visit_address || s.maps_url || '').trim()
-    );
+    const savedName = String(tpl.message_name || '').trim();
+    const savedBody = String(tpl.message_text || tpl.interested_text || '').trim();
+    setMessageName(savedName || DEFAULT_MESSAGE_NAME);
+    setMessageText(savedBody || DEFAULT_MESSAGE_TEXT);
+    setLinkUrl(String(s.brochure_pdf_url || s.website_url || '').trim());
+    setAddress(String(s.site_visit_address || s.maps_url || '').trim());
   };
 
   const load = useCallback(async () => {
@@ -64,6 +76,23 @@ export const FollowUpSettingsSection: React.FC = () => {
   useEffect(() => {
     load();
   }, [load]);
+
+  const insertVar = (token: string) => {
+    const el = messageRef.current;
+    if (!el) {
+      setMessageText((prev) => `${prev}${token}`);
+      return;
+    }
+    const start = el.selectionStart ?? messageText.length;
+    const end = el.selectionEnd ?? start;
+    const next = messageText.slice(0, start) + token + messageText.slice(end);
+    setMessageText(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + token.length;
+      el.setSelectionRange(pos, pos);
+    });
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -189,6 +218,7 @@ export const FollowUpSettingsSection: React.FC = () => {
           <div className="py-10 text-center text-xs text-zinc-400">Loading…</div>
         ) : (
           <>
+            {/* Send a Test Message — matches Settings template layout */}
             <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-4 space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -230,7 +260,9 @@ export const FollowUpSettingsSection: React.FC = () => {
                 </button>
               </div>
               {testMsg && (
-                <p className={`text-[11px] ${testMsg.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{testMsg.text}</p>
+                <p className={`text-[11px] ${testMsg.ok ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {testMsg.text}
+                </p>
               )}
             </div>
 
@@ -255,15 +287,32 @@ export const FollowUpSettingsSection: React.FC = () => {
                 Message Text <span className="text-emerald-600">*</span>
               </label>
               <textarea
+                ref={messageRef}
                 value={messageText}
                 onChange={(e) => setMessageText(e.target.value)}
-                placeholder="Write the WhatsApp message customers will receive after the call…"
+                placeholder={DEFAULT_MESSAGE_TEXT}
                 rows={5}
-                className={`${inputClass} resize-y min-h-[120px]`}
+                className={`${inputClass} resize-y min-h-[120px] font-mono text-[13px]`}
                 required
               />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 mr-0.5">
+                  Insert
+                </span>
+                {TEMPLATE_VARS.map((v) => (
+                  <button
+                    key={v.key}
+                    type="button"
+                    onClick={() => insertVar(v.key)}
+                    className="px-2 py-0.5 rounded-md border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-[10px] font-mono font-semibold text-zinc-700 transition"
+                    title={`Insert ${v.key}`}
+                  >
+                    {v.key}
+                  </button>
+                ))}
+              </div>
               <p className="text-[11px] text-zinc-400">
-                You can mention the brochure and address in the text; links below are attached automatically when present.
+                Placeholders are filled after each call. Brochure and address links below are also attached when present.
               </p>
             </div>
 

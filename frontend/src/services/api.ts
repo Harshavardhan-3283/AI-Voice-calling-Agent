@@ -88,9 +88,6 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
     );
   }
   if (!response.ok) {
-    if (response.status === 502) {
-      throw new Error('Backend server is not running on port 8000. Please start the backend with "python run.py" in the backend directory.');
-    }
     let detail = response.statusText;
     try {
       const errBody = await response.json();
@@ -103,6 +100,14 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
       } catch {
         /* ignore */
       }
+    }
+    // 502 from Instant Call usually means the voice platform is unreachable — not that CRM :8000 is down.
+    if (response.status === 502) {
+      const hint =
+        detail && detail !== response.statusText
+          ? detail
+          : 'Voice calling service unavailable. Ensure the Voice API is running (port 3000) and VOICE_API_URL points to it.';
+      throw new Error(hint);
     }
     if (response.status === 401 && (detail.toLowerCase().includes('token') || detail.toLowerCase().includes('authenticated'))) {
       const isCompanyAdmin = typeof window !== 'undefined' &&
@@ -1152,9 +1157,11 @@ export const api = {
       statistics: {
         total: number;
         pending: number;
-        reviewed: number;
-        converted: number;
+        active: number;
         rejected: number;
+        expired: number;
+        reviewed?: number;
+        converted?: number;
       };
       enquiries: Array<{
         id: string;
@@ -1189,7 +1196,7 @@ export const api = {
 
   updateAdminBusinessEnquiryStatus: async (
     enquiryId: string,
-    status: string,
+    status?: string,
     adminNotes?: string
   ) => {
     return fetchJson<{ success: boolean; message: string; enquiry: any }>(

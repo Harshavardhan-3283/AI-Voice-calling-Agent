@@ -104,7 +104,17 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
         status: statusFilter,
         search: search || undefined,
       });
-      setClients(Array.isArray(res) ? res : []);
+      const list = Array.isArray(res) ? res : [];
+      // Clients Management must only show:
+      // 1. Rollback onboarded users through Business Enquiries
+      // 2. Direct created from Master Creations
+      // Filter out subscription accounts (Starter, Growth, Business tier)
+      const nonSubscription = list.filter((c: any) => {
+        const mode = String(c.billing_mode || '').toUpperCase();
+        const tier = String(c.plan_tier || '').toUpperCase();
+        return mode !== 'SUBSCRIPTION' && !['STARTER', 'GROWTH', 'BUSINESS'].includes(tier);
+      });
+      setClients(nonSubscription);
     } catch {
       setClients([]);
     } finally {

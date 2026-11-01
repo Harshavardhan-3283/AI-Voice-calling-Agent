@@ -64,14 +64,7 @@ export function validatePlatformPermissionsForm(
     ? NaN
     : Number(ratePerMinute);
   if (!Number.isFinite(rateRaw) || rateRaw <= 0) {
-    return (perms.billing_type || 'PAYG') === 'RESTRICTED'
-      ? 'Restricted billing requires a per-minute rate greater than 0.'
-      : 'Pay as you go requires a per-minute rate greater than 0.';
-  }
-  if ((perms.billing_type || 'PAYG') === 'RESTRICTED') {
-    if (!perms.calling_minutes_limit || perms.calling_minutes_limit < 1) {
-      return 'Restricted billing — enter max minutes (1 or more). Cannot be empty.';
-    }
+    return 'Pay as you go requires a per-minute rate greater than 0.';
   }
   return null;
 }
@@ -98,9 +91,6 @@ export const PlatformPermissionsEditor: React.FC<PlatformPermissionsEditorProps>
     !!perms.sub_users_enabled && (!perms.max_users || perms.max_users < 1);
   const rateInvalid =
     ratePerMinute === '' || ratePerMinute === null || Number(ratePerMinute) <= 0;
-  const minutesInvalid =
-    (perms.billing_type || 'PAYG') === 'RESTRICTED' &&
-    (!perms.calling_minutes_limit || perms.calling_minutes_limit < 1);
 
   return (
     <div className="space-y-5 text-xs">
@@ -258,94 +248,36 @@ export const PlatformPermissionsEditor: React.FC<PlatformPermissionsEditorProps>
       </div>
 
       <div className="space-y-3 border-t border-zinc-100 pt-4">
-        <p className="font-semibold text-zinc-700">Billing *</p>
-        <div className="flex flex-wrap gap-2">
-          {(
-            [
-              ['PAYG', 'Pay as you go (rate only)'],
-              ['RESTRICTED', 'Restricted (rate + max minutes)'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() =>
-                onChange({
-                  ...perms,
-                  billing_type: id,
-                  minutes_restriction_enabled: id === 'RESTRICTED',
-                  calling_minutes_limit:
-                    id === 'RESTRICTED'
-                      ? Math.max(1, perms.calling_minutes_limit || 1)
-                      : 0,
-                })
-              }
-              className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold ${
-                (perms.billing_type || 'PAYG') === id
-                  ? 'bg-zinc-900 text-white border-zinc-900'
-                  : 'bg-zinc-50 text-zinc-600 border-zinc-200'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        <div>
+          <p className="font-semibold text-zinc-700">Billing (Pay as you go) *</p>
+          <p className="text-[10px] text-zinc-400 mt-0.5">
+            Custom accounts are Pay as you go with no minutes restriction. Charged per minute.
+          </p>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-xl">
-          <div>
-            <label className="block text-zinc-700 font-semibold mb-1">
-              Per-minute rate (₹) *{' '}
-              <span className="font-normal text-zinc-400">
-                ({(perms.billing_type || 'PAYG') === 'RESTRICTED' ? 'Restricted' : 'Pay as you go'})
-              </span>
-            </label>
-            <input
-              type="number"
-              min={0.01}
-              step={0.01}
-              required
-              value={ratePerMinute}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v.trim() === '') {
-                  onRateChange('');
-                  return;
-                }
-                const n = parseFloat(v);
-                onRateChange(Number.isFinite(n) ? n : '');
-              }}
-              className={rateInvalid ? inputErrorClass : inputClass}
-              placeholder="e.g. 4.50"
-            />
-            {rateInvalid && (
-              <p className="text-[10px] text-rose-600 mt-1">Rate is required and must be greater than 0.</p>
-            )}
-          </div>
-          {(perms.billing_type || 'PAYG') === 'RESTRICTED' && (
-            <div>
-              <label className="block text-zinc-700 font-semibold mb-1">Max minutes (1 – ∞) *</label>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                required
-                value={
-                  perms.calling_minutes_limit >= 1 ? perms.calling_minutes_limit : ''
-                }
-                onChange={(e) =>
-                  set('calling_minutes_limit', parseRequiredPositive(e.target.value))
-                }
-                onBlur={() => {
-                  if (!perms.calling_minutes_limit || perms.calling_minutes_limit < 1) {
-                    set('calling_minutes_limit', 1);
-                  }
-                }}
-                className={minutesInvalid ? inputErrorClass : inputClass}
-                placeholder="e.g. 1000"
-              />
-              {minutesInvalid && (
-                <p className="text-[10px] text-rose-600 mt-1">Required for Restricted billing.</p>
-              )}
-            </div>
+        <div className="max-w-xs">
+          <label className="block text-zinc-700 font-semibold mb-1">
+            Per-minute rate (₹) *
+          </label>
+          <input
+            type="number"
+            min={0.01}
+            step={0.01}
+            required
+            value={ratePerMinute}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v.trim() === '') {
+                onRateChange('');
+                return;
+              }
+              const n = parseFloat(v);
+              onRateChange(Number.isFinite(n) ? n : '');
+            }}
+            className={rateInvalid ? inputErrorClass : inputClass}
+            placeholder="e.g. 4.50"
+          />
+          {rateInvalid && (
+            <p className="text-[10px] text-rose-600 mt-1">Rate is required and must be greater than 0.</p>
           )}
         </div>
       </div>

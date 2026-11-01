@@ -132,6 +132,39 @@ function Get-PortOwners {
   return @($conns | Select-Object -ExpandProperty OwningProcess -Unique | Where-Object { $_ -gt 0 })
 }
 
+# uvicorn --reload / multiprocessing can leave a worker holding the socket after the
+# parent PID dies; Windows still attributes LISTEN to the dead parent (e.g. 64400).
+function Clear-GhostPortHolders([switch]$Quiet) {
+  $ghostParents = @()
+  foreach ($port in $Ports) {
+    $conn = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $conn) { continue }
+    $owner = [int]$conn.OwningProcess
+    if ($owner -le 0) { continue }
+    if (-not (Get-Process -Id $owner -ErrorAction SilentlyContinue)) {
+      $ghostParents += $owner
+    }
+  }
+  $ghostParents = @($ghostParents | Select-Object -Unique)
+  if ($ghostParents.Count -eq 0) { return }
+
+  foreach ($deadParent in $ghostParents) {
+    $orphans = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+      $_.CommandLine -and (
+        $_.CommandLine -match ("parent_pid={0}\b" -f $deadParent) -or
+        ($_.Name -match 'python' -and $_.CommandLine -match 'multiprocessing\.spawn' -and $_.CommandLine -match ("parent_pid={0}\b" -f $deadParent))
+      )
+    }
+    foreach ($o in $orphans) {
+      if (-not $Quiet) {
+        Write-Host ("  Clearing orphan worker PID {0} (dead parent {1})" -f $o.ProcessId, $deadParent) -ForegroundColor Yellow
+      }
+      Stop-Tree ([int]$o.ProcessId)
+    }
+  }
+  Start-Sleep -Milliseconds 800
+}
+
 function Stop-All([switch]$IncludeTunnels, [switch]$Quiet) {
   if (-not $Quiet) { Write-Host ''; Write-Host 'Stopping all services...' -ForegroundColor Yellow }
   $names = $Services
@@ -152,19 +185,21 @@ function Stop-All([switch]$IncludeTunnels, [switch]$Quiet) {
     $p = Get-Process -Id $id -ErrorAction SilentlyContinue
     if ($p -and $p.ProcessName -match '^(node|python)') { Stop-Tree $id }
   }
+  Clear-GhostPortHolders -Quiet:$Quiet
 
   if (-not $Quiet) { Write-Host 'All services stopped cleanly.' -ForegroundColor Green }
 }
 
 function Assert-PortsFree {
+  Clear-GhostPortHolders
   $busy = @()
   foreach ($port in $Ports) {
     $conn = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($conn) {
       $p = Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue
-      $procName = '?'
-      if ($p) { $procName = $p.ProcessName }
-      $busy += ('  port {0} is used by {1} (PID {2})' -f $port, $procName, $conn.OwningProcess)
+      # Dead owning PID with no reclaimable orphan = ignore (stale TCP row)
+      if (-not $p) { continue }
+      $busy += ('  port {0} is used by {1} (PID {2})' -f $port, $p.ProcessName, $conn.OwningProcess)
     }
   }
   if ($busy.Count -gt 0) {
@@ -328,7 +363,13 @@ function Start-All {
     Write-Host '[6/6] Starting CRM Backend (FastAPI port 8000)...' -ForegroundColor White
     $crmPython = Join-Path $CrmDir 'backend\.venv\Scripts\python.exe'
     if (Test-Path $crmPython) {
-      Start-StackProcess 'crm-backend' $crmPython 'run.py' (Join-Path $CrmDir 'backend') ($pythonEnv + @{ USE_FIREBASE_DB = 'false' })
+      # Voice API always listens on 3000 in this launcher — override stale .env values (e.g. :3100)
+      # so Instant Call hits the live service instead of ConnectError → misleading 502 in the UI.
+      Start-StackProcess 'crm-backend' $crmPython 'run.py' (Join-Path $CrmDir 'backend') ($pythonEnv + @{
+        USE_FIREBASE_DB = 'false'
+        VOICE_API_URL = 'http://127.0.0.1:3000'
+        VOICE_PLATFORM_URL = 'http://127.0.0.1:3000'
+      })
     } else {
       Write-Host "  ! CRM backend Python not found at $crmPython" -ForegroundColor Yellow
       Write-Host '    Create it once: cd backend; uv venv --python 3.11; uv pip install -r requirements.txt'

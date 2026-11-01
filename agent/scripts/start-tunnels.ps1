@@ -45,7 +45,9 @@ function Start-Tunnel([string]$Service, [int]$Port) {
   $out = Join-Path $Logs "$Service.out.log"
   Remove-Item -Force $log, $out -ErrorAction SilentlyContinue
   # cloudflared logs to stderr, which is where the tunnel address appears
-  $p = Start-Process -FilePath $cloudflared -ArgumentList "tunnel --url http://localhost:$Port" `
+  # Prefer 127.0.0.1 over localhost: on Windows localhost can resolve to ::1 while some
+  # services (e.g. stream) bind IPv4-only, which makes the tunnel look "up" but never answer.
+  $p = Start-Process -FilePath $cloudflared -ArgumentList "tunnel --url http://127.0.0.1:$Port" `
     -RedirectStandardError $log -RedirectStandardOutput $out -WindowStyle Hidden -PassThru
   Set-Content -Path (Join-Path $Logs "$Service.pid") -Value $p.Id
 }
@@ -69,7 +71,8 @@ function Get-TunnelUrl([string]$Service) {
 
 function Get-StatusCode([string]$Url) {
   try {
-    return [int](Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop).StatusCode
+    # Quick tunnels often need >5s on first request after registration.
+    return [int](Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 15 -ErrorAction Stop).StatusCode
   } catch {
     if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
     return 0
@@ -106,9 +109,22 @@ Write-Host "api:    $api"
 
 if ($SkipCheck) { exit 0 }
 
+# Local backends must be up; cloudflared returns 502/0 when nothing is listening on 3000/8765.
+$localApi = Get-StatusCode 'http://127.0.0.1:3000/health'
+$localStream = Get-StatusCode 'http://127.0.0.1:8765/healthz'
+if ($localApi -ne 200 -or $localStream -ne 200) {
+  Write-Host ("Local services not ready (api={0} stream={1}). Start them first:" -f $localApi, $localStream) -ForegroundColor Yellow
+  Write-Host '  .\agent\scripts\start-all.ps1'
+  Write-Host 'Or one step with fresh tunnels: .\agent\scripts\start-all.ps1 -WithTunnels'
+  exit 1
+}
+
+# Quick tunnels often need a short warm-up after "Registered tunnel connection".
+Start-Sleep -Seconds 5
+
 $s = 0
 $a = 0
-for ($i = 0; $i -lt 30; $i++) {
+for ($i = 0; $i -lt 40; $i++) {
   $s = Get-StatusCode "$stream/healthz"
   $a = Get-StatusCode "$api/health"
   if ($s -eq 200 -and $a -eq 200) {
@@ -119,5 +135,9 @@ for ($i = 0; $i -lt 30; $i++) {
   Start-Sleep -Seconds 2
 }
 Write-Host "tunnels not answering yet: stream=$s api=$a" -ForegroundColor Yellow
+if ($s -eq 502 -or $a -eq 502) {
+  Write-Host '502 usually means cloudflared is up but Voice API (:3000) or Stream (:8765) is down.' -ForegroundColor Yellow
+}
 Write-Host 'Are the services running? .\agent\scripts\start-all.ps1 status'
+Write-Host 'Preferred: .\agent\scripts\start-all.ps1 -WithTunnels'
 exit 1

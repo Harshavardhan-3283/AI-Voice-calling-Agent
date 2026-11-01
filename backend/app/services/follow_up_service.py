@@ -241,7 +241,12 @@ class FollowUpService:
             "LOCATION": "site_visit_text",
             "TEST": "interested_text",
         }.get(rule_type, "interested_text")
-        tpl = templates.get(key) or DEFAULT_TEMPLATES.get(key, "")
+        # Settings UI saves the editable template as message_text (and mirrors to interested_text).
+        tpl = (
+            (templates.get("message_text") if key == "interested_text" else None)
+            or templates.get(key)
+            or DEFAULT_TEMPLATES.get(key, "")
+        )
         brochure = settings.brochure_pdf_url or ""
         website = settings.website_url or ""
         maps = settings.maps_url or ""

@@ -706,7 +706,7 @@ class BusinessEnquiry(Base):
     email_address = Column(String(255), nullable=False)
     monthly_lead_volume = Column(Integer, nullable=False)
 
-    status = Column(String(32), default="PENDING", index=True)  # PENDING | REVIEWED | CONVERTED | REJECTED
+    status = Column(String(32), default="PENDING", index=True)  # PENDING | REJECTED | (ACTIVE/EXPIRED derived)
     admin_notes = Column(Text, nullable=True)
     reviewed_by = Column(String(128), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)

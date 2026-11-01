@@ -54,44 +54,41 @@ def is_payg_org(org: Optional[Organization]) -> bool:
     """
     if not org:
         return True
-    tier = normalize_plan_tier(getattr(org, "plan_tier", None))
-    if tier in ("PAY_AS_YOU_GO", "PAYG", "PAY_AS_YOUGO"):
-        return True
     mode = (getattr(org, "billing_mode", None) or "").strip().upper()
     if mode == "SUBSCRIPTION":
         return False
+    tier = normalize_plan_tier(getattr(org, "plan_tier", None))
+    if tier in ("STARTER", "GROWTH", "BUSINESS"):
+        return False
+    if tier in ("PAY_AS_YOU_GO", "PAYG", "PAY_AS_YOUGO"):
+        return True
     if mode == "PAYG":
         return True
-    # Default open: show billing unless explicitly stamped SUBSCRIPTION
-    return True
+    return False
 
 
 def is_subscription_org(org: Optional[Organization]) -> bool:
     return not is_payg_org(org)
 
 
-def counts_as_platform_client(org: Optional[Organization]) -> bool:
-    """True when the org belongs in Master → Clients and All Clients KPI.
+def counts_as_platform_client(org: Optional[Organization], db: Optional[Session] = None) -> bool:
+    """True when the org belongs in Master → Clients Directory and Master Clients KPI.
 
-    Subscription self-signups create an Organization immediately for login/enquiry
-    linkage, but they must NOT appear as clients until admin activates them.
-    Once activated (subscription_activated_at set), they remain in All Clients
-    even after deactivate or plan expiry.
+    Only rollback onboarded users through business enquiries or direct created from
+    master creations users are shown in the clients.
+    Subscription users are managed under Subscription Access Enquiries and are excluded.
     """
     if not org:
         return False
-    activated = getattr(org, "subscription_activated_at", None) is not None
-    approved = bool(getattr(org, "is_access_approved", True))
-    sub = (getattr(org, "subscription_status", None) or "").upper()
-
-    # Signup shell / rejected enquiry — never activated
-    if not activated and not approved:
+    if is_subscription_org(org):
         return False
-    if not activated and sub in ("PENDING_APPROVAL", "PENDING", "REJECTED"):
+    if getattr(org, "enquiries", None):
         return False
-
-    # PAYG Master Creations, activated subscriptions, or approved legacy rows
-    return True
+    if db is not None:
+        from app.models.models import SubscriptionEnquiry
+        if db.query(SubscriptionEnquiry).filter(SubscriptionEnquiry.organization_id == org.id).first():
+            return False
+    return is_payg_org(org)
 
 
 def is_active_platform_client(org: Optional[Organization], *, now: Optional[datetime] = None) -> bool:

@@ -169,22 +169,10 @@ def validate_platform_permissions(
     except (TypeError, ValueError):
         rate = 0.0
     if rate <= 0:
-        billing = str(perms.get("billing_type") or "PAYG").upper()
         raise HTTPException(
             status_code=400,
-            detail=(
-                "Restricted billing requires a per-minute rate greater than 0"
-                if billing == "RESTRICTED"
-                else "Pay as you go requires a per-minute rate greater than 0"
-            ),
+            detail="Pay as you go requires a per-minute rate greater than 0",
         )
-
-    if str(perms.get("billing_type") or "").upper() == "RESTRICTED":
-        if int(perms.get("calling_minutes_limit") or 0) < 1:
-            raise HTTPException(
-                status_code=400,
-                detail="Restricted billing — enter max minutes from 1 upward (cannot be empty)",
-            )
 
 
 def get_org_permissions(org: Organization) -> Dict[str, Any]:

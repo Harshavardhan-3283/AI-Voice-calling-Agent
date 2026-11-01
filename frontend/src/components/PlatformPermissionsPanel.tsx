@@ -100,9 +100,7 @@ export const PlatformPermissionsPanel: React.FC<PlatformPermissionsPanelProps> =
 
   const billingValue = isSubscription
     ? `Subscription · ${planName} · ${price}`
-    : (p.billing_type || 'PAYG') === 'RESTRICTED'
-      ? `Restricted · ₹${ratePerMinute ?? '—'}/min · max ${p.calling_minutes_limit || 0} min`
-      : `Pay as you go · ₹${ratePerMinute ?? '—'}/min`;
+    : `Pay as you go · ₹${ratePerMinute ?? '—'}/min`;
 
   const rows: Array<{ label: string; value: string }> = [
     {
