@@ -1022,8 +1022,9 @@ function PermissionsCheckboxes({
 // ─────────────────────────────────────────────────────────────────────────────
 export const TeamPage = () => {
   const sessionUser = getAuthUser();
+  const platformAllowsSubUsers = canManageSubUsers(sessionUser);
   const canManageUsers =
-    canManageSubUsers(sessionUser) &&
+    platformAllowsSubUsers &&
     Boolean(sessionUser?.is_super_admin || sessionUser?.permissions?.pages?.['manage-users']);
 
   const [data, setData] = useState<TeamOverview | null>(null);

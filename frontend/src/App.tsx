@@ -29,6 +29,8 @@ import {
   clearSession,
   getAuthUser,
   isAuthenticated,
+  isPayAsYouGoClient,
+  isSubscriptionClient,
   mustChangePassword,
   needsSubscriptionAccessGate,
   updateAuthUser,
@@ -711,8 +713,8 @@ export function App() {
           }}
           liveCallActive={liveCallActive}
           onUpgradePlan={() => setIsUpgradePlanOpen(true)}
-          // Locked while any completed request is PENDING. Unsubmitted first-time may still change plan.
-          canUpgradePlan={!enquiryPendingLocked && (!accessGated || !hasSubmittedEnquiry)}
+          canUpgradePlan={Boolean(sessionUser && !sessionUser.is_super_admin)}
+          upgradePlanPending={enquiryPendingLocked}
           isAccessApproved={!accessGated}
           hasSubmittedEnquiry={hasSubmittedEnquiry}
           showAllNavWhilePending={accessGated}
@@ -728,11 +730,15 @@ export function App() {
               setHasSubmittedEnquiry(true);
               setEnquiryPendingLocked(true);
             }
-            if (needsSubscriptionAccessGate(latest)) {
-              setAccessGateEpoch((n) => n + 1);
-            } else {
-              setAccessGateEpoch((n) => n + 1); // refresh pending-lock check
-            }
+            try {
+              const res = await api.getMyEnquiryStatus();
+              const enq = res?.enquiry;
+              const st = (enq?.status || '').toUpperCase();
+              const complete = Boolean(enq?.mobile_number && enq.mobile_number.trim() !== '');
+              const locked = complete && (st === 'PENDING' || st === 'UNDER_REVIEW');
+              setEnquiryPendingLocked(locked);
+            } catch {}
+            setAccessGateEpoch((n) => n + 1);
             await refreshUser();
           }}
         />

@@ -10,10 +10,11 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
-from app.models.models import Organization, SubscriptionEnquiry, User
+from app.models.models import BusinessEnquiry, Organization, SubscriptionEnquiry, User
 from app.services.account_guards import assert_unique_client_email, enquiry_is_locked_pending
 from app.services.auth_service import decode_access_token
 from app.services.subscription_plans import (
+    apply_plan_entitlements,
     get_plan,
     resolve_plan_key,
     trusted_price_label,
@@ -90,6 +91,155 @@ def _append_plan_history(
         }
     )
     enq.plan_history = hist[-40:]
+
+
+def sync_custom_subscription_to_business_enquiry(
+    db: Session,
+    enquiry: SubscriptionEnquiry,
+    org: Optional[Organization] = None,
+    current_user: Optional[User] = None,
+    is_new_submission: bool = False,
+) -> BusinessEnquiry:
+    """Whenever a client requests Custom, move/sync that record to Business Enquiries
+    carrying all of their subscription plan history.
+    """
+    # 1. Ensure previous active subscription plan is recorded in plan_history
+    prev_tier = getattr(org, "plan_tier", None) if org else None
+    if prev_tier and resolve_plan_key(prev_tier) != "CUSTOM":
+        p_name = _display_plan_name(resolve_plan_key(prev_tier))
+        p_amt = trusted_price_label(resolve_plan_key(prev_tier))
+        hist = getattr(enquiry, "plan_history", None) or []
+        already_in_hist = any(
+            isinstance(h, dict) and h.get("plan") == p_name for h in hist
+        )
+        if not already_in_hist:
+            _append_plan_history(
+                enquiry,
+                plan=p_name,
+                amount=p_amt,
+                event="activated",
+                by=getattr(current_user, "email", None) if current_user else None,
+            )
+
+    # 2. Find or create matching BusinessEnquiry
+    org_id = org.id if org else enquiry.organization_id
+    biz_enq = None
+    if org_id:
+        biz_enq = (
+            db.query(BusinessEnquiry)
+            .filter(BusinessEnquiry.converted_organization_id == org_id)
+            .order_by(BusinessEnquiry.created_at.desc())
+            .first()
+        )
+    if not biz_enq and enquiry.email_address:
+        biz_enq = (
+            db.query(BusinessEnquiry)
+            .filter(
+                (BusinessEnquiry.email_address == enquiry.email_address)
+                | (BusinessEnquiry.mobile_number == enquiry.mobile_number)
+            )
+            .order_by(BusinessEnquiry.created_at.desc())
+            .first()
+        )
+
+    company = enquiry.company_name or (org.name if org else None) or "Company"
+    address = enquiry.company_address or (getattr(org, "address", "") or "")
+    contact = enquiry.contact_name or (current_user.name if current_user else "Client")
+    email = enquiry.email_address or (current_user.email if current_user else "")
+    phone = enquiry.mobile_number or (getattr(org, "contact_phone", "") or "")
+
+    note = f"Switched to Custom (Pay as you go) from {prev_tier or 'Subscription'}"
+    is_rejected = (enquiry.status or "").upper() == "REJECTED" and not is_new_submission
+
+    if not biz_enq:
+        biz_enq = BusinessEnquiry(
+            account_type=enquiry.account_type or "COMPANY",
+            company_name=company,
+            contact_name=contact,
+            mobile_number=phone,
+            email_address=email,
+            company_address=address,
+            use_case="Custom Plan Switch",
+            expected_minutes="Pay as you go",
+            preferred_languages="Telugu, English",
+            source_page="Subscription Custom Plan Request",
+            status="REJECTED" if is_rejected else "PENDING",
+            admin_notes=note,
+            converted_organization_id=org_id,
+        )
+        db.add(biz_enq)
+    else:
+        biz_enq.account_type = enquiry.account_type or biz_enq.account_type or "COMPANY"
+        if company:
+            biz_enq.company_name = company
+        if contact:
+            biz_enq.contact_name = contact
+        if email:
+            biz_enq.email_address = email
+        if phone:
+            biz_enq.mobile_number = phone
+        if address:
+            biz_enq.company_address = address
+        if is_rejected:
+            biz_enq.status = "REJECTED"
+            if enquiry and (enquiry.status or "").upper() != "REJECTED":
+                enquiry.status = "REJECTED"
+                enquiry.admin_notes = biz_enq.admin_notes or "Custom request rejected by administrator."
+                if org and bool(getattr(org, "is_access_approved", False)):
+                    restore_plan = None
+                    for entry in reversed(list(getattr(enquiry, "plan_history", None) or [])):
+                        if not isinstance(entry, dict):
+                            continue
+                        if str(entry.get("event") or "").lower() == "activated":
+                            restore_plan = entry.get("plan")
+                            break
+                    if restore_plan:
+                        apply_plan_entitlements(org, resolve_plan_key(restore_plan))
+                        enquiry.selected_plan = str(restore_plan)
+                    if (getattr(org, "subscription_status", None) or "").upper() not in ("EXPIRED", "PLAN_EXPIRED"):
+                        org.subscription_status = "ACTIVE"
+        else:
+            biz_enq.status = "PENDING"
+            biz_enq.admin_notes = note
+            biz_enq.reviewed_by = None
+            biz_enq.reviewed_at = None
+            biz_enq.updated_at = datetime.now(timezone.utc)
+        biz_enq.converted_organization_id = org_id
+        biz_enq.source_page = "Subscription Custom Plan Request"
+
+    return biz_enq
+
+
+def sync_subscription_request_from_custom(
+    db: Session,
+    enquiry: SubscriptionEnquiry,
+    org: Optional[Organization] = None,
+    current_user: Optional[User] = None,
+    target_plan_key: str = "GROWTH",
+) -> None:
+    """When a client currently on Custom requests a subscription plan (Starter/Growth/Business),
+    ensure that request moves to Subscription access.
+    """
+    p_name = _display_plan_name(target_plan_key)
+    p_amt = trusted_price_label(target_plan_key)
+    enquiry.selected_plan = p_name
+    enquiry.subscription_amount = p_amt
+    enquiry.status = "PENDING"
+    enquiry.admin_notes = f"Requested switch from Custom (Pay as you go) to {p_name}"
+
+    org_id = org.id if org else enquiry.organization_id
+    if org_id:
+        biz_enq = (
+            db.query(BusinessEnquiry)
+            .filter(BusinessEnquiry.converted_organization_id == org_id)
+            .order_by(BusinessEnquiry.created_at.desc())
+            .first()
+        )
+        if biz_enq and (biz_enq.status or "").upper() == "PENDING":
+            biz_enq.status = "CONVERTED"
+            biz_enq.admin_notes = (
+                f"{biz_enq.admin_notes or ''}\nClient requested switch to subscription plan {p_name}"
+            ).strip()
 
 
 @router.post("")
@@ -184,6 +334,8 @@ def submit_subscription_enquiry(
             org_id = org.id
             org_plan_hint = org.plan_tier
 
+    from app.services.plan_quota_service import is_payg_org, is_subscription_org
+
     # Strict: one email → one client account (allow the logged-in user's own email)
     assert_unique_client_email(
         db,
@@ -258,29 +410,30 @@ def submit_subscription_enquiry(
 
         current_key = resolve_plan_key(org.plan_tier or org_plan_hint)
         if not is_subscription_calling_expired(org):
-            if plan_key == current_key:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"Your {_display_plan_name(current_key)} plan is already active. "
-                        "Choose a higher plan to upgrade, or renew after it expires."
-                    ),
-                )
-            if not is_plan_upgrade(current_key, plan_key):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"While {_display_plan_name(current_key)} is active you can only upgrade "
-                        f"to a higher plan"
-                        + (
-                            " (Business)."
-                            if plan_rank(current_key) == 2
-                            else " (Growth or Business)."
-                            if plan_rank(current_key) == 1
-                            else ". Wait until it expires to change plans."
-                        )
-                    ),
-                )
+            if current_key != "CUSTOM" and plan_key != "CUSTOM":
+                if plan_key == current_key:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"Your {_display_plan_name(current_key)} plan is already active. "
+                            "Choose a higher plan to upgrade, or renew after it expires."
+                        ),
+                    )
+                if not is_plan_upgrade(current_key, plan_key):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"While {_display_plan_name(current_key)} is active you can only upgrade "
+                            f"to a higher plan"
+                            + (
+                                " (Business)."
+                                if plan_rank(current_key) == 2
+                                else " (Growth or Business)."
+                                if plan_rank(current_key) == 1
+                                else ". Wait until it expires to change plans."
+                            )
+                        ),
+                    )
 
     address_value = company_address  # used for both company business address and individual address
 
@@ -309,8 +462,10 @@ def submit_subscription_enquiry(
             "ACTIVATED",
             "PLAN_EXPIRED",
             "EXPIRED",
+            "REJECTED",
         ):
             existing_enq.status = "PENDING"
+            existing_enq.admin_notes = None
         enquiry = existing_enq
     else:
         enquiry = SubscriptionEnquiry(
@@ -351,6 +506,15 @@ def submit_subscription_enquiry(
             org.subscription_status = "PENDING_APPROVAL"
             org.is_access_approved = False
         # already_approved: leave plan_tier / permissions / CRM rows untouched until Activate
+
+    if plan_key == "CUSTOM":
+        sync_custom_subscription_to_business_enquiry(
+            db, enquiry, org=org, current_user=linked_user, is_new_submission=True
+        )
+    elif org and resolve_plan_key(getattr(org, "plan_tier", None)) == "CUSTOM":
+        sync_subscription_request_from_custom(
+            db, enquiry, org=org, current_user=linked_user, target_plan_key=plan_key
+        )
 
     db.commit()
     db.refresh(enquiry)
@@ -426,48 +590,37 @@ def change_my_subscription_plan(
             detail=_PENDING_LOCKED_DETAIL,
         )
 
-    # Admin PAYG clients (approved + no subscription enquiry) cannot use this path
-    if (
-        is_payg_org(org)
-        and approved
-        and enquiry is None
-        and sub_status not in ("PENDING_APPROVAL", "PENDING", "EXPIRED", "REJECTED")
-    ):
-        raise HTTPException(
-            status_code=400,
-            detail="Plan upgrades apply to subscription accounts only.",
-        )
-
-    # Active window: upgrades only (Starter→Growth/Business, Growth→Business)
+    # Active window: upgrades only (Starter→Growth/Business, Growth→Business, Business→Custom)
     if approved:
         from app.services.plan_quota_service import is_subscription_calling_expired
         from app.services.subscription_plans import is_plan_upgrade, plan_rank
 
         current_key = resolve_plan_key(org.plan_tier)
         if not is_subscription_calling_expired(org):
-            if plan_key == current_key:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"Your {_display_plan_name(current_key)} plan is already active. "
-                        "Choose a higher plan to upgrade, or renew after it expires."
-                    ),
-                )
-            if not is_plan_upgrade(current_key, plan_key):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"While {_display_plan_name(current_key)} is active you can only upgrade "
-                        f"to a higher plan"
-                        + (
-                            " (Business)."
-                            if plan_rank(current_key) == 2
-                            else " (Growth or Business)."
-                            if plan_rank(current_key) == 1
-                            else ". Wait until it expires to change plans."
-                        )
-                    ),
-                )
+            if current_key != "CUSTOM" and plan_key != "CUSTOM":
+                if plan_key == current_key:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"Your {_display_plan_name(current_key)} plan is already active. "
+                            "Choose a higher plan to upgrade, or renew after it expires."
+                        ),
+                    )
+                if not is_plan_upgrade(current_key, plan_key):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"While {_display_plan_name(current_key)} is active you can only upgrade "
+                            f"to a higher plan"
+                            + (
+                                " (Business or Custom)."
+                                if plan_rank(current_key) == 2
+                                else " (Growth, Business, or Custom)."
+                                if plan_rank(current_key) == 1
+                                else " (Custom). Wait until it expires to change plans."
+                            )
+                        ),
+                    )
 
     # Heal mis-stamped signup shells so they stay on the subscription path
     if not is_subscription_org(org):
@@ -499,6 +652,7 @@ def change_my_subscription_plan(
                 "REJECTED",
             ):
                 enquiry.status = "PENDING"
+                enquiry.admin_notes = None
         if is_subscription_calling_expired(org):
             org.subscription_status = "EXPIRED"
             message = (
@@ -513,6 +667,15 @@ def change_my_subscription_plan(
     else:
         org.plan_tier = plan_key
         message = f"Selected plan updated to {plan_name}. Admin will activate on this plan."
+
+    if plan_key == "CUSTOM":
+        sync_custom_subscription_to_business_enquiry(
+            db, enquiry, org=org, current_user=current_user, is_new_submission=True
+        )
+    elif org and resolve_plan_key(getattr(org, "plan_tier", None)) == "CUSTOM":
+        sync_subscription_request_from_custom(
+            db, enquiry, org=org, current_user=current_user, target_plan_key=plan_key
+        )
 
     db.commit()
     if enquiry:
@@ -610,6 +773,39 @@ def get_my_enquiry_status(
                 db.commit()
     elif approved and calling_expired:
         enquiry_status = "PLAN_EXPIRED"
+
+    # Check if there is a linked custom business enquiry
+    biz_custom = None
+    if current_user.organization_id:
+        biz_custom = (
+            db.query(BusinessEnquiry)
+            .filter(BusinessEnquiry.converted_organization_id == current_user.organization_id)
+            .order_by(BusinessEnquiry.created_at.desc())
+            .first()
+        )
+    if not biz_custom and current_user.email:
+        biz_custom = (
+            db.query(BusinessEnquiry)
+            .filter(BusinessEnquiry.email_address == current_user.email)
+            .order_by(BusinessEnquiry.created_at.desc())
+            .first()
+        )
+
+    if biz_custom:
+        biz_st = (biz_custom.status or "").upper()
+        if (enquiry and (enquiry.status or "").upper() in ("PENDING", "UNDER_REVIEW")) or biz_st == "PENDING":
+            enquiry_status = "PENDING"
+            if enquiry:
+                enquiry.status = "PENDING"
+                if "custom" not in (enquiry.selected_plan or "").lower():
+                    enquiry.selected_plan = "Custom (Pay as you go)"
+        elif biz_st == "REJECTED":
+            enquiry_status = "REJECTED"
+            if enquiry and (enquiry.status or "").upper() != "REJECTED":
+                enquiry.status = "REJECTED"
+                if biz_custom.admin_notes and not enquiry.admin_notes:
+                    enquiry.admin_notes = biz_custom.admin_notes
+                db.commit()
 
     return {
         "is_access_approved": approved,

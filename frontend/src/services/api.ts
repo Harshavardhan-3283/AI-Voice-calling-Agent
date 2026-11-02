@@ -348,6 +348,11 @@ export const api = {
     fetchJson<any>(`${API_BASE}/calls/${callId}/retry`, {
       method: 'POST',
     }),
+  batchRetryCalls: (callIds: string[]) =>
+    fetchJson<{ total: number; succeeded: number; failed: number; results: any[] }>(`${API_BASE}/calls/batch-retry`, {
+      method: 'POST',
+      body: JSON.stringify({ call_ids: callIds }),
+    }),
 
   // Analytics
   getOverview: (dateRange = 'last_30_days', agentId = 'all') =>

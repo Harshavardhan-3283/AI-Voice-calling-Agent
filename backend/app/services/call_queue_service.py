@@ -168,7 +168,13 @@ def schedule_eligible_auto_retries(db: Session, org_id: Optional[str] = None) ->
     Schedule auto-retries for Busy / Not Answered / Call Failed / Connection Issue
     calls across all orgs (platform policy: always on, 60-minute delay).
     """
-    from app.core.calling_policy import AUTO_RETRY_DELAY_MINUTES, AUTO_RETRY_MAX_ATTEMPTS
+    from app.core.calling_policy import (
+        AUTO_RETRY_DELAY_MINUTES,
+        AUTO_RETRY_FAILED_ATTEMPTS,
+        AUTO_RETRY_MAX_ATTEMPTS,
+    )
+    if not AUTO_RETRY_FAILED_ATTEMPTS:
+        return 0
     from app.models.models import CallSession
     from app.services.lead_orchestrator import lead_orchestrator
 

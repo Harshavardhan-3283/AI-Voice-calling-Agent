@@ -154,15 +154,31 @@ export function updateAuthUser(user: AuthUser): void {
 export function isSubscriptionClient(user: AuthUser | null = getAuthUser()): boolean {
   if (!user) return false;
   if (user.is_payg === true || user.has_billing === true) return false;
-  if (user.is_subscription === true || user.has_billing === false) return true;
   const mode = String(user.billing_mode || '').toUpperCase();
   if (mode === 'PAYG') return false;
-  if (mode === 'SUBSCRIPTION') return true;
   const tier = String(user.plan_tier || '')
     .toUpperCase()
     .replace(/-/g, '_');
-  if (['PAY_AS_YOU_GO', 'PAYG', 'PAY_AS_YOUGO'].includes(tier)) return false;
+  if (['PAY_AS_YOU_GO', 'PAYG', 'PAY_AS_YOUGO', 'CUSTOM'].includes(tier)) return false;
+  if (mode === 'SUBSCRIPTION') return true;
+  if (['STARTER', 'GROWTH', 'BUSINESS'].includes(tier)) return true;
+  if (user.is_subscription === true) return true;
   return false;
+}
+
+/** True for Pay as you go (PAYG / Custom) accounts. */
+export function isPayAsYouGoClient(user: AuthUser | null = getAuthUser()): boolean {
+  if (!user) return false;
+  if (user.is_payg === true) return true;
+  const mode = String(user.billing_mode || '').toUpperCase();
+  if (mode === 'PAYG') return true;
+  if (mode === 'SUBSCRIPTION') return false;
+  const tier = String(user.plan_tier || '')
+    .toUpperCase()
+    .replace(/-/g, '_');
+  if (['PAY_AS_YOU_GO', 'PAYG', 'PAY_AS_YOUGO', 'CUSTOM'].includes(tier)) return true;
+  if (['STARTER', 'GROWTH', 'BUSINESS'].includes(tier)) return false;
+  return !isSubscriptionClient(user);
 }
 
 /**
@@ -171,6 +187,7 @@ export function isSubscriptionClient(user: AuthUser | null = getAuthUser()): boo
  */
 export function needsSubscriptionAccessGate(user: AuthUser | null = getAuthUser()): boolean {
   if (!user) return false;
+  if (isPayAsYouGoClient(user)) return false;
   if (user.is_access_approved === false) return true;
   const status = String(user.subscription_status || '').toUpperCase();
   if (['PENDING_APPROVAL', 'REJECTED', 'PENDING'].includes(status)) return true;
@@ -181,7 +198,7 @@ export function needsSubscriptionAccessGate(user: AuthUser | null = getAuthUser(
 
 /** True for admin-created Pay-as-you-go clients (Bill / Paid / Pending / Overdue). */
 export function clientHasBilling(user: AuthUser | null = getAuthUser()): boolean {
-  return !isSubscriptionClient(user);
+  return isPayAsYouGoClient(user);
 }
 
 /**

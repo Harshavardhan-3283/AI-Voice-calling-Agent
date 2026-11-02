@@ -17,6 +17,8 @@ import {
 import { api } from '../../services/api';
 import {
   getAuthUser,
+  isPayAsYouGoClient,
+  isSubscriptionClient,
   needsSubscriptionAccessGate,
   updateAuthUser,
 } from '../../services/authContext';
@@ -43,19 +45,28 @@ const PLANS = [
     minutes: '2,500 min',
     blurb: 'Unlimited projects · bulk calling',
   },
+  {
+    key: 'custom',
+    name: 'Custom (Pay as you go)',
+    amount: 'Pay as you go',
+    minutes: 'Unlimited min',
+    blurb: 'Flexible enterprise usage · custom billing',
+  },
 ] as const;
 
-type PlanKey = 'starter' | 'growth' | 'business';
+type PlanKey = 'starter' | 'growth' | 'business' | 'custom';
 type PlanLifecycle = 'active' | 'expired' | 'setup';
 
 const PLAN_RANK: Record<PlanKey, number> = {
   starter: 1,
   growth: 2,
   business: 3,
+  custom: 4,
 };
 
 function normalizePlanKey(raw?: string | null): PlanKey {
   const t = (raw || '').toLowerCase();
+  if (t.includes('custom') || t.includes('payg') || t.includes('pay as you')) return 'custom';
   if (t.includes('starter') || t.includes('basic')) return 'starter';
   if (t.includes('business') || t.includes('enterprise')) return 'business';
   return 'growth';
@@ -73,17 +84,20 @@ function isPlanSelectable(
   firstTime: boolean
 ): boolean {
   if (firstTime || lifecycle !== 'active') return true;
+  if (current === 'custom') return plan !== 'custom';
   return PLAN_RANK[plan] > PLAN_RANK[current];
 }
 
 function firstAllowedUpgrade(current: PlanKey): PlanKey | null {
+  if (current === 'custom') return 'business';
   return PLANS.map((p) => p.key).find((k) => PLAN_RANK[k] > PLAN_RANK[current]) || null;
 }
 
 function upgradeHint(current: PlanKey): string {
-  if (current === 'starter') return 'Upgrade to Growth or Business while Starter is active.';
-  if (current === 'growth') return 'Upgrade to Business while Growth is active. Starter is locked until Growth expires.';
-  return 'Business is your highest plan. You can change plans only after it expires.';
+  if (current === 'starter') return 'Upgrade to Growth, Business, or Custom while Starter is active.';
+  if (current === 'growth') return 'Upgrade to Business or Custom while Growth is active. Starter is locked until Growth expires.';
+  if (current === 'business') return 'Upgrade to Custom (Pay as you go) while Business is active. Starter and Growth are locked until Business expires.';
+  return 'You are on Custom (Pay as you go). You can switch to any subscription plan below.';
 }
 
 interface UpgradePlanModalProps {
@@ -110,6 +124,10 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingLocked, setPendingLocked] = useState(false);
+  const [pendingPlan, setPendingPlan] = useState<PlanKey | null>(null);
+  const [pendingPlanName, setPendingPlanName] = useState<string>('');
+  const [isRejected, setIsRejected] = useState(false);
+  const [rejectReason, setRejectReason] = useState<string | null>(null);
 
   const [accountType, setAccountType] = useState<'COMPANY' | 'INDIVIDUAL'>('COMPANY');
   const [companyName, setCompanyName] = useState('');
@@ -133,6 +151,10 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
     setLoading(false);
     setShowForm(false);
     setPendingLocked(false);
+    setPendingPlan(null);
+    setPendingPlanName('');
+    setIsRejected(false);
+    setRejectReason(null);
     const fromUser = normalizePlanKey(user?.plan_tier);
     setCurrentPlan(fromUser);
     const expired =
@@ -161,21 +183,37 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
         const enq = status.enquiry;
         // Authoritative live plan on the account (org), not a draft preference
         const livePlan = normalizePlanKey(
-          status.plan_tier || enq?.selected_plan || getAuthUser()?.plan_tier
+          status.plan_tier || getAuthUser()?.plan_tier
         );
         setCurrentPlan(livePlan);
 
         const st = (enq?.status || '').toUpperCase();
+        const userStatus = String(getAuthUser()?.subscription_status || '').toUpperCase();
+        const isPending = (st === 'PENDING' || st === 'UNDER_REVIEW');
+
+        const enqRejected = !isPending && (st === 'REJECTED' || userStatus === 'REJECTED');
+        setIsRejected(enqRejected);
+        if (enqRejected && enq?.admin_notes) {
+          setRejectReason(enq.admin_notes);
+        } else {
+          setRejectReason(null);
+        }
+
+        const reqPlanKey = normalizePlanKey(enq?.selected_plan || livePlan);
+        const reqPlanMeta = planMeta(reqPlanKey);
+
         const locked =
-          Boolean(enq?.mobile_number && enq.mobile_number.trim()) &&
-          (st === 'PENDING' || st === 'UNDER_REVIEW');
+          Boolean(enq?.mobile_number && enq.mobile_number.trim()) && isPending;
         if (locked) {
           setPendingLocked(true);
-          setSelected(livePlan);
-          setError(
-            'Your access request is already pending administrator review. You cannot change the plan until it is reviewed.'
-          );
+          setPendingPlan(reqPlanKey);
+          setPendingPlanName(enq?.selected_plan || reqPlanMeta.name);
+          setSelected(reqPlanKey);
           return;
+        } else {
+          setPendingLocked(false);
+          setPendingPlan(null);
+          setPendingPlanName('');
         }
         let nextLife: PlanLifecycle | null = null;
         if (st === 'PLAN_EXPIRED' || st === 'EXPIRED' || status.subscription_expired) {
@@ -344,15 +382,13 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
         billing_period: 'Monthly',
       });
 
-      if (!isFirstTime) {
-        try {
-          await api.changeMySubscriptionPlan({ plan_tier: selected });
-        } catch {
-          /* enquiry already holds the upgrade request */
-        }
-      }
-
       applyPlanLocally();
+      setShowForm(false);
+      setPendingLocked(true);
+      setPendingPlan(selected);
+      setPendingPlanName(chosen.name);
+      setIsRejected(false);
+      setRejectReason(null);
       onUpdated?.(selected.toUpperCase(), { submitted: true });
       onClose();
     } catch (err: any) {
@@ -364,6 +400,7 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
 
   const isPlanLocked = (planKey: PlanKey): boolean => {
     if (isFirstTime || planLifecycle !== 'active') return false;
+    if (currentPlan === 'custom') return false;
     return PLAN_RANK[planKey] < PLAN_RANK[currentPlan];
   };
 
@@ -393,7 +430,7 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
               {isFirstTime
                 ? 'Pick a different plan, then Confirm — you will return to the access request form with that plan selected.'
                 : planLifecycle === 'expired'
-                  ? 'Your plan has expired. You can renew any of the three plans below.'
+                  ? 'Your plan has expired. You can renew any of the plans below.'
                   : upgradeHint(currentPlan)}
             </p>
           </div>
@@ -440,6 +477,32 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
             </div>
           )}
 
+          {pendingLocked && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-3">
+              <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div className="font-bold text-amber-950">Upgrade request awaiting approval</div>
+                <p className="text-[11px] text-amber-800 leading-relaxed">
+                  You have already requested to switch to the <strong>{pendingPlanName || planMeta(pendingPlan || selected).name}</strong> plan.
+                  It is currently waiting for administrator approval.
+                  Your active {currentMeta.name} plan remains in effect in the meantime.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {isRejected && !pendingLocked && (
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex items-start gap-3">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div className="font-bold text-rose-950">Previous upgrade request declined</div>
+                <p className="text-[11px] text-rose-800 leading-relaxed">
+                  {rejectReason || 'Your previous upgrade request was declined by the administrator. You can select a plan below and submit a new request.'}
+                </p>
+              </div>
+            </div>
+          )}
+
           {error && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -451,6 +514,7 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
             {visiblePlans.map((plan) => {
               const isSelected = selected === plan.key;
               const isCurrent = !isFirstTime && plan.key === currentPlan;
+              const isRequestedPending = pendingLocked && (pendingPlan ? plan.key === pendingPlan : isSelected);
               const allowed = isPlanSelectable(plan.key, currentPlan, planLifecycle, isFirstTime);
               const locked = !allowed;
               const reason = blockedReason(plan.key);
@@ -460,6 +524,7 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
                   type="button"
                   disabled={pendingLocked || locked || (showForm && loading)}
                   onClick={() => {
+                    if (pendingLocked) return;
                     if (locked) {
                       setError(reason || upgradeHint(currentPlan));
                       return;
@@ -472,13 +537,15 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
                     }
                   }}
                   className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer ${
-                    locked
-                      ? isCurrent
-                        ? 'border-emerald-300 bg-emerald-50/40 opacity-90 cursor-not-allowed'
-                        : 'border-zinc-200 bg-zinc-100/80 opacity-60 cursor-not-allowed'
-                      : isSelected
-                        ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500/40'
-                        : 'border-zinc-200 bg-zinc-50 hover:border-zinc-300'
+                    isRequestedPending
+                      ? 'border-amber-400 bg-amber-50/70 ring-1 ring-amber-400'
+                      : locked
+                        ? isCurrent
+                          ? 'border-emerald-300 bg-emerald-50/40 opacity-90 cursor-not-allowed'
+                          : 'border-zinc-200 bg-zinc-100/80 opacity-60 cursor-not-allowed'
+                        : isSelected
+                          ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500/40'
+                          : 'border-zinc-200 bg-zinc-50 hover:border-zinc-300'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -496,14 +563,24 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
                             {planLifecycle === 'expired' ? 'Expired' : 'Active'}
                           </span>
                         )}
-                        {locked && !isCurrent && planLifecycle === 'active' && (
+                        {isRequestedPending && (
+                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-amber-600" />
+                            Awaiting Approval
+                          </span>
+                        )}
+                        {locked && !isCurrent && planLifecycle === 'active' && !isRequestedPending && (
                           <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-600">
                             Locked
                           </span>
                         )}
                       </div>
                       <div className="text-[11px] text-zinc-500 mt-0.5">
-                        {locked && reason ? reason : plan.blurb}
+                        {isRequestedPending
+                          ? 'Request submitted · Awaiting administrator approval'
+                          : locked && reason
+                            ? reason
+                            : plan.blurb}
                       </div>
                     </div>
                     <div className="text-right shrink-0">
@@ -516,7 +593,16 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
             })}
           </div>
 
-          {!showForm ? (
+          {pendingLocked ? (
+            <button
+              type="button"
+              disabled
+              className="w-full py-2.5 bg-zinc-100 border border-zinc-200 text-zinc-500 text-xs font-bold rounded-xl transition flex items-center justify-center gap-2 cursor-not-allowed shadow-none"
+            >
+              <Clock className="w-3.5 h-3.5 text-amber-600" />
+              <span>{pendingPlanName || planMeta(pendingPlan || selected).name} request awaiting approval</span>
+            </button>
+          ) : !showForm ? (
             <button
               type="button"
               disabled={loading || !canProceed}
@@ -533,9 +619,11 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
                       ? 'Select an upgrade plan'
                       : planLifecycle === 'expired' && selected === currentPlan
                         ? 'Confirm renewal'
-                        : planLifecycle === 'active'
-                          ? 'Confirm upgrade'
-                          : 'Confirm plan change'}
+                        : isRejected
+                          ? 'Resubmit plan request'
+                          : planLifecycle === 'active'
+                            ? 'Confirm upgrade'
+                            : 'Confirm plan change'}
               </span>
             </button>
           ) : (

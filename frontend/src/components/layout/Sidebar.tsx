@@ -17,6 +17,7 @@ import {
   LayoutGrid,
   BookOpen,
   ArrowUpCircle,
+  Clock,
 } from 'lucide-react';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { getAuthUser } from '../../services/authContext';
@@ -34,6 +35,8 @@ interface SidebarProps {
   onUpgradePlan?: () => void;
   /** When false, Upgrade is hidden (e.g. pending access request already submitted). */
   canUpgradePlan?: boolean;
+  /** Indicates a plan change / upgrade request is pending admin review */
+  upgradePlanPending?: boolean;
   isAccessApproved?: boolean;
   hasSubmittedEnquiry?: boolean;
   onRestrictedClick?: (itemLabel: string) => void;
@@ -51,6 +54,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onLogout: _onLogout,
   onUpgradePlan,
   canUpgradePlan = true,
+  upgradePlanPending = false,
   isAccessApproved = true,
   hasSubmittedEnquiry = false,
   onRestrictedClick,
@@ -415,19 +419,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </div>
 
-      {/* Bottom: Upgrade (hidden while a pending access request is locked) */}
+      {/* Bottom: Upgrade */}
       {onUpgradePlan && canUpgradePlan && (
         <div className="border-t border-zinc-800/80 p-3 bg-zinc-950">
           <button
             type="button"
             onClick={onUpgradePlan}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-300 hover:text-emerald-300 hover:bg-zinc-900 transition group cursor-pointer ${
-              isCollapsed ? 'justify-center px-0' : ''
-            }`}
-            title="Upgrade plan"
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group cursor-pointer ${
+              upgradePlanPending
+                ? 'bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
+                : 'text-zinc-300 hover:text-emerald-300 hover:bg-zinc-900'
+            } ${isCollapsed ? 'justify-center px-0' : ''}`}
+            title={upgradePlanPending ? 'Upgrade request awaiting approval' : 'Upgrade plan'}
           >
-            <ArrowUpCircle className="w-4 h-4 text-zinc-400 group-hover:text-emerald-300 transition-colors shrink-0" />
-            {!isCollapsed && <span>Upgrade</span>}
+            {upgradePlanPending ? (
+              <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+            ) : (
+              <ArrowUpCircle className="w-4 h-4 text-zinc-400 group-hover:text-emerald-300 transition-colors shrink-0" />
+            )}
+            {!isCollapsed && (
+              <div className="flex items-center justify-between flex-1 min-w-0">
+                <span className="truncate">Upgrade</span>
+                {upgradePlanPending && (
+                  <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 ml-1">
+                    Pending
+                  </span>
+                )}
+              </div>
+            )}
           </button>
         </div>
       )}

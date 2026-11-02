@@ -64,6 +64,23 @@ PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
         "bulk_calling_enabled": True,
         "max_bulk_calling": 20,
     },
+    "CUSTOM": {
+        "id": "custom",
+        "name": "Custom",
+        "price_label": "Pay as you go",
+        "price_inr": 0,
+        "included_minutes": 0,
+        "max_projects": 9999,
+        "unlimited_projects": True,
+        "sub_users_enabled": True,
+        "max_users": 50,
+        "max_roles": 50,
+        "whatsapp_integration": True,
+        "website_integrations": True,
+        "training_room_steps": {"step1": True, "step2": True, "step3": True},
+        "bulk_calling_enabled": True,
+        "max_bulk_calling": 50,
+    },
 }
 
 
@@ -71,6 +88,8 @@ def resolve_plan_key(raw: Optional[str]) -> str:
     text = normalize_plan_tier(raw)
     if not text:
         return "GROWTH"
+    if "CUSTOM" in text or "PAYG" in text or "PAY_AS_YOU_GO" in text or "PAY AS YOU" in text:
+        return "CUSTOM"
     if "STARTER" in text or "BASIC" in text or "1999" in text:
         return "STARTER"
     if "BUSINESS" in text or "ENTERPRISE" in text or "19999" in text:
@@ -82,11 +101,12 @@ def resolve_plan_key(raw: Optional[str]) -> str:
     return "GROWTH"
 
 
-# Starter < Growth < Business — active tenants may only move up until expiry
+# Starter < Growth < Business < Custom — active tenants may only move up until expiry
 PLAN_RANK: Dict[str, int] = {
     "STARTER": 1,
     "GROWTH": 2,
     "BUSINESS": 3,
+    "CUSTOM": 4,
 }
 
 

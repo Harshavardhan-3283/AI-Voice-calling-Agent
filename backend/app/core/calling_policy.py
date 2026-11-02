@@ -1,16 +1,17 @@
 """
 Platform-wide outbound retry policy.
 
-Busy / Not Answered / Call Failed / Connection Issue calls are always
-re-dialed automatically after one hour for every organization.
-These values are not client-configurable.
+Busy / Not Answered / Call Failed / Connection Issue calls:
+Automatic auto-calling is disabled. Users manually initiate calls
+via single-record Call buttons or multi-record checkbox selection.
 """
 
-# Always on for all client orgs — no Settings toggle.
-AUTO_RETRY_FAILED_ATTEMPTS = True
+# Disabled: calls are manually initiated by users.
+AUTO_RETRY_FAILED_ATTEMPTS = False
 
-# Fixed cooldown before the next automatic attempt.
+# Fixed cooldown before the next automatic attempt (unused when auto retry is disabled).
 AUTO_RETRY_DELAY_MINUTES = 60
 
 # Cap attempts per call chain to avoid endless loops.
 AUTO_RETRY_MAX_ATTEMPTS = 3
+

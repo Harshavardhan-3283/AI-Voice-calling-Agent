@@ -178,7 +178,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
   const filtered = useMemo(() => {
     return calls.filter((c) => {
-      if (dayFilter !== 'ALL' && callDay(c.started_at) !== dayFilter) return false;
+      if (dayFilter !== 'ALL' && callDay(c.started_at || c.created_at) !== dayFilter) return false;
       // Bulk tab: only Excel/CSV upload records
       if (activeOption === 'manual' && !isBulkUploadRecord(c)) return false;
       if (
@@ -209,10 +209,46 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const [callConsent, setCallConsent] = useState(false);
   const [isCalling, setIsCalling] = useState(false);
   const [retryingCallId, setRetryingCallId] = useState<string | null>(null);
+  const [selectedCallIds, setSelectedCallIds] = useState<Set<string>>(new Set());
+  const [isBulkCalling, setIsBulkCalling] = useState(false);
+  const [bulkCallProgress, setBulkCallProgress] = useState<{ current: number; total: number } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [bulkUploading, setBulkUploading] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Automatically clear row selections whenever status, output, day, tab, or search filter changes
+  useEffect(() => {
+    setSelectedCallIds(new Set());
+  }, [statusFilter, outputFilter, dayFilter, activeOption, searchQuery]);
+
+  const isAllSelected = useMemo(() => {
+    return filtered.length > 0 && filtered.every((c) => selectedCallIds.has(c.id));
+  }, [filtered, selectedCallIds]);
+
+  const toggleSelectAll = () => {
+    if (isAllSelected) {
+      setSelectedCallIds(new Set());
+    } else {
+      setSelectedCallIds(new Set(filtered.map((c) => c.id)));
+    }
+  };
+
+  const toggleSelectCall = (callId: string) => {
+    setSelectedCallIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(callId)) {
+        next.delete(callId);
+      } else {
+        next.add(callId);
+      }
+      return next;
+    });
+  };
+
+  const clearSelection = () => {
+    setSelectedCallIds(new Set());
+  };
 
   const handleManualRetry = async (call: CallSession) => {
     setRetryingCallId(call.id);
@@ -222,7 +258,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       const targetName = call.lead_name || call.lead?.name || 'Customer';
       const targetPhone = call.lead_phone || call.lead?.phone || call.called_number || '';
       setBanner(
-        `Manual AI retry placed to ${targetName} (${targetPhone}). Call initiated.`
+        `AI call placed to ${targetName} (${targetPhone}). Call initiated.`
       );
       setTimeout(() => setBanner(null), 6000);
       await loadCalls();
@@ -235,10 +271,37 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         }
       }
     } catch (err: any) {
-      setBanner(`Retry failed: ${err?.message || 'Unable to place retry call'}`);
+      setBanner(`Call failed: ${err?.message || 'Unable to place call'}`);
       setTimeout(() => setBanner(null), 6000);
     } finally {
       setRetryingCallId(null);
+    }
+  };
+
+  const handleBulkCallSelected = async () => {
+    if (selectedCallIds.size === 0) return;
+    const ids = Array.from(selectedCallIds);
+    setIsBulkCalling(true);
+    setBulkCallProgress({ current: 0, total: ids.length });
+    setBanner(null);
+
+    try {
+      const res = await api.batchRetryCalls(ids);
+      if (res.failed === 0) {
+        setBanner(`Successfully initiated calls for all ${res.succeeded} selected records.`);
+      } else if (res.succeeded > 0) {
+        setBanner(`Initiated ${res.succeeded} calls (${res.failed} failed). Check call list for updates.`);
+      } else {
+        setBanner(`Could not initiate calls: all ${res.failed} attempts failed.`);
+      }
+    } catch (err: any) {
+      setBanner(`Batch call error: ${err?.message || 'Unable to place batch calls'}`);
+    } finally {
+      setIsBulkCalling(false);
+      setBulkCallProgress(null);
+      setSelectedCallIds(new Set());
+      await loadCalls();
+      setTimeout(() => setBanner(null), 7000);
     }
   };
 
@@ -247,7 +310,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       const base: Record<string, string> = {
         Name: call.lead_name || call.lead?.name || '',
         Num: call.lead_phone || call.lead?.phone || '',
-        'Date & time': formatDateTime(call.started_at),
+        'Date & time': formatDateTime(call.started_at || call.created_at),
         Duration: formatCallDuration(call.duration_seconds),
         Status: normalizeCallStatus(call.status, call.outcome, call.duration_seconds),
         Output: normalizeCallOutput(call.outcome, call.status) || '',
@@ -560,13 +623,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     setEmail('');
     setLeadContext('');
       setCallConsent(false);
-      await loadCalls();
 
       if (result.call_id) {
         try {
           const detail = await api.getCallDetails(result.call_id);
           onSelectCall(detail);
-    } catch {
+        } catch {
           /* list refresh is enough */
         }
       }
@@ -574,6 +636,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       setFormError(err?.message || 'Failed to place Instant Call');
     } finally {
       setIsCalling(false);
+      await loadCalls();
     }
   };
 
@@ -952,6 +1015,45 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           </div>
         </div>
 
+        {selectedCallIds.size > 0 && (
+          <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 text-emerald-900 font-semibold">
+              <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-600 text-white text-[11px] font-bold">
+                {selectedCallIds.size}
+              </span>
+              <span>{selectedCallIds.size} {selectedCallIds.size === 1 ? 'record' : 'records'} selected</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={clearSelection}
+                disabled={isBulkCalling}
+                className="px-2.5 py-1 rounded-md text-[11px] font-medium text-zinc-600 hover:text-zinc-900 hover:bg-emerald-100/60 transition cursor-pointer"
+              >
+                Clear selection
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkCallSelected}
+                disabled={isBulkCalling}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {isBulkCalling ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Calling {bulkCallProgress ? `${bulkCallProgress.current} of ${bulkCallProgress.total}` : '...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>Call Selected ({selectedCallIds.size})</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
         {loading ? (
           <div className="p-12 text-center text-zinc-400 text-xs">Loading Instant Calls…</div>
         ) : error ? (
@@ -977,6 +1079,15 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
                 <tr>
+                  <th className="w-10 px-3 py-3 text-center">
+                    <input
+                      type="checkbox"
+                      checked={isAllSelected}
+                      onChange={toggleSelectAll}
+                      className="rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                      title={isAllSelected ? 'Deselect all' : 'Select all'}
+                    />
+                  </th>
                   <th className="px-4 py-3 font-semibold">Name</th>
                   <th className="px-4 py-3 font-semibold">Num</th>
                   <th className="px-4 py-3 font-semibold">Date &amp; time</th>
@@ -994,6 +1105,14 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                     className="hover:bg-zinc-50/80 cursor-pointer"
                     onClick={() => onSelectCall(call)}
                   >
+                    <td className="w-10 px-3 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={selectedCallIds.has(call.id)}
+                        onChange={() => toggleSelectCall(call.id)}
+                        className="rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                      />
+                    </td>
                     <td className="px-4 py-3 font-medium text-zinc-900">
                       <div className="flex items-center gap-1.5">
                         <span>{call.lead_name || call.lead?.name || '—'}</span>
@@ -1011,7 +1130,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                       {call.lead_phone || call.lead?.phone || '—'}
                     </td>
                     <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
-                      {formatDateTime(call.started_at)}
+                      {formatDateTime(call.started_at || call.created_at)}
                     </td>
                     <td className="px-4 py-3 font-mono text-zinc-700">
                       {formatCallDuration(call.duration_seconds)}
@@ -1035,31 +1154,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                     <td className="px-4 py-3">
                       {(() => {
                         const norm = normalizeCallStatus(call.status, call.outcome, call.duration_seconds);
-                        const isRetryable = isRetryableCallStatus(norm);
-                        const isCalling = call.retry_status === 'CALLING' || retryingCallId === call.id;
-                        const isScheduled = call.retry_status === 'SCHEDULED';
-                        const isMaxReached = call.retry_status === 'MAX_RETRIES_REACHED';
-                        const isCompleted = call.retry_status === 'COMPLETED';
+                        const isFinal = ['Answered', 'Failed', 'Not answered', 'Busy'].includes(norm);
+                        const isCalling = retryingCallId === call.id || (!isFinal && (call.status === 'IN_PROGRESS' || call.status === 'RINGING' || call.status === 'QUEUED' || call.retry_status === 'CALLING'));
 
-                        // 1. Loading safety: Never render Call button while settings are resolving
-                        if (settingsLoading) {
-                          return (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onSelectCall(call);
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
-                              title="View details"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              View
-                            </button>
-                          );
-                        }
-
-                        // 2. Call in progress
+                        // Call in progress
                         if (isCalling) {
                           return (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold animate-pulse">
@@ -1069,194 +1167,35 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                           );
                         }
 
-                        // 3. WHEN AUTO-CALLING IS ENABLED: Hide manual Call button completely
-                        if (autoCallingEnabled) {
-                          if (isScheduled) {
-                            return (
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-800 border border-sky-200 font-mono"
-                                  title={`Retry Scheduled for ${
-                                    call.next_retry_at ? new Date(call.next_retry_at).toLocaleTimeString() : 'soon'
-                                  }`}
-                                >
-                                  <Clock className="w-3 h-3 text-sky-600" />
-                                  Retry Scheduled
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onSelectCall(call);
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
-                                  title="View details"
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  View
-                                </button>
-                              </div>
-                            );
-                          }
-
-                          if (isMaxReached) {
-                            return (
-                              <div className="flex items-center gap-1.5">
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-mono text-zinc-500 bg-zinc-100 border border-zinc-200">
-                                  Retry Limit Reached
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onSelectCall(call);
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
-                                  title="View details"
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  View
-                                </button>
-                              </div>
-                            );
-                          }
-
-                          if (isCompleted) {
-                            return (
-                              <div className="flex items-center gap-1.5">
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                  Completed
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onSelectCall(call);
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
-                                  title="View details"
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  View
-                                </button>
-                              </div>
-                            );
-                          }
-
-                          if (isRetryable) {
-                            return (
-                              <div className="flex items-center gap-1.5">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-800 border border-sky-200 font-mono">
-                                  <Clock className="w-3 h-3 text-sky-600" />
-                                  Retry Scheduled
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onSelectCall(call);
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
-                                  title="View details"
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  View
-                                </button>
-                              </div>
-                            );
-                          }
-
-                          return (
+                        // Always display Call and View buttons
+                        return (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleManualRetry(call);
+                              }}
+                              disabled={retryingCallId === call.id || isBulkCalling}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-50"
+                              title="Call this record"
+                            >
+                              <Phone className="w-3 h-3" />
+                              Call
+                            </button>
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onSelectCall(call);
                               }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium cursor-pointer"
                               title="View details"
                             >
                               <Eye className="w-3.5 h-3.5" />
                               View
                             </button>
-                          );
-                        }
-
-                        // 4. WHEN AUTO-CALLING IS DISABLED: Show manual Call button only for eligible records
-                        if (isRetryable && !isMaxReached) {
-                          return (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleManualRetry(call);
-                                }}
-                                disabled={retryingCallId === call.id}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-50"
-                                title="Manually retry AI call"
-                              >
-                                {retryingCallId === call.id ? (
-                                  <>
-                                    <RefreshCw className="w-3 h-3 animate-spin" />
-                                    Calling…
-                                  </>
-                                ) : (
-                                  <>
-                                    <Phone className="w-3 h-3" />
-                                    Call
-                                  </>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onSelectCall(call);
-                                }}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
-                                title="View details"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                                View
-                              </button>
-                            </div>
-                          );
-                        }
-
-                        if (isMaxReached) {
-                          return (
-                            <div className="flex items-center gap-1.5">
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono text-zinc-500 bg-zinc-100 border border-zinc-200">
-                                Retry Limit Reached
-                              </span>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onSelectCall(call);
-                                }}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                                View
-                              </button>
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSelectCall(call);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            View
-                          </button>
+                          </div>
                         );
                       })()}
                     </td>

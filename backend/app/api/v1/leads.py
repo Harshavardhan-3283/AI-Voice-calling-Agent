@@ -290,12 +290,17 @@ async def _trigger_voice_service_call(
 
     assert_org_can_call(db, org_id)
 
+    from app.services.project_service import resolve_write_project_id
+
+    project_id = resolve_write_project_id(db, org_id, payload.project_id)
+
     now = datetime.now(timezone.utc)
     lead = db.query(Lead).filter(Lead.organization_id == org_id, Lead.phone == phone).first()
     if not lead:
         lead = Lead(
             id=f"lead_{int(time.time())}_{uuid.uuid4().hex[:6]}",
             organization_id=org_id,
+            project_id=project_id,
             name=payload.name.strip(),
             phone=phone,
             email=payload.email,
@@ -318,6 +323,8 @@ async def _trigger_voice_service_call(
     else:
         # Update existing lead with latest details submitted in this form
         lead.name = payload.name.strip()
+        if project_id and not lead.project_id:
+            lead.project_id = project_id
         if payload.email:
             lead.email = payload.email.strip()
         if payload.city:
@@ -350,6 +357,7 @@ async def _trigger_voice_service_call(
         id=call_id,
         call_code=f"MAN-{int(time.time()) % 9000 + 1000}-{uuid.uuid4().hex[:4].upper()}",
         organization_id=org_id,
+        project_id=project_id,
         lead_id=lead.id,
         direction="OUTBOUND",
         call_source=call_source,
@@ -378,6 +386,7 @@ async def _trigger_voice_service_call(
     app = None if retry_of is not None else Application(
         id=app_id,
         organization_id=org_id,
+        project_id=project_id,
         customer_name=payload.name.strip(),
         phone=phone,
         email=payload.email,

@@ -3288,7 +3288,7 @@ def get_admin_subscription_enquiries(
     if dirty:
         db.commit()
 
-    q = db.query(SubscriptionEnquiry)
+    q = db.query(SubscriptionEnquiry).filter(~SubscriptionEnquiry.selected_plan.ilike("%custom%"))
 
     if status_filter and status_filter.upper() != "ALL":
         q = q.filter(SubscriptionEnquiry.status.in_(_status_filter_values(status_filter)))
@@ -3307,8 +3307,8 @@ def get_admin_subscription_enquiries(
             | (SubscriptionEnquiry.id.ilike(term))
         )
 
-    # Compute KPI statistics over all enquiries (canonical 4 statuses)
-    all_enqs = db.query(SubscriptionEnquiry).all()
+    # Compute KPI statistics over all subscription enquiries (excluding Custom which lives in Business Enquiries)
+    all_enqs = [e for e in db.query(SubscriptionEnquiry).all() if "custom" not in (e.selected_plan or "").lower()]
     norm_statuses = [_normalize_enquiry_status(e.status) for e in all_enqs]
     # Re-check plan expired for ACTIVATE rows already synced above
     stats = {
@@ -3548,7 +3548,10 @@ def _display_business_enquiry_status(
                 org_cache[org_id] = org
 
         if org is not None:
-            from app.services.plan_quota_service import is_subscription_calling_expired
+            from app.services.plan_quota_service import is_payg_org, is_subscription_calling_expired
+
+            if not is_payg_org(org) and stored == "PENDING":
+                return "PENDING"
 
             if is_subscription_calling_expired(org):
                 return "EXPIRED"
@@ -3570,6 +3573,23 @@ def _serialize_business_enquiry(
         if db is not None
         else (enq.status or "PENDING")
     )
+    plan_history = []
+    if db is not None:
+        target_org = enq.converted_organization_id
+        if not target_org and enq.email_address:
+            u = db.query(User).filter(User.email == enq.email_address).first()
+            if u and u.organization_id:
+                target_org = u.organization_id
+        if target_org:
+            sub = (
+                db.query(SubscriptionEnquiry)
+                .filter(SubscriptionEnquiry.organization_id == target_org)
+                .order_by(SubscriptionEnquiry.created_at.desc())
+                .first()
+            )
+            if sub and getattr(sub, "plan_history", None):
+                plan_history = sub.plan_history
+
     return {
         "id": enq.id,
         "company_name": enq.company_name,
@@ -3584,6 +3604,7 @@ def _serialize_business_enquiry(
         "reviewed_at": enq.reviewed_at.isoformat() if enq.reviewed_at else None,
         "converted_organization_id": enq.converted_organization_id,
         "source_page": enq.source_page,
+        "plan_history": plan_history,
         "created_at": enq.created_at.isoformat() if enq.created_at else None,
         "updated_at": enq.updated_at.isoformat() if enq.updated_at else None,
     }
@@ -3696,6 +3717,39 @@ def update_business_enquiry_status(
     enq.reviewed_by = admin.name or admin.email
     enq.reviewed_at = now
     enq.updated_at = now
+
+    if new_st == "REJECTED":
+        target_org_id = enq.converted_organization_id
+        if not target_org_id and enq.email_address:
+            u = db.query(User).filter(User.email == enq.email_address).first()
+            if u and u.organization_id:
+                target_org_id = u.organization_id
+        if target_org_id:
+            sub = (
+                db.query(SubscriptionEnquiry)
+                .filter(SubscriptionEnquiry.organization_id == target_org_id)
+                .order_by(SubscriptionEnquiry.created_at.desc())
+                .first()
+            )
+            if sub:
+                sub.status = "REJECTED"
+                sub.admin_notes = payload.admin_notes or "Custom request rejected by administrator."
+                org = db.query(Organization).filter(Organization.id == target_org_id).first()
+                if org and bool(getattr(org, "is_access_approved", False)):
+                    restore_plan = None
+                    for entry in reversed(list(getattr(sub, "plan_history", None) or [])):
+                        if not isinstance(entry, dict):
+                            continue
+                        if str(entry.get("event") or "").lower() == "activated":
+                            restore_plan = entry.get("plan")
+                            break
+                    if restore_plan:
+                        from app.services.subscription_plans import apply_plan_entitlements, resolve_plan_key
+                        apply_plan_entitlements(org, resolve_plan_key(restore_plan))
+                        sub.selected_plan = str(restore_plan)
+                    if (getattr(org, "subscription_status", None) or "").upper() not in ("EXPIRED", "PLAN_EXPIRED"):
+                        org.subscription_status = "ACTIVE"
+
     db.commit()
     db.refresh(enq)
 

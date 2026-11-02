@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Copy,
   GraduationCap,
-  Link2,
   ListChecks,
   Loader2,
   MapPin,
@@ -423,7 +422,7 @@ export const TrainingRoomPage = () => {
                     />
                   </div>
 
-                  <div>
+                  <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Location / Area
                     </label>
@@ -433,21 +432,6 @@ export const TrainingRoomPage = () => {
                         value={location}
                         onChange={(e) => setLocation(e.target.value)}
                         placeholder="e.g. Kokapet, Hyderabad"
-                        className={`${inputCls} pl-9`}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Official Website URL
-                    </label>
-                    <div className="relative">
-                      <Link2 size={15} className="absolute left-3 top-3 text-slate-400" />
-                      <input
-                        value={website}
-                        onChange={(e) => setWebsite(e.target.value)}
-                        placeholder="https://example.com/project"
                         className={`${inputCls} pl-9`}
                       />
                     </div>
@@ -484,7 +468,7 @@ export const TrainingRoomPage = () => {
                   </div>
 
                   <div className="grid sm:grid-cols-2 gap-4">
-                    <div>
+                    <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
                         Starting Price / Budget Range
                       </label>
@@ -492,18 +476,6 @@ export const TrainingRoomPage = () => {
                         value={details.price_range || ''}
                         onChange={(e) => setDetails({ ...details, price_range: e.target.value })}
                         placeholder="e.g. ₹1.8 Cr onwards · ₹11,500/sq.ft"
-                        className={inputCls}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Brochure / Shareable Link
-                      </label>
-                      <input
-                        value={details.brochure_url || ''}
-                        onChange={(e) => setDetails({ ...details, brochure_url: e.target.value })}
-                        placeholder="https://example.com/brochure.pdf"
                         className={inputCls}
                       />
                     </div>
@@ -743,27 +715,16 @@ export const TrainingRoomPage = () => {
                   </div>
                 </div>
 
-                <div className="grid sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      AI Agent Name
-                    </label>
-                    <input
-                      value={agentName}
-                      onChange={(e) => setAgentName(e.target.value)}
-                      placeholder="e.g. Priya"
-                      className={inputCls}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Spoken Language
-                    </label>
-                    <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 text-xs font-medium">
-                      {info?.language || 'English (India)'}
-                    </div>
-                  </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    AI Agent Name
+                  </label>
+                  <input
+                    value={agentName}
+                    onChange={(e) => setAgentName(e.target.value)}
+                    placeholder="e.g. Priya"
+                    className={inputCls}
+                  />
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600">

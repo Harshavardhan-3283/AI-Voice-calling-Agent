@@ -709,7 +709,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
 
                   <ChangeHistoryTable
                     title="Billing history"
-                    rows={((clientDetails as any).billing_history || []) as BillingHistoryRow[]}
+                    rows={((clientDetails as any).billing_history || []) as Record<string, unknown>[]}
                     columns={[
                       {
                         key: 'previous',
@@ -731,7 +731,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
 
                   <ChangeHistoryTable
                     title="Permission history"
-                    rows={((clientDetails as any).permission_history || []) as PermissionHistoryRow[]}
+                    rows={((clientDetails as any).permission_history || []) as Record<string, unknown>[]}
                     columns={[
                       {
                         key: 'previous',

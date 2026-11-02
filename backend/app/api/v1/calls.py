@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_client_org_id
@@ -35,6 +37,8 @@ def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
         call.voice_snapshot = payload
         call.voice_snapshot_at = datetime.now(timezone.utc)
         call.ended_at = call.ended_at or datetime.now(timezone.utc)
+        if call.retry_status == "CALLING":
+            call.retry_status = "COMPLETED" if status == "COMPLETED" else "FAILED"
         for turn in _voice_turns(payload):
             try:
                 seq = int(turn.get("seq"))
@@ -143,7 +147,8 @@ def list_calls(
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
 ):
-    query = db.query(CallSession).options(joinedload(CallSession.lead), joinedload(CallSession.project)).order_by(CallSession.started_at.desc())
+    call_time = func.coalesce(CallSession.started_at, CallSession.created_at)
+    query = db.query(CallSession).options(joinedload(CallSession.lead), joinedload(CallSession.project)).order_by(call_time.desc())
     query = query.filter(CallSession.organization_id == org_id)
 
     from app.services.project_service import validate_project_id
@@ -178,7 +183,7 @@ def list_calls(
         try:
             day = date_from[:10]
             start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=None)
-            query = query.filter(CallSession.started_at >= start)
+            query = query.filter(call_time >= start)
         except ValueError:
             pass
 
@@ -187,7 +192,7 @@ def list_calls(
             day = date_to[:10]
             # inclusive end-of-day → next midnight exclusive
             end = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=None) + timedelta(days=1)
-            query = query.filter(CallSession.started_at < end)
+            query = query.filter(call_time < end)
         except ValueError:
             pass
 
@@ -464,6 +469,10 @@ def get_call_transcript(
     return [ConversationMessageOut.model_validate(m) for m in call.messages]
 
 
+class BatchRetryIn(BaseModel):
+    call_ids: List[str]
+
+
 @router.post("/{call_id}/retry")
 async def retry_call(
     call_id: str,
@@ -471,12 +480,155 @@ async def retry_call(
     org_id: str = Depends(require_client_org_id),
 ):
     """
-    Manual retry is disabled. Busy / Not Answered / Failed / Connection Issue
-    calls are always re-dialed automatically after 1 hour.
+    Manually place an AI call for this record.
     """
-    _owned_call(db, call_id, org_id)
-    raise HTTPException(
-        status_code=400,
-        detail="Calls that are Busy, Not Answered, Failed, or have a Connection Issue are retried automatically after 1 hour. Manual retry is not available.",
+    from app.api.v1.leads import _trigger_voice_service_call, InstantCallPayload
+
+    call = _owned_call(db, call_id, org_id)
+
+    if call.retry_status == "CALLING" or call.status in ("QUEUED", "RINGING", "IN_PROGRESS"):
+        raise HTTPException(
+            status_code=409,
+            detail="A call is already in progress for this record."
+        )
+
+    lead_name = (call.lead.name if call.lead else None) or "Customer"
+    lead_phone = (call.lead.phone if call.lead else None) or call.called_number or ""
+    if not lead_phone:
+        raise HTTPException(status_code=400, detail="Cannot call: missing phone number on record")
+
+    lead_email = call.lead.email if call.lead else None
+    lead_city = (call.lead.company if call.lead else None) or "Hyderabad"
+    lead_req = (call.lead.requirement if call.lead else None) or "Follow-up Inquiry"
+    custom = (call.lead.custom_fields if call.lead and call.lead.custom_fields else {}) or {}
+    target_goal = custom.get("target_goal") or "Book Site Visit"
+
+    call.retry_status = "CALLING"
+    db.commit()
+
+    next_attempt = (call.retry_attempt or 0) + 1
+
+    payload = InstantCallPayload(
+        name=lead_name,
+        phone=lead_phone,
+        project_id=call.project_id or (call.lead.project_id if call.lead else None),
+        email=lead_email,
+        city=lead_city,
+        lead_context=lead_req,
+        target_goal=target_goal,
+        organization_id=org_id,
+        call_source=call.call_source or "INSTANT_MANUAL",
+        platform_source="Manual Call",
+        preferred_language=call.language or "te-IN",
+        consent_given=True,
+        consent_text="Consent confirmed by CRM user for direct manual call",
+        consent_captured_by="CRM user (Manual Call)",
     )
+
+    try:
+        result = await _trigger_voice_service_call(
+            payload=payload,
+            db=db,
+            org_id=org_id,
+            retry_of=call,
+            retry_attempt=next_attempt,
+        )
+        call.retry_status = "COMPLETED"
+        db.commit()
+        return result
+    except Exception as exc:
+        call.retry_status = "FAILED"
+        db.commit()
+        if isinstance(exc, HTTPException):
+            raise exc
+        raise HTTPException(status_code=500, detail=f"Failed to place call: {str(exc)}")
+
+
+@router.post("/batch-retry")
+async def batch_retry_calls(
+    body: BatchRetryIn,
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+):
+    """
+    Manually place calls for multiple selected records.
+    """
+    from app.api.v1.leads import _trigger_voice_service_call, InstantCallPayload
+
+    results = []
+    succeeded = 0
+    failed = 0
+
+    for cid in body.call_ids:
+        call = db.query(CallSession).filter(CallSession.id == cid, CallSession.organization_id == org_id).first()
+        if not call:
+            results.append({"call_id": cid, "success": False, "error": "Not found"})
+            failed += 1
+            continue
+
+        if call.retry_status == "CALLING" or call.status in ("QUEUED", "RINGING", "IN_PROGRESS"):
+            results.append({"call_id": cid, "success": False, "error": "Call in progress"})
+            failed += 1
+            continue
+
+        lead_phone = (call.lead.phone if call.lead else None) or call.called_number or ""
+        if not lead_phone:
+            results.append({"call_id": cid, "success": False, "error": "Missing phone number"})
+            failed += 1
+            continue
+
+        lead_name = (call.lead.name if call.lead else None) or "Customer"
+        lead_email = call.lead.email if call.lead else None
+        lead_city = (call.lead.company if call.lead else None) or "Hyderabad"
+        lead_req = (call.lead.requirement if call.lead else None) or "Follow-up Inquiry"
+        custom = (call.lead.custom_fields if call.lead and call.lead.custom_fields else {}) or {}
+        target_goal = custom.get("target_goal") or "Book Site Visit"
+
+        call.retry_status = "CALLING"
+        db.commit()
+
+        next_attempt = (call.retry_attempt or 0) + 1
+        payload = InstantCallPayload(
+            name=lead_name,
+            phone=lead_phone,
+            project_id=call.project_id or (call.lead.project_id if call.lead else None),
+            email=lead_email,
+            city=lead_city,
+            lead_context=lead_req,
+            target_goal=target_goal,
+            organization_id=org_id,
+            call_source=call.call_source or "INSTANT_MANUAL",
+            platform_source="Manual Call (Batch)",
+            preferred_language=call.language or "te-IN",
+            consent_given=True,
+            consent_text="Consent confirmed by CRM user for direct manual call",
+            consent_captured_by="CRM user (Manual Call)",
+        )
+
+        try:
+            res = await _trigger_voice_service_call(
+                payload=payload,
+                db=db,
+                org_id=org_id,
+                retry_of=call,
+                retry_attempt=next_attempt,
+            )
+            call.retry_status = "COMPLETED"
+            db.commit()
+            results.append({"call_id": cid, "success": True, "result": res})
+            succeeded += 1
+        except Exception as exc:
+            call.retry_status = "FAILED"
+            db.commit()
+            err_msg = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            results.append({"call_id": cid, "success": False, "error": err_msg})
+            failed += 1
+
+    return {
+        "total": len(body.call_ids),
+        "succeeded": succeeded,
+        "failed": failed,
+        "results": results,
+    }
+
 
