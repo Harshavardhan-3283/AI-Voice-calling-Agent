@@ -749,6 +749,7 @@ export interface ProjectProfileView {
   is_default?: boolean;
   details?: ProjectTrainingDetails;
   collect_fields?: LeadCollectField[];
+  training_data?: Record<string, any>;
 }
 
 /** Client Training Room — own company's AI speaking concept (per project when selected) */

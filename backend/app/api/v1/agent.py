@@ -150,6 +150,7 @@ class TrainingConceptPayload(BaseModel):
     project_receiving_phone_number: Optional[str] = None
     details: Optional[dict] = None  # category, price_range, highlights, site_address, brochure_url
     collect_fields: Optional[List[dict]] = None  # [{key,label,enabled,required,hint}]
+    training_data: Optional[dict] = None  # Full structured Training Room state (Steps 1, 2, 3)
 
 
 DEFAULT_COLLECT_FIELDS: List[dict] = []
@@ -219,6 +220,7 @@ def _project_profile_view(project: Optional[Project]) -> dict:
             "brochure_url": details.get("brochure_url") or "",
         },
         "collect_fields": _sanitize_collect_fields(collect) if collect is not None else list(DEFAULT_COLLECT_FIELDS),
+        "training_data": profile.get("training_data") or {},
     }
 
 
@@ -350,6 +352,12 @@ async def save_my_training_concept(
     elif profile_project is not None and s2 and payload.collect_fields is not None:
         profile = dict(profile_project.training_profile or {})
         profile["collect_fields"] = _sanitize_collect_fields(payload.collect_fields)
+        profile_project.training_profile = profile
+        profile_project.updated_at = datetime.now(timezone.utc)
+
+    if profile_project is not None and payload.training_data is not None:
+        profile = dict(profile_project.training_profile or {})
+        profile["training_data"] = payload.training_data
         profile_project.training_profile = profile
         profile_project.updated_at = datetime.now(timezone.utc)
 

@@ -787,6 +787,7 @@ export const api = {
       project_receiving_phone_number?: string;
       details?: import('../types').ProjectTrainingDetails;
       collect_fields?: import('../types').LeadCollectField[];
+      training_data?: Record<string, any>;
     }
   ) => {
     const body: Record<string, unknown> = { ...(profile || {}) };
