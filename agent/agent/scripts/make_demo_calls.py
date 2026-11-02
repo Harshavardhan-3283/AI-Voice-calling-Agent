@@ -279,6 +279,10 @@ class Sarvam:
             if r.status_code == 429 and attempt < 7:
                 await asyncio.sleep(min(30, 2 ** attempt + 1))
                 continue
+            if r.status_code == 400:
+                # Sarvam's reason (no secrets in it) and the message roles, to see what it rejected
+                roles = [m["role"] + ("+tools" if m.get("tool_calls") else "") for m in messages]
+                logger.error("LLM 400: %s | roles: %s", r.text[:300], roles)
             r.raise_for_status()
             return r.json()["choices"][0]["message"]
         raise RuntimeError("LLM retries exhausted")

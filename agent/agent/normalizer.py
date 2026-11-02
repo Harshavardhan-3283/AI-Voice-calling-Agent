@@ -10,7 +10,8 @@ import logging
 import os
 import re
 from collections.abc import AsyncIterable
-from typing import Dict, List, Tuple
+from contextvars import ContextVar
+from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger("voice_agent.normalizer")
 
@@ -73,9 +74,17 @@ REAL_ESTATE_DICTIONARY: List[Tuple[str, str]] = [
     ("east-facing", "ఈస్ట్ ఫేసింగ్"),
     ("north facing", "నార్త్ ఫేసింగ్"),
     ("north-facing", "నార్త్ ఫేసింగ్"),
+    ("west facing", "వెస్ట్ ఫేసింగ్"),
+    ("west-facing", "వెస్ట్ ఫేసింగ్"),
+    ("south facing", "సౌత్ ఫేసింగ్"),
+    ("south-facing", "సౌత్ ఫేసింగ్"),
+    ("gated community", "గేటెడ్ కమ్యూనిటీ"),
+    ("ready to move", "రెడీ టు మూవ్"),
+    ("ready-to-move", "రెడీ టు మూవ్"),
+    ("under construction", "అండర్ కన్‌స్ట్రక్షన్"),
     ("free pickup", "ఉచిత పికప్"),
     ("sales team", "సేల్స్ టీమ్"),
-    ("brochure details", "బ్రోచర్ వివరాలు"),
+    ("brochure details", "బ్రోచర్ డీటెయిల్స్"),
     ("booking amount", "బుకింగ్ మొత్తం"),
     ("indoor games", "ఇండోర్ గేమ్స్"),
     # Single words
@@ -106,7 +115,16 @@ REAL_ESTATE_DICTIONARY: List[Tuple[str, str]] = [
     ("emi", "ఈఎమ్ఐ"),
     ("loans", "లోన్లు"),
     ("loan", "లోన్"),
-    ("details", "వివరాలు"),
+    ("details", "డీటెయిల్స్"),
+    ("properties", "ప్రాపర్టీస్"),
+    ("property", "ప్రాపర్టీ"),
+    ("villas", "విల్లాస్"),
+    ("villa", "విల్లా"),
+    ("plots", "ప్లాట్లు"),
+    ("plot", "ప్లాట్"),
+    ("prices", "ప్రైస్"),
+    ("price", "ప్రైస్"),
+    ("investment", "ఇన్వెస్ట్‌మెంట్"),
     ("pin", "పిన్"),
     ("done", "డన్"),
     ("okay", "ఓకే"),
@@ -167,6 +185,7 @@ REAL_ESTATE_DICTIONARY: List[Tuple[str, str]] = [
     ("customer", "కస్టమర్"),
     ("assistant", "అసిస్టెంట్"),
     ("ai", "ఏఐ"),
+    ("projects", "ప్రాజెక్ట్స్"),
     ("project", "ప్రాజెక్ట్"),
     ("exit", "ఎగ్జిట్"),
     ("road", "రోడ్డు"),
@@ -232,29 +251,61 @@ def number_to_telugu(n: int) -> str:
 
 
 def normalize_bhk(text: str) -> str:
-    """Normalizes 1BHK, 2BHK, 3BHK, 4BHK (any case, spacing or hyphens) into Telugu script."""
+    """Normalizes 1BHK, 2BHK, 3BHK, 4BHK (any case, spacing, hyphens, or Telugu words) into natural spoken Telugu script."""
     bhk_map = {
         "1": "వన్ బీహెచ్కే",
         "one": "వన్ బీహెచ్కే",
+        "1.5": "వన్ అండ్ హాఫ్ బీహెచ్కే",
         "2": "టూ బీహెచ్కే",
         "two": "టూ బీహెచ్కే",
+        "2.5": "టూ అండ్ హాఫ్ బీహెచ్కే",
         "3": "త్రీ బీహెచ్కే",
         "three": "త్రీ బీహెచ్కే",
+        "3.5": "త్రీ అండ్ హాఫ్ బీహెచ్కే",
         "4": "ఫోర్ బీహెచ్కే",
         "four": "ఫోర్ బీహెచ్కే",
+        "4.5": "ఫోర్ అండ్ హాఫ్ బీహెచ్కే",
         "5": "ఫైవ్ బీహెచ్కే",
         "five": "ఫైవ్ బీహెచ్కే",
+        "మూడు": "త్రీ బీహెచ్కే",
+        "రెండు": "టూ బీహెచ్కే",
+        "ఒకటి": "వన్ బీహెచ్కే",
+        "ఒక": "వన్ బీహెచ్కే",
+        "నాలుగు": "ఫోర్ బీహెచ్కే",
+        "ఐదు": "ఫైవ్ బీహెచ్కే",
     }
 
     def _replace_bhk(m: re.Match) -> str:
         num = m.group(1).lower()
-        return bhk_map.get(num, f"{num} బీహెచ్కే")
+        suffix = m.group(2) or ""
+        base = bhk_map.get(num, f"{num} బీహెచ్కే")
+        return f"{base}{suffix}"
 
-    pattern = re.compile(r"\b(1|2|3|4|5|one|two|three|four|five)\s*[-]?\s*bhk\b", re.IGNORECASE)
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9\u0C00-\u0C7F])(1\.5|2\.5|3\.5|4\.5|1|2|3|4|5|one|two|three|four|five|మూడు|రెండు|ఒకటి|ఒక|నాలుగు|ఐదు)\s*[-]?\s*(?:bhk|బీహెచ్కే)(కి|కు|లో|ల|లు|లకి|లతో|లని|లలో)?(?![A-Za-z0-9\u0C00-\u0C7F])",
+        re.IGNORECASE | re.UNICODE,
+    )
     res = pattern.sub(_replace_bhk, text)
-    # Standalone BHK
-    res = re.sub(r"\bbhk\b", "బీహెచ్కే", res, flags=re.IGNORECASE)
+    # Standalone BHK with optional suffix
+    res = re.sub(r"(?<![A-Za-z0-9\u0C00-\u0C7F])bhk(కి|కు|లో|ల|లు|లకి|లతో|లని|లలో)?(?![A-Za-z0-9\u0C00-\u0C7F])", r"బీహెచ్కే\1", res, flags=re.IGNORECASE)
     return res
+
+
+def normalize_real_estate_abbreviations(text: str) -> str:
+    """Normalizes common real estate acronyms and abbreviations into clean phonetic Telugu."""
+    abbreviations = [
+        (r"\bO\.?R\.?R\.?\b", "ఓఆర్ఆర్"),
+        (r"\bD\.?P\.?S\.?\b", "డిపిఎస్"),
+        (r"\bTS\s*[-]?\s*RERA\b", "టిఎస్ రెరా"),
+        (r"\bH\.?M\.?D\.?A\.?\b", "హెచ్ఎండిఏ"),
+        (r"\bSBI\b", "ఎస్బిఐ"),
+        (r"\bHDFC\b", "హెచ్డిఎఫ్సి"),
+        (r"\bICICI\b", "ఐసిఐసిఐ"),
+        (r"\bCCTV\b", "సీసీటీవీ"),
+    ]
+    for pattern, tel in abbreviations:
+        text = re.sub(pattern, tel, text, flags=re.IGNORECASE)
+    return text
 
 
 def normalize_times(text: str) -> str:
@@ -280,6 +331,8 @@ def normalize_times(text: str) -> str:
         minute_str = m.group(3)
         minute = int(minute_str) if minute_str else 0
         ampm = m.group(4).upper().replace(".", "")
+        has_ki = bool(m.group(5))
+        connector = m.group(6)
 
         # Period of day
         if ampm == "AM":
@@ -297,31 +350,51 @@ def normalize_times(text: str) -> str:
 
         period_prefix = f"{preceding_period} " if preceding_period else f"{period} "
         h_word = time_word_map.get(hour, number_to_telugu(hour))
+        suffix = "గంటల" if connector else ("గంటలకి" if has_ki else "గంటలకి")
 
         if minute == 0:
-            res = f"{h_word} గంటలకి"
+            res = f"{h_word} {suffix}"
         elif minute == 30:
-            if hour == 1:
-                res = "ఒకటిన్నర గంటలకి"
-            else:
-                res = f"{h_word}న్నర గంటలకి"
+            res = f"ఒకటిన్నర {suffix}" if hour == 1 else f"{h_word}న్నర {suffix}"
         elif minute == 15:
-            res = f"{h_word} పావు గంటలకి"
+            res = f"{h_word} పావు {suffix}"
         elif minute == 45:
             next_h = 1 if hour == 12 else hour + 1
             next_h_word = time_word_map.get(next_h, number_to_telugu(next_h))
-            res = f"పావు తక్కువ {next_h_word} గంటలకి"
+            res = f"పావు తక్కువ {next_h_word} {suffix}"
         else:
             m_word = number_to_telugu(minute)
             res = f"{h_word} గంటల {m_word} నిమిషాలకి"
 
-        return f"{period_prefix}{res}"
+        out = f"{period_prefix}{res}".strip()
+        if connector:
+            out = f"{out} {connector}"
+        return out
 
     pattern_ampm = re.compile(
-        r"(?:(ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+)?\b(\d{1,2})(?::(\d{2}))?\s*(AM|PM|am|pm|A\.M\.|P\.M\.)(?:\s+(?:కి|కు))?",
+        r"(?:(ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+)?\b(\d{1,2})(?::(\d{2}))?\s*(AM|PM|am|pm|A\.M\.|P\.M\.)(?:\s*(కి|కు))?(?:\s*(నుంచి|నుండి|వరకు|మధ్య))?",
         re.UNICODE,
     )
     text = pattern_ampm.sub(_replace_time_ampm, text)
+
+    # 1b. Normalize spoken Telugu time ranges like "ఉదయం 10 నుంచి సాయంత్రం 6 వరకు"
+    def _replace_period_hour(m: re.Match) -> str:
+        period = m.group(1)
+        hour = int(m.group(2))
+        has_ki = bool(m.group(3))
+        connector = m.group(4)
+        h_word = time_word_map.get(hour, number_to_telugu(hour))
+        suffix = "గంటల" if connector else ("గంటలకి" if has_ki else "గంటలకి")
+        out = f"{period} {h_word} {suffix}".strip()
+        if connector:
+            out = f"{out} {connector}"
+        return out
+
+    pattern_period_hour = re.compile(
+        r"\b(ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+(\d{1,2})(?:\s*(కి|కు))?(?:\s*(నుంచి|నుండి|వరకు|మధ్య))(?![A-Za-z0-9\u0C00-\u0C7F])",
+        re.UNICODE,
+    )
+    text = pattern_period_hour.sub(_replace_period_hour, text)
 
     # 2. Normalize 24-hr or standalone time expressions like "10:00", "18:00", "10:30"
     def _replace_time_24h(m: re.Match) -> str:
@@ -384,7 +457,7 @@ def normalize_times(text: str) -> str:
 
 
 def normalize_prices(text: str) -> str:
-    """Normalizes price expressions in lakhs and crores into Telugu words."""
+    """Normalizes price expressions in lakhs and crores (both English and Telugu script) into Telugu words."""
 
     # Pattern: X crore(s) Y lakh(s)
     def _replace_crore_lakh(m: re.Match) -> str:
@@ -395,48 +468,72 @@ def normalize_prices(text: str) -> str:
         return f"{cr_str} {lakh_str}"
 
     cr_lakh_pattern = re.compile(
-        r"\b(\d+)\s*(?:crores?|cr)\s*(\d+)\s*(?:lakhs?|lacs?|lac|L)\b",
-        re.IGNORECASE,
+        r"(?<![A-Za-z0-9\u0C00-\u0C7F])(\d+)\s*(?:crores?|cr|కోట్లు|కోట్ల|కోటి)\s*(\d+)\s*(?:lakhs?|lacs?|lac|L|లక్షలు|లక్షల|లక్ష)(?![A-Za-z0-9\u0C00-\u0C7F])",
+        re.IGNORECASE | re.UNICODE,
     )
     text = cr_lakh_pattern.sub(_replace_crore_lakh, text)
 
-    # Pattern: Decimal or integer crores (e.g. 1.3 crore, 1.05 crore, 1 crore)
+    # Pattern: Decimal or integer crores (e.g. 1.3 crore, 1.05 crore, 1 crore, 1.3 కోట్లు, 1.30 కోట్ల)
     def _replace_crore(m: re.Match) -> str:
         raw_val = m.group(1)
+        suffix = m.group(2) or ""
         val = float(raw_val)
         if "." in raw_val:
             cr_part = int(val)
-            # Calculate remaining lakhs from decimal part
-            remainder = round((val - cr_part) * 100)
+            dec_str = raw_val.split(".")[1]
+            if len(dec_str) == 1:
+                remainder = int(dec_str) * 10
+            else:
+                remainder = round(float(f"0.{dec_str}") * 100)
             cr_str = "ఒక కోటి" if cr_part == 1 else (f"{number_to_telugu(cr_part)} కోట్లు" if cr_part > 0 else "")
             if remainder > 0:
                 lakh_str = f"{number_to_telugu(remainder)} లక్షలు"
-                return f"{cr_str} {lakh_str}".strip()
-            return cr_str or "సున్నా కోట్లు"
+                res = f"{cr_str} {lakh_str}".strip()
+            else:
+                res = cr_str or "సున్నా కోట్లు"
         else:
             int_val = int(raw_val)
             if int_val == 1:
-                return "ఒక కోటి"
-            return f"{number_to_telugu(int_val)} కోట్లు"
+                res = "ఒక కోటి"
+            else:
+                res = f"{number_to_telugu(int_val)} కోట్లు"
+        if suffix in ("కి", "కు"):
+            res = f"{res}కి"
+        elif suffix in ("లో", "నుంచి", "వరకు"):
+            res = f"{res} {suffix}"
+        return res
 
-    crore_pattern = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:crores?|cr)\b", re.IGNORECASE)
+    crore_pattern = re.compile(
+        r"(?<![A-Za-z0-9\u0C00-\u0C7F])(\d+(?:\.\d+)?)\s*(?:crores?|cr|కోట్లు|కోట్ల|కోటి)(?:\s*(కి|కు|లో|నుంచి|వరకు))?(?![A-Za-z0-9\u0C00-\u0C7F])",
+        re.IGNORECASE | re.UNICODE,
+    )
     text = crore_pattern.sub(_replace_crore, text)
 
-    # Pattern: Lakhs (e.g. 95 lakhs, 95L, 5 lakh)
+    # Pattern: Lakhs (e.g. 95 lakhs, 95L, 5 lakh, 50 లక్షలు, 1.5 లక్షలు)
     def _replace_lakh(m: re.Match) -> str:
         raw_val = m.group(1)
+        suffix = m.group(2) or ""
         if "." in raw_val:
             val = float(raw_val)
             int_part = int(val)
             dec_part = int(round((val - int_part) * 10))
             if dec_part == 5:
-                return f"{number_to_telugu(int_part)}న్నర లక్షలు"
-            return f"{number_to_telugu(int_part)} పాయింట్ {number_to_telugu(dec_part)} లక్షలు"
+                res = f"{number_to_telugu(int_part)}న్నర లక్షలు"
+            else:
+                res = f"{number_to_telugu(int_part)} పాయింట్ {number_to_telugu(dec_part)} లక్షలు"
         else:
             int_val = int(raw_val)
-            return f"{number_to_telugu(int_val)} లక్షలు"
+            res = "ఒక లక్ష" if int_val == 1 else f"{number_to_telugu(int_val)} లక్షలు"
+        if suffix in ("కి", "కు"):
+            res = f"{res}కి"
+        elif suffix in ("లో", "నుంచి", "వరకు"):
+            res = f"{res} {suffix}"
+        return res
 
-    lakh_pattern = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:lakhs?|lacs?|lac|L)\b", re.IGNORECASE)
+    lakh_pattern = re.compile(
+        r"(?<![A-Za-z0-9\u0C00-\u0C7F])(\d+(?:\.\d+)?)\s*(?:lakhs?|lacs?|lac|L|లక్షలు|లక్షల|లక్ష)(?:\s*(కి|కు|లో|నుంచి|వరకు))?(?![A-Za-z0-9\u0C00-\u0C7F])",
+        re.IGNORECASE | re.UNICODE,
+    )
     text = lakh_pattern.sub(_replace_lakh, text)
 
     # Currency symbol with formatted number: ₹ 7,600 or Rs. 7,600
@@ -449,50 +546,213 @@ def normalize_prices(text: str) -> str:
     curr_pattern = re.compile(r"(?:₹|rs\.?|inr)\s*(\d+(?:,\d+)*(?:\.\d+)?)", re.IGNORECASE)
     text = curr_pattern.sub(_replace_currency, text)
 
-    return text
+    return normalize_amount_units(text)
+
+
+# English number words before an amount unit ("seven lakhs", "twenty five thousand"): turned into digits so
+# normalize_prices speaks the whole amount in Telugu, never "ఏడు lakhs" or "seven లక్షలు".
+_EN_ONES = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+    "seventeen": 17, "eighteen": 18, "nineteen": 19,
+}
+_EN_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_EN_AMOUNT = re.compile(
+    r"\b(?:(" + "|".join(_EN_TENS) + r")(?:[\s-]+(" + "|".join(k for k in _EN_ONES if _EN_ONES[k] < 10) + r"))?|("
+    + "|".join(_EN_ONES) + r"))\s+(lakhs?|lacs?|crores?|thousand)\b",
+    re.IGNORECASE,
+)
+
+
+TELUGU_MONTHS = {
+    1: "జనవరి", 2: "ఫిబ్రవరి", 3: "మార్చి", 4: "ఏప్రిల్", 5: "మే", 6: "జూన్", 7: "జూలై", 8: "ఆగస్టు",
+    9: "సెప్టెంబర్", 10: "అక్టోబర్", 11: "నవంబర్", 12: "డిసెంబర్",
+}
+_ISO_DATE = re.compile(r"\b(20\d\d)-(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])\b")
+
+
+def english_amounts_to_digits(text: str) -> str:
+    def _sub(m: re.Match) -> str:
+        n = _EN_TENS[m.group(1).lower()] + _EN_ONES[m.group(2).lower()] if m.group(1) and m.group(2) else (
+            _EN_TENS[m.group(1).lower()] if m.group(1) else _EN_ONES[m.group(3).lower()]
+        )
+        return f"{n} {m.group(4)}"
+
+    return _EN_AMOUNT.sub(_sub, text)
+
+
+# An English unit left after a Telugu number word ("ఏడు lakhs", "యాభై thousand", "రెండు crores") becomes Telugu,
+# and an amount before రూపాయలు takes its joined form ("నలభై ఐదు వేల రూపాయలు").
+_UNIT_WORDS: List[Tuple[re.Pattern[str], str]] = [
+    (re.compile(r"(?<![A-Za-z])(?:lakhs?|lacs?)(?![A-Za-z])", re.IGNORECASE), "లక్షలు"),
+    (re.compile(r"(?<![A-Za-z])crores?(?![A-Za-z])", re.IGNORECASE), "కోట్లు"),
+    (re.compile(r"(?<![A-Za-z])thousands?(?![A-Za-z])", re.IGNORECASE), "వేలు"),
+    (re.compile(r"(?<![A-Za-z])(?:rupees|rs\.?)(?![A-Za-z])", re.IGNORECASE), "రూపాయలు"),
+]
+
+
+def normalize_amount_units(text: str) -> str:
+    for pattern, telugu in _UNIT_WORDS:
+        text = pattern.sub(telugu, text)
+    text = re.sub(r"ఒక(?:టి)?\s+లక్షలు", "ఒక లక్ష", text)
+    text = re.sub(r"ఒక(?:టి)?\s+కోట్లు", "ఒక కోటి", text)
+    text = re.sub(r"(లక్ష|కోట్)లు\s*లో(?![\u0C00-\u0C7F])", r"\1ల్లో", text)  # "లక్షలు లో" -> "లక్షల్లో"
+    # Joined form before రూపాయలు and postpositions: "ఏడు లక్షల వరకు", "నలభై ఐదు వేల రూపాయలు"
+    return re.sub(r"(వే|వంద|లక్ష|కోట్)లు\s+(రూపాయలు|వరకు|లోపు|లోపల|పైన|పైనే|నుంచి|నుండి|దాకా)", r"\1ల \2", text)
+
+
+def number_to_telugu_area(n: int) -> str:
+    """Converts square footage number into natural spoken Telugu adjectival words."""
+    if n == 1500:
+        return "పదిహేను వందల"
+    if n == 1200:
+        return "పన్నెండు వందల"
+    if n == 1300:
+        return "పదమూడు వందల"
+    if n == 1400:
+        return "పద్నాలుగు వందల"
+    if n == 1600:
+        return "పదహారు వందల"
+    if n == 1700:
+        return "పదిహేడు వందల"
+    if n == 1800:
+        return "పద్దెనిమిది వందల"
+    if n == 1900:
+        return "పంతొమ్మిది వందల"
+    words = number_to_telugu(n)
+    if words.endswith("వందలు"):
+        return words[:-5] + "వందల"
+    if words.endswith("వేలు"):
+        return words[:-4] + "వేల"
+    return words
+
+
+_LATIN_SQFT = r"(?:sq\.?\s*ft\.?|sqft|sft|square\s+feet|square\s+foot)"
+_TELUGU_SQFT = r"చ\.?\s*అ\.?"
+_SQFT_EN = "స్క్వేర్ ఫీట్"  # what people say on the phone; "చదరపు అడుగులు" only where the text wrote చ.అ.
 
 
 def normalize_square_feet(text: str) -> str:
-    """Normalizes square feet expressions into చదరపు అడుగులు."""
-    # "per sq ft" -> "చదరపు అడుగుకి"
-    text = re.sub(
-        r"\bper\s+(?:sq\.?\s*ft\.?|sqft|square\s+feet|square\s+foot)\b",
-        "చదరపు అడుగుకి",
-        text,
-        flags=re.IGNORECASE,
+    """Square feet as people say it: "1500 sqft" -> "పదిహేను వందల స్క్వేర్ ఫీట్". The Telugu abbreviation చ.అ.
+    stays Telugu: "1500 చ.అ." -> "పదిహేను వందల చదరపు అడుగులు"."""
+    # "per sq ft", "sqft కి" -> "స్క్వేర్ ఫీట్‌కి"; "చ.అ.కి" -> "చదరపు అడుగుకి"
+    text = re.sub(rf"\bper\s+{_LATIN_SQFT}\b", f"{_SQFT_EN}\u200cకి", text, flags=re.IGNORECASE)
+    text = re.sub(rf"(?<![A-Za-z0-9\u0C00-\u0C7F]){_TELUGU_SQFT}\s*(?:కి|కు)(?![A-Za-z0-9\u0C00-\u0C7F])", "చదరపు అడుగుకి", text)
+    text = re.sub(rf"\b{_LATIN_SQFT}\s*(?:కి|కు)\b", f"{_SQFT_EN}\u200cకి", text, flags=re.IGNORECASE)
+    text = re.sub(rf"\b{_LATIN_SQFT}\s*లో\b", f"{_SQFT_EN}\u200cలో", text, flags=re.IGNORECASE)
+
+    # Numbers / ranges preceding square feet (e.g. 1500 sqft, 1245-1340 sqft, 1500 చ.అ.)
+    def _replace_sqft_num(m: re.Match) -> str:
+        raw_num = m.group(1).strip()
+        suffix = m.group(3) or ""
+        if m.group(2).startswith("చ"):
+            unit = "చదరపు అడుగులకి" if suffix in ("కి", "కు") else ("చదరపు అడుగుల్లో" if suffix == "లో" else "చదరపు అడుగులు")
+        else:
+            unit = f"{_SQFT_EN}\u200cకి" if suffix in ("కి", "కు") else (f"{_SQFT_EN}\u200cలో" if suffix == "లో" else _SQFT_EN)
+        if re.search(r"\s*(?:నుంచి|నుండి|-|–)\s*", raw_num):
+            parts = re.split(r"\s*(?:నుంచి|నుండి|-|–)\s*", raw_num)
+            return f"{number_to_telugu_area(int(parts[0]))} నుంచి {number_to_telugu_area(int(parts[1]))} {unit}"
+        return f"{number_to_telugu_area(int(raw_num))} {unit}"
+
+    num_pattern = re.compile(
+        rf"(\d+(?:\s*(?:నుంచి|నుండి|-|–)\s*\d+)?)\s*({_LATIN_SQFT}|{_TELUGU_SQFT})(?:\s*(కి|కు|లో))?(?![A-Za-z0-9\u0C00-\u0C7F])",
+        re.IGNORECASE | re.UNICODE,
     )
-    # Standalone "sq ft" -> "చదరపు అడుగులు"
-    text = re.sub(
-        r"\b(?:sq\.?\s*ft\.?|sqft|square\s+feet|square\s+foot)\b",
-        "చదరపు అడుగులు",
-        text,
-        flags=re.IGNORECASE,
-    )
+    text = num_pattern.sub(_replace_sqft_num, text)
+
+    # Standalone abbreviations "చ.అ." or "చ.అ" -> "చదరపు అడుగులు"
+    text = re.sub(rf"(?<![A-Za-z0-9\u0C00-\u0C7F]){_TELUGU_SQFT}(?![A-Za-z0-9\u0C00-\u0C7F])", "చదరపు అడుగులు", text)
+    # Standalone "sq ft", "sqft", "sft", "square feet" -> "స్క్వేర్ ఫీట్"
+    text = re.sub(rf"\b{_LATIN_SQFT}\b", _SQFT_EN, text, flags=re.IGNORECASE)
     return text
 
 
 def normalize_measurements_and_percentages(text: str) -> str:
-    """Normalizes percentages (80%) and kilometers (4 km) into Telugu words."""
+    """Normalizes percentages (80%), kilometers (4 km), minutes (10 mins), and floors (20 floors) into Telugu words."""
 
-    # Percentages: 80% -> ఎనభై శాతం
+    # Percentages: 80% -> ఎనభై శాతం, 75.5% -> డెబ్బై ఐదున్నర శాతం
     def _replace_percent(m: re.Match) -> str:
-        val = int(m.group(1))
+        raw_val = m.group(1)
+        if "." in raw_val:
+            parts = raw_val.split(".")
+            int_p = int(parts[0])
+            if parts[1] == "5":
+                return f"{number_to_telugu(int_p)}న్నర శాతం"
+            return f"{number_to_telugu(int_p)} పాయింట్ {number_to_telugu(int(parts[1]))} శాతం"
+        val = int(raw_val)
         return f"{number_to_telugu(val)} శాతం"
 
-    text = re.sub(r"\b(\d+)\s*(?:%|percent\b)", _replace_percent, text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(\d+(?:\.\d+)?)\s*(?:%|percent\b)", _replace_percent, text, flags=re.IGNORECASE)
 
-    # Kilometers: 10 km -> పది కిలోమీటర్లు
+    # Kilometers: 10 km -> పది కిలోమీటర్లు, 4.5 km -> నాలుగున్నర కిలోమీటర్లు, కి.మీ.కి -> కిలోమీటర్లకి
     def _replace_km(m: re.Match) -> str:
-        val = int(m.group(1))
-        return f"{number_to_telugu(val)} కిలోమీటర్లు"
+        raw_val = m.group(1)
+        suffix = m.group(2) or ""
+        suffix_str = "కిలోమీటర్లకి" if suffix in ("కి", "కు") else "కిలోమీటర్లు"
+        if raw_val == "4.5":
+            return f"నాలుగున్నర {suffix_str}"
+        if raw_val == "2.5":
+            return f"రెండున్నర {suffix_str}"
+        if raw_val == "1.5":
+            return f"ఒకటిన్నర {suffix_str}"
+        if "." in raw_val:
+            parts = raw_val.split(".")
+            return f"{number_to_telugu(int(parts[0]))} పాయింట్ {number_to_telugu(int(parts[1]))} {suffix_str}"
+        val = int(raw_val)
+        return f"{number_to_telugu(val)} {suffix_str}"
 
-    text = re.sub(r"\b(\d+)\s*(?:km|kms|kilometers?)\b", _replace_km, text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(\d+(?:\.\d+)?)\s*(?:km|kms|kilometers?|కి\.?\s*మీ\.?)\s*(కి|కు)?\b", _replace_km, text, flags=re.IGNORECASE)
+    # Standalone కి.మీ.కి -> కిలోమీటర్లకి, కి.మీ. -> కిలోమీటర్లు
+    text = re.sub(r"కి\.?\s*మీ\.?\s*(?:కి|కు)\b", "కిలోమీటర్లకి", text)
+    text = re.sub(r"కి\.?\s*మీ\.?(?![\u0C00-\u0C7F])", "కిలోమీటర్లు", text)
+
+    # Minutes: 10 mins, 20 minutes, 10 mins ki -> పది నిమిషాలకి
+    def _replace_mins(m: re.Match) -> str:
+        val = int(m.group(1))
+        suffix = m.group(2) or ""
+        if suffix in ("కి", "కు"):
+            return f"{number_to_telugu(val)} నిమిషాలకి"
+        if suffix == "లో":
+            return f"{number_to_telugu(val)} నిమిషాల్లో"
+        return f"{number_to_telugu(val)} నిమిషాలు"
+
+    text = re.sub(
+        r"\b(\d+)\s*(?:mins?|minutes?)(?:\s*(కి|కు|లో))?(?![A-Za-z0-9\u0C00-\u0C7F])",
+        _replace_mins,
+        text,
+        flags=re.IGNORECASE,
+    )
+
+    # Floors: G+20 అంతస్తులు -> జీ ప్లస్ ఇరవై అంతస్తులు, 20 floors -> ఇరవై ఫ్లోర్లు, 12th floor -> పన్నెండవ ఫ్లోర్
+    def _replace_g_plus(m: re.Match) -> str:
+        val = int(m.group(1))
+        return f"జీ ప్లస్ {number_to_telugu(val)}"
+
+    text = re.sub(r"\bG\s*\+\s*(\d+)\b", _replace_g_plus, text, flags=re.IGNORECASE)
+
+    def _replace_floor_count(m: re.Match) -> str:
+        val = int(m.group(1))
+        return f"{number_to_telugu(val)} ఫ్లోర్లు"
+
+    text = re.sub(r"\b(\d+)\s*floors?\b", _replace_floor_count, text, flags=re.IGNORECASE)
+
+    def _replace_ordinal_floor(m: re.Match) -> str:
+        val = int(m.group(1))
+        return f"{number_to_telugu(val)}వ ఫ్లోర్"
+
+    text = re.sub(r"\b(\d+)(?:st|nd|rd|th)\s*floor\b", _replace_ordinal_floor, text, flags=re.IGNORECASE)
 
     # Acres: 4.5 acres -> నాలుగున్నర ఎకరాలు
     def _replace_acres(m: re.Match) -> str:
         raw_val = m.group(1)
         if raw_val == "4.5":
             return "నాలుగున్నర ఎకరాలు"
+        if raw_val == "2.5":
+            return "రెండున్నర ఎకరాలు"
+        if raw_val == "1.5":
+            return "ఒకటిన్నర ఎకరాలు"
+        if raw_val == "3.5":
+            return "మూడున్నర ఎకరాలు"
         if "." in raw_val:
             parts = raw_val.split(".")
             return f"{number_to_telugu(int(parts[0]))} పాయింట్ {number_to_telugu(int(parts[1]))} ఎకరాలు"
@@ -504,8 +764,9 @@ def normalize_measurements_and_percentages(text: str) -> str:
 
 
 def normalize_dictionary_words(text: str) -> str:
-    """Replaces English real-estate terms with phonetic Telugu equivalents."""
-    for eng, tel in REAL_ESTATE_DICTIONARY:
+    """Replaces English real-estate terms, and this call's company / agent / project names, with Telugu script."""
+    names = _CALL_NAMES.get() or {}
+    for eng, tel in [*sorted(names.items(), key=lambda kv: -len(kv[0])), *REAL_ESTATE_DICTIONARY]:
         # Bounded by Latin letters/digits only, so "Vijayawadaలో" (a Telugu suffix glued on) matches too.
         pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(eng)}(?![A-Za-z0-9])", re.IGNORECASE)
         text = pattern.sub(tel, text)
@@ -567,11 +828,37 @@ def detect_text_language(text: str, default: str = "te-IN") -> str:
         return max_indic_lang
 
     words = [w.lower() for w in re.findall(r"\b[a-zA-Z]+\b", text)]
-    eng_matches = sum(1 for w in words if w in ENGLISH_STOPWORDS)
-    if eng_matches >= 2 or (len(words) >= 1 and eng_matches / len(words) >= 0.4):
+    time_ampm_present = bool(re.search(r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", text, re.IGNORECASE))
+    filtered_words = [w for w in words if not (time_ampm_present and w in ("am", "pm"))]
+    eng_matches = sum(1 for w in filtered_words if w in ENGLISH_STOPWORDS)
+    if eng_matches >= 2 or (len(filtered_words) >= 1 and eng_matches / len(filtered_words) >= 0.4):
         return "en-IN"
 
     return default
+
+
+# The language the agent is speaking in this call ({"lang": "te-IN"}), bound once per call in the call's task
+# context (all of its tasks share the same dict; an in-call language switch updates it). A short piece without
+# Telugu letters ("70 lakhs,", "OK.") in a Telugu call is then still spoken as Telugu.
+_SPEECH_LANGUAGE: ContextVar[Optional[dict]] = ContextVar("speech_language", default=None)
+
+
+def bind_speech_language(holder: dict) -> None:
+    _SPEECH_LANGUAGE.set(holder)
+
+
+# This call's names in Telugu script ({"Demo Builders": "డెమో బిల్డర్స్"}), bound like the speech language. Filled
+# once the transliteration arrives; until then the dict is empty.
+_CALL_NAMES: ContextVar[Optional[dict]] = ContextVar("call_names", default=None)
+
+
+def bind_call_names(names: dict) -> None:
+    _CALL_NAMES.set(names)
+
+
+def _call_language() -> Optional[str]:
+    holder = _SPEECH_LANGUAGE.get()
+    return str(holder.get("lang") or "") if holder else None
 
 
 def normalize_text(text: str) -> str:
@@ -586,6 +873,16 @@ def normalize_text(text: str) -> str:
         return ""
 
     lang = detect_text_language(text, default="te-IN")
+    call_lang = _call_language()
+    if (
+        lang == "en-IN"
+        and call_lang
+        and call_lang.lower().startswith("te")
+        and len(re.findall(r"[A-Za-z]+", text)) < 4
+    ):
+        lang = "te-IN"  # a short Latin-only piece of a Telugu reply (numbers, units, "OK")
+    elif call_lang and not call_lang.lower().startswith("te") and not re.search(r"[\u0C00-\u0C7F]", text):
+        lang = call_lang  # an English (or other) call: never turn its words into Telugu script
     if lang != "te-IN":
         # Non-Telugu: Clean up double spaces without corrupting words or numbers
         return re.sub(r"\s+", " ", text).strip()
@@ -595,11 +892,22 @@ def normalize_text(text: str) -> str:
     # 1. Normalize BHK configurations first
     normalized = normalize_bhk(normalized)
 
+    # 1b. Normalize common real estate acronyms and abbreviations (ORR, HMDA, RERA, SBI, etc.)
+    normalized = normalize_real_estate_abbreviations(normalized)
+
     # 2. Normalize times (4 PM, 11 AM, 4:30 PM)
     normalized = normalize_times(normalized)
 
-    # 3. Normalize prices (lakhs, crores, currency)
+    # 2b. A date as the booking tool writes it (2026-11-08) is said the way people say it: "నవంబర్ ఎనిమిది"
+    normalized = _ISO_DATE.sub(lambda m: f"{TELUGU_MONTHS[int(m.group(2))]} {number_to_telugu(int(m.group(3)))}", normalized)
+
+    # 3. Normalize prices (lakhs, crores, currency), English number words first. A range "85-95 lakhs" is said
+    # "85 నుంచి 95" (a dash between numbers is read badly); dates like 2026-10-02 are left alone.
+    normalized = english_amounts_to_digits(normalized)
+    normalized = re.sub(r"(?<![\d-])(\d{1,4}(?:\.\d+)?)\s*[-–]\s*(\d{1,4}(?:\.\d+)?)(?![\d-])", r"\1 నుంచి \2", normalized)
     normalized = normalize_prices(normalized)
+    # "వన్ కోటి" (the LLM echoing "1 crore") is said "ఒక కోటి"
+    normalized = re.sub(r"(?<![\u0C00-\u0C7F])వన్\s+కోటి", "ఒక కోటి", normalized)
 
     # 4. Normalize square feet
     normalized = normalize_square_feet(normalized)
@@ -616,11 +924,28 @@ def normalize_text(text: str) -> str:
     # Clean up double spaces
     normalized = re.sub(r"\s+", " ", normalized).strip()
 
+    # English words still in a Telugu reply make the voice switch accent: logged so the dictionary above can
+    # grow from real calls (grep "[Leftover English]")
+    leftover = re.findall(r"[A-Za-z][A-Za-z'-]*", normalized)
+    if leftover:
+        logger.info("[Leftover English] %s in: %s", " ".join(leftover), normalized[:80])
+
     return normalized
 
 
 # Convenience alias for speech normalization
 normalize_telugu_speech = normalize_text
+
+
+def _sentence_end(buffer: str) -> int:
+    """Index of the first sentence end, or -1. The point of a decimal ("1.2") is not one, and "1." at the very end
+    of the buffer waits for the next characters (it may become "1.2")."""
+    for i, ch in enumerate(buffer):
+        if ch in "!?।॥":
+            return i
+        if ch == "." and not (i > 0 and buffer[i - 1].isdigit() and (i + 1 == len(buffer) or buffer[i + 1].isdigit())):
+            return i
+    return -1
 
 
 async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable[str]:
@@ -631,7 +956,7 @@ async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable
     Applies pure Telugu script normalization to all emitted chunks.
     """
     buffer = ""
-    sentence_endings = {".", "!", "?", "।", "॥"}
+    emitted_any = False
     clause_endings = {",", ";", "\n", "—"}
 
     async for chunk in text_stream:
@@ -640,20 +965,21 @@ async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable
         buffer += chunk
 
         # Immediately split and yield complete sentences as their own chunks
-        while any(punct in buffer for punct in sentence_endings):
-            indices = [buffer.find(punct) for punct in sentence_endings if punct in buffer]
-            earliest_idx = min(i for i in indices if i != -1)
+        while (earliest_idx := _sentence_end(buffer)) >= 0:
             sentence = buffer[: earliest_idx + 1]
             buffer = buffer[earliest_idx + 1 :]
 
             normalized = normalize_text(sentence)
             if normalized:
+                emitted_any = True
                 yield normalized
 
-        # If buffer is long enough (>= 35 chars) and ends at a clause boundary
-        if len(buffer) >= 35 and any(buffer.rstrip().endswith(p) for p in clause_endings):
+        # If buffer is long enough and ends at a clause boundary (the reply's first phrase from 8 chars, so the agent
+        # starts speaking sooner; later phrases from 35)
+        if len(buffer) >= (8 if not emitted_any else 35) and any(buffer.rstrip().endswith(p) for p in clause_endings):
             normalized = normalize_text(buffer)
             if normalized:
+                emitted_any = True
                 yield normalized
             buffer = ""
             continue
@@ -665,6 +991,7 @@ async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable
             buffer = buffer[last_space + 1 :]
             normalized = normalize_text(clause)
             if normalized:
+                emitted_any = True
                 yield normalized
 
     # Flush any remaining buffer when stream finishes

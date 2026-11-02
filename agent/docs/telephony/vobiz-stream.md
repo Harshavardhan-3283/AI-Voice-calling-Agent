@@ -47,7 +47,8 @@ Facts not stated on an opened page are marked **UNVERIFIED**.
 | `stop` | `event`, `streamId`. Stops the stream immediately; with no XML after `<Stream>` Vobiz hangs up (HangupCauseCode 4010, HangupSource Vobiz) |
 
 - Chunking: "approximately 20-60 ms ... a recommendation, not a protocol requirement". 20 ms = 160 bytes mu-law/8000
-  (320 bytes L16/8000). We send 20 ms mu-law frames, paced at real time with `STREAM_SEND_LEAD_MS` lead.
+  (320 bytes L16/8000). We send 60 ms mu-law chunks (`STREAM_CHUNK_MS`, 20-60), paced at real time with a
+  600 ms lead (`STREAM_SEND_LEAD_MS`); a pause or barge-in sends `clearAudio`, so the lead never delays stopping.
 - After `clearAudio` every pending checkpoint is voided. The docs recommend waiting for `clearedAudio` before new
   playback. We do not wait: the next utterance starts with fresh audio after the agent's own turn handling.
 - Format choice: mu-law 8 kHz both ways (`contentType="audio/x-mulaw;rate=8000"`, `playAudio` mu-law/8000).

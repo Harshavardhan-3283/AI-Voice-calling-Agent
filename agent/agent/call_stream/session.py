@@ -47,10 +47,14 @@ try:
         TeluguVoiceAgent,
         format_system_prompt,
         get_greeting_text,
+        name_spelling_note,
         split_greeting_text,
+        spoken_name_spellings,
     )
     from agent.metrics_tracker import TurnMetricsTracker, clean_plain_text
     from agent.normalizer import (
+        bind_call_names,
+        bind_speech_language,
         normalize_telugu_speech,
         normalizer_transform,
     )
@@ -86,10 +90,14 @@ except ImportError:
         TeluguVoiceAgent,
         format_system_prompt,
         get_greeting_text,
+        name_spelling_note,
         split_greeting_text,
+        spoken_name_spellings,
     )
     from metrics_tracker import TurnMetricsTracker, clean_plain_text
     from normalizer import (
+        bind_call_names,
+        bind_speech_language,
         normalize_telugu_speech,
         normalizer_transform,
     )
@@ -157,6 +165,9 @@ def normalize_from_phone(raw: str) -> Optional[str]:
     return None
 
 
+INBOUND_GAP_WARN_SECONDS = 1.0  # carriers send caller audio every 20 ms, silence included
+
+
 class CallStreamSession:
     """Handles one call stream (Vobiz WebSocket) connection."""
 
@@ -193,6 +204,7 @@ class CallStreamSession:
         # R10: delay from the end of each caller turn to the first agent audio frame
         self._caller_turn_ended_at: Optional[float] = None
         self._turn_delays_ms: list[int] = []
+        self._last_caller_audio_at: Optional[float] = None  # inbound gap diagnostics (handle_media_pcm)
         self.reject_reason: Optional[str] = None
         self.api_client = api_client or ApiClient()
         self._custom_stt_provider = stt_provider
@@ -452,7 +464,12 @@ class CallStreamSession:
                         pcm += bytes(ev.frame.data if hasattr(ev, "frame") else ev.data)
                 elif api_key and not api_key.startswith("fake_"):
                     voice = str(self.context.get("voice") or os.environ.get("TTS_VOICE") or "")
-                    tts_inst = SarvamTTSProvider().create_tts(voice=voice or None, sample_rate=8000, language=language)
+                    tts_inst = SarvamTTSProvider().create_tts(
+                        voice=voice or None,
+                        sample_rate=8000,
+                        output_audio_codec=os.environ.get("TTS_OUTPUT_AUDIO_CODEC", "linear16"),
+                        language=language,
+                    )
                     async for ev in tts_inst.synthesize(words):
                         pcm += bytes(ev.frame.data if hasattr(ev, "frame") else ev.data)
             except Exception as synth_err:
@@ -517,14 +534,21 @@ class CallStreamSession:
         llm_provider = self._custom_llm_provider or SarvamLLMProvider()
 
         tts_model = os.environ.get("TTS_MODEL", "bulbul:v3")
-        default_voice = os.environ.get("TTS_VOICE") or ("kavitha_te_conversation" if "v4" in tts_model else "roopa")
+        default_voice = os.environ.get("TTS_VOICE") or ("kavitha_te_conversation" if "v4" in tts_model else "kavitha")
         raw_voice = self.context.get("voice") or default_voice
         if raw_voice in ("bulbul-v3", "bulbul:v3", "bulbul:v4", "bulbul:v4-flash", "default", "", None):
             raw_voice = default_voice
         voice_name = raw_voice
-        pace = float(os.environ.get("TTS_PACE", "1.0"))
-        temperature = float(os.environ.get("TTS_TEMPERATURE", "0.6"))
+        pace = float(os.environ.get("TTS_PACE", "0.98"))
+        temperature = float(os.environ.get("TTS_TEMPERATURE", "0.65"))
         language_mode = self.context.get("language_mode", "te-IN")
+        # Bound in this call's task context before the session starts, so its TTS text transforms share it
+        self._speech_language = {"lang": normalize_tts_language(language_mode)}
+        bind_speech_language(self._speech_language)
+        # Company / agent / project names in Telugu script, so a Telugu reply never switches the voice to an
+        # English accent mid-sentence ("Demo Builders" -> "డెమో బిల్డర్స్"); also told to the LLM below
+        self._name_spellings = await spoken_name_spellings(self.context)
+        bind_call_names(self._name_spellings)
         # Speech-to-text listens in the call's chosen language (codemix keeps English words); auto-detect
         # misheard English calls. STT_LANGUAGE overrides it for every call.
         stt_lang = os.environ.get("STT_LANGUAGE") or normalize_tts_language(language_mode)
@@ -549,6 +573,7 @@ class CallStreamSession:
             tts_instance = tts_provider.create_tts(
                 voice=voice_name,
                 sample_rate=8000,
+                output_audio_codec=os.environ.get("TTS_OUTPUT_AUDIO_CODEC", "linear16"),
                 pace=pace,
                 temperature=temperature,
                 language=language_mode,
@@ -561,7 +586,7 @@ class CallStreamSession:
             vad_instance = None
         else:
             vad_instance = self._custom_vad_provider or silero.VAD.load(
-                min_silence_duration=float(os.environ.get("VAD_MIN_SILENCE_DURATION", "0.4")),
+                min_silence_duration=float(os.environ.get("VAD_MIN_SILENCE_DURATION", "0.3")),
             )
 
         vh_cfg = self.context.get("visit_hours", {}) if isinstance(self.context.get("visit_hours"), dict) else {}
@@ -599,13 +624,15 @@ class CallStreamSession:
             end_call_fnc=_safety_end,
         )
 
-        min_endpointing = float(os.environ.get("MIN_ENDPOINTING_DELAY", "0.7"))
-        max_endpointing = float(os.environ.get("MAX_ENDPOINTING_DELAY", "1.5"))
+        # Silence before the agent answers: VAD 0.3 s + 0.3 s (people answer within about half a second; a caller
+        # who continues after the pause interrupts the agent, which then stops at once)
+        min_endpointing = float(os.environ.get("MIN_ENDPOINTING_DELAY", "0.3"))
+        max_endpointing = float(os.environ.get("MAX_ENDPOINTING_DELAY", "1.2"))
         # 0 words: the agent pauses as soon as the caller's voice is heard, without waiting for the
         # transcript; a pause with no words after it (noise, a cough) resumes after the timeout.
         min_interruption_words = int(os.environ.get("MIN_INTERRUPTION_WORDS", "0"))
         min_interruption_dur = float(os.environ.get("MIN_INTERRUPTION_DURATION", "0.4"))
-        false_interruption_timeout = float(os.environ.get("FALSE_INTERRUPTION_TIMEOUT", "1.0"))
+        false_interruption_timeout = float(os.environ.get("FALSE_INTERRUPTION_TIMEOUT", "0.8"))
 
         # Without an explicit value LiveKit uses its cloud TurnDetector, which does not support Telugu and
         # holds every turn for max_delay. "vad" ends the turn min_delay after the caller stops speaking.
@@ -650,7 +677,7 @@ class CallStreamSession:
         # Greeting: the template guides the content; the LLM says it in its own words (no fixed line, no clip)
         greeting_text = get_greeting_text(self.context)
         self._opener, self._intro = split_greeting_text(greeting_text, self.context)
-        formatted_prompt = format_system_prompt(self.context)
+        formatted_prompt = format_system_prompt(self.context) + name_spelling_note(self._name_spellings)
         if self._intro:
             formatted_prompt += opening_note(self._intro, recorded=self.recorder is not None)
         self.agent = TeluguVoiceAgent(
@@ -666,6 +693,7 @@ class CallStreamSession:
         self.agent.stream_session = self
         self.agent.language_mode = language_mode
         self.agent.telugu_voice = voice_name
+        self.agent.speech_language = self._speech_language
 
         session = AgentSession(
             stt=stt_instance,
@@ -854,6 +882,16 @@ class CallStreamSession:
 
     def handle_media_pcm(self, pcm_bytes: bytes) -> None:
         """Caller audio already decoded to 8 kHz PCM16 by the protocol."""
+        now = time.monotonic()
+        if self._last_caller_audio_at is not None and now - self._last_caller_audio_at > INBOUND_GAP_WARN_SECONDS:
+            # The carrier stopped sending caller audio: voice detection cannot see the caller stop talking until
+            # it resumes, so the agent's reply waits (call 5321fdef: a "Hello" turn held open for 9 s).
+            logger.warning(
+                "[CallStreamSession] call=%s no caller audio from the carrier for %d ms",
+                self.call_id,
+                int((now - self._last_caller_audio_at) * 1000),
+            )
+        self._last_caller_audio_at = now
         if self.recorder is not None:
             self.recorder.write(CUSTOMER, pcm_bytes)
         if self.audio_input:

@@ -72,6 +72,7 @@ try:
     from agent.lead_scoring import build_sales_lead_summary, compute_lead_score
     from agent.metrics_tracker import TurnMetricsTracker, clean_plain_text
     from agent.normalizer import (
+        bind_speech_language,
         convert_loanwords_to_latin,
         detect_text_language,
         is_latin_english_words_enabled,
@@ -97,6 +98,7 @@ except ImportError:
     from lead_scoring import build_sales_lead_summary, compute_lead_score
     from metrics_tracker import TurnMetricsTracker, clean_plain_text
     from normalizer import (
+        bind_speech_language,
         convert_loanwords_to_latin,
         detect_text_language,
         is_latin_english_words_enabled,
@@ -164,11 +166,8 @@ async def handle_transcript_script_check(
         if scripts:
             logger.warning("transcript_script_mismatch detected: %s", ", ".join(scripts))
             if api_client and call_id and hasattr(api_client, "log_call_event"):
-                await api_client.log_call_event(
-                    call_id,
-                    "transcript_script_mismatch",
-                    {"scripts": scripts},
-                )
+                # In the background: the caller's turn must not wait for a diagnostic event
+                asyncio.create_task(api_client.log_call_event(call_id, "transcript_script_mismatch", {"scripts": scripts}))
     return text
 
 
@@ -189,8 +188,9 @@ SARVAM_LANG_MAP = {
 }
 
 
-def transliterate_name_to_language(name: str, target_lang: str = "te-IN") -> str:
-    """Transliterates English name to target language script using Sarvam API, fallback to first name."""
+def transliterate_name_to_language(name: str, target_lang: str = "te-IN", keep_on_failure: bool = False) -> str:
+    """Transliterates English name to target language script using Sarvam API, fallback to first name
+    (or the whole name unchanged with keep_on_failure: a company name must not shrink to its first word)."""
     if not name:
         return ""
     prefix = (target_lang or "te-IN").strip()[:2].lower()
@@ -208,7 +208,7 @@ def transliterate_name_to_language(name: str, target_lang: str = "te-IN") -> str
 
     api_key = os.environ.get("SARVAM_API_KEY", "")
     if not api_key:
-        return name.split()[0]
+        return name.strip() if keep_on_failure else name.split()[0]
 
     try:
         import httpx
@@ -231,11 +231,45 @@ def transliterate_name_to_language(name: str, target_lang: str = "te-IN") -> str
     except Exception as e:
         logger.warning("[Worker] Transliteration fallback: %s", e)
 
-    return name.split()[0]
+    return name.strip() if keep_on_failure else name.split()[0]
 
 
 def transliterate_name_to_telugu(name: str) -> str:
     return transliterate_name_to_language(name, "te-IN")
+
+
+async def spoken_name_spellings(context: dict, timeout: float = 1.5) -> dict[str, str]:
+    """The call's company, agent and project names written in English letters, mapped to Telugu script
+    ({"Demo Builders": "డెమో బిల్డర్స్"}). Looked up in parallel and cached per name; names not back within the
+    timeout stay as they are for this call (the lookup still finishes and fills the cache for the next one)."""
+    api_key = os.environ.get("SARVAM_API_KEY", "")
+    if not api_key or api_key.startswith("fake"):
+        return {}
+    names = {
+        raw
+        for key in ("company_name", "agent_name", "project")
+        if (raw := str(context.get(key) or "").split("(")[0].strip()) and any(c.isascii() and c.isalpha() for c in raw)
+    }
+    if not names:
+        return {}
+
+    async def _one(name: str) -> tuple[str, str]:
+        return name, await asyncio.to_thread(transliterate_name_to_language, name, "te-IN", True)
+
+    try:
+        results = await asyncio.wait_for(asyncio.gather(*(_one(n) for n in names)), timeout)
+    except asyncio.TimeoutError:
+        logger.warning("[Names] Telugu spelling of %d name(s) not back within %.1fs; kept as written", len(names), timeout)
+        return {}
+    return {name: spelled for name, spelled in results if spelled and spelled != name}
+
+
+def name_spelling_note(spellings: dict[str, str]) -> str:
+    """Prompt line telling the LLM how to write the call's names in a Telugu reply."""
+    if not spellings:
+        return ""
+    pairs = ", ".join(f"{latin} → {telugu}" for latin, telugu in spellings.items())
+    return f"\n- Names in Telugu replies, always in Telugu script: {pairs}"
 
 
 CLOSING_QUESTION_PATTERN = re.compile(
@@ -285,7 +319,7 @@ def filter_closing_questions(
     if not reply or not reply.strip():
         return reply, 0
 
-    parts = re.split(r"([.?!|।॥\n]+)", reply)
+    parts = re.split(SENTENCE_END_SPLIT, reply)
     sentences_with_delims: list[tuple[str, str]] = []
     i = 0
     while i < len(parts) - 1:
@@ -651,11 +685,15 @@ def prune_chat_context(
     return pruned_ctx
 
 
+# Sentence ends: . ? ! । ॥ | and newlines, but never the point of a decimal ("1.2 crore" is one number)
+SENTENCE_END_SPLIT = r"((?:(?<!\d)\.|\.(?!\d)|[?!|।॥\n])+)"
+
+
 def enforce_max_two_sentences(text: str) -> str:
     """Enforces at most 2 sentences on text.
     If the text has a third sentence, drops it unless it is the only question in the reply.
     """
-    parts = re.split(r"([.?!|।॥\n]+)", text)
+    parts = re.split(SENTENCE_END_SPLIT, text)
     sentences = []
     i = 0
     while i < len(parts) - 1:
@@ -680,6 +718,64 @@ def enforce_max_two_sentences(text: str) -> str:
     return " ".join([s1, s2])
 
 
+_OPENER = re.compile(r"^\s*([^,.!?।]{1,24}[,.!?।])")
+
+
+def _opener_key(text: str) -> str:
+    """The reply's short opening reaction ("సరే అండి," -> "సరేఅండి"), or "" when it opens with more than 3 words."""
+    m = _OPENER.match(text or "")
+    if not m or len(m.group(1).split()) > 3:
+        return ""
+    return re.sub(r"[\s,.!?।]", "", m.group(1))
+
+
+async def drop_repeated_opener(
+    chunks: AsyncIterable[Any], previous_reply: str
+) -> AsyncGenerator[Any, None]:
+    """Drops the reply's opening reaction ("సరే అండి,") when the previous reply opened with the same one, so the
+    caller never hears it twice in a row. Only the LLM's own words are removed, never replaced, and only when
+    more of the reply follows it. Text is held until the opener is complete (a few tokens)."""
+    previous = _opener_key(previous_reply)
+    buf = ""
+    deciding = bool(previous)
+
+    def _decide(final: bool) -> Optional[str]:
+        m = _OPENER.match(buf)
+        if not m:
+            return buf if final or len(buf) >= 40 else None  # no opener: pass the text on unchanged
+        rest = buf[m.end():]
+        if not rest.strip():
+            return buf if final else None  # wait for what follows the opener
+        if _opener_key(buf) == previous:
+            logger.info("[Opener] dropped repeated opener: '%s'", m.group(1).strip())
+            return rest.lstrip()
+        return buf
+
+    async for chunk in chunks:
+        if not deciding:
+            yield chunk
+            continue
+        delta = getattr(chunk, "delta", None)
+        text = chunk if isinstance(chunk, str) else (getattr(delta, "content", None) if delta is not None else None)
+        if text and not (delta is not None and getattr(delta, "tool_calls", None)):
+            buf += text
+            out = _decide(final=False)
+            if out is not None:
+                deciding = False
+                if out:
+                    yield out
+            continue
+        if buf:  # a tool call or usage chunk: the text so far goes out unchanged first
+            deciding = False
+            yield buf
+            buf = ""
+        yield chunk
+    if deciding and buf:
+        out = _decide(final=True)
+        if out:
+            yield out
+
+
 async def filter_tts_chunks(
     initial_chunk: str,
     text_iter: AsyncIterable[str],
@@ -699,7 +795,13 @@ async def filter_tts_chunks(
     stripped: list[str] = []
 
     def extract_sentences(buf: str, drain: bool = False) -> tuple[list[str], str]:
-        parts = re.split(r"([.?!|।॥\n]+)", buf)
+        hold = ""
+        if not drain:
+            # "1." may be the start of "1.2": keep it until the next characters arrive
+            m = re.search(r"\d+\.$", buf)
+            if m:
+                buf, hold = buf[: m.start()], buf[m.start():]
+        parts = re.split(SENTENCE_END_SPLIT, buf)
         sents = []
         i = 0
         while i < len(parts) - 1:
@@ -707,7 +809,7 @@ async def filter_tts_chunks(
             if s:
                 sents.append(s)
             i += 2
-        rem = parts[-1] if not drain else ""
+        rem = (parts[-1] + hold) if not drain else ""
         if drain and parts[-1].strip():
             sents.append(parts[-1].strip())
             rem = ""
@@ -735,6 +837,13 @@ async def filter_tts_chunks(
         sentences.append(s)
         yielded_count += 1
         yield s + " "
+
+    # The reply opens with a phrase ending at a comma ("సరే అండి, ..."): pass it on now, so the agent starts
+    # speaking while the rest of the sentence is still being written
+    if not prior_sentences and not new_sents and len(buffer.strip()) >= 8 and re.search(r"[,;:—]\s*$", buffer):
+        yielded_count += 1
+        yield buffer.strip() + " "
+        buffer = ""
 
     async for chunk in text_iter:
         buffer += chunk
@@ -927,6 +1036,7 @@ class TeluguVoiceAgent(Agent):
         self._closing_question_exception_used: bool = False
         self.language_mode: str = "te-IN"
         self.telugu_voice: Optional[str] = None  # the tenant's voice; applies to Telugu speech only
+        self.speech_language: Optional[dict] = None  # {"lang": ...} shared with the normalizer for this call
 
     def current_language(self) -> str:
         """The language the agent is speaking now: follows an in-call switch, else the call's language."""
@@ -1094,6 +1204,8 @@ class TeluguVoiceAgent(Agent):
                 and len(first_chunk.split()) >= (4 if detected_lang.startswith("en") else 3)
             ):
                 if switch_tts_language(activity.tts, detected_lang, telugu_voice=self.telugu_voice):
+                    if self.speech_language is not None:
+                        self.speech_language["lang"] = detected_lang  # the normalizer follows the switch
                     logger.info(
                         "[TTS Language Switch] In-call switch: %s -> %s (model=%s, speaker=%s, turn text: '%s')",
                         current_lang,
@@ -1134,7 +1246,10 @@ class TeluguVoiceAgent(Agent):
                                     if is_latin_english_words_enabled()
                                     else clean_chunk
                                 )
-                                tts_stream.push_text(text_to_push)
+                                # Trailing space: pieces split inside a sentence must not glue two words together.
+                                # Never flush() mid-reply: Sarvam's stream ends at the flush and drops every
+                                # later word (call 5321fdef: "సరే అండి," spoken, the rest of the reply silent).
+                                tts_stream.push_text(text_to_push + " ")
                     except Exception as err:
                         logger.error("[TTS Node] Standard forwarding error: %s", err)
                     finally:
@@ -1207,7 +1322,17 @@ class TeluguVoiceAgent(Agent):
                 target_chat_ctx = target_chat_ctx.copy()
                 target_chat_ctx.add_message(role="system", content=note)
 
-            async for chunk in Agent.default.llm_node(self, target_chat_ctx, tools, model_settings):
+            previous_reply = next(
+                (
+                    getattr(item, "text_content", "") or ""
+                    for item in reversed(chat_ctx.items)
+                    if is_chat_message(item) and getattr(item, "role", None) == "assistant"
+                ),
+                "",
+            )
+            async for chunk in drop_repeated_opener(
+                Agent.default.llm_node(self, target_chat_ctx, tools, model_settings), previous_reply
+            ):
                 has_yielded = True
                 yield chunk
 
@@ -1346,44 +1471,11 @@ class TeluguVoiceAgent(Agent):
             )
             raise StopResponse()
 
-        # 4. Interruption rule: A caller who starts after the agent has finished is NEVER an interruption!
-        # Only require strong interruption signal (>= 2 words AND >= 0.6s) if caller started while agent was speaking.
+        # 4. Speech over the agent: LiveKit has already stopped the agent for it (it pauses on the caller's voice and
+        # stops on their words), so it is always answered. Discarding it as a "weak interruption" left the call silent
+        # until the caller spoke again. Echo of the agent's own voice is filtered above.
         if was_interruption:
-            valid, reason = self.echo_guard.is_valid_interruption(
-                clean_text,
-                speech_duration=speech_duration,
-                is_agent_speaking=True,
-                caller_speech_start_time=caller_start_time,
-            )
-            if not valid:
-                self.consecutive_ignored_turns += 1
-                logger.info(
-                    "[EchoGuard] Discarding weak interruption while agent speaking: '%s' (%s, agent_speaking=%s, duration=%.2fs, words=%d)",
-                    clean_text,
-                    reason,
-                    agent_is_currently_speaking,
-                    speech_duration,
-                    word_count,
-                )
-                self.tracker.log_ignored_turn(
-                    clean_text,
-                    "weak_interruption",
-                    agent_speaking=agent_is_currently_speaking,
-                    speech_duration=speech_duration,
-                    word_count=word_count,
-                )
-                await self.api_client.log_call_event(
-                    self.call_id,
-                    "turn_ignored: weak_interruption",
-                    {
-                        "reason": reason,
-                        "caller_transcript": clean_text,
-                        "speech_duration": speech_duration,
-                        "agent_speaking": agent_is_currently_speaking,
-                        "word_count": word_count,
-                    },
-                )
-                raise StopResponse()
+            logger.info("[Barge-in] Caller spoke over the agent: '%s' (%.2fs); answering", clean_text, speech_duration)
 
         # Valid user turn: reset counters, notify safety manager and allow LLM generation
         self.consecutive_ignored_turns = 0
@@ -1714,15 +1806,17 @@ async def entrypoint(ctx: JobContext) -> None:
     if is_phone_call:
         sample_rate = 8000
         stt_sample_rate = 8000
-        logger.info("[Worker] Telephony SIP call detected: using sample_rate=8000 for TTS and STT with telephony noise cancellation")
+        output_audio_codec = os.environ.get("TTS_OUTPUT_AUDIO_CODEC", "linear16")
+        logger.info("[Worker] Telephony SIP call detected: using sample_rate=8000, codec=%s for TTS and STT with telephony noise cancellation", output_audio_codec)
     else:
-        sample_rate = int(os.environ.get("TTS_SAMPLE_RATE", "16000"))
+        sample_rate = int(os.environ.get("TTS_SAMPLE_RATE", "24000"))
         stt_sample_rate = 8000 if sample_rate == 8000 else 16000
-        logger.info("[Worker] Browser call detected: using sample_rate=%d, stt_sample_rate=%d", sample_rate, stt_sample_rate)
+        output_audio_codec = os.environ.get("TTS_OUTPUT_AUDIO_CODEC", "linear16")
+        logger.info("[Worker] Browser call detected: using sample_rate=%d, stt_sample_rate=%d, codec=%s", sample_rate, stt_sample_rate, output_audio_codec)
 
-    tts_pace = float(os.environ.get("TTS_PACE", "1.0"))
+    tts_pace = float(os.environ.get("TTS_PACE", "0.98"))
     validate_tts_pace(tts_pace)
-    tts_temperature = float(os.environ.get("TTS_TEMPERATURE", "0.6"))
+    tts_temperature = float(os.environ.get("TTS_TEMPERATURE", "0.65"))
 
     stt_provider = SarvamSTTProvider()
     llm_provider = SarvamLLMProvider()
@@ -1743,11 +1837,12 @@ async def entrypoint(ctx: JobContext) -> None:
     tts_instance = tts_provider.create_tts(
         voice=voice,
         sample_rate=sample_rate,
+        output_audio_codec=output_audio_codec,
         pace=tts_pace,
         temperature=tts_temperature,
         language=language_mode,
     )
-    vad_instance = silero.VAD.load()
+    vad_instance = silero.VAD.load(min_silence_duration=float(os.environ.get("VAD_MIN_SILENCE_DURATION", "0.3")))
 
     # 4. Set up telemetry and metrics tracker with model and voice settings
     llm_model_name = os.environ.get("LLM_MODEL", "sarvam-105b-conversations")
@@ -1875,12 +1970,12 @@ async def entrypoint(ctx: JobContext) -> None:
     )
 
     # 7. Create AgentSession with LiveKit 1.x pipeline, preemptive generation & echo guard
-    min_endpointing = float(os.environ.get("MIN_ENDPOINTING_DELAY", "0.7"))
-    max_endpointing = float(os.environ.get("MAX_ENDPOINTING_DELAY", "1.5"))
+    min_endpointing = float(os.environ.get("MIN_ENDPOINTING_DELAY", "0.3"))
+    max_endpointing = float(os.environ.get("MAX_ENDPOINTING_DELAY", "1.2"))
     # Same turn-taking as phone calls (call_stream/session.py): pause on the caller's voice, VAD endpointing
     min_interruption_words = int(os.environ.get("MIN_INTERRUPTION_WORDS", "0"))
     min_interruption_dur = float(os.environ.get("MIN_INTERRUPTION_DURATION", "0.4"))
-    false_interruption_timeout = float(os.environ.get("FALSE_INTERRUPTION_TIMEOUT", "1.0"))
+    false_interruption_timeout = float(os.environ.get("FALSE_INTERRUPTION_TIMEOUT", "0.8"))
 
     turn_handling = TurnHandlingOptions(
         turn_detection=os.environ.get("TURN_DETECTION", "vad"),
@@ -2040,6 +2135,8 @@ async def entrypoint(ctx: JobContext) -> None:
     )
     agent.language_mode = language_mode
     agent.telugu_voice = voice
+    agent.speech_language = {"lang": normalize_tts_language(language_mode)}
+    bind_speech_language(agent.speech_language)
 
     nc_opts = get_noise_cancellation_processor(is_phone_call=is_phone_call)
     room_input_opts = room_io.RoomInputOptions(noise_cancellation=nc_opts) if nc_opts else None

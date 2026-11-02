@@ -80,14 +80,15 @@ def greeting_instruction(opener: str, asks_for_lead: bool, recorded: bool, langu
     lang = language_name(language)
     if asks_for_lead:
         return (
-            f"The call has just been answered. Open the call now: in one short sentence, in natural spoken {lang} "
-            f"(in its own script), greet the caller and ask whether you are speaking with the person named here: "
-            f"\"{opener}\". Say nothing else, then wait for their answer."
+            f"The call has just been answered. Open the call now: in one short, relaxed sentence (under 10 words), in "
+            f"natural spoken {lang} (in its own script), greet the caller and ask whether you are speaking with the "
+            f"person named here: \"{opener}\". Say nothing else, then wait for their answer."
         )
     notice = " Also say that this call is recorded for quality." if recorded else ""
     return (
         f"The call has just been answered. Open the call now, in natural spoken {lang} (in its own script), in your "
-        f"own words, in at most two short sentences, with this content: \"{opener}\".{notice}"
+        f"own words, like a person calling, not an announcement: at most two short sentences, under 20 words in all, "
+        f"with this content: \"{opener}\".{notice}"
     )
 
 
@@ -97,7 +98,8 @@ def opening_note(intro: str, recorded: bool) -> str:
     notice = " Then say that this call is recorded for quality." if recorded else ""
     return (
         "\n\nCALL OPENING (this call): you opened by asking whether you are speaking with the lead. When the caller "
-        f"confirms, introduce yourself in the caller's language, with this content: \"{intro}\"{notice} If they say it is a "
+        f"confirms, introduce yourself in the caller's language in two short spoken sentences, with this content: "
+        f"\"{intro}\"{notice} If they say it is a "
         "wrong number, apologise briefly and end the call. If they ask who is calling, introduce yourself and ask "
         "again for the lead."
     )

@@ -180,7 +180,13 @@ def test_r3_outgoing_messages_have_the_documented_shape():
     assert json.loads(proto.mark_message("S1", "utt-1")) == {"event": "checkpoint", "streamId": "S1", "name": "utt-1"}
     assert json.loads(proto.clear_message("S1")) == {"event": "clearAudio", "streamId": "S1"}
     assert json.loads(proto.stop_message("S1") or "") == {"event": "stop", "streamId": "S1"}
-    assert proto.chunk_bytes == 320 and proto.mark_timeout_after_playback is True
+    assert proto.chunk_bytes == 960 and proto.mark_timeout_after_playback is True  # 60 ms chunks by default
+
+
+@pytest.mark.parametrize("value, expected", [("20", 320), ("40", 640), ("60", 960), ("200", 960), ("5", 320), ("x", 960)])
+def test_vobiz_chunk_size_setting_stays_within_20_to_60_ms(monkeypatch, value, expected):
+    monkeypatch.setenv("STREAM_CHUNK_MS", value)
+    assert VobizProtocol().chunk_bytes == expected
 
 
 def test_signature_check_v3_v2_invalid_and_absent():

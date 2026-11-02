@@ -13,7 +13,10 @@ from livekit.agents.voice import io
 logger = logging.getLogger("voice_agent.call_stream.audio_io")
 
 DEFAULT_CHUNK_BYTES = 3200  # 200ms at 8kHz 16-bit mono
-DEFAULT_SEND_LEAD_MS = 200  # 200ms ahead of real-time playback
+# Audio sent ahead of real-time playback (STREAM_SEND_LEAD_MS). 600 ms rides out tunnel / home-network jitter
+# that 200 ms did not (choppy phone audio); barge-in is unaffected because pause and clear_buffer send the
+# carrier a clear, which drops everything it has buffered.
+DEFAULT_SEND_LEAD_MS = 600
 BYTES_PER_SECOND = 16000  # 8000 Hz * 2 bytes * 1 ch
 CHUNK_MULTIPLE = 320  # 20ms at 8kHz 16-bit mono
 # Defaults when a protocol sets no chunking of its own (Vobiz sends 20 ms frames, protocols.py):
@@ -21,6 +24,20 @@ CHUNK_MULTIPLE = 320  # 20ms at 8kHz 16-bit mono
 MIN_CHUNK_BYTES = 3200
 MAX_CHUNK_BYTES = 100000
 MARK_TIMEOUT_SECONDS = 5.0  # mark / checkpoint confirmation wait before playback counts as finished
+# After a pause for noise, resume this much before the point the caller had heard (the network delays playback,
+# so they heard less than was sent): the agent picks the word up again instead of starting mid-syllable.
+RESUME_BACKOFF_BYTES = 4000  # 0.25 s at 8 kHz PCM16
+RESUME_FADE_BYTES = 320  # 20 ms fade-in, no click
+
+
+def fade_in(pcm: bytes, fade_bytes: int = RESUME_FADE_BYTES) -> bytes:
+    """Linear fade-in over the first fade_bytes of 16-bit PCM."""
+    head = bytearray(pcm[:fade_bytes])
+    samples = len(head) // 2
+    for i in range(samples):
+        value = int.from_bytes(head[2 * i : 2 * i + 2], "little", signed=True)
+        head[2 * i : 2 * i + 2] = int(value * i / max(1, samples)).to_bytes(2, "little", signed=True)
+    return bytes(head) + pcm[fade_bytes:]
 
 
 def pad_outgoing_chunk(chunk: bytes) -> bytes:
@@ -313,9 +330,10 @@ class StreamAudioOutput(io.AudioOutput):
         played = self._played_bytes() // CHUNK_MULTIPLE * CHUNK_MULTIPLE  # cut on a 20 ms frame
         unplayed = self._bytes_sent - played
         if unplayed > 0:
-            self._replay = bytes(self._sent_audio[len(self._sent_audio) - unplayed :]) + self._replay
-            self._bytes_sent = played
-            del self._sent_audio[played:]
+            resume_at = max(0, played - RESUME_BACKOFF_BYTES)
+            self._replay = fade_in(bytes(self._sent_audio[resume_at:])) + self._replay
+            self._bytes_sent = resume_at
+            del self._sent_audio[resume_at:]
             asyncio.create_task(self.send_clear_fn(), name="stream_send_clear_pause")
 
     def resume(self) -> None:

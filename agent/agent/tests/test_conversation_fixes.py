@@ -272,6 +272,7 @@ async def test_d3_stt_mixed_script_mismatch_event():
         warn_msg = str(mock_warn.call_args)
         assert "Odia" in warn_msg
         assert mixed_text not in warn_msg, "WARN log must contain script name only, not caller text"
+        await asyncio.sleep(0)  # the event is logged in the background, not on the caller's turn
         api_client.log_call_event.assert_awaited_once_with(
             "call_d3_test",
             "transcript_script_mismatch",
@@ -284,7 +285,7 @@ def test_d3_sarvam_stt_codemix_mode():
     from agent.providers.sarvam import SarvamSTTProvider
 
     provider = SarvamSTTProvider(api_key="fake-key-for-test")
-    with patch("livekit.plugins.sarvam.STTStreaming") as mock_stt:
+    with patch("livekit.plugins.sarvam.STTRealtime") as mock_stt:
         provider.create_stt(language="te-IN", sample_rate=16000)
         mock_stt.assert_called_once()
         kwargs = mock_stt.call_args.kwargs

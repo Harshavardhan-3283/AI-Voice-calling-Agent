@@ -154,6 +154,7 @@ export async function placeInstantCall(
 
     // Duplicate check: the same phone within DUPLICATE_WINDOW_SECONDS returns the existing call
     // (off with ENFORCE_DUPLICATE_CHECKS=false, for the owner's repeated test calls)
+    // Commented out per user request to allow repeated test calls to the same number:
     // if (config.enforceDuplicateChecks) {
     //   const dup = await client.query<{ id: string; status: string }>(
     //     `SELECT c.id, c.status FROM calls c JOIN leads l ON l.id = c.lead_id

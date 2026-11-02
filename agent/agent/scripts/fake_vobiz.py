@@ -187,8 +187,8 @@ class VobizStreamRun(StreamRun):
         if media.get("contentType") != "audio/x-mulaw" or media.get("sampleRate") != 8000:
             self.result.protocol_errors.append(f"playAudio format {media.get('contentType')}/{media.get('sampleRate')}")
         ulaw = base64.b64decode(media.get("payload", ""))
-        if len(ulaw) != 160:
-            self.result.chunk_size_errors.append(f"playAudio of {len(ulaw)} mu-law bytes (expected 160)")
+        if len(ulaw) not in (160, 320, 480):  # whole 20 ms frames, 20-60 ms per chunk (Vobiz recommendation)
+            self.result.chunk_size_errors.append(f"playAudio of {len(ulaw)} mu-law bytes (expected 160/320/480)")
         return ulaw_to_pcm16(ulaw)
 
     async def _deliver_mark(self, ws: aiohttp.ClientWebSocketResponse, name: str) -> bool:

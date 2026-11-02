@@ -49,4 +49,6 @@ Local stack: `scripts/run-local.sh` or `scripts/start-all.sh`; live checks: `age
 - `docs/crm/` CRM integration, lead intake, business profile, `analysis/`
 - `docs/ops/` database & R2, compliance, remaining work
 - `../database/database.sql` CRM portal (PostgreSQL `voice_crm`); `../database/voice_agent.sql` engine DB only
-- `scripts/` run-local.sh, live_readiness.py
+- `scripts/` run-local.sh, live_readiness.py, latency_report.py (per-turn latency from `logs/stream.log`),
+  recording_gaps.py (caller-stops → agent-starts gaps from call recordings); `agent/scripts/voice_samples.py`
+  (Telugu voice/temperature samples to choose by ear)
