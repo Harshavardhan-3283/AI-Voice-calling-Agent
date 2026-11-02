@@ -362,6 +362,13 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
     }
   };
 
+  const isPlanLocked = (planKey: PlanKey): boolean => {
+    if (isFirstTime || planLifecycle !== 'active') return false;
+    return PLAN_RANK[planKey] < PLAN_RANK[currentPlan];
+  };
+
+  const visiblePlans = PLANS.filter((plan) => !isPlanLocked(plan.key));
+
   return (
     <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
       <div className="w-full max-w-lg bg-white rounded-2xl border border-zinc-200 shadow-2xl p-6 relative my-8 text-zinc-900">
@@ -441,7 +448,7 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
           )}
 
           <div className="space-y-2">
-            {PLANS.map((plan) => {
+            {visiblePlans.map((plan) => {
               const isSelected = selected === plan.key;
               const isCurrent = !isFirstTime && plan.key === currentPlan;
               const allowed = isPlanSelectable(plan.key, currentPlan, planLifecycle, isFirstTime);
