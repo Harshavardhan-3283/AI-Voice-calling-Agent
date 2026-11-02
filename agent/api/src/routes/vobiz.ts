@@ -128,7 +128,7 @@ router.post("/answer", async (req: Request, res: Response, next: NextFunction) =
         console.warn(`[Vobiz Webhook] WARN answer for ${call ? "finished" : "unknown"} call ${auth.callId}: hang-up`);
         return sendXml(res, vobizHangupXml());
       }
-      // 'answered' is set at stream start (as for Exotel): a stream that never connects ends 'answered_no_stream'.
+      // 'answered' is set at stream start: a stream that never connects ends 'answered_no_stream'.
       await query("UPDATE calls SET provider_call_id = $1 WHERE id = $2 AND provider_call_id IS NULL", [callUuid, call.id]);
       return sendXml(
         res,
@@ -148,7 +148,7 @@ router.post("/answer", async (req: Request, res: Response, next: NextFunction) =
       return sendXml(res, vobizHangupXml(UNKNOWN_NUMBER_MESSAGE));
     }
     console.log(`[Vobiz Webhook] inbound call from ${last4(from)} to ${last4(to)}: connecting stream`);
-    // Mapping, DNC and capacity run at stream start (agent/exotel_stream/session.py).
+    // Mapping, DNC and capacity run at stream start (agent/call_stream/session.py).
     return sendXml(
       res,
       vobizStreamXml(streamUrl, { direction: "inbound", token: vobizStreamToken(token, callUuid, "inbound"), from, to })

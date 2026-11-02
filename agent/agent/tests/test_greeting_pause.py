@@ -13,16 +13,9 @@ Verifies that on outbound calls with a lead name:
      the agent apologizes politely and ends the call.
 """
 
-import asyncio
-import pytest
-from livekit.agents import llm
-from unittest.mock import AsyncMock, MagicMock
 
 from agent.main import (
-    TeluguVoiceAgent,
     get_greeting_text,
-    get_identity_response,
-    get_wrong_number_response,
     is_asking_identity_phrase,
     is_wrong_number_phrase,
     split_greeting_text,
@@ -44,7 +37,8 @@ def test_split_greeting_text_outbound_telugu():
 
     assert opener == "నమస్తే అండి, సాయి గగన్ గారేనా?"
     assert intro is not None
-    assert "నేను ఆరుణ్య డెవలపర్స్ నుంచి మాయ, ఏఐ అసిస్టెంట్ని." in intro
+    assert "నేను ఆరుణ్య డెవలపర్స్ నుంచి మాయ మాట్లాడుతున్నాను." in intro
+    assert "ఏఐ" not in intro
     assert "వెన్నెల హైట్స్" in intro
 
 
@@ -77,7 +71,7 @@ def test_split_greeting_text_multilingual():
     op_kn, in_kn = split_greeting_text(g_kn, ctx_kn)
     assert op_kn == "ನಮಸ್ಕಾರ, ಸಾಯಿ ಗಗನ್ ಅವರೇ?"
     assert in_kn is not None
-    assert "ನಾನು ಆರುಣ್ಯ ಡೆವಲಪರ್ಸ್ ಇಂದ ಮಾಯಾ, ಎಐ ಅಸಿಸ್ಟೆಂಟ್." in in_kn
+    assert "ನಾನು ಆರುಣ್ಯ ಡೆವಲಪರ್ಸ್ ಇಂದ ಮಾಯಾ ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ." in in_kn
 
     # Hindi
     ctx_hi = {
@@ -93,7 +87,8 @@ def test_split_greeting_text_multilingual():
     op_hi, in_hi = split_greeting_text(g_hi, ctx_hi)
     assert op_hi == "नमस्ते, क्या मैं साई गगन जी से बात कर रही हूँ?"
     assert in_hi is not None
-    assert "एआई असिस्टेंट" in in_hi
+    assert "मैं आरुण्या डेवलपर्स से माया बोल रही हूँ।" in in_hi
+    assert "एआई" not in in_hi
 
     # English
     ctx_en = {
@@ -109,7 +104,8 @@ def test_split_greeting_text_multilingual():
     op_en, in_en = split_greeting_text(g_en, ctx_en)
     assert op_en == "Hello, is this Sai Gagan?"
     assert in_en is not None
-    assert "AI assistant from Arunya Developers" in in_en
+    assert "I am Maya from Arunya Developers." in in_en
+    assert "AI" not in in_en
 
 
 def test_split_greeting_text_inbound_not_split():
@@ -178,128 +174,3 @@ def test_is_asking_identity_phrase():
     assert not is_asking_identity_phrase("నేనేనండి సాయి గగన్")
 
 
-@pytest.mark.asyncio
-async def test_agent_turn1_confirmation_speaks_intro():
-    """Verify that when caller confirms their name, agent delivers pending introduction."""
-    agent = TeluguVoiceAgent(
-        instructions="Test prompt",
-        call_id="call-test-1",
-        api_client=AsyncMock(),
-        echo_guard=MagicMock(),
-        tracker=MagicMock(),
-        safety_manager=MagicMock(),
-        session_ref=lambda: None,
-    )
-    agent.echo_guard.is_truly_empty.return_value = False
-
-    intro = "నేను ఆరుణ్య డెవలపర్స్ నుంచి మాయ, ఏఐ అసిస్టెంట్ని. ఈ కాల్ నాణ్యత కోసం రికార్డ్ చేయబడుతుంది అండి. రెండు నిమిషాలు మాట్లాడొచ్చా అండి?"
-    agent.set_pending_intro(
-        intro=intro,
-        lead_name="సాయి గగన్",
-        company_name="ఆరుణ్య డెవలపర్స్",
-        agent_name="మాయ",
-        language_mode="te-IN",
-        has_recording=True,
-    )
-
-    # Simulate ChatContext with user saying "హా, అవునండి"
-    user_msg = MagicMock()
-    user_msg.type = "message"
-    user_msg.role = "user"
-    user_msg.text_content = "హా, అవునండి"
-
-    chat_ctx = MagicMock()
-    chat_ctx.items = [user_msg]
-
-    chunks = []
-    async for chunk in agent.llm_node(chat_ctx, [], MagicMock()):
-        chunks.append(chunk)
-
-    assert len(chunks) == 1
-    assert chunks[0] == intro
-    assert agent.pending_identity_confirmation is False
-
-
-@pytest.mark.asyncio
-async def test_agent_turn1_wrong_number_apologizes_and_ends_call():
-    """Verify that when caller says wrong number, agent apologizes and ends call."""
-    safety_mgr = MagicMock()
-    safety_mgr.end_call_fnc = AsyncMock()
-
-    agent = TeluguVoiceAgent(
-        instructions="Test prompt",
-        call_id="call-test-2",
-        api_client=AsyncMock(),
-        echo_guard=MagicMock(),
-        tracker=MagicMock(),
-        safety_manager=safety_mgr,
-        session_ref=lambda: None,
-    )
-    agent.echo_guard.is_truly_empty.return_value = False
-
-    intro = "నేను ఆరుణ్య డెవలపర్స్ నుంచి మాయ, ఏఐ అసిస్టెంట్ని. రెండు నిమిషాలు మాట్లాడొచ్చా అండి?"
-    agent.set_pending_intro(
-        intro=intro,
-        lead_name="సాయి గగన్",
-        company_name="ఆరుణ్య డెవలపర్స్",
-        agent_name="మాయ",
-        language_mode="te-IN",
-    )
-
-    user_msg = MagicMock()
-    user_msg.type = "message"
-    user_msg.role = "user"
-    user_msg.text_content = "రాంగ్ నెంబర్ అండి, నేను సాయి గగన్ కాదు"
-
-    chat_ctx = MagicMock()
-    chat_ctx.items = [user_msg]
-
-    chunks = []
-    async for chunk in agent.llm_node(chat_ctx, [], MagicMock()):
-        chunks.append(chunk)
-
-    assert len(chunks) == 1
-    assert "తప్పు నంబర్" in chunks[0]
-    await asyncio.sleep(0.01)
-    safety_mgr.end_call_fnc.assert_called_with("wrong_number")
-
-
-@pytest.mark.asyncio
-async def test_agent_turn1_who_is_this_explains_and_asks_for_lead():
-    """Verify that when caller asks who is calling, agent introduces itself and asks for lead."""
-    agent = TeluguVoiceAgent(
-        instructions="Test prompt",
-        call_id="call-test-3",
-        api_client=AsyncMock(),
-        echo_guard=MagicMock(),
-        tracker=MagicMock(),
-        safety_manager=MagicMock(),
-        session_ref=lambda: None,
-    )
-    agent.echo_guard.is_truly_empty.return_value = False
-
-    intro = "నేను ఆరుణ్య డెవలపర్స్ నుంచి మాయ, ఏఐ అసిస్టెంట్ని. రెండు నిమిషాలు మాట్లాడొచ్చా అండి?"
-    agent.set_pending_intro(
-        intro=intro,
-        lead_name="సాయి గగన్",
-        company_name="ఆరుణ్య డెవలపర్స్",
-        agent_name="మాయ",
-        language_mode="te-IN",
-        has_recording=True,
-    )
-
-    user_msg = MagicMock()
-    user_msg.type = "message"
-    user_msg.role = "user"
-    user_msg.text_content = "ఎవరు మీరు? ఎక్కడి నుంచి కాల్ చేశారు?"
-
-    chat_ctx = MagicMock()
-    chat_ctx.items = [user_msg]
-
-    chunks = []
-    async for chunk in agent.llm_node(chat_ctx, [], MagicMock()):
-        chunks.append(chunk)
-
-    assert len(chunks) == 1
-    assert "ఆరుణ్య డెవలపర్స్" in chunks[0]
-    assert "సాయి గగన్ గారితో మాట్లాడొచ్చా అండి?" in chunks[0]

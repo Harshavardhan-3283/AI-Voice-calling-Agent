@@ -5,6 +5,7 @@ import { transliterateToTelugu } from "./transliterationService";
 import { config } from "../config";
 import { enqueueCallback, removeCallbackJob } from "../dialer/queue";
 import { checkCallingWindow } from "../utils/callingWindow";
+import { normalizeLanguageCode } from "../utils/language";
 import {
   DEMO_AGENT,
   DEMO_TENANT,
@@ -539,6 +540,8 @@ export async function getCallContext(callId: string): Promise<CallContext | null
   }
 
   const row = res.rows[0];
+  // The CRM may send a label ("English", "Telugu (తెలుగు)"); prompts, greetings and the worker need a code.
+  row.language_mode = normalizeLanguageCode(row.language_mode);
 
   // When agent joins, transition queued or ringing call to 'answered'
   if (row.status === "queued" || row.status === "ringing") {
@@ -570,20 +573,18 @@ export async function getCallContext(callId: string): Promise<CallContext | null
     const companyName = row.agent_company_name || "మా సంస్థ";
     const projectName = row.agent_project_name || "మా సేవలు";
     const agentName = row.agent_name || "మాయ";
-    const systemPrompt =
-      row.system_prompt ||
-      buildDynamicBusinessSystemPrompt({
-        companyName,
-        projectName,
-        agentName,
-        concept: facts,
-        languageMode: row.language_mode || "te-IN",
-      });
+    // Built for this call's language from the current rules. The copies saved in the agents table were
+    // generated from the same facts, but in the language of the moment they were saved (often Telugu,
+    // even for an English call) and with older rules.
+    const systemPrompt = buildDynamicBusinessSystemPrompt({
+      companyName,
+      projectName,
+      agentName,
+      concept: facts,
+      languageMode: row.language_mode,
+    });
 
-    const rawTemplates =
-      row.greeting_templates && typeof row.greeting_templates === "object" && Object.keys(row.greeting_templates).length > 0
-        ? row.greeting_templates
-        : buildDynamicGreetingTemplates(companyName, projectName, agentName, row.language_mode || "te-IN");
+    const rawTemplates = buildDynamicGreetingTemplates(companyName, projectName, row.language_mode);
 
     const greetingTemplates = formatGreetingTemplates(rawTemplates, companyName, projectName, agentName);
 
@@ -791,7 +792,7 @@ export async function recordCallAction(
   const event = await logCallEvent(callId, action, payload);
 
   // 2. Update lead status based on the action
-  let leadStatus = "contacted";
+  let leadStatus: string | null = "contacted";
   if (action === "site_visit_booked" || action === "site_visit_updated") {
     leadStatus = "converted";
   } else if (action === "callback_requested") {
@@ -807,9 +808,7 @@ export async function recordCallAction(
       throw new AppError("Invalid requested_for datetime", 400, "INVALID_CALLBACK_DATETIME");
     }
 
-    // Window Check (09:00 - 21:00 Asia/Kolkata) (R3)
-    // TEMPORARILY DISABLED: Removed calling hours restriction (9 AM - 9 PM) for testing
-    /*
+    // Window Check (09:00 - 21:00 Asia/Kolkata) (R3); off with ENFORCE_CALLING_HOURS=false
     const windowCheck = checkCallingWindow(requestedForDate, config.callWindowStart, config.callWindowEnd);
     if (!windowCheck.isInside) {
       throw new AppError(
@@ -818,7 +817,6 @@ export async function recordCallAction(
         "OUTSIDE_CALLING_HOURS_WINDOW"
       );
     }
-    */
 
     // Active Callbacks Check (R4):
     // Allow at most 2 active callbacks per lead. A new request replaces the earlier scheduled one.
@@ -886,9 +884,13 @@ export async function recordCallAction(
       );
       await removeCallbackJob(sc.id);
     }
+  } else if (action === "whatsapp_requested") {
+    leadStatus = null;
   }
 
-  await query(`UPDATE leads SET status = $1 WHERE id = $2`, [leadStatus, lead_id]);
+  if (leadStatus !== null) {
+    await query(`UPDATE leads SET status = $1 WHERE id = $2`, [leadStatus, lead_id]);
+  }
 
   // 3. If DNC requested, add number immediately to dnc_numbers table
   if (action === "dnc_requested") {

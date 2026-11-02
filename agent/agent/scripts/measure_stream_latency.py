@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """R9 (Prompt 21): caller-audio-end -> first agent audio chunk, with the real Sarvam providers.
 
-Runs the Exotel stream server in-process (same code as `python -m agent.exotel_stream`) with the
-real Sarvam STT/LLM/TTS, and drives it with the fake Exotel stream (scripts/fake_exotel.py)
+Runs the call stream server in-process (same code as `python -m agent.call_stream`) with the
+real Sarvam STT/LLM/TTS, and drives it with the fake Vobiz stream (scripts/fake_vobiz.py)
 using the committed caller fixtures. Sarvam TTS requests are counted and capped (default 10);
 a request over the cap raises, so the budget can never be exceeded.
 
-Requires the API (API_BASE_URL) with phone_numbers seeded for EXOTEL_CALLER_ID, e.g. scripts/run-local.sh.
+Requires the API (API_BASE_URL) with phone_numbers seeded for VOBIZ_FROM_NUMBER, e.g. scripts/run-local.sh.
 The caller number is a fixed fake number; nothing is dialed. Prints no secret values or numbers.
 
   agent/.venv/bin/python agent/scripts/measure_stream_latency.py [--runs 3] [--tts-budget 10]
@@ -22,6 +22,7 @@ import uuid
 import wave
 from array import array
 from typing import Any
+from urllib.parse import urlencode
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT = os.path.dirname(HERE)
@@ -33,8 +34,9 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(os.path.join(ROOT, ".env"), override=False)
 
-from agent.exotel_stream.server import ExotelStreamServer  # noqa: E402
-from fake_exotel import StreamOptions, StreamRun  # noqa: E402
+from agent.call_stream.protocols import vobiz_stream_token  # noqa: E402
+from agent.call_stream.server import CallStreamServer  # noqa: E402
+from fake_vobiz import VobizStreamOptions, VobizStreamRun  # noqa: E402
 from livekit.plugins import sarvam  # noqa: E402
 
 FIXTURES = [
@@ -90,16 +92,16 @@ def trailing_silence_seconds(path: str, threshold: float = 300.0) -> float:
 
 
 async def main_async(args: argparse.Namespace) -> int:
-    to_number = os.environ.get("EXOTEL_CALLER_ID", "").strip()
-    if not to_number:
-        print("EXOTEL_CALLER_ID is not set (needed as the inbound 'to' number)")
+    to_number = os.environ.get("VOBIZ_FROM_NUMBER", "").strip()
+    auth_token = os.environ.get("VOBIZ_AUTH_TOKEN", "")
+    if not to_number or not auth_token:
+        print("VOBIZ_FROM_NUMBER and VOBIZ_AUTH_TOKEN must be set (the inbound 'to' number and the stream token key)")
         return 2
 
     budget = TtsBudget(args.tts_budget)
     budget.install()
 
-    server = ExotelStreamServer(host="127.0.0.1", port=0, fake_providers=False)
-    server.authenticate_request = lambda request: True  # type: ignore[method-assign]
+    server = CallStreamServer(host="127.0.0.1", port=0, fake_providers=False)
     await server.start()
     port = server._site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
 
@@ -113,18 +115,23 @@ async def main_async(args: argparse.Namespace) -> int:
                 continue
             wav = os.path.join(AGENT, "tests", "fixtures", f"{name}.wav")
             out_wav = os.path.join(out_dir, f"r9_{name}_agent.wav")
-            run = StreamRun(
-                StreamOptions(
-                    stream_url=f"ws://127.0.0.1:{port}/exotel/stream",
-                    call_sid=f"r9_{uuid.uuid4().hex[:16]}",
+            call_uuid = str(uuid.uuid4())
+            query = urlencode({"dir": "inbound", "token": vobiz_stream_token(auth_token, call_uuid, "inbound"),
+                               "from": FAKE_CALLER.lstrip("+"), "to": to_number.lstrip("+")})
+            run = VobizStreamRun(
+                VobizStreamOptions(
+                    stream_url=f"ws://127.0.0.1:{port}/vobiz/stream?{query}",
+                    call_sid=call_uuid,
                     from_=FAKE_CALLER,
                     to=to_number,
+                    extra_headers="{}",
                     wav=wav,
                     hangup="after_replies",
                     expect_replies=1,
                     max_seconds=45.0,
                     out_wav=out_wav,
-                )
+                ),
+                auth_token=auth_token,
             )
             res = await run.run()
             trail = trailing_silence_seconds(wav)

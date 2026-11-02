@@ -44,11 +44,11 @@ if AGENT_DIR not in sys.path:
     sys.path.insert(0, AGENT_DIR)
 
 try:
-    from agent.exotel_stream.g711 import pcm16_to_ulaw, ulaw_to_pcm16
-    from agent.scripts.fake_exotel import Scenario, StreamOptions, StreamResult, StreamRun, _stream_kwargs, last4
+    from agent.call_stream.g711 import pcm16_to_ulaw, ulaw_to_pcm16
+    from agent.scripts.fake_stream import Scenario, StreamOptions, StreamResult, StreamRun, _stream_kwargs, last4
 except ImportError:
-    from exotel_stream.g711 import pcm16_to_ulaw, ulaw_to_pcm16
-    from scripts.fake_exotel import Scenario, StreamOptions, StreamResult, StreamRun, _stream_kwargs, last4
+    from call_stream.g711 import pcm16_to_ulaw, ulaw_to_pcm16
+    from scripts.fake_stream import Scenario, StreamOptions, StreamResult, StreamRun, _stream_kwargs, last4
 
 logger = logging.getLogger("fake_vobiz")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")

@@ -46,6 +46,18 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _as_aware(value: Optional[datetime]) -> Optional[datetime]:
+    """Make a DB datetime comparable with _utcnow().
+
+    Postgres "timestamp without time zone" columns come back naive, in the DB
+    session's time zone (Asia/Kolkata locally), which is the machine's local
+    time: astimezone() reads a naive value as local time.
+    """
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.astimezone()
+
+
 def enqueue_outbound_call(
     db: Session,
     *,
@@ -230,8 +242,9 @@ def schedule_eligible_auto_retries(db: Session, org_id: Optional[str] = None) ->
                 continue
 
             # Calculate next retry time
-            if call.next_retry_at and call.next_retry_at > now:
-                scheduled_time = call.next_retry_at
+            next_retry_at = _as_aware(call.next_retry_at)
+            if next_retry_at and next_retry_at > now:
+                scheduled_time = next_retry_at
             else:
                 scheduled_time = now + timedelta(minutes=delay_mins)
 

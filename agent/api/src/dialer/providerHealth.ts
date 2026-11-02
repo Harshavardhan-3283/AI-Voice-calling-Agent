@@ -1,7 +1,7 @@
 import { redis } from "../db/redis";
 
 /**
- * Provider credit block (R6.7): when Exotel rejects a call for low credit or payment,
+ * Provider credit block (R6.7): when the provider (Vobiz) rejects a call for low credit or payment,
  * the dialer stops starting new calls until the owner clears the block
  * (POST /internal/telephony/credit-block/clear or scripts/live_readiness.py --clear-credit-block).
  */

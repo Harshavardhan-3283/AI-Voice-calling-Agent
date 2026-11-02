@@ -99,6 +99,10 @@ export const config = {
   maxConcurrentCalls: parseInt(process.env.MAX_CONCURRENT_CALLS || "5", 10),
   callWindowStart: process.env.CALL_WINDOW_START || "09:00",
   callWindowEnd: process.env.CALL_WINDOW_END || "21:00",
+  // TRAI calling hours (09:00-21:00 IST) and duplicate-call rules. On unless set to "false" (owner's testing at
+  // night or repeated calls to their own number); tests always run with them on (vitest.config.ts).
+  enforceCallingHours: (process.env.ENFORCE_CALLING_HOURS || "true").toLowerCase() !== "false",
+  enforceDuplicateChecks: (process.env.ENFORCE_DUPLICATE_CHECKS || "true").toLowerCase() !== "false",
   dialAllowlist,
   defaultTenantId: process.env.DEFAULT_TENANT_ID || "00000000-0000-0000-0000-000000000001",
   livekitUrl: process.env.LIVEKIT_URL || "",
@@ -106,11 +110,6 @@ export const config = {
   livekitApiSecret: process.env.LIVEKIT_API_SECRET || "",
   livekitSipTrunkId: process.env.LIVEKIT_SIP_TRUNK_ID || "",
   apiBaseUrl: process.env.API_BASE_URL || "http://localhost:3000",
-  exotelApiKey: process.env.EXOTEL_API_KEY || "",
-  exotelApiToken: process.env.EXOTEL_API_TOKEN || "",
-  exotelSubdomain: process.env.EXOTEL_SUBDOMAIN || "api.in.exotel.com",
-  exotelAccountSid: process.env.EXOTEL_ACCOUNT_SID || "",
-  exotelCallerId: process.env.EXOTEL_CALLER_ID || "",
   telephonyRatePerMinute,
   telephonyBillingPulseSeconds,
 };

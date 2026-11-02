@@ -544,7 +544,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         language_mode: selectedLanguage || undefined,
         event_id: eventId,
         consent_given: true,
-        consent_text: 'I confirm this person agreed to receive a call, including from an AI voice agent.',
+        consent_text: 'I confirm this person agreed to receive a call, including from an AI voice agent, and post-call WhatsApp messages if requested.',
         consent_captured_by: 'CRM user',
       });
 
@@ -671,7 +671,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   className="mt-0.5 h-4 w-4 shrink-0 accent-zinc-900"
                   required
                 />
-                <span>I confirm this person agreed to receive a call, including from an AI voice agent.</span>
+                <span>I confirm this person agreed to receive a call, including from an AI voice agent, and post-call WhatsApp messages if requested.</span>
               </label>
               <label className="text-xs space-y-1">
                 <span className="text-zinc-600 font-medium">Phone *</span>

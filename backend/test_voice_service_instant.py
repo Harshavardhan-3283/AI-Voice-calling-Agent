@@ -329,3 +329,37 @@ def test_website_api_lead_is_called_through_instant_call_auto(monkeypatch):
         assert db.query(CallJob).filter(CallJob.organization_id == org_id).count() == 1
     finally:
         db.close()
+
+
+def test_instant_call_records_whatsapp_consent_on_an_existing_lead(monkeypatch):
+    import uuid
+
+    from app.models.models import Lead
+
+    run = uuid.uuid4().hex[:8]  # the SQLite test DB keeps rows between runs
+    phone = f"+9196{int(run, 16) % 10**8:08d}"
+    db = SessionLocal()
+    try:
+        _token()  # creates the test org
+        db.add(Lead(id=f"lead_old_{run}", organization_id=ORG, name="Old Lead", phone=phone, custom_fields={}))
+        db.commit()
+    finally:
+        db.close()
+
+    async def fake_create(payload: dict) -> voice.VoiceServiceResult:
+        return voice.VoiceServiceResult(True, 202, {"voice_call_id": f"voice-consent-{run}", "status": "queued"})
+
+    monkeypatch.setattr(voice, "create_instant_call", fake_create)
+    res = _request({
+        "name": "Old Lead", "phone": phone, "event_id": f"consent-{run}", "consent_given": True,
+        "consent_text": "Agreed to a call and post-call WhatsApp messages",
+    })
+    assert res.status_code == 200, res.text
+
+    db = SessionLocal()
+    try:
+        lead = db.query(Lead).filter(Lead.id == f"lead_old_{run}").first()
+        assert lead.custom_fields["messaging_consent"] is True
+        assert lead.custom_fields["consent_text"] == "Agreed to a call and post-call WhatsApp messages"
+    finally:
+        db.close()

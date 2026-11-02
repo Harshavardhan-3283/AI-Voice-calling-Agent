@@ -49,7 +49,7 @@ def test_greeting_template_website_selection():
     greeting = get_greeting_text(context)
     assert "వెబ్సైట్లో ఎంక్వైరీ" in greeting
     assert "సురేష్" in greeting
-    assert "ఏఐ అసిస్టెంట్ని" in greeting
+    assert "మాయ మాట్లాడుతున్నాను." in greeting and "ఏఐ" not in greeting
 
 
 def test_greeting_template_social_ad_selection():
@@ -68,7 +68,7 @@ def test_greeting_template_social_ad_selection():
     greeting = get_greeting_text(context)
     assert "ప్రకటన చూసి ఆసక్తి" in greeting
     assert "సీత" in greeting
-    assert "ఏఐ అసిస్టెంట్ని" in greeting
+    assert "మాయ మాట్లాడుతున్నాను." in greeting and "ఏఐ" not in greeting
 
 
 def test_greeting_template_property_portal_selection():
@@ -86,7 +86,7 @@ def test_greeting_template_property_portal_selection():
     greeting = get_greeting_text(context)
     assert "ప్రాపర్టీ పోర్టల్లో" in greeting
     assert "కిరణ్" in greeting
-    assert "ఏఐ అసిస్టెంట్ని" in greeting
+    assert "మాయ మాట్లాడుతున్నాను." in greeting and "ఏఐ" not in greeting
 
 
 def test_greeting_template_neutral_default():
@@ -102,7 +102,7 @@ def test_greeting_template_neutral_default():
     }
     greeting = get_greeting_text(context)
     assert "అనిల్" in greeting
-    assert "ఏఐ అసిస్టెంట్ని" in greeting
+    assert "మాయ మాట్లాడుతున్నాను." in greeting and "ఏఐ" not in greeting
 
 
 def test_system_prompt_telugu_affirmation_rule():

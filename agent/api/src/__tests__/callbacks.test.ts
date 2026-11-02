@@ -256,8 +256,9 @@ describe("PROMPT 16: Callbacks That Call Back", () => {
     expect(context.lead_source).toBe("callback");
     expect(context.greeting_templates.callback).toBeDefined();
     expect(context.greeting_templates.callback).toBe(DEFAULT_GREETING_TEMPLATES.callback);
-    // AI disclosure in first sentence
-    expect(context.greeting_templates.callback).toContain("ఏఐ అసిస్టెంట్ని");
+    // The agent introduces itself by name and company, without an "AI assistant" label
+    expect(context.greeting_templates.callback).toContain("{agent_name} మాట్లాడుతున్నాను.");
+    expect(context.greeting_templates.callback).not.toContain("ఏఐ");
 
     // Clean up
     await query("DELETE FROM callbacks WHERE lead_id = $1", [leadId]);

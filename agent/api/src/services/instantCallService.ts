@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { query, withTransaction } from "../db/index";
+import { config } from "../config";
 import { evaluateDialGate } from "../dialer/gate";
 import { dispatchOutboundCall, getDialBlockReason, resolveProviderOrNull, DispatchAgent } from "../dialer/dispatch";
 import { last4 } from "../utils/phone";
@@ -99,7 +100,7 @@ export async function placeInstantCall(
 
   // Provider state is checked before anything is written (a misconfigured provider places nothing).
   if (await getDialBlockReason()) {
-    return { httpStatus: 503, body: { error: "PROVIDER_CREDIT_BLOCKED", message: "Dialing is paused (provider credit)." } };
+    return { httpStatus: 503, body: { error: "PROVIDER_CREDIT_BLOCKED", message: "Calls are paused: the telephony account (Vobiz) has no balance. Top up the account; calls resume within 30 minutes." } };
   }
   const provider = resolveProviderOrNull();
   if (!provider) {
@@ -125,7 +126,7 @@ export async function placeInstantCall(
       concept: input.concept.trim(),
       languageMode: input.language_mode || undefined,
     });
-    const dynamicGreetings = buildDynamicGreetingTemplates(comp, proj, agent.name, input.language_mode || undefined);
+    const dynamicGreetings = buildDynamicGreetingTemplates(comp, proj, input.language_mode || undefined);
     await query(
       `UPDATE agents SET project_facts = $1, system_prompt = $2, company_name = $3, project_name = $4,
               greeting_templates = $5, updated_at = NOW() WHERE id = $6`,
@@ -151,19 +152,20 @@ export async function placeInstantCall(
     );
     if (again.rows.length > 0) return { result: replay(again.rows[0]) };
 
-    // Duplicate check: TEMPORARILY DISABLED for testing (Requested: remove this validation)
-    /*
-    const dup = await client.query<{ id: string; status: string }>(
-      `SELECT c.id, c.status FROM calls c JOIN leads l ON l.id = c.lead_id
-       WHERE c.tenant_id = $1 AND l.phone_e164 = $2 AND c.source = 'crm_instant' AND c.status <> 'blocked'
-         AND c.created_at >= NOW() - ($3 || ' seconds')::INTERVAL
-       ORDER BY c.created_at DESC LIMIT 1`,
-      [tenantId, phone, String(DUPLICATE_WINDOW_SECONDS)]
-    );
-    if (dup.rows.length > 0) {
-      return { result: blocked("duplicate", { voice_call_id: dup.rows[0].id, status: dup.rows[0].status }) };
+    // Duplicate check: the same phone within DUPLICATE_WINDOW_SECONDS returns the existing call
+    // (off with ENFORCE_DUPLICATE_CHECKS=false, for the owner's repeated test calls)
+    if (config.enforceDuplicateChecks) {
+      const dup = await client.query<{ id: string; status: string }>(
+        `SELECT c.id, c.status FROM calls c JOIN leads l ON l.id = c.lead_id
+         WHERE c.tenant_id = $1 AND l.phone_e164 = $2 AND c.source = 'crm_instant' AND c.status <> 'blocked'
+           AND c.created_at >= NOW() - ($3 || ' seconds')::INTERVAL
+         ORDER BY c.created_at DESC LIMIT 1`,
+        [tenantId, phone, String(DUPLICATE_WINDOW_SECONDS)]
+      );
+      if (dup.rows.length > 0) {
+        return { result: blocked("duplicate", { voice_call_id: dup.rows[0].id, status: dup.rows[0].status }) };
+      }
     }
-    */
 
     // Create or update the lead for this CRM lead.
     const found = await client.query<{ id: string }>(

@@ -27,7 +27,6 @@ import { clearProviderCreditBlock, isProviderCreditBlocked } from "../dialer/pro
 import { query } from "../db/index";
 import { config } from "../config";
 import { normalizeE164 } from "../utils/phone";
-import { missingExotelStreamConfig } from "../telephony/exotel_stream.provider";
 import { missingVobizConfig } from "../telephony/vobiz_stream.provider";
 import { hangupAfterAgentEnd } from "./vobiz";
 import { requireInternalToken } from "../middleware/auth";
@@ -112,7 +111,7 @@ router.post("/test-calls", async (req: Request, res: Response, next: NextFunctio
 
 /**
  * POST /internal/calls/stream-start (alias: POST /internal/calls/inbound)
- * Called by the Exotel stream server on the start event. Links an outbound stream to its call row
+ * Called by the stream server (agent/call_stream) on the Vobiz stream start event. Links an outbound stream to its call row
  * by call_sid, or runs the inbound steps (number mapping, lead, consent, DNC, concurrency).
  * Returns { action, direction, call_id, lead_id, is_dnc, context }.
  */
@@ -151,15 +150,6 @@ router.get("/telephony/credit-block", async (_req: Request, res: Response, next:
  */
 router.get("/telephony/readiness", async (_req: Request, res: Response, next: NextFunction) => {
   try {
-    const callerId = normalizeE164(process.env.EXOTEL_CALLER_ID || "");
-    let callerIdInPhoneNumbers = false;
-    if (callerId) {
-      const r = await query(
-        "SELECT 1 FROM phone_numbers WHERE e164 = $1 AND tenant_id = $2 AND outbound_enabled = TRUE",
-        [callerId, config.defaultTenantId]
-      );
-      callerIdInPhoneNumbers = r.rows.length > 0;
-    }
     const vobizFrom = normalizeE164(process.env.VOBIZ_FROM_NUMBER || "");
     let vobizFromInPhoneNumbers = false;
     if (vobizFrom) {
@@ -171,9 +161,7 @@ router.get("/telephony/readiness", async (_req: Request, res: Response, next: Ne
     }
     res.status(200).json({
       telephony_provider: config.telephonyProvider,
-      caller_id_in_phone_numbers: callerIdInPhoneNumbers,
       vobiz_from_in_phone_numbers: vobizFromInPhoneNumbers,
-      exotel_stream_missing: missingExotelStreamConfig(process.env),
       vobiz_missing: missingVobizConfig(process.env),
       credit_blocked: await isProviderCreditBlocked(),
     });

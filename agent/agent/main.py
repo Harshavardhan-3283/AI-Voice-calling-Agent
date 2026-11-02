@@ -67,8 +67,8 @@ else:
 
 try:
     from agent.api_client import ApiClient
-    from agent.audio_cache import classify_acknowledgement_group, default_audio_cache
     from agent.echo_guard import EchoGuard, detect_non_telugu_indic_scripts
+    from agent.known_facts import known_facts_note
     from agent.lead_scoring import build_sales_lead_summary, compute_lead_score
     from agent.metrics_tracker import TurnMetricsTracker, clean_plain_text
     from agent.normalizer import (
@@ -82,16 +82,18 @@ try:
         SarvamLLMProvider,
         SarvamSTTProvider,
         SarvamTTSProvider,
-        get_language_appropriate_speaker,
+        normalize_tts_language,
+        switch_tts_language,
         validate_model_configuration,
         validate_tts_pace,
     )
     from agent.safety import CallSafetyManager
+    from agent.spoken_lines import GOODBYE_INSTRUCTION, greeting_instruction, has_said_goodbye, opening_note
     from agent.tools import create_call_tools
 except ImportError:
     from api_client import ApiClient
-    from audio_cache import classify_acknowledgement_group, default_audio_cache
     from echo_guard import EchoGuard, detect_non_telugu_indic_scripts
+    from known_facts import known_facts_note
     from lead_scoring import build_sales_lead_summary, compute_lead_score
     from metrics_tracker import TurnMetricsTracker, clean_plain_text
     from normalizer import (
@@ -105,11 +107,13 @@ except ImportError:
         SarvamLLMProvider,
         SarvamSTTProvider,
         SarvamTTSProvider,
-        get_language_appropriate_speaker,
+        normalize_tts_language,
+        switch_tts_language,
         validate_model_configuration,
         validate_tts_pace,
     )
     from safety import CallSafetyManager
+    from spoken_lines import GOODBYE_INSTRUCTION, greeting_instruction, has_said_goodbye, opening_note
     from tools import create_call_tools
 
 def configure_logging() -> None:
@@ -684,7 +688,7 @@ async def filter_tts_chunks(
 ) -> AsyncGenerator[str, None]:
     """Streams text chunks to TTS while enforcing closing question filtering and at most 2 sentences.
     - Strips repetitive closing questions unless allowed by 1-time booking exception.
-    - If removal leaves an empty reply, yields the fixed line 'చెప్పండి అండి.'.
+    - If removal leaves an empty reply, the LLM's own first stripped sentence is spoken (never a fixed line).
     - Drops 3rd+ sentences unless 3rd is the only question in the reply.
     """
     global _closing_questions_stripped_count
@@ -692,6 +696,7 @@ async def filter_tts_chunks(
     buffer = initial_chunk
     exception_available = allow_exception
     yielded_count = 0
+    stripped: list[str] = []
 
     def extract_sentences(buf: str, drain: bool = False) -> tuple[list[str], str]:
         parts = re.split(r"([.?!|।॥\n]+)", buf)
@@ -718,6 +723,7 @@ async def filter_tts_chunks(
                 global _closing_questions_stripped_count
                 _closing_questions_stripped_count += 1
                 logger.info("closing_question_stripped count=%d", _closing_questions_stripped_count)
+                stripped.append(s)
                 return False
         return True
 
@@ -749,8 +755,8 @@ async def filter_tts_chunks(
         yielded_count += 1
         yield s
 
-    if yielded_count == 0 and not prior_sentences:
-        yield "చెప్పండి అండి."
+    if yielded_count == 0 and not prior_sentences and stripped:
+        yield stripped[0]
 
 
 async def merge_tts_chunks(
@@ -793,7 +799,7 @@ def split_greeting_text(greeting: str, context: dict) -> tuple[str, Optional[str
 
     If lead_name is present and the outbound greeting asks to verify the lead's identity:
     - opener: e.g. "నమస్తే అండి, {lead_name} గారేనా అండి?"
-    - intro: e.g. "నేను {company_name} నుంచి {agent_name}, ఏఐ అసిస్టెంట్ని. మీరు {project_name} గురించి..."
+    - intro: e.g. "నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. మీరు {project_name} గురించి..."
     This allows the voicebot to pause naturally after asking who it is speaking to,
     waiting for the caller's confirmation ("హా, అవునండి" / "Yes speaking") before introducing itself.
 
@@ -878,18 +884,18 @@ def get_identity_response(lang: str, company_name: str, agent_name: str, lead_na
     l = (lang or "te-IN").lower()
     if l.startswith("kn"):
         rec = " ಈ ಕರೆ ಗುಣಮಟ್ಟ ಪರಿಶೀಲನೆಗಾಗಿ ರೆಕಾರ್ಡ್ ಆಗುತ್ತಿದೆ." if has_recording else ""
-        return f"ನಾನು {company_name} ಇಂದ {agent_name}, ಎಐ ಅಸಿಸ್ಟೆಂಟ್.{rec} {lead_name} ಅವರ ಜೊತೆ ಮಾತನಾಡಬಹುದೇ?"
+        return f"ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ.{rec} {lead_name} ಅವರ ಜೊತೆ ಮಾತನಾಡಬಹುದೇ?"
     elif l.startswith("hi"):
         rec = " यह कॉल गुणवत्ता के लिए रिकॉर्ड की जा रही है।" if has_recording else ""
-        return f"मैं {company_name} से {agent_name}, एआई असिस्टेंट बोल रही हूँ।{rec} क्या मैं {lead_name} जी से बात कर सकती हूँ?"
+        return f"मैं {company_name} से {agent_name} बोल रही हूँ।{rec} क्या मैं {lead_name} जी से बात कर सकती हूँ?"
     elif l.startswith("ta"):
         rec = " இந்த அழைப்பு தரத்திற்காக பதிவு செய்யப்படுகிறது." if has_recording else ""
-        return f"நான் {company_name}-லிருந்து {agent_name}, ஏஐ உதவியாளர்.{rec} {lead_name} அவர்களுடன் பேசலாமா?"
+        return f"நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன்.{rec} {lead_name} அவர்களுடன் பேசலாமா?"
     elif l.startswith("en"):
         rec = " This call is being recorded for quality purposes." if has_recording else ""
-        return f"I am {agent_name}, an AI assistant from {company_name}.{rec} May I speak with {lead_name}?"
+        return f"I am {agent_name} from {company_name}.{rec} May I speak with {lead_name}?"
     rec = " ఈ కాల్ నాణ్యత కోసం రికార్డ్ చేయబడుతుంది అండి." if has_recording else ""
-    return f"నేను {company_name} నుంచి {agent_name}, ఏఐ అసిస్టెంట్ని.{rec} {lead_name} గారితో మాట్లాడొచ్చా అండి?"
+    return f"నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను.{rec} {lead_name} గారితో మాట్లాడొచ్చా అండి?"
 
 
 class TeluguVoiceAgent(Agent):
@@ -918,36 +924,21 @@ class TeluguVoiceAgent(Agent):
         self._active_stt_stream: Any = None
         self.caller_started_while_agent_speaking: bool = False
         self.consecutive_ignored_turns: int = 0
-        self.ack_on_turn_end: bool = os.environ.get("ACK_ON_TURN_END", "false").lower() in ("true", "1", "yes")
-        self.ack_phrases: list[str] = ["సరే అండి.", "హా అండి."]
-        self._ack_index: int = 0
-        self.ack_played_for_current_turn: Optional[str] = None
         self._closing_question_exception_used: bool = False
-        self.pending_identity_confirmation: bool = False
-        self.pending_intro: Optional[str] = None
-        self.pending_lead_name: str = ""
-        self.pending_company_name: str = ""
-        self.pending_agent_name: str = ""
-        self.has_recording: bool = True
         self.language_mode: str = "te-IN"
+        self.telugu_voice: Optional[str] = None  # the tenant's voice; applies to Telugu speech only
 
-    def set_pending_intro(
-        self,
-        intro: str,
-        lead_name: str = "",
-        company_name: str = "",
-        agent_name: str = "",
-        language_mode: str = "te-IN",
-        has_recording: bool = True,
-    ) -> None:
-        """Sets the pending introduction to be spoken after caller confirms their identity on turn 1."""
-        self.pending_identity_confirmation = True
-        self.pending_intro = intro
-        self.pending_lead_name = lead_name
-        self.pending_company_name = company_name
-        self.pending_agent_name = agent_name
-        self.language_mode = language_mode
-        self.has_recording = has_recording
+    def current_language(self) -> str:
+        """The language the agent is speaking now: follows an in-call switch, else the call's language."""
+        try:
+            session = self.session_ref() if self.session_ref else None
+            opts = getattr(getattr(session, "tts", None), "_opts", None)
+            code = getattr(opts, "target_language_code", None)
+        except Exception:  # noqa: BLE001
+            code = None
+        if isinstance(code, str) and code:
+            return str(code)
+        return self.language_mode or "te-IN"
 
     def _can_use_closing_question_exception(self) -> bool:
         """Allows at most 1 closing question sentence per call, only in the turn after a successful booking."""
@@ -1093,62 +1084,46 @@ class TeluguVoiceAgent(Agent):
 
             self.tracker.on_llm_first_sentence_ready()
 
-            # If an instant acknowledgement was already played on turn end, strip leading ack
-            if self.ack_played_for_current_turn:
-                first_chunk = strip_leading_acknowledgement(first_chunk)
-                self.ack_played_for_current_turn = None
-
-            # Multilingual dynamic switching: detect language of incoming response
+            # Multilingual dynamic switching: detect language of incoming response. Only a reply with a few
+            # words switches: "Sure." in a Telugu call must not change the voice for one sentence.
             detected_lang = detect_text_language(first_chunk, default="te-IN")
-            if hasattr(activity.tts, "_opts") and getattr(activity.tts._opts, "target_language_code", None) != detected_lang:
-                logger.info(
-                    "[TTS Language Switch] In-call switch: %s -> %s (turn text: '%s')",
-                    getattr(activity.tts._opts, "target_language_code", "te-IN"),
-                    detected_lang,
-                    first_chunk[:40],
-                )
-                activity.tts._opts.target_language_code = detected_lang
-                cur_spk = getattr(activity.tts._opts, "speaker", None)
-                cur_model = getattr(activity.tts._opts, "model", "bulbul:v3")
-                new_spk = get_language_appropriate_speaker(detected_lang, cur_spk, model=cur_model)
-                if new_spk and new_spk != cur_spk:
-                    logger.info("[TTS Speaker Switch] In-call speaker switch: %s -> %s", cur_spk, new_spk)
-                    activity.tts._opts.speaker = new_spk
+            current_lang = str(getattr(getattr(activity.tts, "_opts", None), "target_language_code", "") or "")
+            if (
+                hasattr(activity.tts, "_opts")
+                and current_lang[:2] != detected_lang[:2]
+                and len(first_chunk.split()) >= (4 if detected_lang.startswith("en") else 3)
+            ):
+                if switch_tts_language(activity.tts, detected_lang, telugu_voice=self.telugu_voice):
+                    logger.info(
+                        "[TTS Language Switch] In-call switch: %s -> %s (model=%s, speaker=%s, turn text: '%s')",
+                        current_lang,
+                        detected_lang,
+                        getattr(activity.tts._opts, "model", ""),
+                        getattr(activity.tts._opts, "speaker", ""),
+                        first_chunk[:40],
+                    )
 
             allow_exception = self._can_use_closing_question_exception()
 
-            match = default_audio_cache.get_acknowledgement_match(first_chunk)
-            if match:
-                matched_phrase, remainder, cached_frames = match
-                logger.info(
-                    "[TTS Voice Chunk] length=%d, cached_ack=True: '%s'",
-                    len(matched_phrase),
-                    matched_phrase,
-                )
-                logger.info(
-                    "[AudioCache] Instant playback for acknowledgement '%s' (%d frames, 0ms TTFB)",
-                    matched_phrase,
-                    len(cached_frames),
-                )
-                self.tracker.on_cached_tts(matched_phrase)
-                self.tracker.on_tts_first_audio_byte()
-                self.tracker.on_first_tts_chunk(matched_phrase)
-                self.tracker.on_cached_frame_pushed()
+            # Every reply is the LLM's text voiced live: no pre-recorded clips (owner's decision, 2026-11-01)
+            self.tracker.on_first_tts_chunk(first_chunk)
+            async with wrapped_tts.stream(conn_options=conn_options) as stream:
 
-                # Play pre-rendered cached audio frames immediately!
-                for frame in cached_frames:
-                    yield frame
-
-                # If remainder or subsequent text chunks exist, stream through TTS concurrently with max 2 sentence enforcement
-                async def _forward_remainder(tts_stream: Any) -> None:
+                async def _forward_standard(tts_stream: Any) -> None:
                     try:
                         chunk_gen = filter_tts_chunks(
-                            remainder, text_iter, prior_sentences=[matched_phrase], allow_exception=allow_exception
+                            first_chunk,
+                            text_iter,
+                            prior_sentences=[],
+                            allow_exception=allow_exception,
                         )
-                        async for chunk in merge_tts_chunks(chunk_gen, min_length=40, is_first_chunk_already_sent=True):
+                        async for chunk in merge_tts_chunks(chunk_gen, min_length=40, is_first_chunk_already_sent=False):
                             clean_chunk = chunk.strip()
                             if clean_chunk:
                                 self.tracker.on_live_tts(clean_chunk)
+                                stream_session = getattr(self, "stream_session", None)
+                                if stream_session is not None:
+                                    stream_session.note_agent_speech(clean_chunk)
                                 logger.info(
                                     "[TTS Voice Chunk] length=%d, cached_ack=False: '%s'",
                                     len(clean_chunk),
@@ -1161,56 +1136,20 @@ class TeluguVoiceAgent(Agent):
                                 )
                                 tts_stream.push_text(text_to_push)
                     except Exception as err:
-                        logger.error("[TTS Node] Remainder forwarding error: %s", err)
+                        logger.error("[TTS Node] Standard forwarding error: %s", err)
                     finally:
                         tts_stream.end_input()
 
-                async with wrapped_tts.stream(conn_options=conn_options) as stream:
-                    forward_task = asyncio.create_task(_forward_remainder(stream))
-                    try:
-                        async for ev in stream:
-                            yield ev.frame
-                    finally:
-                        await utils.aio.cancel_and_wait(forward_task)
-            else:
-                self.tracker.on_first_tts_chunk(first_chunk)
-                async with wrapped_tts.stream(conn_options=conn_options) as stream:
-
-                    async def _forward_standard(tts_stream: Any) -> None:
-                        try:
-                            chunk_gen = filter_tts_chunks(
-                                first_chunk, text_iter, prior_sentences=[], allow_exception=allow_exception
-                            )
-                            async for chunk in merge_tts_chunks(chunk_gen, min_length=40, is_first_chunk_already_sent=False):
-                                clean_chunk = chunk.strip()
-                                if clean_chunk:
-                                    self.tracker.on_live_tts(clean_chunk)
-                                    logger.info(
-                                        "[TTS Voice Chunk] length=%d, cached_ack=False: '%s'",
-                                        len(clean_chunk),
-                                        clean_chunk,
-                                    )
-                                    text_to_push = (
-                                        convert_loanwords_to_latin(clean_chunk)
-                                        if is_latin_english_words_enabled()
-                                        else clean_chunk
-                                    )
-                                    tts_stream.push_text(text_to_push)
-                        except Exception as err:
-                            logger.error("[TTS Node] Standard forwarding error: %s", err)
-                        finally:
-                            tts_stream.end_input()
-
-                    forward_task = asyncio.create_task(_forward_standard(stream))
-                    first_frame_recorded = False
-                    try:
-                        async for ev in stream:
-                            if not first_frame_recorded:
-                                self.tracker.on_tts_first_audio_byte()
-                                first_frame_recorded = True
-                            yield ev.frame
-                    finally:
-                        await utils.aio.cancel_and_wait(forward_task)
+                forward_task = asyncio.create_task(_forward_standard(stream))
+                first_frame_recorded = False
+                try:
+                    async for ev in stream:
+                        if not first_frame_recorded:
+                            self.tracker.on_tts_first_audio_byte()
+                            first_frame_recorded = True
+                        yield ev.frame
+                finally:
+                    await utils.aio.cancel_and_wait(forward_task)
         finally:
             if temporary_adapter is not None:
                 await temporary_adapter.aclose()
@@ -1233,66 +1172,16 @@ class TeluguVoiceAgent(Agent):
                     last_user = item
                     break
 
-            if not last_user or not getattr(last_user, "text_content", "") or self.echo_guard.is_truly_empty(last_user.text_content):
+            # A system instruction at the end (generate_reply: greeting, silence check, goodbye) asks the LLM to
+            # speak without a caller turn; every word the caller hears comes from the LLM, no fixed lines.
+            messages = [item for item in chat_ctx.items if is_chat_message(item)]
+            system_turn = len(messages) > 1 and getattr(messages[-1], "role", None) == "system"
+
+            if not system_turn and (
+                not last_user or not getattr(last_user, "text_content", "") or self.echo_guard.is_truly_empty(last_user.text_content)
+            ):
                 logger.warning("[LLM Node] Suppressing generation: empty caller turn")
                 return
-
-            # Outbound identity confirmation check:
-            # If the agent opened with asking the lead's name ("నమస్తే అండి, {lead_name} గారేనా అండి?"),
-            # handle caller's response (affirmation / wrong number / asking who is calling) before general LLM generation.
-            if getattr(self, "pending_identity_confirmation", False):
-                self.pending_identity_confirmation = False
-                intro_text = getattr(self, "pending_intro", None)
-                self.pending_intro = None
-                lead_name = getattr(self, "pending_lead_name", "")
-                company_name = getattr(self, "pending_company_name", "")
-                agent_name = getattr(self, "pending_agent_name", "")
-                lang = getattr(self, "language_mode", "te-IN").lower()
-                clean_user_text = (getattr(last_user, "text_content", "") or "").strip().lower()
-
-                # Case 1: Wrong number
-                if is_wrong_number_phrase(clean_user_text, lang):
-                    logger.info("[Identity Verification] Wrong number indicated by caller: '%s'", clean_user_text)
-                    apology = get_wrong_number_response(lang)
-                    if self.echo_guard:
-                        self.echo_guard.record_agent_speech(apology)
-                    yield apology
-                    if self.safety_manager and hasattr(self.safety_manager, "end_call_fnc"):
-                        asyncio.create_task(self.safety_manager.end_call_fnc("wrong_number"))
-                    return
-
-                # Case 2: Caller asks who is calling
-                if is_asking_identity_phrase(clean_user_text, lang):
-                    logger.info("[Identity Verification] Caller asked identity: '%s'", clean_user_text)
-                    resp = get_identity_response(
-                        lang, company_name, agent_name, lead_name, has_recording=getattr(self, "has_recording", True)
-                    )
-                    if self.echo_guard:
-                        self.echo_guard.record_agent_speech(resp)
-                    yield resp
-                    return
-
-                # Case 3: Identity confirmed / affirmative response
-                if intro_text:
-                    logger.info(
-                        "[Identity Verification] Lead confirmed ('%s'). Playing introduction & disclosure: '%s'",
-                        clean_user_text,
-                        intro_text,
-                    )
-                    if self.echo_guard:
-                        self.echo_guard.record_agent_speech(intro_text)
-                    if hasattr(self, "exotel_stream_session"):
-                        self.exotel_stream_session.recording_notice_played = True
-                    if getattr(self, "has_recording", True) and self.call_id:
-                        asyncio.create_task(self.api_client.log_call_event(self.call_id, "recording_notice_played", {}))
-                    if self.call_id:
-                        asyncio.create_task(
-                            self.api_client.log_call_event(
-                                self.call_id, "ai_disclosure_played", {"text": intro_text, "played_at": time.time()}
-                            )
-                        )
-                    yield intro_text
-                    return
 
             # Item 2: History pruning beyond 12 user turns
             user_indices = [
@@ -1308,6 +1197,16 @@ class TeluguVoiceAgent(Agent):
                     len(user_indices),
                 )
 
+            # What the caller already said (budget, flat type, ...): from the whole call, pruned turns included
+            note = known_facts_note(
+                getattr(item, "text_content", "") or ""
+                for item in chat_ctx.items
+                if is_chat_message(item) and getattr(item, "role", None) == "user"
+            )
+            if note:
+                target_chat_ctx = target_chat_ctx.copy()
+                target_chat_ctx.add_message(role="system", content=note)
+
             async for chunk in Agent.default.llm_node(self, target_chat_ctx, tools, model_settings):
                 has_yielded = True
                 yield chunk
@@ -1319,11 +1218,9 @@ class TeluguVoiceAgent(Agent):
                     async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
                         has_yielded = True
                         yield chunk
-                else:
-                    yield "క్షమించండి, ఒక్కసారి మళ్ళీ చెప్తారా అండి?"
             except Exception as fallback_err:
+                # No fixed apology line: the caller hears silence and can say it again
                 logger.exception("[LLM Node] Default llm_node also failed: %s", fallback_err)
-                yield "క్షమించండి, ఒక్కసారి మళ్ళీ చెప్తారా అండి?"
 
     async def on_user_turn_completed(self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage) -> None:
         raw_text = new_message.text_content or ""
@@ -1398,38 +1295,15 @@ class TeluguVoiceAgent(Agent):
             asyncio.create_task(self.safety_manager.end_call_fnc("voicemail"))
             raise StopResponse()
 
-        # 2. While agent is speaking: a single filler is a backchannel -> ignore and do not interrupt
-        # After agent finished speaking: a single filler is an answer -> send to LLM
+        # 2. A single filler ("okay", "హా") said over the agent: the agent has already stopped for it, so it
+        # goes to the LLM, which carries on from where it was cut off (prompt rule) instead of going silent.
         is_filler, filler_word = self.echo_guard.is_single_filler(clean_text)
         if is_filler and was_interruption:
-            self.consecutive_ignored_turns += 1
             logger.info(
-                "[EchoGuard] Discarding backchannel single-filler while agent speaking: '%s' (%s, agent_speaking=%s, duration=%.2fs, words=%d)",
+                "[EchoGuard] Backchannel while agent speaking: '%s' (%s); agent continues its point",
                 clean_text,
                 filler_word,
-                agent_is_currently_speaking,
-                speech_duration,
-                word_count,
             )
-            self.tracker.log_ignored_turn(
-                clean_text,
-                "backchannel",
-                agent_speaking=agent_is_currently_speaking,
-                speech_duration=speech_duration,
-                word_count=word_count,
-            )
-            await self.api_client.log_call_event(
-                self.call_id,
-                "turn_ignored: backchannel",
-                {
-                    "reason": f"backchannel_{filler_word}",
-                    "caller_transcript": clean_text,
-                    "agent_speaking": agent_is_currently_speaking,
-                    "speech_duration": speech_duration,
-                    "word_count": word_count,
-                },
-            )
-            raise StopResponse()
 
         # 3. Compare caller transcript with recent agent speech (Echo Guard)
         is_echo, ratio, details = self.echo_guard.check_echo(
@@ -1516,27 +1390,31 @@ class TeluguVoiceAgent(Agent):
         self.caller_started_while_agent_speaking = False
         self.safety_manager.on_caller_speech()
 
-        # Item 2: Instant acknowledgement on turn end (if enabled and not DNC / complaint)
-        if self.ack_on_turn_end and not is_dnc_or_complaint_turn(clean_text):
-            group = classify_acknowledgement_group(clean_text)
-            clip_res = default_audio_cache.get_clip_for_group(group)
-            if clip_res:
-                ack_phrase, clip_id, _frames = clip_res
-            else:
-                ack_phrase = self.ack_phrases[self._ack_index % len(self.ack_phrases)]
-                self._ack_index += 1
-            self.ack_played_for_current_turn = ack_phrase
-            self.tracker.on_instant_ack_played(ack_phrase)
-            if session:
-                asyncio.create_task(session.say(ack_phrase, allow_interruptions=True, add_to_chat_ctx=False))
-
         await super().on_user_turn_completed(turn_ctx, new_message)
+
+
+# The agent introduces itself by name and company, without calling itself an AI assistant (owner's
+# decision, 2026-10-31); asked directly, it answers honestly (prompt rule). Greeting templates saved
+# in the agents table before that still carry the old wording, so it is rewritten when they are used.
+_AI_LABEL_REWRITES = (
+    (re.compile(r",\s*ఏఐ అసిస్టెంట్ని\s*\."), " మాట్లాడుతున్నాను."),
+    (re.compile(r",\s*ಎಐ ಅಸಿಸ್ಟೆಂಟ್\s*\."), " ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ."),
+    (re.compile(r",\s*एआई असिस्टेंट बोल रही हूँ\s*।"), " बोल रही हूँ।"),
+    (re.compile(r",\s*ஏஐ உதவியாளர்\s*\."), " பேசுகிறேன்."),
+    (re.compile(r",\s*an AI assistant from ", re.IGNORECASE), " from "),
+)
+
+
+def strip_ai_label(text: str) -> str:
+    """Removes the old 'AI assistant' self-label from a greeting or introduction."""
+    for pattern, replacement in _AI_LABEL_REWRITES:
+        text = pattern.sub(replacement, text)
+    return text
 
 
 def get_greeting_text(context: dict) -> str:
     """Picks greeting template from call context based on lead source, language and interpolates variables.
 
-    The template must always contain the AI disclosure.
     Templates are stored in the agents table in the database so they can be cached.
     """
     templates = context.get("greeting_templates") or {}
@@ -1566,54 +1444,55 @@ def get_greeting_text(context: dict) -> str:
     if not template or is_mismatched:
         if lang.startswith("kn"):
             if template_key == "inbound":
-                template = "ನಮಸ್ಕಾರ, ನಾನು {company_name} ಇಂದ {agent_name}, ಎಐ ಅಸಿಸ್ಟೆಂಟ್. ನೀವು {project_name} ಬಗ್ಗೆ ಮಾಹಿತಿ ತಿಳಿಯಲು ಕರೆ ಮಾಡಿದ್ದೀರಾ?"
+                template = "ನಮಸ್ಕಾರ, ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು {project_name} ಬಗ್ಗೆ ಮಾಹಿತಿ ತಿಳಿಯಲು ಕರೆ ಮಾಡಿದ್ದೀರಾ?"
             elif template_key == "callback":
-                template = "ನಮಸ್ಕಾರ, ನಾನು {company_name} ಇಂದ {agent_name}, ಎಐ ಅಸಿಸ್ಟೆಂಟ್. ನೀವು ಕರೆ ಮಾಡಲು ತಿಳಿಸಿದ್ದೀರಿ, ಈಗ ಮಾತನಾಡಬಹುದೇ?"
+                template = "ನಮಸ್ಕಾರ, ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು ಕರೆ ಮಾಡಲು ತಿಳಿಸಿದ್ದೀರಿ, ಈಗ ಮಾತನಾಡಬಹುದೇ?"
             elif template_key == "social_ad":
-                template = "ನಮಸ್ಕಾರ, {lead_name} ಅವರೇ? ನಾನು {company_name} ಇಂದ {agent_name}, ಎಐ ಅಸಿಸ್ಟೆಂಟ್. ನೀವು {project_name} ಜಾಹೀರಾತು ನೋಡಿ ಆಸಕ್ತಿ ತೋರಿಸಿದ್ದೀರಲ್ಲ, ಎರಡು ನಿಮಿಷ ಮಾತನಾಡಬಹುದೇ?"
+                template = "ನಮಸ್ಕಾರ, {lead_name} ಅವರೇ? ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು {project_name} ಜಾಹೀರಾತು ನೋಡಿ ಆಸಕ್ತಿ ತೋರಿಸಿದ್ದೀರಲ್ಲ, ಎರಡು ನಿಮಿಷ ಮಾತನಾಡಬಹುದೇ?"
             else:
-                template = "ನಮಸ್ಕಾರ, {lead_name} ಅವರೇ? ನಾನು {company_name} ಇಂದ {agent_name}, ಎಐ ಅಸಿಸ್ಟೆಂಟ್. ನೀವು {project_name} ವಿವರಗಳಿಗಾಗಿ ವಿಚಾರಿಸಿದ್ದೀರಲ್ಲ, ಎರಡು ನಿಮಿಷ ಮಾತನಾಡಬಹುದೇ?"
+                template = "ನಮಸ್ಕಾರ, {lead_name} ಅವರೇ? ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು {project_name} ವಿವರಗಳಿಗಾಗಿ ವಿಚಾರಿಸಿದ್ದೀರಲ್ಲ, ಎರಡು ನಿಮಿಷ ಮಾತನಾಡಬಹುದೇ?"
         elif lang.startswith("hi"):
             if template_key == "inbound":
-                template = "नमस्ते, मैं {company_name} से {agent_name}, एआई असिस्टेंट बोल रही हूँ। क्या आपने {project_name} की जानकारी के लिए कॉल किया है?"
+                template = "नमस्ते, मैं {company_name} से {agent_name} बोल रही हूँ। क्या आपने {project_name} की जानकारी के लिए कॉल किया है?"
             elif template_key == "callback":
-                template = "नमस्ते, मैं {company_name} से {agent_name}, एआई असिस्टेंट बोल रही हूँ। आपने कॉल करने का अनुरोध किया था, क्या अभी बात हो सकती है?"
+                template = "नमस्ते, मैं {company_name} से {agent_name} बोल रही हूँ। आपने कॉल करने का अनुरोध किया था, क्या अभी बात हो सकती है?"
             elif template_key == "social_ad":
-                template = "नमस्ते, क्या मैं {lead_name} जी से बात कर रही हूँ? मैं {company_name} से {agent_name}, एआई असिस्टेंट बोल रही हूँ। आपने {project_name} का विज्ञापन देखा था, क्या दो मिनट बात हो सकती है?"
+                template = "नमस्ते, क्या मैं {lead_name} जी से बात कर रही हूँ? मैं {company_name} से {agent_name} बोल रही हूँ। आपने {project_name} का विज्ञापन देखा था, क्या दो मिनट बात हो सकती है?"
             else:
-                template = "नमस्ते, क्या मैं {lead_name} जी से बात कर रही हूँ? मैं {company_name} से {agent_name}, एआई असिस्टेंट बोल रही हूँ। आपने {project_name} के विवरण के लिए संपर्क किया था, क्या दो मिनट बात हो सकती है?"
+                template = "नमस्ते, क्या मैं {lead_name} जी से बात कर रही हूँ? मैं {company_name} से {agent_name} बोल रही हूँ। आपने {project_name} के विवरण के लिए संपर्क किया था, क्या दो मिनट बात हो सकती है?"
         elif lang.startswith("ta"):
             if template_key == "inbound":
-                template = "வணக்கம், நான் {company_name}-லிருந்து {agent_name}, ஏஐ உதவியாளர். நீங்கள் {project_name} பற்றி தெரிந்துகொள்ள அழைத்தீர்களா?"
+                template = "வணக்கம், நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் {project_name} பற்றி தெரிந்துகொள்ள அழைத்தீர்களா?"
             elif template_key == "callback":
-                template = "வணக்கம், நான் {company_name}-லிருந்து {agent_name}, ஏஐ உதவியாளர். நீங்கள் திரும்ப அழைக்கக் கோரியிருந்தீர்கள், இப்போது பேசலாமா?"
+                template = "வணக்கம், நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் திரும்ப அழைக்கக் கோரியிருந்தீர்கள், இப்போது பேசலாமா?"
             elif template_key == "social_ad":
-                template = "வணக்கம், {lead_name} அவர்களா? நான் {company_name}-லிருந்து {agent_name}, ஏஐ உதவியாளர். நீங்கள் {project_name} விளம்பரத்தைப் பார்த்திருந்தீர்கள், இரண்டு நிமிடம் பேசலாமா?"
+                template = "வணக்கம், {lead_name} அவர்களா? நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் {project_name} விளம்பரத்தைப் பார்த்திருந்தீர்கள், இரண்டு நிமிடம் பேசலாமா?"
             else:
-                template = "வணக்கம், {lead_name} அவர்களா? நான் {company_name}-லிருந்து {agent_name}, ஏஐ உதவியாளர். நீங்கள் {project_name} விவரங்களுக்கு விசாரித்திருந்தீர்கள், இரண்டு நிமிடம் பேசலாமா?"
-        elif lang.startswith("en"):
+                template = "வணக்கம், {lead_name} அவர்களா? நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் {project_name} விவரங்களுக்கு விசாரித்திருந்தீர்கள், இரண்டு நிமிடம் பேசலாமா?"
+        elif lang.startswith("en") or not lang.startswith("te"):
+            # English also for languages without their own greetings yet, not Telugu
             if template_key == "inbound":
-                template = "Hello, I am {agent_name}, an AI assistant from {company_name}. Are you calling to know more about {project_name}?"
+                template = "Hello, I am {agent_name} from {company_name}. Are you calling to know more about {project_name}?"
             elif template_key == "callback":
-                template = "Hello, I am {agent_name}, an AI assistant from {company_name}. You requested a callback, can we talk now?"
+                template = "Hello, I am {agent_name} from {company_name}. You requested a callback, can we talk now?"
             elif template_key == "social_ad":
-                template = "Hello, is this {lead_name}? I am {agent_name}, an AI assistant from {company_name}. You showed interest in our {project_name} ad, could we speak for two minutes?"
+                template = "Hello, is this {lead_name}? I am {agent_name} from {company_name}. You showed interest in our {project_name} ad, could we speak for two minutes?"
             else:
-                template = "Hello, is this {lead_name}? I am {agent_name}, an AI assistant from {company_name}. You enquired regarding {project_name}, could we speak for two minutes?"
+                template = "Hello, is this {lead_name}? I am {agent_name} from {company_name}. You enquired regarding {project_name}, could we speak for two minutes?"
         else:
             if template_key == "inbound":
                 template = (
-                    "నమస్తే అండి, నేను {company_name} నుంచి {agent_name}, ఏఐ అసిస్టెంట్ని. "
+                    "నమస్తే అండి, నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
                     "మీరు {project_name} గురించి అడగడానికి కాల్ చేశారా అండి?"
                 )
             elif template_key == "callback":
                 template = (
-                    "నమస్కారం అండి, నేను {company_name} నుంచి {agent_name}, ఏఐ అసిస్టెంట్ని. "
+                    "నమస్కారం అండి, నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
                     "మీరు ఈ సమయానికి కాల్ చేయమని అడిగారు, ఇప్పుడు మాట్లాడొచ్చా అండి?"
                 )
             else:
                 template = (
-                    "నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name}, ఏఐ అసిస్టెంట్ని. "
+                    "నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
                     "మీరు {project_name} గురించి వెబ్సైట్లో ఎంక్వైరీ చేశారు కదా, రెండు నిమిషాలు మాట్లాడొచ్చా అండి?"
                 )
 
@@ -1626,6 +1505,7 @@ def get_greeting_text(context: dict) -> str:
         agent_name = agent_name.split("(")[0].strip()
     project_name = context.get("project") or ("Vennela Heights" if lang.startswith("en") else "ವೆನ್ನೆಲ ಹೈಟ್ಸ್" if lang.startswith("kn") else "వెన్నెల హైట్స్")
 
+    template = strip_ai_label(template)
     try:
         return template.format(
             lead_name=lead_name,
@@ -1636,13 +1516,13 @@ def get_greeting_text(context: dict) -> str:
     except Exception as err:
         logger.warning("[Greeting] Error formatting template: %s. Using default fallback.", err)
         if lang.startswith("kn"):
-            return f"ನಮಸ್ಕಾರ, {lead_name} ಅವರೇ? ನಾನು {company_name} ಇಂದ {agent_name}, ಎಐ ಅಸಿಸ್ಟೆಂಟ್. ನೀವು {project_name} ವಿವರಗಳಿಗಾಗಿ ವಿಚಾರಿಸಿದ್ದೀರಲ್ಲ, ಎರಡು ನಿಮಿಷ ಮಾತನಾಡಬಹುದೇ?"
+            return f"ನಮಸ್ಕಾರ, {lead_name} ಅವರೇ? ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು {project_name} ವಿವರಗಳಿಗಾಗಿ ವಿಚಾರಿಸಿದ್ದೀರಲ್ಲ, ಎರಡು ನಿಮಿಷ ಮಾತನಾಡಬಹುದೇ?"
         elif lang.startswith("hi"):
-            return f"नमस्ते, क्या मैं {lead_name} जी से बात कर रही हूँ? मैं {company_name} से {agent_name}, एआई असिस्टेंट बोल रही हूँ। क्या दो मिनट बात हो सकती है?"
+            return f"नमस्ते, क्या मैं {lead_name} जी से बात कर रही हूँ? मैं {company_name} से {agent_name} बोल रही हूँ। क्या दो मिनट बात हो सकती है?"
         elif lang.startswith("en"):
-            return f"Hello, is this {lead_name}? I am {agent_name}, an AI assistant from {company_name}. Could we speak for two minutes?"
+            return f"Hello, is this {lead_name}? I am {agent_name} from {company_name}. Could we speak for two minutes?"
         return (
-            f"నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name}, ఏఐ అసిస్టెంట్ని. "
+            f"నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
             f"మీరు {project_name} గురించి వెబ్సైట్లో ఎంక్వైరీ చేశారు కదా, రెండు నిమిషాలు మాట్లాడొచ్చా అండి?"
         )
 
@@ -1684,7 +1564,8 @@ def format_system_prompt(context: dict, now: Optional[datetime] = None) -> str:
         now: Optional datetime (defaults to current Asia/Kolkata time).
     """
     raw_lead_name = context.get("lead_name", "కస్టమర్")
-    lead_name = transliterate_name_to_telugu(raw_lead_name)
+    # In the call's script: an English or Hindi call must not address "రాజేష్ గారు"
+    lead_name = transliterate_name_to_language(raw_lead_name, context.get("language_mode") or "te-IN")
     lead_source = context.get("lead_source", "website")
     project_name = context.get("project", "వెన్నెల హైట్స్")
     company_name = context.get("company_name", "ఆరుణ్య డెవలపర్స్")
@@ -1819,6 +1700,9 @@ async def entrypoint(ctx: JobContext) -> None:
     language_mode = context.get("language_mode", "te-IN")
 
     formatted_prompt = format_system_prompt(context)
+    opener, intro = split_greeting_text(get_greeting_text(context), context)
+    if intro:
+        formatted_prompt += opening_note(intro, recorded=True)
 
     # 3. Configure providers (STT, LLM, TTS, VAD)
     is_phone_call = (
@@ -1840,19 +1724,12 @@ async def entrypoint(ctx: JobContext) -> None:
     validate_tts_pace(tts_pace)
     tts_temperature = float(os.environ.get("TTS_TEMPERATURE", "0.6"))
 
-    # Pre-warm audio cache for this call's voice parameters
-    default_audio_cache.ensure_cache(
-        voice=voice,
-        pace=tts_pace,
-        sample_rate=sample_rate,
-        temperature=tts_temperature,
-    )
-
     stt_provider = SarvamSTTProvider()
     llm_provider = SarvamLLMProvider()
     tts_provider = SarvamTTSProvider()
 
-    stt_lang = os.environ.get("STT_LANGUAGE", "auto")
+    # The call's chosen language (STT_LANGUAGE overrides it), as on phone calls
+    stt_lang = os.environ.get("STT_LANGUAGE") or normalize_tts_language(language_mode)
     stt_instance = stt_provider.create_stt(language=stt_lang, sample_rate=stt_sample_rate)
     primary_llm = llm_provider.create_llm()
     fallback_llm = llm_provider.create_fallback_llm()
@@ -1951,17 +1828,11 @@ async def entrypoint(ctx: JobContext) -> None:
         if call_finalized.is_set():
             return
 
-        # Ensure the agent has spoken a goodbye line before disconnecting
-        closing_line = "సరే అండి, ధన్యవాదాలు. మంచి రోజు గడపండి."
-        last_speech = tracker.get_last_agent_text()
-        farewell_keywords = ("ధన్యవాదాలు", "మంచి రోజు", "థాంక్యూ", "బై", "ఉంటానండి", "నమస్కారం")
-        has_spoken_goodbye = any(kw in last_speech for kw in farewell_keywords)
-
-        if not has_spoken_goodbye:
-            logger.info("[Worker] Speaking fixed closing line before ending call: %s", closing_line)
+        # Ensure the agent has said goodbye before disconnecting: the LLM says it (no fixed line)
+        if not has_said_goodbye(tracker.get_last_agent_text()):
+            logger.info("[Worker] Asking the LLM for a goodbye before ending the call")
             try:
-                echo_guard.record_agent_speech(closing_line)
-                speech = session.say(closing_line, allow_interruptions=False)
+                speech = session.generate_reply(instructions=GOODBYE_INSTRUCTION, allow_interruptions=False)
                 await speech.wait_for_playout()
             except Exception as e:
                 logger.warning("[Worker] Error playing closing line: %s", e)
@@ -1986,13 +1857,9 @@ async def entrypoint(ctx: JobContext) -> None:
     def sync_end_call_trigger(reason: str) -> None:
         asyncio.create_task(end_call_handler(reason))
 
-    # 6. Instantiate function tools with immediate feedback ('ఒక్క నిమిషం అండి.') only for booking/callback
+    # 6. Instantiate function tools (no fixed 'one moment' line: every word comes from the LLM)
     async def on_tool_started_callback(tool_name: str) -> None:
         tracker.on_tool_called()
-        if tool_name in ("book_site_visit", "request_callback"):
-            tool_ack = "ఒక్క నిమిషం అండి."
-            echo_guard.record_agent_speech(tool_ack)
-            session.say(tool_ack)
 
     vh_cfg = context.get("visit_hours", {}) if isinstance(context.get("visit_hours"), dict) else {}
     start_vh = vh_cfg.get("start", os.environ.get("SITE_VISIT_START_HOUR", "10:00"))
@@ -2004,24 +1871,30 @@ async def entrypoint(ctx: JobContext) -> None:
         on_end_call_requested=sync_end_call_trigger,
         on_tool_started=on_tool_started_callback,
         visit_hours=(start_vh, end_vh),
+        language_fn=lambda: agent.current_language(),
     )
 
     # 7. Create AgentSession with LiveKit 1.x pipeline, preemptive generation & echo guard
     min_endpointing = float(os.environ.get("MIN_ENDPOINTING_DELAY", "0.7"))
     max_endpointing = float(os.environ.get("MAX_ENDPOINTING_DELAY", "1.5"))
-    min_interruption_words = int(os.environ.get("MIN_INTERRUPTION_WORDS", "2"))
-    min_interruption_dur = float(os.environ.get("MIN_INTERRUPTION_DURATION", "0.6"))
+    # Same turn-taking as phone calls (call_stream/session.py): pause on the caller's voice, VAD endpointing
+    min_interruption_words = int(os.environ.get("MIN_INTERRUPTION_WORDS", "0"))
+    min_interruption_dur = float(os.environ.get("MIN_INTERRUPTION_DURATION", "0.4"))
+    false_interruption_timeout = float(os.environ.get("FALSE_INTERRUPTION_TIMEOUT", "1.0"))
 
     turn_handling = TurnHandlingOptions(
+        turn_detection=os.environ.get("TURN_DETECTION", "vad"),
         endpointing=EndpointingOptions(
             min_delay=min_endpointing,
             max_delay=max_endpointing,
         ),
         interruption=InterruptionOptions(
             enabled=True,
+            mode="vad",
             min_duration=min_interruption_dur,
             min_words=min_interruption_words,
             resume_false_interruption=True,
+            false_interruption_timeout=false_interruption_timeout,
         ),
         preemptive_generation=PreemptiveGenerationOptions(
             enabled=True,
@@ -2044,9 +1917,9 @@ async def entrypoint(ctx: JobContext) -> None:
     )
 
     # 8. Set up Call Safety Manager (8s silence, 360s hard limit)
-    async def say_callback(text: str) -> None:
-        echo_guard.record_agent_speech(text)
-        await session.say(text)
+    async def say_callback(instruction: str) -> None:
+        # The LLM says it, in the call's language and its own words (no fixed line)
+        await session.generate_reply(instructions=instruction)
 
     safety_manager = CallSafetyManager(
         call_id=call_id,
@@ -2165,6 +2038,8 @@ async def entrypoint(ctx: JobContext) -> None:
         session_ref=lambda: session,
         tools=tools,
     )
+    agent.language_mode = language_mode
+    agent.telugu_voice = voice
 
     nc_opts = get_noise_cancellation_processor(is_phone_call=is_phone_call)
     room_input_opts = room_io.RoomInputOptions(noise_cancellation=nc_opts) if nc_opts else None
@@ -2234,34 +2109,19 @@ async def entrypoint(ctx: JobContext) -> None:
             t_answered = time.time()
             logger.info("[Answer Gating] Remote participant already connected in room upon worker start.")
 
-    # 11. Initial Greeting: If outbound with lead name, split into opener question + intro so caller can confirm
-    greeting_text = get_greeting_text(context)
-    opener, intro = split_greeting_text(greeting_text, context)
-    if intro:
-        initial_greeting = opener
-        if agent and hasattr(agent, "set_pending_intro"):
-            agent.set_pending_intro(
-                intro=intro,
-                lead_name=context.get("lead_name", ""),
-                company_name=context.get("company_name", ""),
-                agent_name=context.get("agent_name", ""),
-                language_mode=context.get("language_mode", "te-IN"),
-                has_recording=True,
-            )
-    else:
-        initial_greeting = greeting_text
-
-    echo_guard.record_agent_speech(initial_greeting)
-    tracker.record_initial_greeting(initial_greeting)
+    # 11. Initial greeting, written by the LLM from the greeting template (no fixed line, no clip)
     lead_source = context.get("lead_source", "website")
-    logger.info("[Worker] Speaking initial greeting (source: %s): %s", lead_source, initial_greeting)
+    logger.info("[Worker] Asking the LLM for the opening (source: %s)", lead_source)
 
     try:
         safety_manager.on_agent_speech_started()
         echo_guard.on_agent_speech_started()
-        speech_handle = session.say(initial_greeting, allow_interruptions=False)
+        speech_handle = session.generate_reply(
+            instructions=greeting_instruction(opener, asks_for_lead=bool(intro), recorded=True, language=language_mode),
+            allow_interruptions=False,
+        )
 
-        # Log delay between answer detection and first greeting audio frame (R5.5)
+        # Log delay between answer detection and the greeting request (R5.5)
         answer_to_greeting_delay_ms = round((time.time() - t_answered) * 1000)
         logger.info(
             "[Answer Gating] Interval between answer detection and first greeting audio frame: %d ms",
@@ -2280,32 +2140,11 @@ async def entrypoint(ctx: JobContext) -> None:
         is_greeting_playing = False
         safety_manager.on_agent_speech_finished()
         echo_guard.on_agent_speech_stopped()
-        if not intro:
-            logger.info("[Worker] Greeting playout completed. Logging ai_disclosure_played.")
-            await api_client.log_call_event(
-                call_id,
-                "ai_disclosure_played",
-                {
-                    "greeting_text": initial_greeting,
-                    "lead_source": lead_source,
-                    "played_at": time.time(),
-                },
-            )
     except Exception as err:
         is_greeting_playing = False
         safety_manager.on_agent_speech_finished()
         echo_guard.on_agent_speech_stopped()
         logger.warning("[Worker] Greeting playout interrupted or encountered error: %s", err)
-        await api_client.log_call_event(
-            call_id,
-            "ai_disclosure_played",
-            {
-                "greeting_text": greeting_text,
-                "lead_source": lead_source,
-                "interrupted": True,
-                "played_at": time.time(),
-            },
-        )
 
     # Start safety timers (will tick after agent has finished speaking)
     safety_manager.start()
@@ -2347,20 +2186,6 @@ def main():
     validate_model_configuration()
     tts_pace = float(os.environ.get("TTS_PACE", "1.0"))
     validate_tts_pace(tts_pace)
-    tts_voice = os.environ.get("TTS_VOICE", "roopa")
-    sample_rate = int(os.environ.get("TTS_SAMPLE_RATE", "16000"))
-    tts_temp = float(os.environ.get("TTS_TEMPERATURE", "0.3"))
-
-    # 2. Pre-warm audio cache at startup
-    try:
-        default_audio_cache.ensure_cache(
-            voice=tts_voice,
-            pace=tts_pace,
-            sample_rate=sample_rate,
-            temperature=tts_temp,
-        )
-    except Exception as e:
-        logger.warning("[Main] Startup audio cache warm-up error: %s", e)
 
     # 2. Check and log environment status (never print secret values)
     logger.info("[Config Check] LIVEKIT_URL: %s", "SET" if os.environ.get("LIVEKIT_URL") else "NOT SET")

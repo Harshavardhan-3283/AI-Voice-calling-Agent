@@ -4,13 +4,8 @@ import { upsertPhoneNumber } from "../services/phoneNumberService";
 import { last4 } from "../utils/phone";
 
 /**
- * Seeds the owner's ExoPhone(s) into phone_numbers from environment variables:
- * - EXOTEL_CALLER_ID: inbound + outbound number of the default tenant (seed value for outbound caller ID)
- * - EXOTEL_INBOUND_NUMBERS: optional comma-separated list of extra inbound-only ExoPhones
- * - TWILIO_FROM_NUMBER: the Twilio number (inbound + outbound) for the demo tenant
- * - VOBIZ_FROM_NUMBER: the Vobiz number (inbound + outbound) for the demo tenant
- *
- * Prints variable names and counts only, never the numbers.
+ * Seeds the owner's Vobiz number into phone_numbers from VOBIZ_FROM_NUMBER: inbound + outbound number
+ * of the default tenant. Prints variable names and the last 4 digits only.
  */
 export async function seedPhoneNumbers(env: NodeJS.ProcessEnv = process.env): Promise<number> {
   const tenantId = config.defaultTenantId;
@@ -20,70 +15,21 @@ export async function seedPhoneNumbers(env: NodeJS.ProcessEnv = process.env): Pr
   );
   const agentId = agentRes.rows[0]?.id || null;
 
-  let count = 0;
-  const callerId = (env.EXOTEL_CALLER_ID || "").trim();
-  if (callerId) {
-    await upsertPhoneNumber({
-      e164: callerId,
-      tenantId,
-      agentId,
-      label: "EXOTEL_CALLER_ID",
-      inboundEnabled: true,
-      outboundEnabled: true,
-    });
-    count += 1;
-    console.log("[Seed] phone_numbers: upserted EXOTEL_CALLER_ID (inbound + outbound)");
-  } else {
-    console.log("[Seed] phone_numbers: EXOTEL_CALLER_ID is not set; skipped");
-  }
-
-  const twilioNumber = (env.TWILIO_FROM_NUMBER || "").trim();
-  if (twilioNumber) {
-    await upsertPhoneNumber({
-      e164: twilioNumber,
-      tenantId,
-      agentId,
-      label: "TWILIO_FROM_NUMBER",
-      inboundEnabled: true,
-      outboundEnabled: true,
-    });
-    count += 1;
-    console.log(`[Seed] phone_numbers: upserted TWILIO_FROM_NUMBER ${last4(twilioNumber)} (inbound + outbound)`);
-  }
-
   const vobizNumber = (env.VOBIZ_FROM_NUMBER || "").trim();
-  if (vobizNumber) {
-    await upsertPhoneNumber({
-      e164: vobizNumber,
-      tenantId,
-      agentId,
-      label: "VOBIZ_FROM_NUMBER",
-      inboundEnabled: true,
-      outboundEnabled: true,
-    });
-    count += 1;
-    console.log(`[Seed] phone_numbers: upserted VOBIZ_FROM_NUMBER ${last4(vobizNumber)} (inbound + outbound)`);
+  if (!vobizNumber) {
+    console.log("[Seed] phone_numbers: VOBIZ_FROM_NUMBER is not set; skipped");
+    return 0;
   }
-
-  const inboundList = (env.EXOTEL_INBOUND_NUMBERS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  for (const num of inboundList) {
-    await upsertPhoneNumber({
-      e164: num,
-      tenantId,
-      agentId,
-      label: "EXOTEL_INBOUND_NUMBERS",
-      inboundEnabled: true,
-      outboundEnabled: false,
-    });
-    count += 1;
-  }
-  if (inboundList.length > 0) {
-    console.log(`[Seed] phone_numbers: upserted ${inboundList.length} number(s) from EXOTEL_INBOUND_NUMBERS`);
-  }
-  return count;
+  await upsertPhoneNumber({
+    e164: vobizNumber,
+    tenantId,
+    agentId,
+    label: "VOBIZ_FROM_NUMBER",
+    inboundEnabled: true,
+    outboundEnabled: true,
+  });
+  console.log(`[Seed] phone_numbers: upserted VOBIZ_FROM_NUMBER ${last4(vobizNumber)} (inbound + outbound)`);
+  return 1;
 }
 
 if (process.argv[1]?.endsWith("seedPhoneNumbers.ts")) {

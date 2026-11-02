@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import app from "../app";
-import { query, pool } from "../db/index";
+import { query } from "../db/index";
 import { config } from "../config";
 import { getCallContext } from "../services/callService";
 

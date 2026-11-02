@@ -62,9 +62,7 @@ export async function evaluateDialGate(
     };
   }
 
-  // Check 3: Calling Hours Window (09:00 - 21:00 Asia/Kolkata)
-  // TEMPORARILY DISABLED: Removed calling hours restriction (9 AM - 9 PM) for testing
-  /*
+  // Check 3: Calling Hours Window (09:00 - 21:00 Asia/Kolkata); off with ENFORCE_CALLING_HOURS=false
   const windowCheck = checkCallingWindow(
     overrideNow || new Date(),
     config.callWindowStart,
@@ -84,7 +82,6 @@ export async function evaluateDialGate(
       },
     };
   }
-  */
 
   // Check 4: Maximum Attempts Cap (< 3)
   if (lead.attempts >= 3) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local stack for the Exotel stream path (Prompt 21 R10.1).
+# Local stack for the Vobiz stream path (Prompt 21 R10.1).
 #
 #   scripts/run-local.sh            start Postgres + Redis, migrate, seed, start API, dialer worker,
 #                                   stream server; print one health line per service
@@ -15,8 +15,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOGS="$ROOT/logs"
 PY="$ROOT/agent/.venv/bin/python"
 API_PORT="${PORT:-3000}"
-STREAM_PORT="${EXOTEL_STREAM_PORT:-8765}"
-STREAM_HOST="${EXOTEL_STREAM_HOST:-127.0.0.1}"
+STREAM_PORT="${STREAM_PORT:-8765}"
+STREAM_HOST="${STREAM_HOST:-127.0.0.1}"
 mkdir -p "$LOGS"
 
 line() { printf '%-14s %-5s %s\n' "$1" "$2" "$3"; }
@@ -64,7 +64,7 @@ health() {
   if alive worker; then
     line worker OK "pid $(cat "$LOGS/worker.pid")"
   else
-    line worker FAIL "not running; see logs/worker.log (refuses to start if EXOTEL_CALLER_ID/EXOTEL_FLOW_URL are missing)"
+    line worker FAIL "not running; see logs/worker.log (refuses to start if the Vobiz settings are missing)"
   fi
   if body="$(curl -fsS -m 3 "http://127.0.0.1:$STREAM_PORT/healthz" 2>/dev/null)"; then
     line stream OK "http://127.0.0.1:$STREAM_PORT/healthz $(echo "$body" | tr -d '\n' | cut -c1-80)"
@@ -111,10 +111,10 @@ echo "== processes"
 echo $! >"$LOGS/api.pid"
 ( cd "$ROOT/api" && exec nohup node dist/dialer/worker.js ) >"$LOGS/worker.log" 2>&1 </dev/null &
 echo $! >"$LOGS/worker.pid"
-STREAM_ARGS=(-m agent.exotel_stream --host "$STREAM_HOST" --port "$STREAM_PORT")
+STREAM_ARGS=(-m agent.call_stream --host "$STREAM_HOST" --port "$STREAM_PORT")
 if [[ "$FAKE" == "1" ]]; then
   STREAM_ARGS+=(--fake-providers)
-  export EXOTEL_STREAM_FAKE_DB=1
+  export STREAM_FAKE_DB=1
 fi
 ( cd "$ROOT" && API_BASE_URL="http://127.0.0.1:$API_PORT" exec nohup "$PY" "${STREAM_ARGS[@]}" ) >"$LOGS/stream.log" 2>&1 </dev/null &
 echo $! >"$LOGS/stream.pid"

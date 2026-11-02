@@ -1,12 +1,21 @@
 import crypto from "crypto";
-import { xmlAttr } from "./twilioAuth";
+
+/** Escapes a value for an XML attribute (Vobiz answer XML). */
+export function xmlAttr(value: string): string {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/'/g, "&apos;");
+}
 
 /**
  * Vobiz webhook and stream authentication (docs/telephony/vobiz-stream.md section 6).
  *
  * - Per-call token: hex HMAC-SHA256(auth token, "vobiz-stream|<direction>|<key>"), 32 chars.
  *   key = our call id (outbound) or the Vobiz CallUUID (inbound). Hex only, because the <Stream>
- *   extraHeaders attribute allows [A-Za-z0-9]. Must match agent/exotel_stream/protocols.py.
+ *   extraHeaders attribute allows [A-Za-z0-9]. Must match agent/call_stream/protocols.py.
  * - X-Vobiz-Signature-V3 / -V2: base64 HMAC-SHA256(auth token, baseURL + "." + nonce) / (baseURL + nonce),
  *   baseURL = the callback URL without its query string. The signature covers no body field.
  */

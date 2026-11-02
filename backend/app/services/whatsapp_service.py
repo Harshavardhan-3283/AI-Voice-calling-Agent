@@ -12,7 +12,7 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-GRAPH_VERSION = os.getenv("WHATSAPP_GRAPH_VERSION", "v19.0")
+GRAPH_VERSION = os.getenv("WHATSAPP_GRAPH_VERSION", "v25.0")
 
 
 def normalize_wa_phone(phone: str) -> str:
@@ -26,17 +26,22 @@ class WhatsAppService:
     def __init__(self) -> None:
         self.meta_phone_number_id = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
         self.meta_access_token = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
+        self.meta_business_account_id = os.getenv("WHATSAPP_BUSINESS_ACCOUNT_ID", "")
+        self.app_secret = os.getenv("WHATSAPP_APP_SECRET", "")
         self.webhook_verify_token = os.getenv("WHATSAPP_WEBHOOK_VERIFY_TOKEN", "kn_wa_verify")
+        self.template_brochure = os.getenv("WHATSAPP_TEMPLATE_BROCHURE", "")
+        self.template_location = os.getenv("WHATSAPP_TEMPLATE_LOCATION", "")
+        self.template_site_visit = os.getenv("WHATSAPP_TEMPLATE_SITE_VISIT", "")
+        self.template_language = os.getenv("WHATSAPP_TEMPLATE_LANGUAGE", "en")
 
     def is_configured(
         self,
         phone_number_id: Optional[str] = None,
         access_token: Optional[str] = None,
     ) -> bool:
-        return bool(
-            (phone_number_id or self.meta_phone_number_id)
-            and (access_token or self.meta_access_token)
-        )
+        pnid = phone_number_id or self.meta_phone_number_id or os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+        token = access_token or self.meta_access_token or os.getenv("WHATSAPP_ACCESS_TOKEN", "")
+        return bool(pnid and token)
 
     def generate_whatsapp_message(
         self,
@@ -267,6 +272,7 @@ class WhatsAppService:
         send_pdf: bool = False,
         template_name: Optional[str] = None,
         template_language: str = "en",
+        link_url: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Preferred path for follow-ups: template when provided (outside 24h window),
@@ -285,13 +291,17 @@ class WhatsAppService:
         )
 
         if template_name:
+            chosen_link = (link_url or brochure_url or location_url or website_url or "").strip()
+            params = [
+                {"type": "text", "text": customer_name},
+                {"type": "text", "text": organization_name},
+            ]
+            if chosen_link:
+                params.append({"type": "text", "text": chosen_link})
             components = [
                 {
                     "type": "body",
-                    "parameters": [
-                        {"type": "text", "text": customer_name},
-                        {"type": "text", "text": organization_name},
-                    ],
+                    "parameters": params,
                 }
             ]
             result = await self.send_template(

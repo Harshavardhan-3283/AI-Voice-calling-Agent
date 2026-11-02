@@ -47,7 +47,7 @@ Facts not stated on an opened page are marked **UNVERIFIED**.
 | `stop` | `event`, `streamId`. Stops the stream immediately; with no XML after `<Stream>` Vobiz hangs up (HangupCauseCode 4010, HangupSource Vobiz) |
 
 - Chunking: "approximately 20-60 ms ... a recommendation, not a protocol requirement". 20 ms = 160 bytes mu-law/8000
-  (320 bytes L16/8000). We send 20 ms mu-law frames, paced at real time with `EXOTEL_SEND_LEAD_MS` lead.
+  (320 bytes L16/8000). We send 20 ms mu-law frames, paced at real time with `STREAM_SEND_LEAD_MS` lead.
 - After `clearAudio` every pending checkpoint is voided. The docs recommend waiting for `clearedAudio` before new
   playback. We do not wait: the next utterance starts with fresh audio after the agent's own turn handling.
 - Format choice: mu-law 8 kHz both ways (`contentType="audio/x-mulaw;rate=8000"`, `playAudio` mu-law/8000).
@@ -144,7 +144,7 @@ Our authentication (constant-time comparisons everywhere):
 - Inbound (URLs set in the Vobiz application): a valid signature, or `?key=VOBIZ_WEBHOOK_SECRET`.
 - Stream (`/vobiz/stream`): the per-call token from the URL query or `extra_headers` (keyed on our call id outbound,
   the CallUUID inbound). Failure closes with 1008 before any call is set up.
-- Optional source-IP allowlist: `EXOTEL_STREAM_ALLOWED_CIDRS` with the WebSocket media fleet (section 7).
+- Optional source-IP allowlist: `STREAM_ALLOWED_CIDRS` with the WebSocket media fleet (section 7).
 
 ## 7. Numbers, KYC, network, rates, trial
 

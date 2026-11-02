@@ -31,7 +31,7 @@ flowchart TD
     subgraph Telephony ["Telephony & Streaming Execution"]
         DialerGate["Dialer Gate (no_business_profile check)"]
         CallContextAssm["Call Context Assembly (getCallContext)"]
-        AgentSession["Voice Agent Stream (Python LiveKit/Exotel/Vobiz)"]
+        AgentSession["Voice Agent Stream (Python LiveKit/Vobiz)"]
     end
 
     UI -->|Autosave PUT| WorkingCopy

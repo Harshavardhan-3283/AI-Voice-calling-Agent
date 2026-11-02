@@ -328,6 +328,9 @@ async def _trigger_voice_service_call(
         custom["inquiry"] = payload.lead_context
         custom["target_goal"] = payload.target_goal
         custom["city"] = payload.city
+        # This call's consent (which covers post-call WhatsApp messages) applies to an existing lead too.
+        custom["messaging_consent"] = True
+        custom["consent_text"] = (payload.consent_text or "")[:2000]
         lead.custom_fields = custom
         lead.updated_at = now
         db.flush()
@@ -443,7 +446,7 @@ async def _trigger_voice_service_call(
         "source": payload.platform_source or "Manual Dialer",
         "consent": {
             "given": True,
-            "text": (payload.consent_text or "I confirm this person agreed to receive a call, including from an AI voice agent.")[:2000],
+            "text": (payload.consent_text or "I confirm this person agreed to receive a call, including from an AI voice agent, and post-call WhatsApp messages if requested.")[:2000],
             "captured_by": (payload.consent_captured_by or "CRM user")[:255],
         },
     })
@@ -469,8 +472,9 @@ async def _trigger_voice_service_call(
         call.outcome = "VOICE_ORG_NOT_LINKED"
         call.ended_at = datetime.now(timezone.utc)
         db.commit()
+        # 503, not 502: the portal shows every 502 as "backend not running" and would hide this message
         raise HTTPException(
-            status_code=502,
+            status_code=503,
             detail="This CRM organization is not linked to the voice platform. Ask an admin to run crm-link.",
         )
 
@@ -478,7 +482,7 @@ async def _trigger_voice_service_call(
     call.outcome = "VOICE_SERVICE_UNAVAILABLE"
     call.ended_at = datetime.now(timezone.utc)
     db.commit()
-    raise HTTPException(status_code=502, detail=str(message)[:300] or "Voice service unavailable")
+    raise HTTPException(status_code=503, detail=str(message)[:300] or "Voice service unavailable")
 
 @router.post("/instant-call")
 async def trigger_instant_lead_call(
@@ -541,7 +545,7 @@ async def place_instant_call(payload: InstantCallPayload, db: Session, org_id: s
         book_appointment=True,
     )
     if result.get("success") is False and "voice_platform_status" in result:
-        status = 409 if result.get("voice_platform_status") in (403, 409) else 502
+        status = 409 if result.get("voice_platform_status") in (403, 409) else 503
         raise HTTPException(status_code=status, detail=result.get("error"))
     return result
 

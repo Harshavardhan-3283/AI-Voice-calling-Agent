@@ -207,7 +207,6 @@ router.get("/business-profiles/active", async (req: Request, res: Response, next
 router.post("/leads", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const tenantId = res.locals.serviceTenantId as string;
-    const crmOrgId = res.locals.crmOrgId as string;
     const body = req.body || {};
 
     const rawPhone = String(body.phone || "").trim();

@@ -186,7 +186,8 @@ export async function getServiceCallDetail(tenantId: string, callId: string, aft
     query<{ type: string; payload_json: any; created_at: string }>(
       `SELECT type, payload_json, created_at FROM call_events
        WHERE call_id = $1 AND type IN ('site_visit_booked', 'site_visit_updated', 'callback_requested',
-                                       'dnc_requested', 'session_finalized', 'recording_notice_played')
+                                       'dnc_requested', 'session_finalized', 'recording_notice_played',
+                                       'whatsapp_requested')
        ORDER BY created_at ASC`,
       [callId]
     ),
@@ -202,6 +203,14 @@ export async function getServiceCallDetail(tenantId: string, callId: string, aft
   const booking = lastOf("site_visit_booked", "site_visit_updated");
   const callback = lastOf("callback_requested");
   const sessionFinalized = events.some((e) => e.type === "session_finalized");
+  const whatsappRequests: string[] = Array.from(
+    new Set(
+      events
+        .filter((e) => e.type === "whatsapp_requested" && e.payload_json?.item)
+        .map((e) => String(e.payload_json.item).toLowerCase().trim())
+        .filter((item) => item === "brochure" || item === "location")
+    )
+  );
 
   const endedMs = c.ended_at ? new Date(c.ended_at).getTime() : 0;
   const isFinalStatus = FINAL_STATUSES.includes(c.status);
@@ -253,6 +262,7 @@ export async function getServiceCallDetail(tenantId: string, callId: string, aft
     },
     booking: booking ? { ...(booking.payload_json || {}), booked_at: booking.created_at } : null,
     callback: callback ? { ...(callback.payload_json || {}), requested_at: callback.created_at } : null,
+    whatsapp_requests: whatsappRequests,
     dnc_requested: events.some((e) => e.type === "dnc_requested") || (c.outcome || "").toLowerCase().includes("dnc"),
     transcript: {
       after_seq: afterSeq,

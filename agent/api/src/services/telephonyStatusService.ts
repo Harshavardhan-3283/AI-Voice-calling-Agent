@@ -46,12 +46,10 @@ export function redactPhoneFields(body: any): any {
 }
 
 /**
- * Normalizes Exotel status callbacks and internal webhook payloads into one structure.
- *
- * Exotel fields (https://developer.exotel.com/docs/voice-v1/api-reference/call-details,
- * "Status Callback Webhook"): CallSid, DateUpdated, Status, RecordingUrl, EventType
- * (terminal|answered), DateCreated, To, From, PhoneNumberSid, StartTime, EndTime,
- * ConversationDuration, Direction, CustomField. The quickstart sample also shows Duration.
+ * Normalizes provider status callbacks and internal webhook payloads into one structure.
+
+ * Field names: CallSid, Status, RecordingUrl, EventType, Duration and similar (MockProvider and the
+ * sweeper post these; Vobiz callbacks are mapped in routes/vobiz.ts).
  */
 export function normalizeTelephonyPayload(body: any): NormalizedTelephonyStatus {
   const customField =
@@ -67,7 +65,7 @@ export function normalizeTelephonyPayload(body: any): NormalizedTelephonyStatus 
     status = "answered";
   } else {
     switch (rawStatus) {
-      // In Exotel documentation, in-progress represents an active answered call, NOT ringing.
+      // in-progress is an active answered call, NOT ringing.
       case "in-progress":
       case "in_progress":
       case "answered":

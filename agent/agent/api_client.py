@@ -252,7 +252,7 @@ class ApiClient:
         custom_parameters: Optional[Dict[str, Any]] = None,
         link_wait_seconds: float = 5.0,
     ) -> Dict[str, Any]:
-        """Registers an Exotel stream start with the API (POST /internal/calls/stream-start).
+        """Registers a Vobiz stream start with the API (POST /internal/calls/stream-start).
 
         Returns {action, direction, call_id, lead_id, is_dnc, context}. A 404 STREAM_LINK_NOT_FOUND
         (outbound stream whose call row is not linked yet) is retried for up to link_wait_seconds.

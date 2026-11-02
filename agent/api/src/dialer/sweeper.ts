@@ -113,10 +113,10 @@ export interface ReconcileResult {
 }
 
 /**
- * Reconciles outbound Exotel stream calls whose stream never started (R6.5, R6.8):
+ * Reconciles outbound stream calls whose stream never started (R6.5, R6.8):
  * - selects outbound calls placed through the provider (or whose API request timed out) that are
  *   still queued/ringing/unknown/answered with no 'stream_started' event after
- *   EXOTEL_NO_START_TIMEOUT_SECONDS (default 90);
+ *   STREAM_NO_START_TIMEOUT_SECONDS (default 90);
  * - a terminal status that already arrived by callback is never touched (not selected);
  * - if the provider Call Sid is known, reads Call Details (read-only) and applies a terminal status;
  * - if nothing is known, marks the call failed with outcome 'no_start_no_callback'.
@@ -126,7 +126,7 @@ export async function reconcileOutboundCalls(
 ): Promise<ReconcileResult> {
   const timeoutSec =
     opts.noStartTimeoutSeconds ??
-    parseInt(process.env.EXOTEL_NO_START_TIMEOUT_SECONDS || String(DEFAULT_NO_START_TIMEOUT_SECONDS), 10);
+    parseInt(process.env.STREAM_NO_START_TIMEOUT_SECONDS || String(DEFAULT_NO_START_TIMEOUT_SECONDS), 10);
 
   const res = await query<{ id: string; lead_id: string; provider_call_id: string | null; status: string }>(
     `
@@ -137,7 +137,7 @@ export async function reconcileOutboundCalls(
       AND COALESCE(c.started_at, c.created_at) < NOW() - ($1 || ' seconds')::INTERVAL
       AND EXISTS (
         SELECT 1 FROM call_events e
-        WHERE e.call_id = c.id AND e.type IN ('exotel_stream_dial_initiated', 'twilio_dial_initiated', 'vobiz_dial_initiated', 'provider_request_timeout')
+        WHERE e.call_id = c.id AND e.type IN ('vobiz_dial_initiated', 'provider_request_timeout')
       )
       AND NOT EXISTS (
         SELECT 1 FROM call_events e WHERE e.call_id = c.id AND e.type = 'stream_started'

@@ -156,9 +156,9 @@ describe("E2E: Vobiz outbound and inbound through fake Vobiz", () => {
     };
     Object.assign(process.env, env);
     const baseEnv = { ...process.env, PYTHONUNBUFFERED: "1" };
-    startChild("stream_server", ["-m", "agent.exotel_stream", "--fake-providers", "--port", String(streamPort)], {
+    startChild("stream_server", ["-m", "agent.call_stream", "--fake-providers", "--port", String(streamPort)], {
       ...baseEnv,
-      EXOTEL_STREAM_FAKE_DB: "1",
+      STREAM_FAKE_DB: "1",
       API_BASE_URL: `http://127.0.0.1:${apiPort}`,
       INTERNAL_API_TOKEN: config.internalApiToken,
       MAX_CONCURRENT_CALLS: "20",
