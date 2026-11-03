@@ -118,7 +118,22 @@ export async function placeInstantCall(
 
   if (input.concept && input.concept.trim()) {
     const comp = input.company_name?.trim() || agent.company_name;
-    const proj = input.project_name?.trim() || agent.project_name;
+    const isGenericOrCity = (name?: string | null) => {
+      if (!name) return true;
+      const clean = name.trim().toLowerCase();
+      return (
+        clean === "enquiry" ||
+        clean === "hyderabad" ||
+        clean === "bengaluru" ||
+        clean === "bangalore" ||
+        clean === "mumbai" ||
+        clean === "delhi" ||
+        clean === "visakhapatnam" ||
+        clean === "vizag" ||
+        clean === "vijayawada"
+      );
+    };
+    const proj = (!isGenericOrCity(input.project_name) ? input.project_name!.trim() : null) || agent.project_name || "ఫ్యామిలీ హెల్త్ చెకప్";
     const dynamicPrompt = buildDynamicBusinessSystemPrompt({
       companyName: comp,
       projectName: proj,

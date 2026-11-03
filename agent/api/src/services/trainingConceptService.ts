@@ -7,6 +7,7 @@ import {
 export interface SyncTrainingConceptInput {
   concept: string;
   company_name?: string;
+  project_name?: string;
   business_type?: string;
   agent_name?: string;
   voice?: string;
@@ -19,7 +20,7 @@ export async function saveTrainingConcept(
   data: SyncTrainingConceptInput
 ) {
   const companyName = data.company_name?.trim() || "మా సంస్థ";
-  const projectName = data.business_type?.trim() || data.company_name?.trim() || "సేవలు";
+  const projectName = data.project_name?.trim() || data.business_type?.trim() || data.company_name?.trim() || "ఫ్యామిలీ హెల్త్ చెకప్";
   const agentName = data.agent_name?.trim() || "మాయ";
   const voice = data.voice?.trim() || process.env.TTS_VOICE || "kavitha_te_conversation";
   const languageMode = data.language_mode?.trim() || "te-IN";

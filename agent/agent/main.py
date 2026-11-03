@@ -79,6 +79,7 @@ try:
         normalize_telugu_speech,
         normalizer_transform,
     )
+    from agent.providers import get_tts_provider
     from agent.providers.sarvam import (
         SarvamLLMProvider,
         SarvamSTTProvider,
@@ -105,6 +106,7 @@ except ImportError:
         normalize_telugu_speech,
         normalizer_transform,
     )
+    from providers import get_tts_provider
     from providers.sarvam import (
         SarvamLLMProvider,
         SarvamSTTProvider,
@@ -188,6 +190,22 @@ SARVAM_LANG_MAP = {
 }
 
 
+# Known brand / tech name overrides for transliteration so phonetic models
+# do not misinterpret compound words as Indian religious terms (e.g. "devdoes" -> "దేవదూత").
+KNOWN_NAME_TRANSLITERATIONS: dict[tuple[str, str], str] = {
+    ("devdoes", "te-IN"): "డెవ్ డస్",
+    ("dev does", "te-IN"): "డెవ్ డస్",
+    ("dev-does", "te-IN"): "డెవ్ డస్",
+    ("dev_does", "te-IN"): "డెవ్ డస్",
+    ("devdoes", "hi-IN"): "डेव डस",
+    ("dev does", "hi-IN"): "डेव डस",
+    ("devdoes", "kn-IN"): "ಡೆವ್ ಡಸ್",
+    ("dev does", "kn-IN"): "ಡೆವ್ ಡಸ್",
+    ("devdoes", "ta-IN"): "டெவ் டஸ்",
+    ("dev does", "ta-IN"): "டெவ் டஸ்",
+}
+
+
 def transliterate_name_to_language(name: str, target_lang: str = "te-IN", keep_on_failure: bool = False) -> str:
     """Transliterates English name to target language script using Sarvam API, fallback to first name
     (or the whole name unchanged with keep_on_failure: a company name must not shrink to its first word)."""
@@ -206,6 +224,21 @@ def transliterate_name_to_language(name: str, target_lang: str = "te-IN", keep_o
     if cache_key in _TRANSLITERATION_CACHE:
         return _TRANSLITERATION_CACHE[cache_key]
 
+    raw_lower = name.strip().lower()
+    if (raw_lower, norm_lang) in KNOWN_NAME_TRANSLITERATIONS:
+        val = KNOWN_NAME_TRANSLITERATIONS[(raw_lower, norm_lang)]
+        _TRANSLITERATION_CACHE[cache_key] = val
+        return val
+
+    # Split camelCase (DevDoes -> Dev Does) and hyphens/underscores so compound tech brand names
+    # don't get misidentified by phonetic models as Sanskrit/Indian religious words (e.g. "devdoes" -> "దేవదూత").
+    clean_input = re.sub(r"([a-z])([A-Z])", r"\1 \2", name.strip())
+    clean_input = re.sub(r"[-_]+", " ", clean_input).strip()
+    if (clean_input.lower(), norm_lang) in KNOWN_NAME_TRANSLITERATIONS:
+        val = KNOWN_NAME_TRANSLITERATIONS[(clean_input.lower(), norm_lang)]
+        _TRANSLITERATION_CACHE[cache_key] = val
+        return val
+
     api_key = os.environ.get("SARVAM_API_KEY", "")
     if not api_key:
         return name.strip() if keep_on_failure else name.split()[0]
@@ -218,7 +251,7 @@ def transliterate_name_to_language(name: str, target_lang: str = "te-IN", keep_o
                 "https://api.sarvam.ai/transliterate",
                 headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
                 json={
-                    "input": name.strip(),
+                    "input": clean_input,
                     "source_language_code": "en-IN",
                     "target_language_code": norm_lang,
                 },
@@ -1044,6 +1077,9 @@ class TeluguVoiceAgent(Agent):
             session = self.session_ref() if self.session_ref else None
             opts = getattr(getattr(session, "tts", None), "_opts", None)
             code = getattr(opts, "target_language_code", None)
+            if not code:
+                lang_obj = getattr(opts, "language", None)
+                code = getattr(lang_obj, "language", None) or lang_obj
         except Exception:  # noqa: BLE001
             code = None
         if isinstance(code, str) and code:
@@ -1197,9 +1233,14 @@ class TeluguVoiceAgent(Agent):
             # Multilingual dynamic switching: detect language of incoming response. Only a reply with a few
             # words switches: "Sure." in a Telugu call must not change the voice for one sentence.
             detected_lang = detect_text_language(first_chunk, default="te-IN")
-            current_lang = str(getattr(getattr(activity.tts, "_opts", None), "target_language_code", "") or "")
+            opts = getattr(activity.tts, "_opts", None)
+            code = getattr(opts, "target_language_code", None)
+            if not code:
+                lang_obj = getattr(opts, "language", None)
+                code = getattr(lang_obj, "language", None) or lang_obj
+            current_lang = str(code or "")
             if (
-                hasattr(activity.tts, "_opts")
+                opts is not None
                 and current_lang[:2] != detected_lang[:2]
                 and len(first_chunk.split()) >= (4 if detected_lang.startswith("en") else 3)
             ):
@@ -1207,11 +1248,11 @@ class TeluguVoiceAgent(Agent):
                     if self.speech_language is not None:
                         self.speech_language["lang"] = detected_lang  # the normalizer follows the switch
                     logger.info(
-                        "[TTS Language Switch] In-call switch: %s -> %s (model=%s, speaker=%s, turn text: '%s')",
+                        "[TTS Language Switch] In-call switch: %s -> %s (model=%s, voice=%s, turn text: '%s')",
                         current_lang,
                         detected_lang,
                         getattr(activity.tts._opts, "model", ""),
-                        getattr(activity.tts._opts, "speaker", ""),
+                        getattr(activity.tts._opts, "voice", None) or getattr(activity.tts._opts, "speaker", ""),
                         first_chunk[:40],
                     )
 
@@ -1788,7 +1829,7 @@ async def entrypoint(ctx: JobContext) -> None:
         logger.error("[Worker] Could not fetch call context for %s: %s", call_id, e)
         context = {}
 
-    voice = context.get("voice", os.environ.get("TTS_VOICE", "roopa"))
+    voice = context.get("voice", os.environ.get("TTS_VOICE", "kavitha_te_conversation"))
     language_mode = context.get("language_mode", "te-IN")
 
     formatted_prompt = format_system_prompt(context)
@@ -1820,7 +1861,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
     stt_provider = SarvamSTTProvider()
     llm_provider = SarvamLLMProvider()
-    tts_provider = SarvamTTSProvider()
+    tts_provider = get_tts_provider()
 
     # The call's chosen language (STT_LANGUAGE overrides it), as on phone calls
     stt_lang = os.environ.get("STT_LANGUAGE") or normalize_tts_language(language_mode)
@@ -1972,7 +2013,7 @@ async def entrypoint(ctx: JobContext) -> None:
     # 7. Create AgentSession with LiveKit 1.x pipeline, preemptive generation & echo guard
     min_endpointing = float(os.environ.get("MIN_ENDPOINTING_DELAY", "0.3"))
     max_endpointing = float(os.environ.get("MAX_ENDPOINTING_DELAY", "1.2"))
-    # Same turn-taking as phone calls (call_stream/session.py): pause on the caller's voice, VAD endpointing
+    # Same turn-taking as phone calls (call_stream/session.py): pauses immediately on caller speech
     min_interruption_words = int(os.environ.get("MIN_INTERRUPTION_WORDS", "0"))
     min_interruption_dur = float(os.environ.get("MIN_INTERRUPTION_DURATION", "0.4"))
     false_interruption_timeout = float(os.environ.get("FALSE_INTERRUPTION_TIMEOUT", "0.8"))
@@ -2291,12 +2332,12 @@ def main():
     logger.info("[Config Check] SARVAM_API_KEY: %s", "SET" if os.environ.get("SARVAM_API_KEY") else "NOT SET")
     logger.info("[Config Check] INTERNAL_API_TOKEN: %s", "SET" if os.environ.get("INTERNAL_API_TOKEN") else "NOT SET")
     logger.info("[Config Check] LLM_MODEL: %s", os.environ.get("LLM_MODEL", "sarvam-105b-conversations"))
-    logger.info("[Config Check] TTS_VOICE: %s", os.environ.get("TTS_VOICE", "roopa"))
+    logger.info("[Config Check] TTS_VOICE: %s", os.environ.get("TTS_VOICE", "kavitha_te_conversation"))
     logger.info("[Config Check] TTS_PACE: %.2f", tts_pace)
     logger.info("[Config Check] NOISE_CANCELLATION: %s", os.environ.get("NOISE_CANCELLATION", "bvc"))
     logger.info("[Config Check] ECHO_SIMILARITY_THRESHOLD: %s", os.environ.get("ECHO_SIMILARITY_THRESHOLD", "0.6"))
-    logger.info("[Config Check] MIN_INTERRUPTION_WORDS: %s", os.environ.get("MIN_INTERRUPTION_WORDS", "2"))
-    logger.info("[Config Check] MIN_INTERRUPTION_DURATION: %s", os.environ.get("MIN_INTERRUPTION_DURATION", "0.6"))
+    logger.info("[Config Check] MIN_INTERRUPTION_WORDS: %s", os.environ.get("MIN_INTERRUPTION_WORDS", "0"))
+    logger.info("[Config Check] MIN_INTERRUPTION_DURATION: %s", os.environ.get("MIN_INTERRUPTION_DURATION", "0.4"))
     logger.info("[Config Check] SIP_RING_TIMEOUT_SECONDS: %s", os.environ.get("SIP_RING_TIMEOUT_SECONDS", "45"))
     logger.info("[Config Check] TELEPHONY_RATE_PER_MINUTE: %s", os.environ.get("TELEPHONY_RATE_PER_MINUTE", "NOT SET"))
 

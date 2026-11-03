@@ -293,8 +293,19 @@ class StreamAudioOutput(io.AudioOutput):
             self._is_playing = True
             self.on_playback_started(created_at=time.time())
 
-        # Frame data as bytes
+        # Frame data as bytes; strip any 44-byte RIFF/WAV header from TTS linear16 chunks
         data = bytes(frame.data)
+        if data.startswith(b"RIFF") and len(data) >= 44:
+            data_idx = data[:100].find(b"data")
+            if data_idx != -1 and len(data) >= data_idx + 8:
+                data = data[data_idx + 8 :]
+            else:
+                data = data[44:]
+        if len(data) % 2 != 0:
+            data = data[: len(data) - 1]
+        if not data:
+            return
+
         self._buffer.extend(data)
 
         # Enqueue full chunks

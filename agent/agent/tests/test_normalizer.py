@@ -5,6 +5,7 @@ from agent.normalizer import (
     normalize_bhk,
     normalize_dictionary_words,
     normalize_measurements_and_percentages,
+    normalize_medical_terms,
     normalize_prices,
     normalize_square_feet,
     normalize_text,
@@ -31,6 +32,10 @@ def test_bhk_variants():
     # Telugu number words before BHK or బీహెచ్కే ("3 BHK" issue fix)
     assert "త్రీ బీహెచ్కే" in normalize_bhk("మూడు BHK")
     assert "త్రీ బీహెచ్కే" in normalize_bhk("మూడు బీహెచ్కే")
+    assert "త్రీ బీహెచ్కే" in normalize_bhk("మూడు బిహెచ్కే")
+    assert "త్రీ బీహెచ్కే" in normalize_bhk("3 బీహెచ్కే")
+    assert "త్రీ బీహెచ్కే" in normalize_bhk("3 బిహెచ్కే")
+    assert "త్రీ బీహెచ్కే" in normalize_bhk("3 బిహెచ్\u200cకే")
     assert "టూ బీహెచ్కే" in normalize_bhk("రెండు బీహెచ్కే")
     # Suffix handling
     assert "త్రీ బీహెచ్కేకి" in normalize_bhk("3BHKకి")
@@ -40,23 +45,23 @@ def test_bhk_variants():
 
 # 8-15: Time normalization
 def test_time_expressions():
-    assert "సాయంత్రం నాలుగు గంటలకి" in normalize_times("4 PM")
-    assert "ఉదయం పదకొండు గంటలకి" in normalize_times("11 AM")
-    assert "సాయంత్రం నాలుగున్నర గంటలకి" in normalize_times("4:30 PM")
-    assert "ఉదయం పదిన్నర గంటలకి" in normalize_times("10:30 AM")
-    assert "మధ్యాహ్నం పన్నెండు గంటలకి" in normalize_times("12:00 PM")
-    assert "మధ్యాహ్నం ఒంటి గంటలకి" in normalize_times("1 PM")
-    assert "రాత్రి ఎనిమిది గంటలకి" in normalize_times("8:00 PM")
+    assert "సాయంత్రం నాలుగు గంటలకు" in normalize_times("4 PM")
+    assert "ఉదయం పదకొండు గంటలకు" in normalize_times("11 AM")
+    assert "సాయంత్రం నాలుగున్నర గంటలకు" in normalize_times("4:30 PM")
+    assert "ఉదయం పదిన్నర గంటలకు" in normalize_times("10:30 AM")
+    assert "మధ్యాహ్నం పన్నెండు గంటలకు" in normalize_times("12:00 PM")
+    assert "మధ్యాహ్నం ఒంటి గంటలకు" in normalize_times("1 PM")
+    assert "రాత్రి ఎనిమిది గంటలకు" in normalize_times("8:00 PM")
     # Preceding period deduplication & trailing suffix handling
     norm_prefixed = normalize_times("రేపు సాయంత్రం 4 PM కి")
     assert "సాయంత్రం సాయంత్రం" not in norm_prefixed
-    assert "గంటలకి కి" not in norm_prefixed
-    assert "సాయంత్రం నాలుగు గంటలకి" in norm_prefixed
+    assert "గంటలకు కి" not in norm_prefixed
+    assert "సాయంత్రం నాలుగు గంటలకు" in norm_prefixed
     # 24h & standalone times (no AM/PM)
     norm_24h_range = normalize_times("10:00 నుంచి 18:00 వరకు")
     assert "ఉదయం పది గంటల నుంచి సాయంత్రం ఆరు గంటల వరకు" in norm_24h_range
     norm_24h_at = normalize_times("ఉదయం 10:00 కి")
-    assert "ఉదయం పది గంటలకి" in norm_24h_at
+    assert "ఉదయం పది గంటలకు" in norm_24h_at
     assert "ఉదయం ఉదయం" not in norm_24h_at
     # Spoken time ranges with AM/PM or Telugu period
     assert "ఉదయం పది గంటల నుంచి సాయంత్రం ఆరు గంటల వరకు" in normalize_times("10 AM నుంచి 6 PM వరకు")
@@ -163,7 +168,7 @@ def test_full_example_reply_normalization():
     # Must contain expected Telugu phrasing
     assert "డన్ అండి!" in normalized
     assert "సైట్ విజిట్" in normalized
-    assert "సాయంత్రం నాలుగు గంటలకి" in normalized
+    assert "సాయంత్రం నాలుగు గంటలకు" in normalized
     assert "కన్ఫర్మ్" in normalized
     assert "లొకేషన్ పిన్" in normalized
     assert "బ్రోచర్ డీటెయిల్స్" in normalized
@@ -211,7 +216,7 @@ async def test_streaming_normalizer_transform_chunks():
     assert len(chunks) == 3
     assert "డన్ అండి!" in chunks[0]
     assert "సైట్ విజిట్" in chunks[1]
-    assert "నాలుగు గంటలకి" in chunks[1]
+    assert "నాలుగు గంటలకు" in chunks[1]
     assert "వాట్సాప్" in chunks[2]
     for c in chunks:
         assert not any("a" <= ch <= "z" or "A" <= ch <= "Z" for ch in c)
@@ -351,3 +356,75 @@ async def test_a_decimal_point_never_ends_a_sentence():
 def test_one_crore_is_said_oka_koti():
     assert normalize_text("వన్ కోటి బడ్జెట్ అన్నారు.") == "ఒక కోటి బడ్జెట్ అన్నారు."
     assert "ఒక కోటి" in normalize_text("మీ బడ్జెట్ 1 crore అన్నారు కదా.")
+
+
+def test_medical_normalization():
+    # 1. Medical acronyms
+    assert "ఈసిజి" in normalize_medical_terms("ECG")
+    assert "ఈసిజి" in normalize_medical_terms("E.C.G.")
+    assert "ఎంఆర్ఐ" in normalize_medical_terms("MRI")
+    assert "సిటి స్కాన్" in normalize_medical_terms("CT scan")
+    assert "సిబిపి" in normalize_medical_terms("CBP")
+    assert "ఎల్ఎఫ్టి" in normalize_medical_terms("LFT")
+    assert "కెఎఫ్టి" in normalize_medical_terms("KFT")
+    assert "ఓపిడి" in normalize_medical_terms("OPD")
+    assert "బిపి" in normalize_medical_terms("BP")
+    assert "టిఎస్హెచ్" in normalize_medical_terms("TSH")
+    assert "ఎన్ఎబిఎల్" in normalize_medical_terms("NABL")
+    assert "హెచ్‌బిఎ1సి" in normalize_medical_terms("HbA1c")
+    assert "విటమిన్ డి త్రీ" in normalize_medical_terms("Vitamin D3")
+    assert "విటమిన్ బి ట్వెల్వ్" in normalize_medical_terms("Vitamin B12")
+
+    # 2. End-to-end full sentence normalization for medical project
+    res1 = normalize_text("మాస్టర్ హెల్త్ చెకప్ ₹1999 కి లభిస్తుంది, ఇందులో CBP, ECG మరియు LFT ఉన్నాయి.")
+    assert "మాస్టర్ హెల్త్ చెకప్" in res1
+    assert "వెయ్యి తొమ్మిది వందల తొంభై తొమ్మిది రూపాయలు" in res1
+    assert "సిబిపి" in res1
+    assert "ఈసిజి" in res1
+    assert "ఎల్ఎఫ్టి" in res1
+
+    res2 = normalize_text("సీనియర్ సిటిజన్ ప్యాకేజ్ ₹2499 కి లభిస్తుంది, ఉచిత హోమ్ శాంపిల్ కలెక్షన్ ఉంటుంది.")
+    assert "సీనియర్ సిటిజన్ ప్యాకేజ్" in res2
+    assert "రెండు వేల నాలుగు వందల తొంభై తొమ్మిది రూపాయలు" in res2
+    assert "ఉచిత హోమ్ శాంపిల్ కలెక్షన్" in res2
+
+    res3 = normalize_text("డాక్టర్ కన్సల్టేషన్ ఫీజు ₹500 మాత్రమే.")
+    assert "డాక్టర్ కన్సల్టేషన్" in res3
+    assert "ఐదు వందల రూపాయలు" in res3
+
+
+def test_english_number_phrases_and_hybrid_telugu_amounts():
+    # Bug fix: English number phrases spoken by LLM
+    t1 = normalize_text("ఇది ఒకటి వేలు nine hundred and ninety nine రూపాయలు")
+    assert "వెయ్యి తొమ్మిది వందల తొంభై తొమ్మిది రూపాయలు" in t1
+
+    t2 = normalize_text("ఇది నాలుగు వేలు five hundred రూపాయలు")
+    assert "నాలుగు వేల ఐదు వందల రూపాయలు" in t2
+
+    t3 = normalize_text("రెండు వేల two thousand four hundred and ninety nine rupees")
+    assert "రెండు వేల నాలుగు వందల తొంభై తొమ్మిది రూపాయలు" in t3
+
+    # Medical loanwords and English dictionary additions
+    t4 = normalize_text("lab technician రేపు వస్తారు, free senior సిటిజన్ కన్సల్టేషన్ ఉంటుంది.")
+    assert "ల్యాబ్ టెక్నీషియన్" in t4
+    assert "ఉచిత సీనియర్" in t4
+
+    t5 = normalize_text("final price డిస్కౌంట్ తర్వాత ₹4500 మాత్రమే.")
+    assert "ఫైనల్ ప్రైస్" in t5
+    assert "నాలుగు వేల ఐదు వందల రూపాయలు" in t5
+
+
+def test_telugu_pronoun_mee_not_corrupted_to_kilometers():
+    # Bug fix: "చేసుకోవడానికి మీ" was getting corrupted into "చేసుకోవడానికిలోమీటర్లు"
+    s = "సరే, మరి మీ business requirements అన్నీ అర్థం చేసుకోవడానికి మీ email address చెప్తారా అండి"
+    out = normalize_text(s)
+    assert "చేసుకోవడానికి మీ" in out
+    assert "లోమీటర్లు" not in out
+
+    # Kilometers with dots should still normalize properly
+    km = normalize_text("మా సైట్ ఇక్కడి నుంచి 5 కి.మీ. దూరంలో ఉంది.")
+    assert "ఐదు కిలోమీటర్లు దూరంలో" in km
+
+    # Brand / project name devdoes
+    dd = normalize_text("మీరు మా devdoes గురించి ఎంక్వైరీ చేశారు.")
+    assert "డెవ్ డస్" in dd

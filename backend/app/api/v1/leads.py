@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import require_client_org_id
-from app.models.models import Lead, CallSession, Appointment, Application
+from app.models.models import Lead, CallSession, Appointment, Application, Project
 from app.schemas.schemas import LeadOut, LeadCreate, LeadUpdate, LeadTimelineOut, LeadTimelineEvent
 
 router = APIRouter()
@@ -428,9 +428,16 @@ async def _trigger_voice_service_call(
     concept = (agent_cfg.system_instructions if agent_cfg else "") or ""
     company_name = org.name if org else None
     resolved_lang = chosen_lang or (agent_cfg.language if agent_cfg else "te-IN")
-    # Voice InstantCallSchema: project_name max 255 — never send the full enquiry essay here.
+    # Voice InstantCallSchema: project_name max 255 — prefer actual project name, fallback to city/industry
+    project = (
+        db.query(Project)
+        .filter(Project.organization_id == org_id)
+        .order_by(Project.created_at.desc())
+        .first()
+    )
     short_project = (
-        (payload.city or "").strip()
+        (project.name if project else "").strip()
+        or (payload.city or "").strip()
         or (org.industry if org else "")
         or "Enquiry"
     )[:255]

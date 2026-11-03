@@ -70,7 +70,7 @@ export function validateClientAgentConfig(input: ClientAgentConfig): Required<Cl
   if (/[{}]/.test(agentName + companyName + projectName)) {
     throw new AppError("Names must not contain { or }", 400, "INVALID_AGENT_CONFIG");
   }
-  const voice = (input.voice || "roopa").trim().toLowerCase();
+  const voice = (input.voice || "kavitha_te_conversation").trim().toLowerCase();
   if (!(ALLOWED_VOICES as readonly string[]).includes(voice)) {
     throw new AppError(`voice must be one of: ${ALLOWED_VOICES.join(", ")}`, 400, "INVALID_VOICE");
   }

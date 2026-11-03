@@ -196,20 +196,20 @@ def validate_booking_datetime(
             f"దయచేసి భవిష్యత్తులోని తేదీ మరియు సమయాన్ని సూచించండి.",
         )
 
-    # 4. Reject times outside site visit hours (default 10:00 - 18:00)
+    # 4. Reject times outside booking / appointment hours (default 06:00 - 21:00)
     try:
         start_t = datetime.strptime(visit_hours[0], "%H:%M").time()
         end_t = datetime.strptime(visit_hours[1], "%H:%M").time()
     except Exception:
-        start_t = time(10, 0)
-        end_t = time(18, 0)
+        start_t = time(6, 0)
+        end_t = time(21, 0)
 
     if parsed_t < start_t or parsed_t > end_t:
         return (
             False,
-            f"సైట్ విజిట్ సమయం కేవలం ఉదయం {visit_hours[0]} నుంచి సాయంత్రం {visit_hours[1]} వరకు మాత్రమే అందుబాటులో ఉంటుంది "
+            f"బుకింగ్ సమయం కేవలం ఉదయం {visit_hours[0]} నుంచి రాత్రి {visit_hours[1]} వరకు మాత్రమే అందుబాటులో ఉంటుంది "
             f"(మీరు కోరిన సమయం: {parsed_t.strftime('%H:%M')}). కస్టమర్‌కి ఈ విషయం చెప్పి, "
-            f"ఉదయం {visit_hours[0]} నుంచి సాయంత్రం {visit_hours[1]} మధ్యలో వేరే సమయాన్ని ఎంచుకోమని అడగండి.",
+            f"ఉదయం {visit_hours[0]} నుంచి రాత్రి {visit_hours[1]} మధ్యలో వేరే సమయాన్ని ఎంచుకోమని అడగండి.",
         )
 
     return True, None
@@ -503,7 +503,7 @@ def create_call_tools(
                 },
             )
             return (
-                f"సైట్ విజిట్ బుకింగ్ {date} {time_display}కి అప్‌డేట్ చేయబడింది. ఈ కొత్త సమయాన్ని కస్టమర్‌కి ఒక్క వాక్యంలో స్పష్టంగా చెప్పి ధృవీకరించండి."
+                f"బుకింగ్ {date} {time_display}కి అప్‌డేట్ చేయబడింది. ఈ కొత్త సమయాన్ని కస్టమర్‌కి ఒక్క వాక్యంలో స్పష్టంగా చెప్పి ధృవీకరించండి."
             )
 
         # 3. New booking
@@ -522,24 +522,33 @@ def create_call_tools(
             },
         )
         location_on_whatsapp = "location" in ctx.whatsapp_items_requested
+        details_on_whatsapp = bool(ctx.whatsapp_items_requested.intersection({"details", "packages", "package_details"}))
         if not ctx.is_telugu():
-            return (
-                f"Site visit booked for {date} {time_display}. "
-                + say_in_call_language(
-                    f"Done, your site visit is confirmed for {date} at {time_display}. "
-                    + get_site_visit_confirmation_line(location_on_whatsapp, telugu=False)
-                )
-                + " If this booking is not a site visit (a doctor appointment, a demo class, a sample "
-                "collection), say that instead and leave out the location sentence. Do not end the call yet."
+            confirmation_text = (
+                "We will send the package details to your WhatsApp."
+                if details_on_whatsapp
+                else get_site_visit_confirmation_line(location_on_whatsapp, telugu=False)
             )
-        confirmation_line = get_site_visit_confirmation_line(location_on_whatsapp)
+            return (
+                f"Booking confirmed for {date} {time_display}. "
+                + say_in_call_language(
+                    f"Done, your booking is confirmed for {date} at {time_display}. "
+                    + confirmation_text
+                )
+                + " Do not end the call yet."
+            )
+        if location_on_whatsapp:
+            confirmation_line = "లొకేషన్ వివరాలు మీ వాట్సాప్‌కి పంపుతాము."
+        elif details_on_whatsapp:
+            confirmation_line = "ప్యాకేజీ వివరాలు మీ వాట్సాప్‌కి పంపుతాము."
+        else:
+            confirmation_line = get_site_visit_confirmation_line(False)
         return (
-            f"సైట్ విజిట్ {date} {time_display}కి విజయవంతంగా బుక్ చేయబడింది. "
+            f"బుకింగ్ {date} {time_display}కి విజయవంతంగా బుక్ చేయబడింది. "
             f"మీరు ఇప్పుడు తప్పనిసరిగా కస్టమర్‌కి ఒక్క వాక్యంలో ఈ సమయాన్ని ధృవీకరించాలి: "
-            f"'సరే అండి, మీ సైట్ విజిట్ కన్ఫర్మ్ చేశాము. {confirmation_line}' "
-            f"(ఇది సైట్ విజిట్ కాకుండా డాక్టర్ అపాయింట్‌మెంట్, డెమో క్లాస్ లేదా శాంపిల్ కలెక్షన్ అయితే ఆ మాటే వాడండి, "
-            f"లొకేషన్ వాక్యం వదిలేయండి.) "
-            f"వెంటనే కాల్ ముగించవద్దు."
+            f"'సరే అండి, మీ బుకింగ్ కన్ఫర్మ్ చేశాము. {confirmation_line}' "
+            f"(ఇది డాక్టర్ అపాయింట్‌మెంట్ లేదా శాంపిల్ కలెక్షన్ అయితే 'అపాయింట్‌మెంట్ కన్ఫర్మ్ చేశాము' అని చెప్పండి; "
+            f"రియల్ ఎస్టేట్ కాకపోతే 'సైట్ విజిట్' అని అనవద్దు). వెంటనే కాల్ ముగించవద్దు."
         )
 
     @function_tool
@@ -589,15 +598,39 @@ def create_call_tools(
                 "requested_for": iso_cb,
             },
         )
+        now = ctx.now_fn()
+        # Natural spoken date and time representation for confirmation
+        if cb_dt.date() == now.date():
+            spoken_date = "ఈరోజు"
+            spoken_date_en = "today"
+        elif cb_dt.date() == (now.date() + timedelta(days=1)):
+            spoken_date = "రేపు"
+            spoken_date_en = "tomorrow"
+        elif cb_dt.date() == (now.date() + timedelta(days=2)):
+            spoken_date = "ఎల్లుండి"
+            spoken_date_en = "the day after tomorrow"
+        else:
+            spoken_date = f"{cb_dt.strftime('%B')} {cb_dt.day}న"
+            spoken_date_en = f"on {cb_dt.strftime('%B %d')}"
+
+        hour = cb_dt.hour
+        minute = cb_dt.minute
+        period = "ఉదయం" if hour < 12 else ("మధ్యాహ్నం" if hour < 16 else ("సాయంత్రం" if hour < 20 else "రాత్రి"))
+        disp_hour = hour if hour <= 12 else (hour - 12)
+        if disp_hour == 0:
+            disp_hour = 12
+        time_part = f"{disp_hour}" if minute == 0 else f"{disp_hour}:{minute:02d}"
+        spoken_time = f"{period} {time_part}"
+
         if not ctx.is_telugu():
             return (
                 "Callback time noted. "
-                + say_in_call_language(f"Okay, our sales team will call you on {formatted_date} at {formatted_time}.")
+                + say_in_call_language(f"Okay, our sales team will call you {spoken_date_en} at {formatted_time}.")
                 + " Then say goodbye."
             )
         return (
-            f"కాల్ బ్యాక్ సమయం నోట్ చేయబడింది. కస్టమర్‌కి ఒక్క వాక్యంలో "
-            f"'సరే అండి, {formatted_date} {formatted_time} గంటలకి మా సేల్స్ టీమ్ మీకు కాల్ చేస్తుంది.' "
+            f"కాల్ బ్యాక్ సమయం నోట్ చేయబడింది ({formatted_date} {formatted_time}). కస్టమర్‌కి ఒక్క వాక్యంలో "
+            f"'సరే అండి, {spoken_date} {spoken_time} గంటలకి మా సేల్స్ టీమ్ మీకు కాల్ చేస్తుంది.' "
             f"అని చెప్పి వీడ్కోలు పలకండి."
         )
 
@@ -746,13 +779,13 @@ def create_call_tools(
 
     @function_tool
     async def send_on_whatsapp(item: str) -> str:
-        """Send brochure or project location to caller on WhatsApp after the call finishes.
+        """Send package details, brochure, or location to caller on WhatsApp after the call finishes.
 
         Args:
-            item: What to send on WhatsApp: 'brochure' or 'location'.
+            item: What to send on WhatsApp: 'details', 'packages', 'brochure', or 'location'.
         """
         clean_item = (item or "").strip().lower()
-        if clean_item not in ("brochure", "location"):
+        if clean_item not in ("brochure", "location", "details", "packages", "package_details"):
             logger.warning("[Tool: send_on_whatsapp] Invalid item: %s", item)
             return "Invalid item. Please specify 'brochure' or 'location'."
 
@@ -765,14 +798,19 @@ def create_call_tools(
             {"item": clean_item},
         )
         if not ctx.is_telugu():
-            what = "the brochure" if clean_item == "brochure" else "the location details"
+            what = "the package details" if clean_item in ("details", "packages", "package_details") else ("the brochure" if clean_item == "brochure" else "the location details")
             return f"WhatsApp request for {clean_item} noted. " + say_in_call_language(
                 f"Sure, we will send {what} to your WhatsApp right after this call."
             )
-        if clean_item == "brochure":
+        if clean_item in ("details", "packages", "package_details"):
+            return (
+                "ప్యాకేజీ వివరాలు వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. "
+                "కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే ప్యాకేజీ వివరాలు మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి."
+            )
+        elif clean_item == "brochure":
             return (
                 "బ్రోచర్ వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. "
-                "కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే బ్రోచర్ మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి."
+                "కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే వివరాలు మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి. (వైద్య ప్రాజెక్ట్ అయితే బ్రోచర్ అనకుండా ప్యాకేజీ వివరాలు అని చెప్పండి)."
             )
         else:
             return (

@@ -9,6 +9,7 @@ Also provides streaming sentence/clause chunking for smooth Bulbul v3 speech syn
 import logging
 import os
 import re
+import unicodedata
 from collections.abc import AsyncIterable
 from contextvars import ContextVar
 from typing import Dict, List, Optional, Tuple
@@ -88,6 +89,9 @@ REAL_ESTATE_DICTIONARY: List[Tuple[str, str]] = [
     ("booking amount", "బుకింగ్ మొత్తం"),
     ("indoor games", "ఇండోర్ గేమ్స్"),
     # Single words
+    ("devdoes", "డెవ్ డస్"),
+    ("dev does", "డెవ్ డస్"),
+    ("dev-does", "డెవ్ డస్"),
     ("confirm", "కన్ఫర్మ్"),
     ("confirmed", "కన్ఫర్మ్"),
     ("confirmation", "కన్ఫర్మేషన్"),
@@ -194,6 +198,131 @@ REAL_ESTATE_DICTIONARY: List[Tuple[str, str]] = [
     ("advance", "అడ్వాన్స్"),
 ]
 
+# English medical, healthcare & diagnostics words to Telugu phonetic script
+MEDICAL_DICTIONARY: List[Tuple[str, str]] = [
+    # Multi-word phrases first
+    ("master health checkup", "మాస్టర్ హెల్త్ చెకప్"),
+    ("master checkup", "మాస్టర్ చెకప్"),
+    ("health checkup", "హెల్త్ చెకప్"),
+    ("senior citizen package", "సీనియర్ సిటిజన్ ప్యాకేజ్"),
+    ("senior citizen", "సీనియర్ సిటిజన్"),
+    ("preventive health", "ప్రివెంటివ్ హెల్త్"),
+    ("blood test", "బ్లడ్ టెస్ట్"),
+    ("blood tests", "బ్లడ్ టెస్టులు"),
+    ("blood sugar", "బ్లడ్ షుగర్"),
+    ("fasting blood sugar", "ఫాస్టింగ్ బ్లడ్ షుగర్"),
+    ("fasting sugar", "ఫాస్టింగ్ షుగర్"),
+    ("urine test", "యూరిన్ టెస్ట్"),
+    ("urine examination", "యూరిన్ ఎగ్జామినేషన్"),
+    ("complete blood picture", "కంప్లీట్ బ్లడ్ పిక్చర్"),
+    ("lipid profile", "లిపిడ్ ప్రొఫైల్"),
+    ("thyroid profile", "థైరాయిడ్ ప్రొఫైల్"),
+    ("liver function test", "లివర్ ఫంక్షన్ టెస్ట్"),
+    ("kidney function test", "కిడ్నీ ఫంక్షన్ టెస్ట్"),
+    ("home sample collection", "హోమ్ శాంపిల్ కలెక్షన్"),
+    ("home blood collection", "హోమ్ బ్లడ్ కలెక్షన్"),
+    ("home collection", "హోమ్ కలెక్షన్"),
+    ("sample collection", "శాంపిల్ కలెక్షన్"),
+    ("doctor consultation", "డాక్టర్ కన్సల్టేషన్"),
+    ("doctor consultations", "డాక్టర్ కన్సల్టేషన్స్"),
+    ("doctor appointments", "డాక్టర్ అపాయింట్‌మెంట్స్"),
+    ("doctor appointment", "డాక్టర్ అపాయింట్‌మెంట్"),
+    ("general physician", "జనరల్ ఫిజిషియన్"),
+    ("tele consultation", "టెలికన్సల్టేషన్"),
+    ("teleconsultation", "టెలికన్సల్టేషన్"),
+    ("digital reports", "డిజిటల్ రిపోర్ట్స్"),
+    ("lab reports", "ల్యాబ్ రిపోర్ట్స్"),
+    ("lab report", "ల్యాబ్ రిపోర్ట్"),
+    ("medical emergency", "మెడికల్ ఎమర్జెన్సీ"),
+    ("emergency room", "ఎమర్జెన్సీ రూమ్"),
+    ("super specialty", "సూపర్ స్పెషాలిటీ"),
+    ("health care", "హెల్త్‌కేర్"),
+    ("healthcare", "హెల్త్‌కేర్"),
+    ("diagnostics", "డయాగ్నోస్టిక్స్"),
+    ("diagnostic", "డయాగ్నోస్టిక్"),
+    ("medicare", "మెడికేర్"),
+    ("lab technician", "ల్యాబ్ టెక్నీషియన్"),
+    ("senior doctor", "సీనియర్ డాక్టర్"),
+    ("free senior", "ఉచిత సీనియర్"),
+    ("final price", "ఫైనల్ ప్రైస్"),
+    ("final", "ఫైనల్"),
+    ("discount", "డిస్కౌంట్"),
+    ("schedule", "షెడ్యూల్"),
+    ("scheduled", "షెడ్యూల్"),
+    ("technician", "టెక్నీషియన్"),
+    ("free", "ఉచిత"),
+    ("maya", "మాయ"),
+    ("time", "టైమ్"),
+    ("date", "డేట్"),
+    ("vitamin d3", "విటమిన్ డి త్రీ"),
+    ("vitamin b12", "విటమిన్ బి ట్వెల్వ్"),
+    ("vitamin d", "విటమిన్ డి"),
+    ("vitamin b", "విటమిన్ బి"),
+    ("ct scan", "సిటి స్కాన్"),
+    ("ct-scan", "సిటి స్కాన్"),
+    ("hba1c", "హెచ్‌బిఎ1సి"),
+    ("hb a1c", "హెచ్‌బి ఎ1సి"),
+    ("nabl certified", "ఎన్ఎబిఎల్ సర్టిఫైడ్"),
+    ("nabl", "ఎన్ఎబిఎల్"),
+    ("ecg", "ఈసిజి"),
+    ("mri", "ఎంఆర్ఐ"),
+    ("opd", "ఓపిడి"),
+    ("icu", "ఐసియు"),
+    ("cbp", "సిబిపి"),
+    ("lft", "ఎల్ఎఫ్టి"),
+    ("kft", "కెఎఫ్టి"),
+    ("tsh", "టిఎస్హెచ్"),
+    ("bp", "బిపి"),
+    ("er", "ఈఆర్"),
+    # Single medical terms
+    ("checkups", "చెకప్స్"),
+    ("checkup", "చెకప్"),
+    ("packages", "ప్యాకేజీలు"),
+    ("package", "ప్యాకేజ్"),
+    ("doctors", "డాక్టర్లు"),
+    ("doctor", "డాక్టర్"),
+    ("physicians", "ఫిజిషియన్లు"),
+    ("physician", "ఫిజిషియన్"),
+    ("cardiologist", "కార్డియాలజిస్ట్"),
+    ("orthopedic", "ఆర్థోపెడిక్"),
+    ("gynecologist", "గైనకాలజిస్ట్"),
+    ("pediatrician", "పీడియాట్రిషియన్"),
+    ("specialist", "స్పెషలిస్ట్"),
+    ("specialists", "స్పెషలిస్ట్లు"),
+    ("phlebotomist", "ఫ్లెబోటమిస్ట్"),
+    ("hospital", "హాస్పిటల్"),
+    ("hospitals", "హాస్పిటల్స్"),
+    ("clinic", "క్లినిక్"),
+    ("clinics", "క్లినిక్స్"),
+    ("appointment", "అపాయింట్‌మెంట్"),
+    ("appointments", "అపాయింట్‌మెంట్స్"),
+    ("consultation", "కన్సల్టేషన్"),
+    ("consultations", "కన్సల్టేషన్స్"),
+    ("sugar", "షుగర్"),
+    ("fasting", "ఫాస్టింగ్"),
+    ("cholesterol", "కొలెస్ట్రాల్"),
+    ("thyroid", "థైరాయిడ్"),
+    ("diabetic", "డయాబెటిక్"),
+    ("diabetes", "డయాబెటిస్"),
+    ("cardiac", "కార్డియాక్"),
+    ("vitamin", "విటమిన్"),
+    ("vitamins", "విటమిన్లు"),
+    ("sample", "శాంపిల్"),
+    ("samples", "శాంపిల్స్"),
+    ("blood", "బ్లడ్"),
+    ("urine", "యూరిన్"),
+    ("tests", "టెస్టులు"),
+    ("test", "టెస్ట్"),
+    ("reports", "రిపోర్ట్స్"),
+    ("report", "రిపోర్ట్"),
+    ("patient", "పేషెంట్"),
+    ("patients", "పేషెంట్లు"),
+    ("prescription", "ప్రిస్క్రిప్షన్"),
+    ("emergency", "ఎమర్జెన్సీ"),
+    ("ambulance", "అంబులెన్స్"),
+    ("wellness", "వెల్‌నెస్"),
+]
+
 
 def number_to_telugu(n: int) -> str:
     """Converts a non-negative integer into spoken Telugu words."""
@@ -282,12 +411,17 @@ def normalize_bhk(text: str) -> str:
         return f"{base}{suffix}"
 
     pattern = re.compile(
-        r"(?<![A-Za-z0-9\u0C00-\u0C7F])(1\.5|2\.5|3\.5|4\.5|1|2|3|4|5|one|two|three|four|five|మూడు|రెండు|ఒకటి|ఒక|నాలుగు|ఐదు)\s*[-]?\s*(?:bhk|బీహెచ్కే)(కి|కు|లో|ల|లు|లకి|లతో|లని|లలో)?(?![A-Za-z0-9\u0C00-\u0C7F])",
+        r"(?<![A-Za-z0-9\u0C00-\u0C7F])(1\.5|2\.5|3\.5|4\.5|1|2|3|4|5|one|two|three|four|five|మూడు|రెండు|ఒకటి|ఒక|నాలుగు|ఐదు)\s*[-]?\s*(?:bhk|బీహెచ్కే|బిహెచ్కే|బీహెచ్\u200cకే|బిహెచ్\u200cకే)(కి|కు|లో|ల|లు|లకి|లతో|లని|లలో)?(?![A-Za-z0-9\u0C00-\u0C7F])",
         re.IGNORECASE | re.UNICODE,
     )
     res = pattern.sub(_replace_bhk, text)
-    # Standalone BHK with optional suffix
-    res = re.sub(r"(?<![A-Za-z0-9\u0C00-\u0C7F])bhk(కి|కు|లో|ల|లు|లకి|లతో|లని|లలో)?(?![A-Za-z0-9\u0C00-\u0C7F])", r"బీహెచ్కే\1", res, flags=re.IGNORECASE)
+    # Standalone BHK with optional suffix (including spelling variations)
+    res = re.sub(
+        r"(?<![A-Za-z0-9\u0C00-\u0C7F])(?:bhk|బిహెచ్కే|బిహెచ్\u200cకే|బీహెచ్\u200cకే)(కి|కు|లో|ల|లు|లకి|లతో|లని|లలో)?(?![A-Za-z0-9\u0C00-\u0C7F])",
+        r"బీహెచ్కే\1",
+        res,
+        flags=re.IGNORECASE,
+    )
     return res
 
 
@@ -304,6 +438,31 @@ def normalize_real_estate_abbreviations(text: str) -> str:
         (r"\bCCTV\b", "సీసీటీవీ"),
     ]
     for pattern, tel in abbreviations:
+        text = re.sub(pattern, tel, text, flags=re.IGNORECASE)
+    return text
+
+
+def normalize_medical_terms(text: str) -> str:
+    """Normalizes medical abbreviations, tests, and clinical terms into spoken Telugu phonetic script."""
+    medical_abbrs = [
+        (r"\bE\.?C\.?G\.?\b", "ఈసిజి"),
+        (r"\bM\.?R\.?I\.?\b", "ఎంఆర్ఐ"),
+        (r"\bC\.?T\.?\s*(?:Scan|స్కాన్|స్కానింగ్)?\b", "సిటి స్కాన్"),
+        (r"\bC\.?B\.?P\.?\b", "సిబిపి"),
+        (r"\bL\.?F\.?T\.?\b", "ఎల్ఎఫ్టి"),
+        (r"\bK\.?F\.?T\.?\b", "కెఎఫ్టి"),
+        (r"\bO\.?P\.?D\.?\b", "ఓపిడి"),
+        (r"\bB\.?P\.?\b", "బిపి"),
+        (r"\bT\.?S\.?H\.?\b", "టిఎస్హెచ్"),
+        (r"\bN\.?A\.?B\.?L\.?\b", "ఎన్ఎబిఎల్"),
+        (r"\bI\.?C\.?U\.?\b", "ఐసియు"),
+        (r"\bE\.?R\.?\b", "ఈఆర్"),
+        (r"\bHb\s*A1c\b", "హెచ్‌బిఎ1సి"),
+        (r"\bHBA1C\b", "హెచ్‌బిఎ1సి"),
+        (r"\bVitamin\s*D\s*3\b", "విటమిన్ డి త్రీ"),
+        (r"\bVitamin\s*B\s*12\b", "విటమిన్ బి ట్వెల్వ్"),
+    ]
+    for pattern, tel in medical_abbrs:
         text = re.sub(pattern, tel, text, flags=re.IGNORECASE)
     return text
 
@@ -350,7 +509,7 @@ def normalize_times(text: str) -> str:
 
         period_prefix = f"{preceding_period} " if preceding_period else f"{period} "
         h_word = time_word_map.get(hour, number_to_telugu(hour))
-        suffix = "గంటల" if connector else ("గంటలకి" if has_ki else "గంటలకి")
+        suffix = "గంటల" if connector else "గంటలకు"
 
         if minute == 0:
             res = f"{h_word} {suffix}"
@@ -364,7 +523,7 @@ def normalize_times(text: str) -> str:
             res = f"పావు తక్కువ {next_h_word} {suffix}"
         else:
             m_word = number_to_telugu(minute)
-            res = f"{h_word} గంటల {m_word} నిమిషాలకి"
+            res = f"{h_word} గంటల {m_word} నిమిషాలకు"
 
         out = f"{period_prefix}{res}".strip()
         if connector:
@@ -384,7 +543,7 @@ def normalize_times(text: str) -> str:
         has_ki = bool(m.group(3))
         connector = m.group(4)
         h_word = time_word_map.get(hour, number_to_telugu(hour))
-        suffix = "గంటల" if connector else ("గంటలకి" if has_ki else "గంటలకి")
+        suffix = "గంటల" if connector else "గంటలకు"
         out = f"{period} {h_word} {suffix}".strip()
         if connector:
             out = f"{out} {connector}"
@@ -428,7 +587,7 @@ def normalize_times(text: str) -> str:
 
         period_prefix = f"{preceding_period} " if preceding_period else f"{period} "
         h_word = time_word_map.get(hour_12, number_to_telugu(hour_12))
-        suffix = "గంటల" if connector else ("గంటలకి" if has_ki else "గంటలకి")
+        suffix = "గంటల" if connector else "గంటలకు"
 
         if minute == 0:
             res = f"{h_word} {suffix}"
@@ -442,7 +601,7 @@ def normalize_times(text: str) -> str:
             res = f"పావు తక్కువ {next_h_word} {suffix}"
         else:
             m_word = number_to_telugu(minute)
-            res = f"{h_word} గంటల {m_word} నిమిషాలకి"
+            res = f"{h_word} గంటల {m_word} నిమిషాలకు"
 
         out = f"{period_prefix}{res}".strip()
         if connector:
@@ -563,6 +722,44 @@ _EN_AMOUNT = re.compile(
     re.IGNORECASE,
 )
 
+_EN_NUM_WORDS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+
+_WORDS_REGEX = r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+_SCALE_REGEX = r"(?:hundred|thousand|thousands)"
+_TOKEN = rf"(?:{_WORDS_REGEX}|{_SCALE_REGEX}|and)"
+_EN_PHRASE_PATTERN = re.compile(
+    rf"\b(?:{_WORDS_REGEX}[\s-]+)*(?:{_SCALE_REGEX})(?:[\s-]+{_TOKEN})*\b",
+    re.IGNORECASE,
+)
+
+def parse_english_number_phrase(phrase: str) -> int:
+    tokens = re.split(r"[\s-]+", phrase.lower().strip())
+    while tokens and tokens[-1] == "and":
+        tokens.pop()
+    total = 0
+    current = 0
+    for tok in tokens:
+        if tok == "and":
+            continue
+        if tok in _EN_NUM_WORDS:
+            current += _EN_NUM_WORDS[tok]
+        elif tok == "hundred":
+            current = (current if current != 0 else 1) * 100
+        elif tok in ("thousand", "thousands"):
+            current = (current if current != 0 else 1) * 1000
+            total += current
+            current = 0
+        else:
+            return -1
+    return total + current
+
 
 TELUGU_MONTHS = {
     1: "జనవరి", 2: "ఫిబ్రవరి", 3: "మార్చి", 4: "ఏప్రిల్", 5: "మే", 6: "జూన్", 7: "జూలై", 8: "ఆగస్టు",
@@ -572,6 +769,14 @@ _ISO_DATE = re.compile(r"\b(20\d\d)-(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])\b")
 
 
 def english_amounts_to_digits(text: str) -> str:
+    # First convert compound phrases with hundred/thousand (e.g. "nine hundred and ninety nine" -> 999)
+    def _sub_phrase(m: re.Match) -> str:
+        val = parse_english_number_phrase(m.group(0))
+        return str(val) if val != -1 else m.group(0)
+
+    text = _EN_PHRASE_PATTERN.sub(_sub_phrase, text)
+
+    # Next convert "twenty five thousand" or "seven lakhs"
     def _sub(m: re.Match) -> str:
         n = _EN_TENS[m.group(1).lower()] + _EN_ONES[m.group(2).lower()] if m.group(1) and m.group(2) else (
             _EN_TENS[m.group(1).lower()] if m.group(1) else _EN_ONES[m.group(3).lower()]
@@ -579,6 +784,33 @@ def english_amounts_to_digits(text: str) -> str:
         return f"{n} {m.group(4)}"
 
     return _EN_AMOUNT.sub(_sub, text)
+
+
+_TELUGU_DIGIT_MAP = {
+    "ఒకటి": 1, "ఒక": 1, "రెండు": 2, "మూడు": 3, "నాలుగు": 4,
+    "ఐదు": 5, "ఆరు": 6, "ఏడు": 7, "ఎనిమిది": 8, "తొమ్మిది": 9, "పది": 10,
+}
+
+
+def normalize_hybrid_telugu_amounts(text: str) -> str:
+    """Fixes hybrid Telugu number outputs from LLMs, such as:
+    - 'ఒకటి వేలు 999' -> '1999'
+    - 'నాలుగు వేలు 500' -> '4500'
+    - 'ఒకటి వేలు' -> 'వెయ్యి'
+    """
+    def _comb(m: re.Match) -> str:
+        word = m.group(1)
+        rem = int(m.group(2))
+        multiplier = _TELUGU_DIGIT_MAP.get(word, 1)
+        return str(multiplier * 1000 + rem)
+
+    text = re.sub(
+        r"(?<![\u0C00-\u0C7F])(ఒకటి|ఒక|రెండు|మూడు|నాలుగు|ఐదు|ఆరు|ఏడు|ఎనిమిది|తొమ్మిది)\s+(?:వేలు|వేల)\s*(\d{1,3})(?![\u0C00-\u0C7F])",
+        _comb,
+        text,
+    )
+    text = re.sub(r"(?<![\u0C00-\u0C7F])ఒకటి\s+(?:వేలు|వేల)(?![\u0C00-\u0C7F])", "వెయ్యి", text)
+    return text
 
 
 # An English unit left after a Telugu number word ("ఏడు lakhs", "యాభై thousand", "రెండు crores") becomes Telugu,
@@ -701,10 +933,10 @@ def normalize_measurements_and_percentages(text: str) -> str:
         val = int(raw_val)
         return f"{number_to_telugu(val)} {suffix_str}"
 
-    text = re.sub(r"\b(\d+(?:\.\d+)?)\s*(?:km|kms|kilometers?|కి\.?\s*మీ\.?)\s*(కి|కు)?\b", _replace_km, text, flags=re.IGNORECASE)
-    # Standalone కి.మీ.కి -> కిలోమీటర్లకి, కి.మీ. -> కిలోమీటర్లు
-    text = re.sub(r"కి\.?\s*మీ\.?\s*(?:కి|కు)\b", "కిలోమీటర్లకి", text)
-    text = re.sub(r"కి\.?\s*మీ\.?(?![\u0C00-\u0C7F])", "కిలోమీటర్లు", text)
+    text = re.sub(r"\b(\d+(?:\.\d+)?)\s*(?:km|kms|kilometers?|కి\.మీ\.)(?:\s*(కి|కు))?(?!\w)", _replace_km, text, flags=re.IGNORECASE)
+    # Standalone కి.మీ.కి -> కిలోమీటర్లకి, కి.మీ. -> కిలోమీటర్లు (require dots to avoid corrupting Telugu words ending in కి followed by pronoun మీ)
+    text = re.sub(r"(?<![\u0C00-\u0C7F])కి\.మీ\.\s*(?:కి|కు)\b", "కిలోమీటర్లకి", text)
+    text = re.sub(r"(?<![\u0C00-\u0C7F])కి\.మీ\.(?![\u0C00-\u0C7F])", "కిలోమీటర్లు", text)
 
     # Minutes: 10 mins, 20 minutes, 10 mins ki -> పది నిమిషాలకి
     def _replace_mins(m: re.Match) -> str:
@@ -764,9 +996,9 @@ def normalize_measurements_and_percentages(text: str) -> str:
 
 
 def normalize_dictionary_words(text: str) -> str:
-    """Replaces English real-estate terms, and this call's company / agent / project names, with Telugu script."""
+    """Replaces English real-estate and medical terms, and this call's company / agent / project names, with Telugu script."""
     names = _CALL_NAMES.get() or {}
-    for eng, tel in [*sorted(names.items(), key=lambda kv: -len(kv[0])), *REAL_ESTATE_DICTIONARY]:
+    for eng, tel in [*sorted(names.items(), key=lambda kv: -len(kv[0])), *MEDICAL_DICTIONARY, *REAL_ESTATE_DICTIONARY]:
         # Bounded by Latin letters/digits only, so "Vijayawadaలో" (a Telugu suffix glued on) matches too.
         pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(eng)}(?![A-Za-z0-9])", re.IGNORECASE)
         text = pattern.sub(tel, text)
@@ -895,6 +1127,9 @@ def normalize_text(text: str) -> str:
     # 1b. Normalize common real estate acronyms and abbreviations (ORR, HMDA, RERA, SBI, etc.)
     normalized = normalize_real_estate_abbreviations(normalized)
 
+    # 1c. Normalize medical acronyms and clinical terms (ECG, MRI, CT scan, BP, CBP, LFT, KFT, OPD, etc.)
+    normalized = normalize_medical_terms(normalized)
+
     # 2. Normalize times (4 PM, 11 AM, 4:30 PM)
     normalized = normalize_times(normalized)
 
@@ -904,6 +1139,7 @@ def normalize_text(text: str) -> str:
     # 3. Normalize prices (lakhs, crores, currency), English number words first. A range "85-95 lakhs" is said
     # "85 నుంచి 95" (a dash between numbers is read badly); dates like 2026-10-02 are left alone.
     normalized = english_amounts_to_digits(normalized)
+    normalized = normalize_hybrid_telugu_amounts(normalized)
     normalized = re.sub(r"(?<![\d-])(\d{1,4}(?:\.\d+)?)\s*[-–]\s*(\d{1,4}(?:\.\d+)?)(?![\d-])", r"\1 నుంచి \2", normalized)
     normalized = normalize_prices(normalized)
     # "వన్ కోటి" (the LLM echoing "1 crore") is said "ఒక కోటి"
@@ -920,6 +1156,7 @@ def normalize_text(text: str) -> str:
 
     # 7. Convert any remaining plain numbers
     normalized = normalize_plain_numbers(normalized)
+    normalized = normalize_amount_units(normalized)
 
     # Clean up double spaces
     normalized = re.sub(r"\s+", " ", normalized).strip()
@@ -937,6 +1174,26 @@ def normalize_text(text: str) -> str:
 normalize_telugu_speech = normalize_text
 
 
+TELUGU_COMBINING_MARKS = {
+    chr(cp)
+    for cp in range(0x0C00, 0x0C80)
+    if unicodedata.category(chr(cp)) in ("Mn", "Mc", "Me") or chr(cp) == "\u0C4D"
+}
+
+
+def _safe_split_boundary(buffer: str, idx: int) -> int:
+    """Ensures split index does not cut across a Telugu vowel mark, virama, or conjunct."""
+    # Advance past any combining marks following idx
+    while idx < len(buffer) and buffer[idx] in TELUGU_COMBINING_MARKS:
+        idx += 1
+    # If the character immediately before was a virama, advance past the next consonant/vowel
+    while idx < len(buffer) and buffer[idx - 1] == "\u0C4D":
+        idx += 1
+        while idx < len(buffer) and buffer[idx] in TELUGU_COMBINING_MARKS:
+            idx += 1
+    return idx
+
+
 def _sentence_end(buffer: str) -> int:
     """Index of the first sentence end, or -1. The point of a decimal ("1.2") is not one, and "1." at the very end
     of the buffer waits for the next characters (it may become "1.2")."""
@@ -948,12 +1205,24 @@ def _sentence_end(buffer: str) -> int:
     return -1
 
 
+def _clean_tts_chunk(text: str) -> str:
+    """Pre-TTS safety cleanup.
+
+    Replaces 'గంటలకి' with 'గంటలకు' to prevent Sarvam normalizer misinterpreting 'కి'
+    after a time/hour number as the abbreviation 'కి.మీ.' ('కిలోమీటర్లు').
+    """
+    if not text:
+        return ""
+    return re.sub(r"గంటలకి", "గంటలకు", text)
+
+
 async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable[str]:
     """Buffers streaming token fragments into complete clauses/sentences before sending to TTS.
 
     Ensures opening acknowledgements and complete sentences are sent to TTS immediately
     the moment their punctuation arrives, preventing merging into subsequent long sentences.
-    Applies pure Telugu script normalization to all emitted chunks.
+    Applies pure Telugu script normalization to all emitted chunks while strictly preserving
+    Telugu multi-byte grapheme clusters and combining vowel signs.
     """
     buffer = ""
     emitted_any = False
@@ -966,39 +1235,43 @@ async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable
 
         # Immediately split and yield complete sentences as their own chunks
         while (earliest_idx := _sentence_end(buffer)) >= 0:
-            sentence = buffer[: earliest_idx + 1]
-            buffer = buffer[earliest_idx + 1 :]
+            split_idx = _safe_split_boundary(buffer, earliest_idx + 1)
+            sentence = buffer[:split_idx]
+            buffer = buffer[split_idx:]
 
             normalized = normalize_text(sentence)
             if normalized:
                 emitted_any = True
-                yield normalized
+                yield _clean_tts_chunk(normalized)
 
         # If buffer is long enough and ends at a clause boundary (the reply's first phrase from 8 chars, so the agent
         # starts speaking sooner; later phrases from 35)
         if len(buffer) >= (8 if not emitted_any else 35) and any(buffer.rstrip().endswith(p) for p in clause_endings):
-            normalized = normalize_text(buffer)
-            if normalized:
-                emitted_any = True
-                yield normalized
-            buffer = ""
-            continue
+            # Ensure not ending on a virama or trailing combining mark
+            if not buffer or (buffer[-1] not in TELUGU_COMBINING_MARKS and buffer[-1] != "\u0C4D"):
+                normalized = normalize_text(buffer)
+                if normalized:
+                    emitted_any = True
+                    yield _clean_tts_chunk(normalized)
+                buffer = ""
+                continue
 
         # If buffer gets very long (>= 75 chars) without punctuation, split at last word boundary
         if len(buffer) >= 75 and " " in buffer:
             last_space = buffer.rfind(" ")
-            clause = buffer[:last_space]
-            buffer = buffer[last_space + 1 :]
+            split_idx = _safe_split_boundary(buffer, last_space)
+            clause = buffer[:split_idx]
+            buffer = buffer[split_idx:].lstrip()
             normalized = normalize_text(clause)
             if normalized:
                 emitted_any = True
-                yield normalized
+                yield _clean_tts_chunk(normalized)
 
     # Flush any remaining buffer when stream finishes
     if buffer.strip():
         normalized = normalize_text(buffer)
         if normalized:
-            yield normalized
+            yield _clean_tts_chunk(normalized)
 
 
 # Fixed list of loanwords for Latin script voice conversion experiment:

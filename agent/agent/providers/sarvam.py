@@ -51,8 +51,8 @@ class SarvamSTTProvider(STTProvider):
         self.api_key = api_key or os.environ.get("SARVAM_API_KEY")
 
     def create_stt(self, language: Optional[str] = None, sample_rate: int = 16000) -> stt.STT:
-        vad_min_silence_ms = int(os.environ.get("STT_VAD_MIN_SILENCE_MS", "250"))
-        vad_min_speech_ms = int(os.environ.get("STT_VAD_MIN_SPEECH_MS", "100"))
+        vad_min_silence_ms = int(os.environ.get("STT_VAD_MIN_SILENCE_MS", "500"))
+        vad_min_speech_ms = int(os.environ.get("STT_VAD_MIN_SPEECH_MS", "150"))
         # Sarvam Saaras realtime streaming STT strictly requires sample_rate to be 8000 or 16000
         stt_sample_rate = sample_rate if sample_rate in (8000, 16000) else (8000 if sample_rate == 8000 else 16000)
         env_lang = os.environ.get("STT_LANGUAGE")
@@ -119,8 +119,8 @@ class SarvamLLMProvider(LLMProvider):
                 f"Configured LLM_MODEL '{env_model}' is not in allowed models list: {sorted(ALLOWED_LLM_MODELS)}"
             )
 
-        timeout_ms = float(os.environ.get("LLM_TIMEOUT_MS", "2500"))
-        max_tokens = int(os.environ.get("LLM_MAX_COMPLETION_TOKENS", "150"))
+        timeout_ms = float(os.environ.get("LLM_TIMEOUT_MS", "4000"))
+        max_tokens = int(os.environ.get("LLM_MAX_COMPLETION_TOKENS", "250"))
 
         logger.info(
             "[Sarvam LLM] Initializing LLM (model=%s, base_url=%s, timeout_ms=%.0f, max_tokens=%d)",
@@ -148,7 +148,7 @@ class SarvamLLMProvider(LLMProvider):
             raise ValueError(
                 f"Configured LLM_FALLBACK_MODEL '{fallback_model}' is not in allowed models list: {sorted(ALLOWED_LLM_MODELS)}"
             )
-        max_tokens = int(os.environ.get("LLM_MAX_COMPLETION_TOKENS", "150"))
+        max_tokens = int(os.environ.get("LLM_MAX_COMPLETION_TOKENS", "250"))
         logger.info("[Sarvam LLM] Initializing fallback LLM: %s", fallback_model)
         return openai.LLM(
             model=fallback_model,
@@ -166,7 +166,7 @@ class SarvamLLMProvider(LLMProvider):
 # owner's choice by ear: bulbul:v3 kavitha). TTS_VOICE_<LANG> (e.g. TTS_VOICE_HI=ritu_hi_customer_warm)
 # overrides one language; a name with "_" is a v4-flash persona, any other a v3 speaker.
 LANGUAGE_VOICES: dict[str, tuple[str, str]] = {
-    "te-IN": ("bulbul:v3", "kavitha"),
+    "te-IN": ("bulbul:v4-flash", "kavitha_te_conversation"),
     "hi-IN": ("bulbul:v4-flash", "aparna_hi_customer"),
     "kn-IN": ("bulbul:v4-flash", "chaitra_kn_conversation"),
     "ta-IN": ("bulbul:v3", "ishita"),
@@ -232,9 +232,11 @@ def voice_for_language(language: Optional[str], telugu_voice: Optional[str] = No
     if override:
         return (V4_MODEL if "_" in override else "bulbul:v3"), override
     if lang == "te-IN":
-        model = os.environ.get("TTS_MODEL", "bulbul:v3")
         raw = telugu_voice if telugu_voice and telugu_voice not in INVALID_SPEAKER_NAMES else None
-        raw = raw or os.environ.get("TTS_VOICE") or os.environ.get("TTS_VOICE_TE") or LANGUAGE_VOICES["te-IN"][1]
+        raw = raw or os.environ.get("TTS_VOICE_TE") or os.environ.get("TTS_VOICE") or LANGUAGE_VOICES["te-IN"][1]
+        model = os.environ.get("TTS_MODEL", V4_MODEL)
+        if "_" in raw or "v4" in model:
+            model = V4_MODEL
         return model, _fit_telugu_voice(raw, model)
     return LANGUAGE_VOICES[lang]
 
@@ -249,11 +251,30 @@ def get_language_appropriate_speaker(
 
 
 def switch_tts_language(tts_instance: Any, language: str, telugu_voice: Optional[str] = None) -> bool:
-    """In-call language switch: language, model and speaker of a live Sarvam TTS. Returns True when
+    """In-call language switch: language, model and speaker of live Sarvam or Cartesia TTS. Returns True when
     something changed. A model change drops the pooled WebSocket (its URL carries the model)."""
     opts = getattr(tts_instance, "_opts", None)
     if opts is None:
         return False
+
+    # Cartesia TTS handling
+    if getattr(tts_instance, "provider", "") == "Cartesia" or hasattr(tts_instance, "update_options"):
+        try:
+            from agent.providers.cartesia import LANGUAGE_MAP, voice_for_cartesia_language
+        except ImportError:
+            from providers.cartesia import LANGUAGE_MAP, voice_for_cartesia_language
+
+        raw = (language or "te").strip().lower()
+        target_lang = LANGUAGE_MAP.get(raw, raw[:2] if len(raw) >= 2 else "te")
+        target_voice = voice_for_cartesia_language(target_lang, telugu_voice)
+
+        current_lang = getattr(getattr(opts, "language", None), "language", None) or str(getattr(opts, "language", "") or "")
+        current_voice = getattr(opts, "voice", None)
+        if current_lang != target_lang or current_voice != target_voice:
+            tts_instance.update_options(language=target_lang, voice=target_voice)
+            return True
+        return False
+
     lang = normalize_tts_language(language)
     current_model = str(getattr(opts, "model", "") or "")
     if current_model.startswith("bulbul:v3"):

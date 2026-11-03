@@ -7,7 +7,8 @@ own words. This module holds those instructions and the checks that read what th
 
 
 GOODBYE_INSTRUCTION = (
-    "The call is ending now. Say a short, warm goodbye in the language of this call, in one sentence. "
+    "The call is ending now. Say a short, respectful goodbye in the language of this call, in one sentence "
+    "(e.g., 'ధన్యవాదాలు అండి, నమస్తే' in Telugu). Never say 'Have a great day!' or add English cheeriness. "
     "Do not ask anything."
 )
 SILENCE_CHECK_INSTRUCTION = (
@@ -43,8 +44,8 @@ def rejection_prompt(reason: str, language: str) -> str:
 
 # Words that show the agent already said goodbye (then no closing goodbye is asked for)
 FAREWELL_WORDS: tuple[str, ...] = (
-    "ధన్యవాదాలు", "మంచి రోజు", "థాంక్యూ", "బై", "ఉంటానండి", "నమస్కారం",
-    "thank you", "thanks", "bye", "good day",
+    "ధన్యవాదాలు", "మంచి రోజు", "థాంక్యూ", "బై", "ఉంటానండి", "నమస్కారం", "కలుద్దాం", "నమస్తే", "జాగ్రత్త", "శుభదినం",
+    "thank you", "thanks", "bye", "good day", "take care",
     "धन्यवाद", "शुक्रिया", "ಧನ್ಯವಾದ", "நன்றி", "നന്ദി", "ধন্যবাদ", "આભાર", "ਧੰਨਵਾਦ", "ଧନ୍ୟବାଦ",
 )
 
