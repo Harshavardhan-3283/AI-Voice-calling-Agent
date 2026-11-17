@@ -507,6 +507,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       c.tenant_id,
       c.status,
       c.direction,
+      c.source,
       c.provider_call_id,
       c.profile_version_id,
       c.profile_project_id,
@@ -543,8 +544,9 @@ export async function getCallContext(callId: string): Promise<CallContext | null
   // The CRM may send a label ("English", "Telugu (తెలుగు)"); prompts, greetings and the worker need a code.
   row.language_mode = normalizeLanguageCode(row.language_mode);
 
-  // When agent joins, transition queued or ringing call to 'answered'
-  if (row.status === "queued" || row.status === "ringing") {
+  // For browser test calls, when agent joins, transition queued or ringing call to 'answered'.
+  // Telephony calls transition to 'answered' only when the stream actually connects (streamStartService).
+  if (row.source === "browser_test" && (row.status === "queued" || row.status === "ringing")) {
     await query(
       "UPDATE calls SET status = 'answered', answered_at = COALESCE(answered_at, NOW()) WHERE id = $1",
       [callId]
@@ -802,8 +804,15 @@ export async function recordCallAction(
 
   // 2. Update lead status based on the action
   let leadStatus: string | null = "contacted";
-  if (action === "site_visit_booked" || action === "site_visit_updated") {
+  if (
+    action === "site_visit_booked" ||
+    action === "site_visit_updated" ||
+    action === "appointment_booked" ||
+    action === "appointment_updated"
+  ) {
     leadStatus = "converted";
+  } else if (action === "transfer_requested") {
+    leadStatus = "transferred";
   } else if (action === "callback_requested") {
     leadStatus = "callback_requested";
 

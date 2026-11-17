@@ -141,6 +141,21 @@ def test_brochure_requested_sends_brochure_template_with_client_link_and_builder
     assert [m.status for m in _messages(call_id)] == ["SENT"]
 
 
+def test_details_requested_sends_brochure_details_template(sent, scheduled):
+    call_id = _setup()
+    _finish(call_id, {"whatsapp_requests": ["details"]})
+
+    assert scheduled == [call_id]
+    asyncio.run(follow_up.run_voice_call_follow_up(call_id))
+
+    assert len(sent) == 1
+    assert sent[0]["template_name"] == "brochure_tpl"
+    assert sent[0]["customer_name"] == "Ravi"
+    assert sent[0]["organization_name"] == "Vennela Heights"
+    assert sent[0]["link_url"] == "https://example.com/brochure.pdf"
+    assert [m.status for m in _messages(call_id)] == ["SENT"]
+
+
 def test_location_requested_sends_location_template(sent, scheduled):
     call_id = _setup()
     _finish(call_id, {"whatsapp_requests": ["location"]})

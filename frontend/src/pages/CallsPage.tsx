@@ -444,7 +444,17 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                     </span>
               </td>
                   <td className="px-4 py-3 font-medium">
-                    {number ? '—' : call.lead_name || call.lead?.name || '—'}
+                    <div className="flex items-center gap-1.5">
+                      <span>{number ? '—' : call.lead_name || call.lead?.name || '—'}</span>
+                      {call.retry_attempt && call.retry_attempt > 0 ? (
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200"
+                          title={`Attempt #${call.retry_attempt + 1}`}
+                        >
+                          Attempt {call.retry_attempt + 1}
+                        </span>
+                      ) : null}
+                    </div>
                   </td>
                   <td className="px-4 py-3 font-mono font-semibold">
                     {call.lead_phone || call.lead?.phone || '—'}

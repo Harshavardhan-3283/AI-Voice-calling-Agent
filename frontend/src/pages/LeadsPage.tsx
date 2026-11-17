@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Search,
   UserPlus,
@@ -17,12 +17,21 @@ import {
   Info,
   Slash,
   Upload,
+  Download,
+  FileSpreadsheet,
+  Check,
 } from 'lucide-react';
 import { Lead } from '../types';
 import { api } from '../services/api';
 import { CallStatusBadge } from '../components/calls/CallStatusBadge';
 import { requireTrimmed, validatePhoneField, validateEmailField } from '../utils/validation';
 import { SUPPORTED_LANGUAGES, findLanguage } from '../utils/languages';
+import {
+  downloadExcelTemplate,
+  parseExcelOrCsv,
+  phoneDigits,
+  pickField,
+} from '../utils/excel';
 
 interface LeadsPageProps {
   onSelectLead?: (leadId: string) => void;
@@ -53,6 +62,24 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
   const [bulkCsvText, setBulkCsvText] = useState('');
   const [bulkImporting, setBulkImporting] = useState(false);
   const [bulkResult, setBulkResult] = useState<string | null>(null);
+  const [importMode, setImportMode] = useState<'excel' | 'csv'>('excel');
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [parsedRows, setParsedRows] = useState<Array<{
+    name: string;
+    phone: string;
+    email?: string;
+    company?: string;
+    requirement?: string;
+    language?: string;
+    preferred_language?: string;
+  }>>([]);
+  const [parsedStats, setParsedStats] = useState<{
+    totalRows: number;
+    validRows: number;
+    matchedColumns: { name?: string; phone?: string; email?: string; requirement?: string; language?: string };
+    totalColumns: number;
+  } | null>(null);
 
   const leadStatuses = [
     { id: 'ALL', label: 'All Leads' },
@@ -107,28 +134,165 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
     });
   };
 
-  const handleBulkImport = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!bulkCsvText.trim()) return;
-
-    setBulkImporting(true);
+  const processSelectedFile = async (file: File) => {
+    setUploadedFile(file);
     setBulkResult(null);
     try {
-      const lines = bulkCsvText.trim().split('\n');
-      const parsedLeads = lines.map((line, idx) => {
-        const parts = line.split(',').map((p) => p.trim());
-        const name = parts[0] || `Lead ${idx + 1}`;
-        const phone = parts[1] || '';
-        const requirement = parts[2] || 'Inquiry';
-        const leadLang = parts[3] || bulkLanguage || undefined;
+      const rows = await parseExcelOrCsv(file);
+      if (rows.length === 0) {
+        setParsedRows([]);
+        setParsedStats(null);
+        setBulkResult('File contains no data rows. Please ensure headers are in row 1.');
+        return;
+      }
+
+      const sampleRow = rows[0] || {};
+      const allHeaders = Object.keys(sampleRow);
+
+      const findMatchedHeader = (...aliases: string[]) => {
+        for (const a of aliases) {
+          const needle = a.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+          const exact = allHeaders.find((h) => h === needle);
+          if (exact) return exact;
+        }
+        for (const a of aliases) {
+          const needle = a.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+          if (needle.length >= 3) {
+            const fuzzy = allHeaders.find((h) => h === needle || h.includes(needle) || needle.includes(h));
+            if (fuzzy) return fuzzy;
+          }
+        }
+        return undefined;
+      };
+
+      const matchedColumns = {
+        name: findMatchedHeader('name', 'lead_name', 'leadname', 'customer_name', 'full_name', 'contact_name', 'client_name', 'first_name'),
+        phone: findMatchedHeader('phone', 'mobile', 'mobile_number', 'phone_number', 'contact', 'contact_number', 'num', 'whatsapp', 'phone_no'),
+        email: findMatchedHeader('email', 'mail', 'e_mail', 'email_id'),
+        requirement: findMatchedHeader('lead_context', 'enquiry', 'enquiry_details', 'notes', 'context', 'requirement', 'comments', 'remarks', 'budget'),
+        language: findMatchedHeader('language', 'lang', 'preferred_language', 'language_code'),
+      };
+
+      const extracted = rows.map((row, idx) => {
+        const name = pickField(row, 'name', 'lead_name', 'leadname', 'customer_name', 'full_name', 'contact_name', 'client_name', 'first_name') || `Lead ${idx + 1}`;
+        const phoneRaw = pickField(row, 'phone', 'mobile', 'mobile_number', 'phone_number', 'contact', 'contact_number', 'num', 'whatsapp', 'phone_no');
+        const digits = phoneDigits(phoneRaw);
+        const phone = digits.length === 10 ? `+91${digits}` : digits.length >= 10 ? `+${digits}` : phoneRaw;
+        const email = pickField(row, 'email', 'mail', 'e_mail', 'email_id');
+        const company = pickField(row, 'company', 'organization', 'org');
+        const city = pickField(row, 'city', 'location', 'town');
+        const requirement = pickField(row, 'lead_context', 'enquiry', 'enquiry_details', 'notes', 'context', 'requirement', 'comments', 'remarks', 'budget') || (city ? `Location: ${city}` : 'Bulk Import');
+        const leadLang = pickField(row, 'language', 'lang', 'preferred_language', 'language_code') || bulkLanguage || undefined;
+
         return {
           name,
           phone,
+          email: email || undefined,
+          company: company || undefined,
           requirement,
           language: leadLang,
           preferred_language: leadLang,
         };
-      }).filter((l) => l.phone.length >= 10);
+      }).filter((l) => phoneDigits(l.phone).length >= 10);
+
+      setParsedRows(extracted);
+      setParsedStats({
+        totalRows: rows.length,
+        validRows: extracted.length,
+        matchedColumns,
+        totalColumns: allHeaders.length,
+      });
+
+      if (extracted.length === 0) {
+        setBulkResult('No valid phone numbers found in file. Please ensure the phone/mobile column has at least 10 digits.');
+      }
+    } catch (err: any) {
+      setBulkResult(`Failed to read file: ${err.message || 'Unknown error'}`);
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      await processSelectedFile(file);
+    }
+  };
+
+  const handleFileDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      await processSelectedFile(file);
+    }
+  };
+
+  const handleDownloadTemplate = () => {
+    downloadExcelTemplate(
+      'Leads_Bulk_Import_Template.xlsx',
+      ['Name', 'Phone', 'Requirement', 'Email', 'City', 'Language'],
+      {
+        'Name': 'Ravi Kumar',
+        'Phone': '+919848012345',
+        'Requirement': '3BHK East Facing in Hitec City',
+        'Email': 'ravi@example.com',
+        'City': 'Hyderabad',
+        'Language': 'te-IN'
+      }
+    );
+  };
+
+  const handleBulkImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBulkImporting(true);
+    setBulkResult(null);
+
+    try {
+      let parsedLeads: Array<{
+        name: string;
+        phone: string;
+        email?: string;
+        company?: string;
+        requirement?: string;
+        language?: string;
+        preferred_language?: string;
+      }> = [];
+
+      if (importMode === 'excel') {
+        if (parsedRows.length === 0) {
+          setBulkResult('Please upload a valid Excel or CSV file with lead data.');
+          setBulkImporting(false);
+          return;
+        }
+        // If bulkLanguage is selected, assign it as fallback to leads without explicit language
+        parsedLeads = parsedRows.map((l) => ({
+          ...l,
+          language: l.language || bulkLanguage || undefined,
+          preferred_language: l.preferred_language || bulkLanguage || undefined,
+        }));
+      } else {
+        if (!bulkCsvText.trim()) {
+          setBulkResult('Please enter CSV data or switch to File Upload.');
+          setBulkImporting(false);
+          return;
+        }
+        const lines = bulkCsvText.trim().split('\n');
+        parsedLeads = lines.map((line, idx) => {
+          const parts = line.split(',').map((p) => p.trim());
+          const name = parts[0] || `Lead ${idx + 1}`;
+          const phoneRaw = parts[1] || '';
+          const digits = phoneDigits(phoneRaw);
+          const phone = digits.length === 10 ? `+91${digits}` : digits.length >= 10 ? `+${digits}` : phoneRaw;
+          const requirement = parts[2] || 'Inquiry';
+          const leadLang = parts[3] || bulkLanguage || undefined;
+          return {
+            name,
+            phone,
+            requirement,
+            language: leadLang,
+            preferred_language: leadLang,
+          };
+        }).filter((l) => phoneDigits(l.phone).length >= 10);
+      }
 
       if (parsedLeads.length === 0) {
         setBulkResult('No valid leads found. Please check phone numbers (min 10 digits).');
@@ -144,6 +308,9 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
 
       setBulkResult(`Success! Imported ${res.imported_count} leads. ${res.queued_for_call} queued for calls in ${bulkLanguage ? findLanguage(bulkLanguage).name : 'default language'}.`);
       setBulkCsvText('');
+      setUploadedFile(null);
+      setParsedRows([]);
+      setParsedStats(null);
       loadLeads();
       setTimeout(() => {
         setShowBulkModal(false);
@@ -594,27 +761,190 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
       {/* Bulk Import Modal */}
       {showBulkModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-modal border border-zinc-200">
-            <div className="flex items-center justify-between mb-4">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-xl shadow-modal border border-zinc-200 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4 pb-3 border-b border-zinc-100">
               <div>
-                <h3 className="text-base font-bold text-zinc-900">Bulk Import Leads (Multilingual)</h3>
+                <h3 className="text-base font-bold text-zinc-900">Bulk Import Leads & Calling</h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Configure batch spoken language (e.g. Telugu for 100 people, Hindi for 100, or Kannada).
+                  Upload an Excel file with 100+ columns or paste CSV. Columns are auto-detected.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowBulkModal(false)}
-                className="text-zinc-400 hover:text-zinc-600"
+                onClick={() => {
+                  setShowBulkModal(false);
+                  setBulkResult(null);
+                }}
+                className="text-zinc-400 hover:text-zinc-600 p-1 rounded-lg hover:bg-zinc-100 transition"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
+            {/* Mode Switcher */}
+            <div className="flex border border-zinc-200 rounded-xl p-1 bg-zinc-50 mb-4">
+              <button
+                type="button"
+                onClick={() => setImportMode('excel')}
+                className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+                  importMode === 'excel'
+                    ? 'bg-white text-zinc-900 shadow-sm border border-zinc-200/60'
+                    : 'text-zinc-500 hover:text-zinc-800'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Excel (.xlsx, .xls) / CSV File
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportMode('csv')}
+                className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+                  importMode === 'csv'
+                    ? 'bg-white text-zinc-900 shadow-sm border border-zinc-200/60'
+                    : 'text-zinc-500 hover:text-zinc-800'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Paste CSV Manually
+              </button>
+            </div>
+
             <form onSubmit={handleBulkImport} className="space-y-4">
+              {importMode === 'excel' ? (
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-xs font-semibold text-zinc-700">
+                      Upload Leads Spreadsheet
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleDownloadTemplate}
+                      className="text-xs text-zinc-500 hover:text-zinc-900 flex items-center gap-1 font-medium underline"
+                    >
+                      <Download className="w-3 h-3" />
+                      Download Excel Template
+                    </button>
+                  </div>
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".xlsx, .xls, .csv"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+
+                  {!uploadedFile ? (
+                    <div
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={handleFileDrop}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="border-2 border-dashed border-zinc-300 hover:border-zinc-400 rounded-xl p-6 text-center cursor-pointer bg-zinc-50/50 hover:bg-zinc-50 transition"
+                    >
+                      <div className="w-10 h-10 mx-auto mb-2 rounded-full bg-zinc-100 flex items-center justify-center text-zinc-500">
+                        <Upload className="w-5 h-5" />
+                      </div>
+                      <p className="text-xs font-semibold text-zinc-800">
+                        Click to upload or drag & drop Excel / CSV file
+                      </p>
+                      <p className="text-[11px] text-zinc-400 mt-1">
+                        Handles 100+ columns from Facebook Ads, Google Forms, 99acres, MagicBricks, etc.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="border border-zinc-200 rounded-xl p-4 bg-zinc-50/60 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                            <FileSpreadsheet className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <p className="text-xs font-semibold text-zinc-900">{uploadedFile.name}</p>
+                            <p className="text-[10px] text-zinc-500">
+                              {(uploadedFile.size / 1024).toFixed(1)} KB &bull; {parsedStats?.totalColumns || 0} total columns detected
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUploadedFile(null);
+                            setParsedRows([]);
+                            setParsedStats(null);
+                            if (fileInputRef.current) fileInputRef.current.value = '';
+                          }}
+                          className="text-xs text-rose-600 hover:text-rose-700 font-medium"
+                        >
+                          Change
+                        </button>
+                      </div>
+
+                      {/* Auto-detected columns breakdown */}
+                      {parsedStats && (
+                        <div className="bg-white rounded-lg p-3 border border-zinc-200/80 text-[11px] space-y-1.5">
+                          <p className="font-semibold text-zinc-700 flex items-center justify-between">
+                            <span>Auto-Detected Column Mapping:</span>
+                            <span className="text-emerald-700 font-bold">
+                              ✓ {parsedStats.validRows} valid contacts found
+                            </span>
+                          </p>
+                          <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-zinc-600 pt-1">
+                            <div>
+                              <span className="text-zinc-400 font-medium">Name: </span>
+                              <span className="font-mono text-zinc-800 font-semibold">
+                                {parsedStats.matchedColumns.name || '(Defaulted to Lead #)'}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-zinc-400 font-medium">Phone: </span>
+                              <span className="font-mono text-zinc-800 font-semibold">
+                                {parsedStats.matchedColumns.phone || '(Not detected)'}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-zinc-400 font-medium">Requirement: </span>
+                              <span className="font-mono text-zinc-800 font-semibold">
+                                {parsedStats.matchedColumns.requirement || '(Default Inquiry)'}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-zinc-400 font-medium">Language: </span>
+                              <span className="font-mono text-zinc-800 font-semibold">
+                                {parsedStats.matchedColumns.language || (bulkLanguage ? findLanguage(bulkLanguage).name : 'Company Default')}
+                              </span>
+                            </div>
+                          </div>
+                          {parsedStats.totalRows > parsedStats.validRows && (
+                            <p className="text-[10px] text-amber-600 font-medium pt-1">
+                              Notice: {parsedStats.totalRows - parsedStats.validRows} row(s) skipped due to missing or invalid phone numbers.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <label className="text-xs font-semibold text-zinc-700 block mb-1">
+                    Leads Data (CSV format: Name, Phone, Requirement, Language)
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={bulkCsvText}
+                    onChange={(e) => setBulkCsvText(e.target.value)}
+                    className="w-full text-xs font-mono px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
+                    placeholder={`Ravi Kumar, +919848012345, 3BHK East Facing, te-IN\nSuresh Sharma, +919876543210, 2BHK Inquiry, hi-IN\nAnand Rao, +919123456789, Commercial Plot, kn-IN`}
+                  />
+                  <p className="text-[10px] text-zinc-500 mt-1">
+                    Format: Name, Phone, Requirement (optional), Language code (optional: te-IN, hi-IN, kn-IN, etc.)
+                  </p>
+                </div>
+              )}
+
               <div>
                 <label className="text-xs font-semibold text-zinc-700 block mb-1">
-                  Batch Call Language (Optional)
+                  Batch Call Language (Optional Override / Default)
                 </label>
                 <select
                   value={bulkLanguage}
@@ -633,31 +963,16 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
                 </p>
               </div>
 
-              <div>
-                <label className="text-xs font-semibold text-zinc-700 block mb-1">
-                  Leads Data (CSV format: Name, Phone, Requirement, Language)
-                </label>
-                <textarea
-                  rows={6}
-                  required
-                  value={bulkCsvText}
-                  onChange={(e) => setBulkCsvText(e.target.value)}
-                  className="w-full text-xs font-mono px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
-                  placeholder={`Ravi Kumar, +919848012345, 3BHK East Facing, te-IN\nSuresh Sharma, +919876543210, 2BHK Inquiry, hi-IN\nAnand Rao, +919123456789, Commercial Plot, kn-IN`}
-                />
-                <p className="text-[10px] text-zinc-500 mt-1">
-                  Format: Name, Phone, Requirement (optional), Language code (optional: te-IN, hi-IN, kn-IN, etc.)
-                </p>
-              </div>
-
-              <label className="flex items-center gap-2 cursor-pointer text-xs text-zinc-700">
+              <label className="flex items-center gap-2 cursor-pointer text-xs text-zinc-700 bg-zinc-50 p-2.5 rounded-lg border border-zinc-200/80">
                 <input
                   type="checkbox"
                   checked={bulkQueueCalls}
                   onChange={(e) => setBulkQueueCalls(e.target.checked)}
                   className="rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
                 />
-                <span className="font-medium">Automatically queue outbound AI calls for these leads</span>
+                <span className="font-semibold text-zinc-800">
+                  Automatically queue outbound AI phone calls for these leads
+                </span>
               </label>
 
               {bulkResult && (
@@ -682,10 +997,17 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
                 </button>
                 <button
                   type="submit"
-                  disabled={bulkImporting}
-                  className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold shadow-sm transition disabled:opacity-50"
+                  disabled={bulkImporting || (importMode === 'excel' && !uploadedFile) || (importMode === 'csv' && !bulkCsvText.trim())}
+                  className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold shadow-sm transition disabled:opacity-50 flex items-center gap-1.5"
                 >
-                  {bulkImporting ? 'Importing...' : 'Start Batch Import & Calling'}
+                  {bulkImporting ? (
+                    'Importing & Queuing...'
+                  ) : (
+                    <>
+                      <span>{bulkQueueCalls ? 'Start Batch Import & Calling' : 'Import Leads'}</span>
+                      {parsedStats?.validRows ? ` (${parsedStats.validRows})` : ''}
+                    </>
+                  )}
                 </button>
               </div>
             </form>

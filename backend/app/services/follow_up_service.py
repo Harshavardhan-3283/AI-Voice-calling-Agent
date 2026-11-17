@@ -655,11 +655,16 @@ class FollowUpService:
 
         results: List[Dict[str, Any]] = []
         for item in items_to_send:
-            if item == "brochure":
-                brochure_link = (settings.brochure_pdf_url or settings.website_url or "").strip()
+            if item in ("brochure", "details", "packages", "package_details"):
+                brochure_link = (
+                    settings.brochure_pdf_url
+                    or settings.website_url
+                    or (org.website_url if org else "")
+                    or ""
+                ).strip()
                 if not brochure_link:
-                    logger.info("[FollowUp] Skipping brochure follow-up for org %s (call %s): no brochure or website link configured", call.organization_id, call.id)
-                    results.append({"item": "brochure", "skipped": True, "reason": "No brochure link configured"})
+                    logger.info("[FollowUp] Skipping %s follow-up for org %s (call %s): no brochure or website link configured", item, call.organization_id, call.id)
+                    results.append({"item": item, "skipped": True, "reason": "No brochure link configured"})
                     continue
                 rule_type = "BROCHURE"
             elif item == "location":

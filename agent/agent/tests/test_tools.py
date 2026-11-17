@@ -361,3 +361,41 @@ async def test_site_visit_confirmation_follows_a_whatsapp_location_request(monke
 
     not_asked = await book(ask_location_first=False)
     assert "సేల్స్ టీమ్" in not_asked
+
+
+@pytest.mark.asyncio
+async def test_get_property_detail_tool():
+    """Tests dynamic in-memory lookup for property details (pricing, floor plans, amenities, location, rera)."""
+    mock_api = AsyncMock(spec=ApiClient)
+    tools = create_call_tools("call_detail_test", mock_api, now_fn=lambda: FIXED_NOW)
+    detail_tool = next(t for t in tools if t.info.name == "get_property_detail")
+
+    # 1. Pricing lookup
+    res_price = await detail_tool(topic="pricing")
+    assert "95 లక్షల" in res_price or "2BHK" in res_price
+    assert "7600" in res_price
+
+    # 2. Floor plans lookup
+    res_plans = await detail_tool(topic="floor_plans")
+    assert "1245" in res_plans or "1340" in res_plans
+    assert "ఈస్ట్" in res_plans
+
+    # 3. Amenities lookup
+    res_amenities = await detail_tool(topic="amenities")
+    assert "క్లబ్‌హౌస్" in res_amenities
+    assert "స్విమ్మింగ్ పూల్" in res_amenities
+
+    # 4. Location highlights lookup
+    res_loc = await detail_tool(topic="location_highlights")
+    assert "తెల్లాపూర్" in res_loc
+    assert "ఓఆర్ఆర్" in res_loc
+
+    # 5. Possession & RERA lookup
+    res_rera = await detail_tool(topic="possession_and_rera")
+    assert "2028" in res_rera
+    assert "RERA" in res_rera or "రెరా" in res_rera
+
+    # 6. Topic alias fallback
+    res_alias = await detail_tool(topic="flat budget")
+    assert "95 లక్షల" in res_alias
+

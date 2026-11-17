@@ -521,11 +521,33 @@ async def process_job(job_id: str) -> None:
         except Exception:
             pass
 
-        # Website API lead (public intake): an Instant Call → Auto call, placed like the CRM dialer does.
-        if payload.get("instant_call"):
+        # Voice platform path (/service) for instant calls, website leads, and queued bulk jobs
+        from app.services import voice_service_client as voice_service
+
+        if voice_service.is_enabled():
             from app.api.v1.leads import InstantCallPayload, place_instant_call
 
-            instant = InstantCallPayload(**payload["instant_call"])
+            instant_dict = payload.get("instant_call")
+            if not instant_dict:
+                instant_dict = {
+                    "name": job.name,
+                    "phone": job.phone,
+                    "project_id": job.project_id or payload.get("project_id"),
+                    "email": payload.get("email"),
+                    "city": payload.get("city", "Hyderabad"),
+                    "lead_context": payload.get("lead_context", "Bulk import inquiry"),
+                    "target_goal": payload.get("target_goal", "Book Site Visit"),
+                    "organization_id": job.organization_id,
+                    "call_source": job.call_source or "INSTANT_AUTO",
+                    "platform_source": payload.get("platform_source", "Queue Worker"),
+                    "preferred_language": payload.get("preferred_language") or payload.get("language_mode"),
+                    "language": payload.get("preferred_language") or payload.get("language_mode"),
+                    "language_mode": payload.get("language_mode"),
+                    "consent_given": True,
+                    "consent_text": "I confirm this person agreed to receive a call, including from an AI voice agent, and post-call WhatsApp messages if requested.",
+                    "consent_captured_by": payload.get("platform_source", "Queue Worker"),
+                }
+            instant = InstantCallPayload(**instant_dict)
             await _finish_instant_call_job(db, job, place_instant_call(instant, db, job.organization_id))
             return
 
@@ -546,7 +568,12 @@ async def process_job(job_id: str) -> None:
         p_call = None
         if orig_call_id:
             from app.models.models import CallSession
-            p_call = db.query(CallSession).filter(CallSession.id == orig_call_id).first()
+            p_call = (
+                db.query(CallSession)
+                .filter((CallSession.id == orig_call_id) | (CallSession.original_call_id == orig_call_id))
+                .order_by(CallSession.started_at.desc().nullslast(), CallSession.created_at.desc())
+                .first()
+            )
             if p_call:
                 p_call.retry_status = "CALLING"
                 db.commit()

@@ -1779,6 +1779,20 @@ def format_system_prompt(context: dict, now: Optional[datetime] = None) -> str:
     if "Multilingual In-Call Rule" not in formatted_prompt:
         formatted_prompt = f"{formatted_prompt}\n{multilingual_instruction}"
 
+    caller_mem = context.get("caller_memory") or {}
+    prev_summary = caller_mem.get("previous_summary") or context.get("previous_summary")
+    extracted_data = caller_mem.get("extracted_data") or context.get("extracted_data")
+    last_outcome = caller_mem.get("last_outcome") or context.get("last_outcome")
+    if (prev_summary or extracted_data) and "CALLER RECENT MEMORY" not in formatted_prompt:
+        memory_block = (
+            f"\n\n<<<CALLER RECENT MEMORY / PREVIOUS INTERACTIONS:\n"
+            f"- Previous Summary: {prev_summary or 'None'}\n"
+            f"- Prior Known Details: {extracted_data or {}}\n"
+            f"- Last Outcome: {last_outcome or 'None'}\n"
+            f"Rule: Acknowledge prior context naturally, and NEVER re-ask questions that are already answered above.>>>"
+        )
+        formatted_prompt = f"{formatted_prompt}{memory_block}"
+
     return formatted_prompt
 
 
@@ -2008,6 +2022,7 @@ async def entrypoint(ctx: JobContext) -> None:
         on_tool_started=on_tool_started_callback,
         visit_hours=(start_vh, end_vh),
         language_fn=lambda: agent.current_language(),
+        project_context=context,
     )
 
     # 7. Create AgentSession with LiveKit 1.x pipeline, preemptive generation & echo guard

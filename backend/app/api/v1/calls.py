@@ -65,20 +65,56 @@ def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
             if not call.intelligence:
                 db.add(intelligence)
         booking = payload.get("booking")
-        if isinstance(booking, dict) and not db.query(Appointment).filter(Appointment.call_session_id == call.id).first():
-            raw_datetime = booking.get("datetime") or booking.get("scheduled_at")
-            try:
-                scheduled_at = datetime.fromisoformat(str(raw_datetime).replace("Z", "+00:00"))
-            except (TypeError, ValueError):
-                scheduled_at = None
-            if scheduled_at:
-                db.add(Appointment(
-                    id=f"voice_apt_{call.id}", organization_id=call.organization_id, lead_id=call.lead_id,
-                    call_session_id=call.id, title=str(booking.get("title") or "AI Site Visit"),
-                    scheduled_at=scheduled_at, appointment_source="AI_VOICE_AGENT", call_flow_source=call.call_source,
-                    notes=str(booking.get("notes") or "Booked by the voice platform."),
-                    location_or_link=str(booking.get("location") or "Site visit"),
-                ))
+        callback = payload.get("callback")
+        if not db.query(Appointment).filter(Appointment.call_session_id == call.id).first():
+            lead_name = call.lead.name if call.lead else "Lead"
+            if isinstance(booking, dict):
+                raw_datetime = booking.get("datetime") or booking.get("scheduled_at")
+                try:
+                    scheduled_at = datetime.fromisoformat(str(raw_datetime).replace("Z", "+00:00"))
+                except (TypeError, ValueError):
+                    scheduled_at = None
+                if scheduled_at:
+                    db.add(Appointment(
+                        id=f"voice_apt_{call.id}",
+                        organization_id=call.organization_id,
+                        lead_id=call.lead_id,
+                        call_session_id=call.id,
+                        title=str(booking.get("title") or f"Site Visit - {lead_name}"),
+                        scheduled_at=scheduled_at,
+                        status="UPCOMING",
+                        appointment_source="AI_VOICE_AGENT",
+                        call_flow_source=call.call_source,
+                        notes=str(booking.get("notes") or "Booked by the voice platform."),
+                        location_or_link=str(booking.get("location") or "Site visit"),
+                    ))
+                    if call.lead:
+                        call.lead.status = "APPOINTMENT_BOOKED"
+            elif isinstance(callback, dict):
+                raw_datetime = callback.get("datetime") or callback.get("requested_for")
+                try:
+                    scheduled_at = datetime.fromisoformat(str(raw_datetime).replace("Z", "+00:00"))
+                except (TypeError, ValueError):
+                    scheduled_at = None
+                if scheduled_at:
+                    db.add(Appointment(
+                        id=f"voice_apt_{call.id}",
+                        organization_id=call.organization_id,
+                        lead_id=call.lead_id,
+                        call_session_id=call.id,
+                        title=str(callback.get("title") or f"Scheduled Consultation - {lead_name}"),
+                        scheduled_at=scheduled_at,
+                        status="UPCOMING",
+                        appointment_source="AI_VOICE_AGENT",
+                        call_flow_source=call.call_source,
+                        notes=str(callback.get("notes") or f"Callback consultation booked via voice agent for {callback.get('date', '')} {callback.get('time', '')}".strip()),
+                        location_or_link=str(callback.get("location") or "Phone Call"),
+                    ))
+                    if call.lead:
+                        call.lead.status = "APPOINTMENT_BOOKED"
+    if call.original_call_id:
+        from app.services.lead_orchestrator import lead_orchestrator
+        lead_orchestrator.purge_prior_unanswered_attempts(db, call)
     db.commit()
     if first_final and call.voice_snapshot and status == "COMPLETED":
         # Post-call WhatsApp follow-up (idempotent per call, so a second final sync never resends)
@@ -533,11 +569,13 @@ async def retry_call(
             retry_of=call,
             retry_attempt=next_attempt,
         )
-        call.retry_status = "COMPLETED"
+        if call not in db.deleted:
+            call.retry_status = "COMPLETED"
         db.commit()
         return result
     except Exception as exc:
-        call.retry_status = "FAILED"
+        if call not in db.deleted:
+            call.retry_status = "FAILED"
         db.commit()
         if isinstance(exc, HTTPException):
             raise exc
@@ -613,12 +651,14 @@ async def batch_retry_calls(
                 retry_of=call,
                 retry_attempt=next_attempt,
             )
-            call.retry_status = "COMPLETED"
+            if call not in db.deleted:
+                call.retry_status = "COMPLETED"
             db.commit()
             results.append({"call_id": cid, "success": True, "result": res})
             succeeded += 1
         except Exception as exc:
-            call.retry_status = "FAILED"
+            if call not in db.deleted:
+                call.retry_status = "FAILED"
             db.commit()
             err_msg = exc.detail if isinstance(exc, HTTPException) else str(exc)
             results.append({"call_id": cid, "success": False, "error": err_msg})

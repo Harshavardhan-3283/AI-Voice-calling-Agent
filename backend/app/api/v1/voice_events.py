@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import logging
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -132,6 +133,7 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
     duration = int(payload.get("duration_seconds") or 0)
     score = payload.get("call_score") or {}
     booking = payload.get("booking")
+    callback = payload.get("callback")
 
     lead = None
     if crm_lead_id and crm_org_id:
@@ -144,7 +146,7 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
         lead.last_called_at = now
         lead.call_status = call_status
 
-        if outcome in ("APPOINTMENT_BOOKED", "BOOKED") or booking:
+        if outcome in ("APPOINTMENT_BOOKED", "BOOKED") or booking or callback:
             lead.status = "APPOINTMENT_BOOKED"
         elif outcome in ("INTERESTED", "QUALIFIED"):
             lead.status = "INTERESTED"
@@ -223,27 +225,60 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
             next_action=payload.get("recommended_next_action") or "Follow up with site visit details.",
         ))
 
-    # 4. Create Appointment if booked
-    if booking and lead:
-        scheduled_at_raw = booking.get("scheduled_at") or booking.get("datetime")
-        scheduled_at = now
-        if scheduled_at_raw:
-            try:
-                scheduled_at = datetime.fromisoformat(str(scheduled_at_raw).replace("Z", "+00:00"))
-            except Exception:
-                scheduled_at = now
+    # 4. Create Appointment if booked or callback scheduled
+    if lead and not db.query(Appointment).filter(Appointment.call_session_id == (call_session.id if call_session else None)).first():
+        if booking:
+            scheduled_at_raw = booking.get("scheduled_at") or booking.get("datetime")
+            scheduled_at = now
+            if scheduled_at_raw:
+                try:
+                    scheduled_at = datetime.fromisoformat(str(scheduled_at_raw).replace("Z", "+00:00"))
+                except Exception:
+                    scheduled_at = now
 
-        apt = Appointment(
-            organization_id=lead.organization_id,
-            lead_id=lead.id,
-            call_session_id=call_session.id if call_session else None,
-            title=booking.get("title") or f"Site Visit - {lead.name}",
-            scheduled_at=scheduled_at,
-            appointment_source="VOICE_AGENT",
-            status="SCHEDULED",
-            notes=booking.get("notes") or f"Booked via Voice Agent call {voice_call_id}",
-        )
-        db.add(apt)
+            apt = Appointment(
+                id=f"voice_apt_{call_session.id}" if call_session else f"apt_{uuid.uuid4().hex[:8]}",
+                organization_id=lead.organization_id,
+                lead_id=lead.id,
+                call_session_id=call_session.id if call_session else None,
+                title=booking.get("title") or f"Site Visit - {lead.name}",
+                scheduled_at=scheduled_at,
+                appointment_source="VOICE_AGENT",
+                call_flow_source=call_session.call_source if call_session else "VOICE_SERVICE",
+                status="UPCOMING",
+                notes=booking.get("notes") or f"Booked via Voice Agent call {voice_call_id}",
+                location_or_link=booking.get("location") or "Site visit",
+            )
+            db.add(apt)
+            lead.status = "APPOINTMENT_BOOKED"
+        elif callback:
+            scheduled_at_raw = callback.get("datetime") or callback.get("requested_for")
+            scheduled_at = now
+            if scheduled_at_raw:
+                try:
+                    scheduled_at = datetime.fromisoformat(str(scheduled_at_raw).replace("Z", "+00:00"))
+                except Exception:
+                    scheduled_at = now
+
+            apt = Appointment(
+                id=f"voice_apt_{call_session.id}" if call_session else f"apt_{uuid.uuid4().hex[:8]}",
+                organization_id=lead.organization_id,
+                lead_id=lead.id,
+                call_session_id=call_session.id if call_session else None,
+                title=callback.get("title") or f"Scheduled Consultation - {lead.name}",
+                scheduled_at=scheduled_at,
+                appointment_source="VOICE_AGENT",
+                call_flow_source=call_session.call_source if call_session else "VOICE_SERVICE",
+                status="UPCOMING",
+                notes=callback.get("notes") or f"Callback consultation booked via voice agent for {callback.get('date', '')} {callback.get('time', '')}".strip(),
+                location_or_link=callback.get("location") or "Phone Call",
+            )
+            db.add(apt)
+            lead.status = "APPOINTMENT_BOOKED"
+
+    if call_session and call_session.original_call_id:
+        from app.services.lead_orchestrator import lead_orchestrator
+        lead_orchestrator.purge_prior_unanswered_attempts(db, call_session)
 
 
 def _handle_lead_dnc(db: Session, payload: Dict[str, Any]) -> None:

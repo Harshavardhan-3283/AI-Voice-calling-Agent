@@ -261,6 +261,8 @@ class CallStreamSession:
         self._reject_mark_event = asyncio.Event()
         self._running = True
         self._closed = False
+        self._last_filler_played_at: float = 0.0
+        self._assistant_spoke_in_current_turn: bool = False
 
         # Live transcript and recording (shared by every carrier protocol)
         self.transcript_writer: Optional[TranscriptWriter] = None
@@ -331,6 +333,35 @@ class CallStreamSession:
             "median_ms": int(statistics.median(values)) if values else None,
             "max_ms": max(values) if values else None,
         }
+
+    def _schedule_micro_ack(self) -> None:
+        """Schedules a rapid conversational micro-ack filler if LLM response takes >350ms to eliminate dead air."""
+        if self._is_greeting_playing or self._finalized or not self._running:
+            return
+        turn_id = len(self._turn_delays_ms) + 1
+
+        async def _delayed_filler():
+            await asyncio.sleep(0.35)
+            if (
+                self._running
+                and not self.ws.closed
+                and not self._assistant_spoke_in_current_turn
+                and self._caller_turn_ended_at is not None
+            ):
+                lang = str(self._language() or "te-IN").lower()
+                filler = (
+                    "ఆహా, సరే అండి..."
+                    if lang.startswith("te")
+                    else ("जी, बिल्कुल..." if lang.startswith("hi") else "Sure...")
+                )
+                try:
+                    if self.agent_session and hasattr(self.agent_session, "say"):
+                        self._assistant_spoke_in_current_turn = True
+                        self.agent_session.say(filler, allow_interruptions=True, add_to_chat_ctx=False)
+                except Exception as e:
+                    logger.debug("[CallStreamSession] micro-ack skipped: %s", e)
+
+        asyncio.create_task(_delayed_filler(), name=f"micro_ack_{turn_id}")
 
     async def handle_start(self, start_data: dict[str, Any]) -> None:
         """Processes the stream start event: registers the stream with the API, then either
@@ -655,6 +686,60 @@ class CallStreamSession:
             if self.metrics_tracker:
                 self.metrics_tracker.on_tool_called()
 
+            # Safeguard: Spoken fillers only for slow external action tools,
+            # never for silent state tools (update_lead_profile, end_call, mark_not_interested, add_to_dnc)
+            lang = str(self._language() or "te-IN").lower()
+            if lang.startswith("hi"):
+                action_fillers = {
+                    "book_site_visit": "जी, एक सेकंड, मैं स्लॉट चेक कर रही हूँ...",
+                    "book_appointment": "जी, एक सेकंड, मैं स्लॉट चेक कर रही हूँ...",
+                    "check_catalog_or_eligibility": "जी, डिटेल्स चेक कर रही हूँ...",
+                    "transfer_to_human": "मैं सीनियर मैनेजर से कनेक्ट कर रही हूँ, एक मिनट रुकिए...",
+                    "schedule_auto_retry": "जी, मैं टाइमिंग नोट कर रही हूँ...",
+                    "request_callback": "जी, मैं टाइमिंग नोट कर रही हूँ...",
+                    "send_on_whatsapp": "जी, मैं व्हाट्सएप डिटेल्स भेज रही हूँ...",
+                }
+            elif lang.startswith("en"):
+                action_fillers = {
+                    "book_site_visit": "One moment please, checking the available slot...",
+                    "book_appointment": "One moment please, checking the appointment slot...",
+                    "check_catalog_or_eligibility": "Checking the details for you right now...",
+                    "transfer_to_human": "Connecting you to our senior manager, please stay on the line...",
+                    "schedule_auto_retry": "Sure, noting down your preferred time...",
+                    "request_callback": "Sure, noting down your callback time...",
+                    "send_on_whatsapp": "Sure, preparing the WhatsApp details for you...",
+                }
+            else:
+                action_fillers = {
+                    "book_site_visit": "ఒక్క నిమిషం అండి, ఆ టైమ్ స్లాట్ చెక్ చేస్తున్నాను...",
+                    "book_appointment": "ఒక్క నిమిషం అండి, ఆ టైమ్ స్లాట్ చెక్ చేస్తున్నాను...",
+                    "check_catalog_or_eligibility": "చూస్తున్నాను సార్, వివరాలు చెక్ చేస్తున్నాను...",
+                    "transfer_to_human": "మా సీనియర్ మేనేజర్ కి లైన్ కనెక్ట్ చేస్తున్నాను అండి, ఒక్క నిమిషం...",
+                    "schedule_auto_retry": "సరే అండి, టైమింగ్ నోట్ చేసుకుంటున్నాను...",
+                    "request_callback": "సరే అండి, టైమింగ్ నోట్ చేసుకుంటున్నాను...",
+                    "send_on_whatsapp": "షూర్ అండి, వాట్సాప్ డీటెయిల్స్ రెడీ చేస్తున్నాను...",
+                }
+            if tool_name not in action_fillers:
+                return
+
+            now = time.monotonic()
+            # Guard against double-speaking:
+            # 1. Don't speak filler if assistant already spoke or streamed text in this turn
+            # 2. Add cooldown (min 3.0s) so back-to-back tool calls in same turn don't stack fillers
+            if self._assistant_spoke_in_current_turn:
+                return
+            if (now - self._last_filler_played_at) < 3.0:
+                return
+
+            self._last_filler_played_at = now
+            filler_text = action_fillers[tool_name]
+            try:
+                if self.agent_session and hasattr(self.agent_session, "say"):
+                    self._assistant_spoke_in_current_turn = True
+                    self.agent_session.say(filler_text, allow_interruptions=False, add_to_chat_ctx=False)
+            except Exception as e:
+                logger.debug("[CallStreamSession] filler trigger skipped: %s", e)
+
         def _sync_end_call(reason: str) -> None:
             asyncio.create_task(self._end_call_from_tool(reason))
 
@@ -665,6 +750,7 @@ class CallStreamSession:
             on_tool_started=_on_tool_started,
             visit_hours=(start_vh, end_vh),
             language_fn=self._language,
+            project_context=self.context,
         )
 
         async def _safety_say(instruction: str) -> None:
@@ -801,6 +887,7 @@ class CallStreamSession:
             role = getattr(item, "role", "")
             content = getattr(item, "content", "")
             if role == "user":
+                self._assistant_spoke_in_current_turn = False
                 if not self._is_greeting_playing:
                     self.safety_manager.on_transcript_received()
                     self.safety_manager.on_turn_processing_started()
@@ -812,6 +899,7 @@ class CallStreamSession:
                 if content:
                     self._add_transcript_turn(CUSTOMER, clean_plain_text(content), item)
             elif role == "assistant" and content:
+                self._assistant_spoke_in_current_turn = True
                 raw_str = clean_plain_text(content)
                 normalized_str = normalize_telugu_speech(raw_str)
                 self.metrics_tracker.on_tts_text(normalized_str)
@@ -855,6 +943,7 @@ class CallStreamSession:
                 self.metrics_tracker.on_user_speech_ended()
                 if self.agent:
                     self.agent.flush_stt()
+                self._schedule_micro_ack()
 
         # Start agent session (Design A: no LiveKit room)
         await session.start(agent=self.agent)

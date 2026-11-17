@@ -327,7 +327,9 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                           Call Attempts
                         </h3>
                         <p className="text-[11px] text-[#716a65]">
-                          {attempts.length === 1
+                          {attempts.length === 1 && (call.retry_attempt || 0) > 0
+                            ? `Attempt ${(call.retry_attempt || 0) + 1} (earlier unanswered attempts replaced)`
+                            : attempts.length === 1
                             ? '1 attempt'
                             : `${attempts.length} attempts`}
                         </p>

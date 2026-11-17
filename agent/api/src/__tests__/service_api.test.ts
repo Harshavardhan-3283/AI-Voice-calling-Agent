@@ -326,8 +326,15 @@ describe("CRM service API /service", () => {
     });
     expect(act3.status).toBe(200);
 
+    // Details request
+    const act4 = await internal(`/internal/calls/${callId}/actions`).send({
+      action: "whatsapp_requested",
+      payload: { item: "details" },
+    });
+    expect(act4.status).toBe(200);
+
     d = await svc(request(app).get(`/service/calls/${callId}`));
-    expect(d.body.whatsapp_requests).toEqual(["brochure", "location"]);
+    expect(d.body.whatsapp_requests).toEqual(["brochure", "location", "details"]);
 
     // Verify lead status is not modified by whatsapp_requested (remains 'calling')
     const leadRow = await query<{ status: string }>(

@@ -169,19 +169,18 @@ export async function placeInstantCall(
 
     // Duplicate check: the same phone within DUPLICATE_WINDOW_SECONDS returns the existing call
     // (off with ENFORCE_DUPLICATE_CHECKS=false, for the owner's repeated test calls)
-    // Commented out per user request to allow repeated test calls to the same number:
-    // if (config.enforceDuplicateChecks) {
-    //   const dup = await client.query<{ id: string; status: string }>(
-    //     `SELECT c.id, c.status FROM calls c JOIN leads l ON l.id = c.lead_id
-    //      WHERE c.tenant_id = $1 AND l.phone_e164 = $2 AND c.source = 'crm_instant' AND c.status <> 'blocked'
-    //        AND c.created_at >= NOW() - ($3 || ' seconds')::INTERVAL
-    //      ORDER BY c.created_at DESC LIMIT 1`,
-    //     [tenantId, phone, String(DUPLICATE_WINDOW_SECONDS)]
-    //   );
-    //   if (dup.rows.length > 0) {
-    //     return { result: blocked("duplicate", { voice_call_id: dup.rows[0].id, status: dup.rows[0].status }) };
-    //   }
-    // }
+    if (config.enforceDuplicateChecks) {
+      const dup = await client.query<{ id: string; status: string }>(
+        `SELECT c.id, c.status FROM calls c JOIN leads l ON l.id = c.lead_id
+         WHERE c.tenant_id = $1 AND l.phone_e164 = $2 AND c.source = 'crm_instant' AND c.status <> 'blocked'
+           AND c.created_at >= NOW() - ($3 || ' seconds')::INTERVAL
+         ORDER BY c.created_at DESC LIMIT 1`,
+        [tenantId, phone, String(DUPLICATE_WINDOW_SECONDS)]
+      );
+      if (dup.rows.length > 0) {
+        return { result: blocked("duplicate", { voice_call_id: dup.rows[0].id, status: dup.rows[0].status }) };
+      }
+    }
 
     // Create or update the lead for this CRM lead.
     const found = await client.query<{ id: string }>(

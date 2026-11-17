@@ -208,7 +208,7 @@ export async function getServiceCallDetail(tenantId: string, callId: string, aft
       events
         .filter((e) => e.type === "whatsapp_requested" && e.payload_json?.item)
         .map((e) => String(e.payload_json.item).toLowerCase().trim())
-        .filter((item) => item === "brochure" || item === "location")
+        .filter((item) => ["brochure", "location", "details", "packages", "package_details"].includes(item))
     )
   );
 
