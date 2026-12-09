@@ -332,11 +332,11 @@ curl_close($ch);`,
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
+          <h2 className="text-xl font-bold text-[#111113] tracking-tight flex items-center gap-2">
             <Globe className="w-5 h-5 text-emerald-600" />
             API
           </h2>
-          <p className="text-xs text-zinc-600 mt-1">
+          <p className="text-xs text-[#716a65] mt-1">
             Connect your website forms to the AI Voice Agent CRM. Manage publishable/secret keys, configure automatic
             calling, and see the Lead API reference.
           </p>
@@ -346,7 +346,7 @@ curl_close($ch);`,
             type="button"
             onClick={loadData}
             disabled={loading}
-            className="p-2 rounded-xl border border-zinc-200 text-zinc-600 hover:bg-zinc-50 transition"
+            className="p-2 rounded-xl border border-zinc-200 text-[#716a65] hover:bg-zinc-50 transition"
             title="Refresh"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -377,15 +377,15 @@ curl_close($ch);`,
       )}
 
       {/* Auto-Call Settings Section */}
-      <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-subtle p-6">
-        <div className="flex items-center justify-between border-b border-zinc-100 pb-4 mb-4">
+      <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs p-6">
+        <div className="flex items-center justify-between border-b border-[#ede0d5] pb-4 mb-4">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
               <Sliders className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-zinc-900">Automatic AI Voice Outreach</h3>
-              <p className="text-[11px] text-zinc-500">
+              <h3 className="text-sm font-bold text-[#111113]">Automatic AI Voice Outreach</h3>
+              <p className="text-[11px] text-[#716a65]">
                 Trigger outbound Telugu voice calls automatically when a visitor submits your website form
               </p>
             </div>
@@ -394,7 +394,7 @@ curl_close($ch);`,
             className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border ${
               autoCall.auto_call_new_leads
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : 'bg-zinc-100 text-zinc-600 border-zinc-200'
+                : 'bg-zinc-100 text-[#716a65] border-zinc-200'
             }`}
           >
             {autoCall.auto_call_new_leads ? 'AUTODIAL ACTIVE' : 'MANUAL REVIEW ONLY'}
@@ -404,10 +404,10 @@ curl_close($ch);`,
         <form onSubmit={handleSaveSettings} className="space-y-4">
           <div className="flex items-center justify-between p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80">
             <div>
-              <label htmlFor="auto-call-toggle" className="text-xs font-semibold text-zinc-900 cursor-pointer">
+              <label htmlFor="auto-call-toggle" className="text-xs font-semibold text-[#111113] cursor-pointer">
                 Auto-call new website leads
               </label>
-              <p className="text-[11px] text-zinc-500">
+              <p className="text-[11px] text-[#716a65]">
                 When enabled, qualified web leads are instantly queued for AI calling within standard calling hours (09:00–21:00 IST).
               </p>
             </div>
@@ -422,7 +422,7 @@ curl_close($ch);`,
 
           <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80 space-y-2">
             <div className="flex items-center justify-between">
-              <label htmlFor="delay-slider" className="text-xs font-semibold text-zinc-900">
+              <label htmlFor="delay-slider" className="text-xs font-semibold text-[#111113]">
                 Call Delay: <span className="font-mono text-emerald-700">{autoCall.auto_call_delay_seconds} seconds</span>
               </label>
               <span className="text-[11px] text-zinc-400">Range: 0 to 300s (Default: 30s)</span>
@@ -439,7 +439,7 @@ curl_close($ch);`,
               }
               className="w-full accent-emerald-600 cursor-pointer"
             />
-            <p className="text-[11px] text-zinc-500">
+            <p className="text-[11px] text-[#716a65]">
               Gives visitors a short window to finish viewing confirmation pages before their phone rings.
             </p>
           </div>
@@ -457,14 +457,14 @@ curl_close($ch);`,
       </div>
 
       {/* API Keys Table */}
-      <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-subtle overflow-hidden">
-        <div className="p-5 border-b border-zinc-100 flex items-center justify-between">
+      <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs overflow-hidden">
+        <div className="p-5 border-b border-[#ede0d5] flex items-center justify-between">
           <div>
-            <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
+            <h3 className="text-sm font-bold text-[#111113] flex items-center gap-2">
               <Key className="w-4 h-4 text-emerald-600" />
               Active Organization Keys
             </h3>
-            <p className="text-[11px] text-zinc-500 mt-0.5">
+            <p className="text-[11px] text-[#716a65] mt-0.5">
               Secret keys for server-to-server endpoints; publishable keys for browser-rendered forms
             </p>
           </div>
@@ -475,7 +475,7 @@ curl_close($ch);`,
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-zinc-50/75 border-b border-zinc-200/80 text-zinc-500 uppercase font-semibold text-[10px] tracking-wider">
+            <thead className="bg-zinc-50/75 border-b border-zinc-200/80 text-[#716a65] uppercase font-semibold text-[10px] tracking-wider">
               <tr>
                 <th className="py-3 px-4">Key Name & Prefix</th>
                 <th className="py-3 px-4">Type</th>
@@ -486,7 +486,7 @@ curl_close($ch);`,
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-[#ede0d5]/60">
               {loading ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-zinc-400">
@@ -501,10 +501,10 @@ curl_close($ch);`,
                 </tr>
               ) : (
                 keys.map((k) => (
-                  <tr key={k.id} className="hover:bg-zinc-50/80 transition">
+                  <tr key={k.id} className="hover:bg-[#f9f3ee]/80 transition">
                     <td className="py-3 px-4">
-                      <div className="font-semibold text-zinc-900">{k.name}</div>
-                      <div className="font-mono text-[11px] text-zinc-500">{k.key_prefix}••••••••</div>
+                      <div className="font-semibold text-[#111113]">{k.name}</div>
+                      <div className="font-mono text-[11px] text-[#716a65]">{k.key_prefix}••••••••</div>
                     </td>
                     <td className="py-3 px-4">
                       <span
@@ -517,15 +517,15 @@ curl_close($ch);`,
                         {k.key_type}
                       </span>
                     </td>
-                    <td className="py-3 px-4 font-mono text-[11px] text-zinc-600 max-w-xs truncate">
+                    <td className="py-3 px-4 font-mono text-[11px] text-[#716a65] max-w-xs truncate">
                       {k.allowed_origins && k.allowed_origins.length > 0
                         ? k.allowed_origins.join(', ')
                         : 'All origins (*)'}
                     </td>
-                    <td className="py-3 px-4 text-zinc-500">
+                    <td className="py-3 px-4 text-[#716a65]">
                       {new Date(k.created_at).toLocaleDateString()}
                     </td>
-                    <td className="py-3 px-4 text-zinc-500">
+                    <td className="py-3 px-4 text-[#716a65]">
                       {k.last_used_at ? new Date(k.last_used_at).toLocaleDateString() : 'Never'}
                     </td>
                     <td className="py-3 px-4">
@@ -545,7 +545,7 @@ curl_close($ch);`,
                           <button
                             type="button"
                             onClick={() => handleRotate(k.id, k.name)}
-                            className="px-2.5 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-100 text-zinc-700 text-[11px] font-medium transition"
+                            className="px-2.5 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-100 text-[#111113] text-[11px] font-medium transition"
                             title="Rotate key (24h grace period for previous key)"
                           >
                             Rotate
@@ -570,13 +570,13 @@ curl_close($ch);`,
       </div>
 
       {/* API Reference */}
-      <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-subtle p-6 space-y-5">
-        <div className="border-b border-zinc-100 pb-3">
-          <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
+      <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs p-6 space-y-5">
+        <div className="border-b border-[#ede0d5] pb-3">
+          <h3 className="text-sm font-bold text-[#111113] flex items-center gap-2">
             <Code className="w-4 h-4 text-emerald-600" />
             Lead API
           </h3>
-          <p className="text-[11px] text-zinc-500">
+          <p className="text-[11px] text-[#716a65]">
             Send your website's contact-form leads to the CRM. Each new lead is saved to your account and, when
             auto-call is on, called by your AI voice agent. The call appears under Instant Call → Auto.
           </p>
@@ -584,26 +584,26 @@ curl_close($ch);`,
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold tracking-wide">POST</span>
-          <code className="font-mono text-xs text-zinc-900 break-all">{leadsEndpoint}</code>
+          <code className="font-mono text-xs text-[#111113] break-all">{leadsEndpoint}</code>
           <button
             type="button"
             onClick={() => handleCopyRef(leadsEndpoint)}
-            className="px-2 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-600 text-[11px] flex items-center gap-1"
+            className="px-2 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-[#716a65] text-[11px] flex items-center gap-1"
           >
             <Copy className="w-3 h-3" /> Copy
           </button>
         </div>
 
         <div>
-          <h4 className="text-xs font-semibold text-zinc-900 mb-2">Headers</h4>
+          <h4 className="text-xs font-semibold text-[#111113] mb-2">Headers</h4>
           <div className="overflow-x-auto rounded-xl border border-zinc-200">
             <table className="w-full text-left text-xs">
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-[#ede0d5]/60">
                 {apiHeaders.map(([header, value, note]) => (
                   <tr key={header}>
-                    <td className="py-2 px-3 font-mono text-zinc-900 whitespace-nowrap">{header}</td>
-                    <td className="py-2 px-3 font-mono text-zinc-600 whitespace-nowrap">{value}</td>
-                    <td className="py-2 px-3 text-zinc-500">{note}</td>
+                    <td className="py-2 px-3 font-mono text-[#111113] whitespace-nowrap">{header}</td>
+                    <td className="py-2 px-3 font-mono text-[#716a65] whitespace-nowrap">{value}</td>
+                    <td className="py-2 px-3 text-[#716a65]">{note}</td>
                   </tr>
                 ))}
               </tbody>
@@ -612,21 +612,21 @@ curl_close($ch);`,
         </div>
 
         <div>
-          <h4 className="text-xs font-semibold text-zinc-900 mb-2">Body fields</h4>
+          <h4 className="text-xs font-semibold text-[#111113] mb-2">Body fields</h4>
           <div className="overflow-x-auto rounded-xl border border-zinc-200">
             <table className="w-full text-left text-xs">
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-[#ede0d5]/60">
                 {apiFields.map(([field, need, note]) => (
                   <tr key={field}>
-                    <td className="py-2 px-3 font-mono text-zinc-900 whitespace-nowrap">{field}</td>
+                    <td className="py-2 px-3 font-mono text-[#111113] whitespace-nowrap">{field}</td>
                     <td className="py-2 px-3 whitespace-nowrap">
                       <span
-                        className={`text-[10px] font-semibold ${need === 'Required' ? 'text-rose-700' : 'text-zinc-500'}`}
+                        className={`text-[10px] font-semibold ${need === 'Required' ? 'text-rose-700' : 'text-[#716a65]'}`}
                       >
                         {need}
                       </span>
                     </td>
-                    <td className="py-2 px-3 text-zinc-500">{note}</td>
+                    <td className="py-2 px-3 text-[#716a65]">{note}</td>
                   </tr>
                 ))}
               </tbody>
@@ -636,7 +636,7 @@ curl_close($ch);`,
 
         <div>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
-            <h4 className="text-xs font-semibold text-zinc-900">Example</h4>
+            <h4 className="text-xs font-semibold text-[#111113]">Example</h4>
             <div className="flex items-center gap-1 bg-zinc-100 p-1 rounded-xl">
               {(['curl', 'js', 'php'] as const).map((tab) => (
                 <button
@@ -644,7 +644,7 @@ curl_close($ch);`,
                   type="button"
                   onClick={() => setRefTab(tab)}
                   className={`px-3 py-1 text-xs font-semibold rounded-lg transition ${
-                    refTab === tab ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600 hover:text-zinc-900'
+                    refTab === tab ? 'bg-[#111113] text-white shadow-2xs' : 'text-[#716a65] hover:text-[#111113]'
                   }`}
                 >
                   {tab === 'curl' ? 'cURL' : tab === 'js' ? 'JavaScript' : 'PHP'}
@@ -668,11 +668,11 @@ curl_close($ch);`,
         </div>
 
         <div>
-          <h4 className="text-xs font-semibold text-zinc-900 mb-2">Response</h4>
-          <pre className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 text-zinc-700 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap leading-relaxed">
+          <h4 className="text-xs font-semibold text-[#111113] mb-2">Response</h4>
+          <pre className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 text-[#111113] font-mono text-[11px] overflow-x-auto whitespace-pre-wrap leading-relaxed">
             {exampleResponse}
           </pre>
-          <ul className="mt-2 text-[11px] text-zinc-500 space-y-1 list-disc pl-4">
+          <ul className="mt-2 text-[11px] text-[#716a65] space-y-1 list-disc pl-4">
             <li>
               <code className="font-mono">call.status</code>: <code className="font-mono">QUEUED</code> (called after
               the delay set above), <code className="font-mono">IDLE</code> (auto-call is off),{' '}
@@ -694,14 +694,14 @@ curl_close($ch);`,
       </div>
 
       {/* Embed & Integration Guide */}
-      <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-subtle p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-100 pb-3">
+      <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#ede0d5] pb-3">
           <div>
-            <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
+            <h3 className="text-sm font-bold text-[#111113] flex items-center gap-2">
               <Code className="w-4 h-4 text-emerald-600" />
               Website Integration Snippet
             </h3>
-            <p className="text-[11px] text-zinc-500">
+            <p className="text-[11px] text-[#716a65]">
               Embed this script tag on your landing pages to enable instant Telugu voice call leads
             </p>
           </div>
@@ -710,7 +710,7 @@ curl_close($ch);`,
               type="button"
               onClick={() => setActiveTab('embed')}
               className={`px-3 py-1 text-xs font-semibold rounded-lg transition ${
-                activeTab === 'embed' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600 hover:text-zinc-900'
+                activeTab === 'embed' ? 'bg-[#111113] text-white shadow-2xs' : 'text-[#716a65] hover:text-[#111113]'
               }`}
             >
               Embed Script
@@ -719,7 +719,7 @@ curl_close($ch);`,
               type="button"
               onClick={() => setActiveTab('html')}
               className={`px-3 py-1 text-xs font-semibold rounded-lg transition ${
-                activeTab === 'html' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600 hover:text-zinc-900'
+                activeTab === 'html' ? 'bg-[#111113] text-white shadow-2xs' : 'text-[#716a65] hover:text-[#111113]'
               }`}
             >
               Full HTML Form
@@ -743,14 +743,14 @@ curl_close($ch);`,
       </div>
 
       {/* Inline Test Lead Sender */}
-      <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-subtle p-6">
-        <div className="flex items-center gap-2.5 border-b border-zinc-100 pb-3 mb-4">
+      <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs p-6">
+        <div className="flex items-center gap-2.5 border-b border-[#ede0d5] pb-3 mb-4">
           <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700">
             <Send className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-zinc-900">Test Website Intake Form</h3>
-            <p className="text-[11px] text-zinc-500">
+            <h3 className="text-sm font-bold text-[#111113]">Test Website Intake Form</h3>
+            <p className="text-[11px] text-[#716a65]">
               Simulate a visitor submitting your website form. Verifies consent hashing, anti-spam, deduplication and auto-calling.
             </p>
           </div>
@@ -758,7 +758,7 @@ curl_close($ch);`,
 
         <form onSubmit={handleRunTestSubmit} className="space-y-4 max-w-xl">
           <div>
-            <label className="text-[11px] font-semibold text-zinc-700 block mb-1">API Key *</label>
+            <label className="text-[11px] font-semibold text-[#111113] block mb-1">API Key *</label>
             <input
               type="password"
               required
@@ -768,14 +768,14 @@ curl_close($ch);`,
               placeholder="Paste the full publishable key"
               autoComplete="off"
             />
-            <p className="text-[11px] text-zinc-500 mt-1">
+            <p className="text-[11px] text-[#716a65] mt-1">
               Use a publishable key whose allowed origins include this page ({window.location.origin}) or all origins.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="text-[11px] font-semibold text-zinc-700 block mb-1">Full Name *</label>
+              <label className="text-[11px] font-semibold text-[#111113] block mb-1">Full Name *</label>
               <input
                 type="text"
                 required
@@ -786,7 +786,7 @@ curl_close($ch);`,
               />
             </div>
             <div>
-              <label className="text-[11px] font-semibold text-zinc-700 block mb-1">Phone Number *</label>
+              <label className="text-[11px] font-semibold text-[#111113] block mb-1">Phone Number *</label>
               <input
                 type="text"
                 required
@@ -799,7 +799,7 @@ curl_close($ch);`,
           </div>
 
           <div>
-            <label className="text-[11px] font-semibold text-zinc-700 block mb-1">Requirement / Notes</label>
+            <label className="text-[11px] font-semibold text-[#111113] block mb-1">Requirement / Notes</label>
             <input
               type="text"
               value={testNotes}
@@ -818,7 +818,7 @@ curl_close($ch);`,
               required
               className="w-4 h-4 text-emerald-600 rounded border-zinc-300 mt-0.5 cursor-pointer"
             />
-            <label htmlFor="test-consent" className="text-[11px] text-zinc-700 leading-snug cursor-pointer">
+            <label htmlFor="test-consent" className="text-[11px] text-[#111113] leading-snug cursor-pointer">
               <strong>Consent Proof:</strong> నేను వెన్నెల హైట్స్ ప్రతినిధి నుండి వాయిస్ కాల్ ద్వారా వివరాలు పొందడానికి అంగీకరిస్తున్నాను. (I agree to receive a call regarding Vennela Heights).
             </label>
           </div>
@@ -832,7 +832,7 @@ curl_close($ch);`,
               <Send className="w-3.5 h-3.5" />
               <span>{testingForm ? 'Submitting…' : 'Submit Test Lead'}</span>
             </button>
-            <span className="text-[11px] text-zinc-500">
+            <span className="text-[11px] text-[#716a65]">
               With auto-call on, this places a real call to the number above.
             </span>
           </div>
@@ -861,14 +861,14 @@ curl_close($ch);`,
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
           <div className="bg-white rounded-2xl p-6 w-full max-w-md shadow-modal border border-zinc-200">
-            <h3 className="text-base font-bold text-zinc-900 mb-1">Generate New API Key</h3>
-            <p className="text-xs text-zinc-500 mb-4">
+            <h3 className="text-base font-bold text-[#111113] mb-1">Generate New API Key</h3>
+            <p className="text-xs text-[#716a65] mb-4">
               Create an authentication key for website forms or server integrations.
             </p>
 
             <form onSubmit={handleCreateKey} className="space-y-3.5">
               <div>
-                <label className="text-xs font-medium text-zinc-700 block mb-1">Key Name *</label>
+                <label className="text-xs font-medium text-[#111113] block mb-1">Key Name *</label>
                 <input
                   type="text"
                   required
@@ -880,7 +880,7 @@ curl_close($ch);`,
               </div>
 
               <div>
-                <label className="text-xs font-medium text-zinc-700 block mb-1">Key Type *</label>
+                <label className="text-xs font-medium text-[#111113] block mb-1">Key Type *</label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -888,11 +888,11 @@ curl_close($ch);`,
                     className={`p-2.5 rounded-xl border text-left transition ${
                       keyType === 'publishable'
                         ? 'border-emerald-600 bg-emerald-50 text-emerald-950 font-semibold'
-                        : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                        : 'border-zinc-200 text-[#716a65] hover:bg-zinc-50'
                     }`}
                   >
                     <div className="text-xs font-bold">Publishable</div>
-                    <div className="text-[10px] text-zinc-500">For browser scripts & web forms (plk_pub_)</div>
+                    <div className="text-[10px] text-[#716a65]">For browser scripts & web forms (plk_pub_)</div>
                   </button>
                   <button
                     type="button"
@@ -900,18 +900,18 @@ curl_close($ch);`,
                     className={`p-2.5 rounded-xl border text-left transition ${
                       keyType === 'secret'
                         ? 'border-purple-600 bg-purple-50 text-purple-950 font-semibold'
-                        : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                        : 'border-zinc-200 text-[#716a65] hover:bg-zinc-50'
                     }`}
                   >
                     <div className="text-xs font-bold">Secret</div>
-                    <div className="text-[10px] text-zinc-500">For backend server calls only (plk_live_)</div>
+                    <div className="text-[10px] text-[#716a65]">For backend server calls only (plk_live_)</div>
                   </button>
                 </div>
               </div>
 
               {keyType === 'publishable' && (
                 <div>
-                  <label className="text-xs font-medium text-zinc-700 block mb-1">
+                  <label className="text-xs font-medium text-[#111113] block mb-1">
                     Allowed Domains / Origins (Optional)
                   </label>
                   <input
@@ -921,7 +921,7 @@ curl_close($ch);`,
                     className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 font-mono"
                     placeholder="https://vennelaheights.com, http://localhost:3000"
                   />
-                  <p className="text-[10px] text-zinc-500 mt-1">
+                  <p className="text-[10px] text-[#716a65] mt-1">
                     Comma-separated list. If empty, allows requests from any website origin.
                   </p>
                 </div>
@@ -931,7 +931,7 @@ curl_close($ch);`,
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="px-3 py-2 text-xs text-zinc-600 hover:text-zinc-900"
+                  className="px-3 py-2 text-xs text-[#716a65] hover:text-[#111113]"
                 >
                   Cancel
                 </button>
@@ -957,8 +957,8 @@ curl_close($ch);`,
                 <ShieldCheck className="w-5 h-5 text-emerald-700" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-zinc-900">Save Your API Key</h3>
-                <p className="text-xs text-zinc-500">{newlyCreatedKey.name}</p>
+                <h3 className="text-base font-bold text-[#111113]">Save Your API Key</h3>
+                <p className="text-xs text-[#716a65]">{newlyCreatedKey.name}</p>
               </div>
             </div>
 
@@ -980,7 +980,7 @@ curl_close($ch);`,
                 <button
                   type="button"
                   onClick={() => setMaskedKey(!maskedKey)}
-                  className="p-2.5 rounded-xl border border-zinc-200 hover:bg-zinc-100 text-zinc-700"
+                  className="p-2.5 rounded-xl border border-zinc-200 hover:bg-zinc-100 text-[#111113]"
                   title={maskedKey ? 'Show' : 'Hide'}
                 >
                   {maskedKey ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}

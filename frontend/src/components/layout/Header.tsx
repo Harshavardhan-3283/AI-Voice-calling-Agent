@@ -5,6 +5,8 @@ import {
   Settings,
   KeyRound,
   LogOut,
+  ArrowUpCircle,
+  Sparkles,
 } from 'lucide-react';
 import { getAuthUser, isSubscriptionClient } from '../../services/authContext';
 
@@ -18,6 +20,7 @@ interface HeaderProps {
   userRole?: string | null;
   organizationName?: string | null;
   onLogout?: () => void;
+  onUpgradePlan?: () => void;
   globalCallingSeconds?: number;
   globalCallsCount?: number;
   pageDurationSeconds?: number | null;
@@ -31,6 +34,7 @@ export const Header: React.FC<HeaderProps> = ({
   userEmail,
   userRole = 'Admin',
   onLogout,
+  onUpgradePlan,
   globalCallingSeconds = 0,
 }) => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -77,66 +81,78 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="h-16 bg-white border-b border-zinc-200 px-6 flex items-center justify-between sticky top-0 z-40 shadow-2xs shrink-0">
+    <header className="h-16 bg-[#fbf7f4]/90 backdrop-blur-md border-b border-[#ebdcd3] px-6 flex items-center justify-between sticky top-0 z-40 shrink-0">
       {/* Left: Empty spacer */}
       <div className="flex-1" />
 
       {/* Middle: Calling minutes — subscription shows quota, PAYG shows usage only */}
-      <div className="flex items-center justify-center gap-1.5 text-sm text-zinc-800 select-none">
+      <div className="flex items-center justify-center gap-2 text-xs text-[#111113] select-none bg-[#f4ebe3] border border-[#e6d8ce] rounded-full px-4 py-1.5 shadow-2xs">
         {isSubscription && subscriptionExpired ? (
-          <span className="text-[10px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
+          <span className="text-[10px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full">
             Subscription expired — AI calling paused
           </span>
         ) : isSubscription && included > 0 ? (
           <>
-            <span className="font-medium text-zinc-600">Plan minutes:</span>
-            <span className={`font-bold font-mono ${quotaExhausted ? 'text-rose-600' : 'text-zinc-950'}`}>
+            <span className="font-medium text-[#716a65]">Plan minutes:</span>
+            <span className={`font-bold font-mono ${quotaExhausted ? 'text-rose-600' : 'text-[#111113]'}`}>
               {used.toFixed(0)} / {included}
             </span>
             {quotaExhausted ? (
-              <span className="text-[10px] font-semibold text-rose-600 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
+              <span className="text-[10px] font-semibold text-rose-600 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded-full">
                 Exhausted — calling paused
               </span>
             ) : remaining != null ? (
-              <span className="text-[10px] text-zinc-500">{remaining.toFixed(0)} left</span>
+              <span className="text-[10px] text-[#716a65]">{remaining.toFixed(0)} left</span>
             ) : null}
           </>
         ) : (
           <>
-            <span className="font-medium text-zinc-600">Calling min:</span>
-            <span className="font-bold font-mono text-zinc-950">{compact}</span>
+            <span className="font-medium text-[#716a65]">Calling min:</span>
+            <span className="font-bold font-mono text-[#111113]">{compact}</span>
           </>
         )}
       </div>
 
       {/* Right: User Profile & Arrow Dropdown */}
-      <div className="flex-1 flex justify-end relative" ref={dropdownRef}>
+      <div className="flex-1 flex items-center justify-end gap-3 relative" ref={dropdownRef}>
+        {onUpgradePlan && (
+          <button
+            type="button"
+            onClick={onUpgradePlan}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#111113] hover:bg-neutral-800 text-[#f7c2d2] border border-[#2b2b30] shadow-sm transition hover:scale-105 cursor-pointer"
+            title="Upgrade Subscription Plan"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#f7c2d2]" />
+            <span>Upgrade</span>
+          </button>
+        )}
+
         {(userName || userEmail || onLogout) && (
           <div className="relative">
             <button
               type="button"
               onClick={() => setDropdownOpen(!dropdownOpen)}
-              className="flex items-center gap-3 p-1.5 rounded-xl hover:bg-zinc-100 transition cursor-pointer group"
+              className="flex items-center gap-3 p-1.5 rounded-full hover:bg-[#f4ebe3] transition cursor-pointer group"
               title="User Account"
             >
-              {/* Circular Avatar */}
-              <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-2xs group-hover:ring-2 group-hover:ring-blue-400/50 transition">
+              {/* Circular Avatar with warm gradient */}
+              <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#f472b6] to-[#fb923c] text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-sm ring-2 ring-[#e6d8ce] group-hover:scale-105 transition">
                 {initials}
               </div>
 
               {/* Name & Role */}
               <div className="text-left hidden sm:block leading-tight">
-                <div className="text-xs font-bold text-zinc-900 group-hover:text-blue-600 transition truncate max-w-[140px]">
+                <div className="text-xs font-bold text-[#111113] group-hover:text-[#be185d] transition truncate max-w-[140px]">
                   {userName || 'Hardik Sai'}
                 </div>
-                <div className="text-[11px] text-zinc-500 font-medium">
+                <div className="text-[11px] text-[#716a65] font-medium">
                   {userRole || 'Admin'}
                 </div>
               </div>
 
               {/* Chevron Arrow */}
               <ChevronDown
-                className={`w-4 h-4 text-zinc-500 group-hover:text-zinc-800 transition-transform duration-200 ${
+                className={`w-4 h-4 text-[#716a65] group-hover:text-[#111113] transition-transform duration-200 ${
                   dropdownOpen ? 'rotate-180' : ''
                 }`}
               />
@@ -144,47 +160,61 @@ export const Header: React.FC<HeaderProps> = ({
 
             {/* Dropdown Menu */}
             {dropdownOpen && (
-              <div className="absolute right-0 top-full mt-2 w-56 bg-white rounded-xl border border-zinc-200 shadow-lg py-1.5 z-[60] animate-in fade-in slide-in-from-top-2 duration-150">
+              <div className="absolute right-0 top-full mt-2 w-56 bg-[#fdfaf7] rounded-2xl border border-[#e6d8ce] shadow-xl py-2 z-[60] animate-in fade-in slide-in-from-top-2 duration-150">
                 {/* Pointer Caret */}
-                <div className="absolute -top-1.5 right-6 w-3 h-3 bg-white border-t border-l border-zinc-200 rotate-45" />
+                <div className="absolute -top-1.5 right-6 w-3 h-3 bg-[#fdfaf7] border-t border-l border-[#e6d8ce] rotate-45" />
 
                 {/* User Info Header inside menu */}
-                <div className="px-4 py-2 border-b border-zinc-100 sm:hidden">
-                  <p className="text-xs font-bold text-zinc-900 truncate">{userName}</p>
-                  <p className="text-[10px] text-zinc-500 truncate">{userEmail}</p>
+                <div className="px-4 py-2 border-b border-[#e6d8ce]/60 sm:hidden">
+                  <p className="text-xs font-bold text-[#111113] truncate">{userName}</p>
+                  <p className="text-[10px] text-[#716a65] truncate">{userEmail}</p>
                 </div>
 
                 {/* Menu items */}
                 <div className="py-1">
+                  {onUpgradePlan && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDropdownOpen(false);
+                        onUpgradePlan();
+                      }}
+                      className="w-full px-4 py-2 text-xs text-[#be185d] hover:bg-[#fce7f3] flex items-center gap-2.5 transition cursor-pointer text-left font-semibold border-b border-[#ebdcd3]/40"
+                    >
+                      <ArrowUpCircle className="w-4 h-4 text-[#ec4899]" />
+                      <span>Upgrade Plan</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => handleNavigate('profile')}
-                    className="w-full px-4 py-2 text-xs text-zinc-700 hover:text-zinc-950 hover:bg-zinc-50 flex items-center gap-2.5 transition cursor-pointer text-left font-medium"
+                    className="w-full px-4 py-2 text-xs text-[#111113] hover:bg-[#f4ebe3] flex items-center gap-2.5 transition cursor-pointer text-left font-medium"
                   >
-                    <User className="w-4 h-4 text-zinc-500" />
+                    <User className="w-4 h-4 text-[#716a65]" />
                     <span>Profile</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleNavigate('settings')}
-                    className="w-full px-4 py-2 text-xs text-zinc-700 hover:text-zinc-950 hover:bg-zinc-50 flex items-center gap-2.5 transition cursor-pointer text-left font-medium"
+                    className="w-full px-4 py-2 text-xs text-[#111113] hover:bg-[#f4ebe3] flex items-center gap-2.5 transition cursor-pointer text-left font-medium"
                   >
-                    <Settings className="w-4 h-4 text-zinc-500" />
+                    <Settings className="w-4 h-4 text-[#716a65]" />
                     <span>Settings</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleNavigate('profile')}
-                    className="w-full px-4 py-2 text-xs text-zinc-700 hover:text-zinc-950 hover:bg-zinc-50 flex items-center gap-2.5 transition cursor-pointer text-left font-medium"
+                    className="w-full px-4 py-2 text-xs text-[#111113] hover:bg-[#f4ebe3] flex items-center gap-2.5 transition cursor-pointer text-left font-medium"
                   >
-                    <KeyRound className="w-4 h-4 text-zinc-500" />
+                    <KeyRound className="w-4 h-4 text-[#716a65]" />
                     <span>Change Password</span>
                   </button>
 
                   {onLogout && (
-                    <div className="pt-1 mt-1 border-t border-zinc-100">
+                    <div className="pt-1 mt-1 border-t border-[#e6d8ce]/60">
                       <button
                         type="button"
                         onClick={() => {

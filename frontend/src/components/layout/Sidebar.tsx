@@ -15,9 +15,10 @@ import {
   GraduationCap,
   Users,
   LayoutGrid,
-  BookOpen,
   ArrowUpCircle,
   Clock,
+  LogOut,
+  FolderDot,
 } from 'lucide-react';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { getAuthUser } from '../../services/authContext';
@@ -30,17 +31,13 @@ interface SidebarProps {
   onToggleCollapse: () => void;
   onOpenSimulator: () => void;
   liveCallActive?: boolean;
-  /** @deprecated Sidebar logout removed — use header profile menu */
   onLogout?: () => void;
   onUpgradePlan?: () => void;
-  /** When false, Upgrade is hidden (e.g. pending access request already submitted). */
   canUpgradePlan?: boolean;
-  /** Indicates a plan change / upgrade request is pending admin review */
   upgradePlanPending?: boolean;
   isAccessApproved?: boolean;
   hasSubmittedEnquiry?: boolean;
   onRestrictedClick?: (itemLabel: string) => void;
-  /** Pending subscription users see full nav for preview; content stays gated */
   showAllNavWhilePending?: boolean;
 }
 
@@ -51,33 +48,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
   onOpenSimulator: _onOpenSimulator,
   liveCallActive: _liveCallActive = false,
-  onLogout: _onLogout,
+  onLogout,
   onUpgradePlan,
   canUpgradePlan = true,
   upgradePlanPending = false,
   isAccessApproved = true,
   hasSubmittedEnquiry = false,
-  onRestrictedClick,
+  onRestrictedClick: _onRestrictedClick,
   showAllNavWhilePending = false,
 }) => {
-  // Exact Client Dashboard Navigation Items
-  const navItems = [
+  // Navigation structure with General and Tools sections (matching the image)
+  const generalNavItems = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'projects', label: 'Projects', icon: Briefcase },
     { id: 'training-room', label: 'Training Room', icon: GraduationCap },
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'overall-dashboard', label: 'Overall Dashboard', icon: LayoutGrid },
     { id: 'number-calls', label: 'Number Calls', icon: PhoneIncoming },
-    { id: 'instant-call', label: 'Instant Call', icon: Zap, badge: '⚡ Call Now' },
     { id: 'appointments', label: 'Appointments', icon: CalendarCheck },
-    { id: 'knowledge', label: 'Agent Knowledge', icon: BookOpen },
-    { id: 'api-key', label: 'API', icon: Key },
-    { id: 'analytics', label: 'AI Analytics', icon: BarChart3 },
-    { id: 'manage-users', label: 'Manage Users & Roles', icon: Users },
   ];
 
-  // Dynamic project-aware permissions:
-  // Sub-admins only see pages their role/user allows for the currently selected project workspace.
-  // Super Admin (and un-configured sessions) sees everything.
+  const toolsNavItems = [
+    { id: 'instant-call', label: 'Instant Call', icon: Zap, badge: '⚡ Call' },
+    { id: 'api-key', label: 'API & Forms', icon: Key },
+    { id: 'analytics', label: 'AI Analytics', icon: BarChart3 },
+    { id: 'manage-users', label: 'Manage Users', icon: Users },
+    { id: 'settings', label: 'Settings', icon: Settings },
+  ];
+
   const sessionUser = getAuthUser();
 
   const [currentProjectId, setCurrentProjectId] = React.useState<string>(() => {
@@ -114,59 +111,212 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return base;
   }, [sessionUser, currentProjectId]);
 
-  const platformFiltered = showAllNavWhilePending
-    ? navItems
-    : navItems.filter((item) => {
-        // Deny-by-default when platform_permissions missing or flag not explicitly true
-        const p = sessionUser?.platform_permissions;
-        if (item.id === 'manage-users') {
-          if (!p || p.sub_users_enabled !== true) return false;
-        }
-        // Training Room is always available for client accounts (all steps).
-        if (item.id === 'api-key') {
-          if (!canUseWebsiteIntegrations(sessionUser)) return false;
-        }
-        return true;
-      });
+  const filterItem = (item: { id: string }) => {
+    const p = sessionUser?.platform_permissions;
+    if (item.id === 'manage-users') {
+      if (!p || p.sub_users_enabled !== true) return false;
+    }
+    if (item.id === 'api-key') {
+      if (!canUseWebsiteIntegrations(sessionUser)) return false;
+    }
+    if (showAllNavWhilePending || sessionUser?.is_super_admin || !effectivePages) {
+      return true;
+    }
+    return effectivePages[item.id] !== false;
+  };
 
-  const visibleNavItems =
-    showAllNavWhilePending || sessionUser?.is_super_admin || !effectivePages
-      ? platformFiltered
-      : platformFiltered.filter((item) => effectivePages[item.id] !== false);
+  const visibleGeneralItems = generalNavItems.filter(filterItem);
+  const visibleToolsItems = toolsNavItems.filter(filterItem);
+
+  const renderNavItem = (item: { id: string; label: string; icon: any; badge?: string }) => {
+    const Icon = item.icon;
+    const isDashboard = item.id === 'dashboard';
+    const isNumberCalls = item.id === 'number-calls';
+    const isInstantCall = item.id === 'instant-call';
+    const isAppointments = item.id === 'appointments';
+    const isApiKey = item.id === 'api-key';
+    const isInstantCallActive =
+      currentPage === 'instant-call' ||
+      currentPage === 'instant-call-auto' ||
+      currentPage === 'instant-call-manual' ||
+      currentPage === 'dialer' ||
+      currentPage === 'leads';
+    const isAppointmentsActive =
+      currentPage === 'appointments' ||
+      currentPage === 'appointments-number' ||
+      currentPage === 'appointments-instant';
+    const isActive =
+      (isDashboard &&
+        (currentPage === 'dashboard' ||
+          currentPage === 'calls' ||
+          currentPage === 'calls-forms' ||
+          currentPage === 'form-calls')) ||
+      (isNumberCalls &&
+        (currentPage === 'number-calls' ||
+          currentPage === 'direct-call' ||
+          currentPage === 'direct-called' ||
+          currentPage === 'calls-number')) ||
+      (isInstantCall && isInstantCallActive) ||
+      (isAppointments && isAppointmentsActive) ||
+      (isApiKey && (currentPage === 'api-key' || currentPage === 'api-keys')) ||
+      (!isDashboard && !isNumberCalls && !isInstantCall && !isAppointments && !isApiKey && currentPage === item.id);
+
+    return (
+      <div key={item.id} className="space-y-0.5">
+        <button
+          onClick={() => {
+            if (isInstantCall) {
+              onSelectPage(
+                currentPage === 'instant-call-manual' ? 'instant-call-manual' : 'instant-call-auto'
+              );
+            } else if (isAppointments) {
+              onSelectPage(
+                currentPage === 'appointments-instant' ? 'appointments-instant' : 'appointments-number'
+              );
+            } else {
+              onSelectPage(item.id);
+            }
+          }}
+          className={`w-full flex items-center gap-3 px-3 py-2 rounded-2xl text-xs font-semibold transition-all group relative cursor-pointer ${
+            isActive
+              ? 'bg-neutral-800/90 text-white shadow-xs'
+              : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+          } ${isCollapsed ? 'justify-center px-0' : ''}`}
+          title={isCollapsed ? item.label : undefined}
+        >
+          <Icon
+            className={`w-4 h-4 shrink-0 transition-colors ${
+              isActive ? 'text-pink-300' : 'text-neutral-400 group-hover:text-neutral-200'
+            }`}
+          />
+
+          {!isCollapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
+
+          {!isCollapsed && item.badge && isAccessApproved && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-500/20 text-pink-300 border border-pink-500/30 font-semibold font-mono">
+              {item.badge}
+            </span>
+          )}
+
+          {isActive && (
+            <div className="absolute left-1 top-2.5 bottom-2.5 w-1 bg-pink-400 rounded-full" />
+          )}
+        </button>
+
+        {/* Sub-items for Instant Call */}
+        {isInstantCall && !isCollapsed && (
+          <div className="ml-5 pl-2.5 my-1 space-y-1 border-l border-neutral-800">
+            <button
+              type="button"
+              onClick={() => onSelectPage('instant-call-auto')}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
+                currentPage === 'instant-call' || currentPage === 'instant-call-auto'
+                  ? 'bg-neutral-800 text-pink-300 font-semibold'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Bot className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Auto</span>
+              </div>
+              <span className="text-[9px] font-mono px-1 rounded bg-neutral-900 text-neutral-400">
+                Form
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectPage('instant-call-manual')}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
+                currentPage === 'instant-call-manual'
+                  ? 'bg-neutral-800 text-pink-300 font-semibold'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Bulk</span>
+              </div>
+              <span className="text-[9px] font-mono px-1 rounded bg-neutral-900 text-neutral-400">
+                Excel
+              </span>
+            </button>
+          </div>
+        )}
+
+        {/* Sub-items for Appointments */}
+        {isAppointments && !isCollapsed && (
+          <div className="ml-5 pl-2.5 my-1 space-y-1 border-l border-neutral-800">
+            <button
+              type="button"
+              onClick={() => onSelectPage('appointments-number')}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
+                currentPage === 'appointments-number' || currentPage === 'appointments'
+                  ? 'bg-neutral-800 text-pink-300 font-semibold'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <PhoneIncoming className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Number Calls</span>
+              </div>
+              <span className="text-[9px] font-mono px-1 rounded bg-neutral-900 text-neutral-400">
+                Inbound
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectPage('appointments-instant')}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
+                currentPage === 'appointments-instant'
+                  ? 'bg-neutral-800 text-pink-300 font-semibold'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Zap className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Instant Call</span>
+              </div>
+              <span className="text-[9px] font-mono px-1 rounded bg-neutral-900 text-neutral-400">
+                Outbound
+              </span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <aside
-      className={`fixed top-0 left-0 bottom-0 z-30 bg-zinc-950 border-r border-zinc-800 flex flex-col transition-all duration-200 select-none text-white ${
+      className={`fixed top-3 left-3 bottom-3 z-30 bg-[#0d0d0f] rounded-3xl border border-neutral-800/80 flex flex-col transition-all duration-200 select-none text-white shadow-xl ${
         isCollapsed ? 'w-16' : 'w-64'
       }`}
     >
-      {/* Platform Branding */}
+      {/* Brand Header — Rounded capsule icon + app name matching image */}
       <div
         className={`h-16 flex items-center ${
-          isCollapsed ? 'justify-center px-0' : 'justify-between px-3'
-        } border-b border-zinc-800/80 shrink-0`}
+          isCollapsed ? 'justify-center px-0' : 'justify-between px-4'
+        } border-b border-neutral-800/60 shrink-0`}
       >
         {!isCollapsed ? (
           <>
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-emerald-500 text-zinc-950 flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
-                <Bot className="w-4 h-4 text-zinc-950" />
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-pink-400 to-rose-300 text-neutral-950 flex items-center justify-center font-bold text-xs shrink-0 shadow-sm">
+                <Bot className="w-4 h-4 text-neutral-950" />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-bold text-white truncate tracking-tight flex items-center gap-1.5">
-                  <span>Agent</span>
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-emerald-400 border border-emerald-500/30">
-                    AI
-                  </span>
+                <div className="text-base font-bold text-white tracking-tight flex items-center gap-1.5">
+                  <span>VoiceCRM</span>
                 </div>
-                <div className="text-[10px] text-zinc-400 truncate">Voice Agent CRM</div>
               </div>
             </div>
 
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition cursor-pointer"
+              className="p-1.5 rounded-xl text-neutral-400 hover:text-white hover:bg-neutral-800/60 transition cursor-pointer"
               title="Collapse sidebar"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -176,7 +326,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onToggleCollapse}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition cursor-pointer"
+            className="p-1.5 rounded-xl text-neutral-400 hover:text-white hover:bg-neutral-800/60 transition cursor-pointer"
             title="Expand sidebar"
           >
             <ChevronRight className="w-4 h-4" />
@@ -184,272 +334,82 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* Project workspace switcher */}
-      <div className="pt-3 border-b border-zinc-800/80">
+      {/* Project Switcher */}
+      <div className="pt-2 border-b border-neutral-800/60">
         <ProjectSwitcher
           isCollapsed={isCollapsed}
-          onManageProjects={() => {
-            // Pending users may open Projects nav; content area stays gated
-            onSelectPage('projects');
-          }}
+          onManageProjects={() => onSelectPage('projects')}
         />
       </div>
 
-      {/* Main Navigation */}
-      <div className="flex-1 py-3 px-2 space-y-1 overflow-y-auto">
-        {!isCollapsed && (
-          <div className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-            AI Operations
-          </div>
-        )}
-
-        {visibleNavItems.map((item) => {
-          const Icon = item.icon;
-          const isDashboard = item.id === 'dashboard';
-          const isNumberCalls = item.id === 'number-calls';
-          const isInstantCall = item.id === 'instant-call';
-          const isAppointments = item.id === 'appointments';
-          const isApiKey = item.id === 'api-key';
-          const isInstantCallActive =
-            currentPage === 'instant-call' ||
-            currentPage === 'instant-call-auto' ||
-            currentPage === 'instant-call-manual' ||
-            currentPage === 'dialer' ||
-            currentPage === 'leads';
-          const isAppointmentsActive =
-            currentPage === 'appointments' ||
-            currentPage === 'appointments-number' ||
-            currentPage === 'appointments-instant';
-          const isActive =
-            (isDashboard &&
-              (currentPage === 'dashboard' ||
-                currentPage === 'calls' ||
-                currentPage === 'calls-forms' ||
-                currentPage === 'form-calls')) ||
-            (isNumberCalls && (currentPage === 'number-calls' || currentPage === 'direct-call' || currentPage === 'direct-called' || currentPage === 'calls-number')) ||
-            (isInstantCall && isInstantCallActive) ||
-            (isAppointments && isAppointmentsActive) ||
-            (isApiKey && (currentPage === 'api-key' || currentPage === 'api-keys')) ||
-            (!isDashboard && !isNumberCalls && !isInstantCall && !isAppointments && !isApiKey && currentPage === item.id);
-
-          return (
-            <div key={item.id} className="space-y-0.5">
-              <button
-                onClick={() => {
-                  // Allow sidebar navigation while pending so every page shows the gate form/message
-                  if (isInstantCall) {
-                    onSelectPage(
-                      currentPage === 'instant-call-manual'
-                        ? 'instant-call-manual'
-                        : 'instant-call-auto'
-                    );
-                  } else if (isAppointments) {
-                    onSelectPage(currentPage === 'appointments-instant' ? 'appointments-instant' : 'appointments-number');
-                  } else {
-                    onSelectPage(item.id);
-                  }
-                }}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative cursor-pointer ${
-                  isActive
-                    ? 'bg-zinc-800 text-white font-semibold'
-                    : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
-                } ${isCollapsed ? 'justify-center px-0' : ''}`}
-                title={isCollapsed ? item.label : undefined}
-              >
-                <Icon
-                  className={`w-4 h-4 shrink-0 transition-colors ${
-                    isActive ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
-                  }`}
-                />
-
-                {!isCollapsed && (
-                  <span className="truncate flex-1 text-left">{item.label}</span>
-                )}
-
-                {!isCollapsed && item.badge && isAccessApproved && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-emerald-400 border border-emerald-500/30 font-semibold font-mono">
-                    {item.badge}
-                  </span>
-                )}
-
-                {isActive && (
-                  <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
-                )}
-              </button>
-
-              {/* Sub-items for Instant Call: Auto & Bulk */}
-              {isInstantCall && !isCollapsed && (
-                <div className="ml-5 pl-2.5 my-1 space-y-1 border-l-2 border-zinc-800">
-                  {(showAllNavWhilePending || !effectivePages || effectivePages['instant-call-auto'] !== false) && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectPage('instant-call-auto')}
-                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer relative ${
-                        currentPage === 'instant-call' || currentPage === 'instant-call-auto'
-                          ? 'bg-zinc-800/80 text-white font-semibold'
-                          : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
-                      }`}
-                      title="Auto: form integrations or CRM lead entry"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Bot className={`w-3.5 h-3.5 shrink-0 ${
-                          currentPage === 'instant-call' || currentPage === 'instant-call-auto'
-                            ? 'text-emerald-400'
-                            : 'text-zinc-400'
-                        }`} />
-                        <span className="truncate">Auto</span>
-                      </div>
-                      <span className={`text-[9px] font-mono px-1 rounded ${
-                        currentPage === 'instant-call' || currentPage === 'instant-call-auto'
-                          ? 'bg-zinc-900 text-zinc-300 border border-zinc-700/50'
-                          : 'bg-zinc-900/80 text-zinc-500 border border-zinc-800'
-                      }`}>
-                        Form
-                      </span>
-                      {(currentPage === 'instant-call' || currentPage === 'instant-call-auto') && (
-                        <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-emerald-400 rounded-r" />
-                      )}
-                    </button>
-                  )}
-
-                  {(showAllNavWhilePending || !effectivePages || effectivePages['instant-call-manual'] !== false) && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectPage('instant-call-manual')}
-                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer relative ${
-                        currentPage === 'instant-call-manual'
-                          ? 'bg-zinc-800/80 text-white font-semibold'
-                          : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
-                      }`}
-                      title="Bulk: Excel/CSV upload for Instant calls"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <FileSpreadsheet className={`w-3.5 h-3.5 shrink-0 ${
-                          currentPage === 'instant-call-manual'
-                            ? 'text-emerald-400'
-                            : 'text-zinc-400'
-                        }`} />
-                        <span className="truncate">Bulk</span>
-                      </div>
-                      <span className={`text-[9px] font-mono px-1 rounded ${
-                        currentPage === 'instant-call-manual'
-                          ? 'bg-zinc-900 text-zinc-300 border border-zinc-700/50'
-                          : 'bg-zinc-900/80 text-zinc-500 border border-zinc-800'
-                      }`}>
-                        Excel
-                      </span>
-                      {currentPage === 'instant-call-manual' && (
-                        <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-emerald-400 rounded-r" />
-                      )}
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Sub-items for Appointments: Number calls & Instant call */}
-              {isAppointments && !isCollapsed && (
-                <div className="ml-5 pl-2.5 my-1 space-y-1 border-l-2 border-zinc-800">
-                  {(showAllNavWhilePending || !effectivePages || effectivePages['appointments-number'] !== false) && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectPage('appointments-number')}
-                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer relative ${
-                        currentPage === 'appointments-number' || currentPage === 'appointments'
-                          ? 'bg-zinc-800/80 text-white font-semibold'
-                          : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
-                      }`}
-                      title="Number calls: Leads call our number, AI answers & talks -> Appointments feed here"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <PhoneIncoming className={`w-3.5 h-3.5 shrink-0 ${
-                          currentPage === 'appointments-number' || currentPage === 'appointments'
-                            ? 'text-emerald-400'
-                            : 'text-zinc-400'
-                        }`} />
-                        <span className="truncate">Number Calls</span>
-                      </div>
-                      <span className={`text-[9px] font-mono px-1 rounded ${
-                        currentPage === 'appointments-number' || currentPage === 'appointments'
-                          ? 'bg-zinc-900 text-zinc-300 border border-zinc-700/50'
-                          : 'bg-zinc-900/80 text-zinc-500 border border-zinc-800'
-                      }`}>
-                        Inbound
-                      </span>
-                      {(currentPage === 'appointments-number' || currentPage === 'appointments') && (
-                        <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-emerald-400 rounded-r" />
-                      )}
-                    </button>
-                  )}
-
-                  {(showAllNavWhilePending || !effectivePages || effectivePages['appointments-instant'] !== false) && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectPage('appointments-instant')}
-                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer relative ${
-                        currentPage === 'appointments-instant'
-                          ? 'bg-zinc-800/80 text-white font-semibold'
-                          : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
-                      }`}
-                      title="Instant Call: Auto (enquiry form) & Bulk (Excel upload) → appointments"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Zap className={`w-3.5 h-3.5 shrink-0 ${
-                          currentPage === 'appointments-instant'
-                            ? 'text-emerald-400'
-                            : 'text-zinc-400'
-                        }`} />
-                        <span className="truncate">Instant Call</span>
-                      </div>
-                      <span className={`text-[9px] font-mono px-1 rounded ${
-                        currentPage === 'appointments-instant'
-                          ? 'bg-zinc-900 text-zinc-300 border border-zinc-700/50'
-                          : 'bg-zinc-900/80 text-zinc-500 border border-zinc-800'
-                      }`}>
-                        Auto/Bulk
-                      </span>
-                      {currentPage === 'appointments-instant' && (
-                        <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-emerald-400 rounded-r" />
-                      )}
-                    </button>
-                  )}
-                </div>
-              )}
+      {/* Navigation Groups — General & Tools */}
+      <div className="flex-1 py-3 px-3 space-y-4 overflow-y-auto">
+        {/* General Group */}
+        <div>
+          {!isCollapsed && (
+            <div className="px-3 pb-1.5 text-[10px] font-semibold text-neutral-500 uppercase tracking-wider">
+              General
             </div>
-          );
-        })}
+          )}
+          <div className="space-y-0.5">
+            {visibleGeneralItems.map(renderNavItem)}
+          </div>
+        </div>
+
+        {/* Tools Group */}
+        <div>
+          {!isCollapsed && (
+            <div className="px-3 pb-1.5 text-[10px] font-semibold text-neutral-500 uppercase tracking-wider">
+              Tools
+            </div>
+          )}
+          <div className="space-y-0.5">
+            {visibleToolsItems.map(renderNavItem)}
+          </div>
+        </div>
       </div>
 
-      {/* Bottom: Upgrade */}
-      {onUpgradePlan && canUpgradePlan && (
-        <div className="border-t border-zinc-800/80 p-3 bg-zinc-950">
+      {/* Footer Area — Upgrade and Logout (matching image style) */}
+      <div className="border-t border-neutral-800/60 p-3 space-y-1 bg-[#0d0d0f] rounded-b-3xl">
+        {onUpgradePlan && canUpgradePlan && (
           <button
             type="button"
             onClick={onUpgradePlan}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group cursor-pointer ${
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-xs font-semibold transition group cursor-pointer shadow-sm ${
               upgradePlanPending
-                ? 'bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
-                : 'text-zinc-300 hover:text-emerald-300 hover:bg-zinc-900'
+                ? 'bg-amber-500/15 border border-amber-500/40 text-amber-300'
+                : 'bg-neutral-800/80 hover:bg-neutral-800 text-white border border-neutral-700/60 hover:border-[#f7c2d2]/40'
             } ${isCollapsed ? 'justify-center px-0' : ''}`}
-            title={upgradePlanPending ? 'Upgrade request awaiting approval' : 'Upgrade plan'}
+            title="Upgrade plan"
           >
-            {upgradePlanPending ? (
-              <Clock className="w-4 h-4 text-amber-400 shrink-0" />
-            ) : (
-              <ArrowUpCircle className="w-4 h-4 text-zinc-400 group-hover:text-emerald-300 transition-colors shrink-0" />
-            )}
+            <ArrowUpCircle className="w-4 h-4 text-[#f7c2d2] group-hover:scale-110 transition-transform shrink-0" />
             {!isCollapsed && (
-              <div className="flex items-center justify-between flex-1 min-w-0">
-                <span className="truncate">Upgrade</span>
-                {upgradePlanPending && (
-                  <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 ml-1">
-                    Pending
+              <span className="truncate flex-1 text-left flex items-center justify-between">
+                <span>{upgradePlanPending ? 'Upgrade Pending' : 'Upgrade Plan'}</span>
+                {!upgradePlanPending && (
+                  <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded-full bg-[#f7c2d2]/15 text-[#f7c2d2] border border-[#f7c2d2]/20">
+                    Pro
                   </span>
                 )}
-              </div>
+              </span>
             )}
           </button>
-        </div>
-      )}
+        )}
+
+        {onLogout && (
+          <button
+            type="button"
+            onClick={onLogout}
+            className={`w-full flex items-center gap-3 px-3 py-2 rounded-2xl text-xs font-semibold text-neutral-400 hover:text-rose-400 hover:bg-neutral-900/60 transition group cursor-pointer ${
+              isCollapsed ? 'justify-center px-0' : ''
+            }`}
+            title="Log out"
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            {!isCollapsed && <span className="truncate flex-1 text-left">Log out</span>}
+          </button>
+        )}
+      </div>
     </aside>
   );
 };

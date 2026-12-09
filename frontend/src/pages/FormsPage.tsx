@@ -134,8 +134,8 @@ export const FormsPage: React.FC<FormsPageProps> = () => {
               Website Forms
             </span>
           </div>
-          <h1 className="text-xl font-bold text-zinc-900 tracking-tight">Form integration</h1>
-          <p className="text-xs text-zinc-600 mt-0.5">
+          <h1 className="text-xl font-bold text-[#111113] tracking-tight">Form integration</h1>
+          <p className="text-xs text-[#716a65] mt-0.5">
             Server-issued API key for your organization only — no mock or shared keys.
           </p>
         </div>
@@ -150,47 +150,47 @@ export const FormsPage: React.FC<FormsPageProps> = () => {
 
       {apiKeyInfo && (
         <>
-          <div className="bg-white p-5 rounded-2xl border border-zinc-200 space-y-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
+          <div className="bg-[#fdfaf7] p-6 rounded-3xl border border-[#e6d8ce] shadow-xs space-y-4">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#111113]">
               <Building2 className="w-4 h-4" />
               {apiKeyInfo.organization_name}
             </div>
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold mb-1 flex items-center gap-1">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold mb-1 flex items-center gap-1">
                 <Key className="w-3 h-3" /> API Key
               </div>
               <div className="flex items-center gap-2">
-                <code className="flex-1 px-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-mono truncate">
+                <code className="flex-1 px-3.5 py-2 rounded-xl bg-[#f4ebe3]/60 border border-[#e6d8ce] text-xs font-mono text-[#111113] truncate">
                   {isKeyVisible ? apiKeyInfo.api_key : maskedKey}
                 </code>
                 <button
                   type="button"
                   onClick={() => setIsKeyVisible((v) => !v)}
-                  className="p-2 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
+                  className="p-2 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#716a65] hover:bg-[#f4ebe3] hover:text-[#111113] shadow-2xs cursor-pointer"
                 >
                   {isKeyVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
                 <button
                   type="button"
                   onClick={handleCopyKey}
-                  className="p-2 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
+                  className="p-2 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#716a65] hover:bg-[#f4ebe3] hover:text-[#111113] shadow-2xs cursor-pointer"
                 >
                   {copiedKey ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
                 </button>
               </div>
             </div>
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold mb-1">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold mb-1">
                 Submit endpoint
               </div>
               <div className="flex items-center gap-2">
-                <code className="flex-1 px-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-mono truncate">
+                <code className="flex-1 px-3.5 py-2 rounded-xl bg-[#f4ebe3]/60 border border-[#e6d8ce] text-xs font-mono text-[#111113] truncate">
                   {apiKeyInfo.endpoint_url}
                 </code>
                 <button
                   type="button"
                   onClick={handleCopyEndpoint}
-                  className="p-2 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
+                  className="p-2 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#716a65] hover:bg-[#f4ebe3] hover:text-[#111113] shadow-2xs cursor-pointer"
                 >
                   {copiedEndpoint ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
                 </button>
@@ -206,7 +206,7 @@ export const FormsPage: React.FC<FormsPageProps> = () => {
                   type="button"
                   onClick={() => setActiveCodeTab(tab)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                    activeCodeTab === tab ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600'
+                    activeCodeTab === tab ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-[#716a65]'
                   }`}
                 >
                   {tab.toUpperCase()}

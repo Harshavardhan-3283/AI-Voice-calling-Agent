@@ -18,15 +18,15 @@ export const SubmittedFormDetailsCard: React.FC<SubmittedFormDetailsCardProps> =
   const isAuto = (callSource || form?.call_source || '').toUpperCase() === 'INSTANT_AUTO';
 
   return (
-    <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-card space-y-4">
-      <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+    <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-5 shadow-xs space-y-4">
+      <div className="flex items-center justify-between border-b border-[#ede0d5] pb-3">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 rounded-md bg-sky-50 text-sky-700 flex items-center justify-center">
             <FileText className="w-3.5 h-3.5" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-zinc-900 tracking-tight">Submitted Form Details</h3>
-            <p className="text-[11px] text-zinc-600">
+            <h3 className="text-sm font-bold text-[#111113] tracking-tight">Submitted Form Details</h3>
+            <p className="text-[11px] text-[#716a65]">
               {isAuto
                 ? 'Enquiry / contact form that triggered Instant Auto call'
                 : 'Manual dialer form used to place Instant Manual call'}
@@ -50,56 +50,56 @@ export const SubmittedFormDetailsCard: React.FC<SubmittedFormDetailsCardProps> =
       ) : (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-            <div className="p-2.5 rounded-lg border border-zinc-100 bg-white">
-              <div className="text-[11px] text-zinc-600 flex items-center gap-1 mb-1">
+            <div className="p-3 rounded-2xl border border-[#e6d8ce] bg-[#f4ebe3]/50">
+              <div className="text-[11px] text-[#716a65] flex items-center gap-1 mb-1">
                 <User className="w-3 h-3" />
                 Name
               </div>
-              <div className="font-semibold text-zinc-900">{form.customer_name || '—'}</div>
+              <div className="font-semibold text-[#111113]">{form.customer_name || '—'}</div>
             </div>
-            <div className="p-2.5 rounded-lg border border-zinc-100 bg-white">
-              <div className="text-[11px] text-zinc-600 flex items-center gap-1 mb-1">
+            <div className="p-3 rounded-2xl border border-[#e6d8ce] bg-[#f4ebe3]/50">
+              <div className="text-[11px] text-[#716a65] flex items-center gap-1 mb-1">
                 <Phone className="w-3 h-3" />
                 Phone
               </div>
-              <div className="font-semibold text-zinc-900 font-mono">{form.phone || '—'}</div>
+              <div className="font-semibold text-[#111113] font-mono">{form.phone || '—'}</div>
             </div>
-            <div className="p-2.5 rounded-lg border border-zinc-100 bg-white">
-              <div className="text-[11px] text-zinc-600 flex items-center gap-1 mb-1">
+            <div className="p-3 rounded-2xl border border-[#e6d8ce] bg-[#f4ebe3]/50">
+              <div className="text-[11px] text-[#716a65] flex items-center gap-1 mb-1">
                 <Mail className="w-3 h-3" />
                 Email
               </div>
-              <div className="font-semibold text-zinc-900 truncate" title={form.email || ''}>
+              <div className="font-semibold text-[#111113] truncate" title={form.email || ''}>
                 {form.email || '—'}
               </div>
             </div>
-            <div className="p-2.5 rounded-lg border border-zinc-100 bg-white">
-              <div className="text-[11px] text-zinc-600 flex items-center gap-1 mb-1">
+            <div className="p-3 rounded-2xl border border-[#e6d8ce] bg-[#f4ebe3]/50">
+              <div className="text-[11px] text-[#716a65] flex items-center gap-1 mb-1">
                 <MapPin className="w-3 h-3" />
                 City
               </div>
-              <div className="font-semibold text-zinc-900">{form.city || '—'}</div>
+              <div className="font-semibold text-[#111113]">{form.city || '—'}</div>
             </div>
-            <div className="p-2.5 rounded-lg border border-zinc-100 bg-white">
-              <div className="text-[11px] text-zinc-600 flex items-center gap-1 mb-1">
+            <div className="p-3 rounded-2xl border border-[#e6d8ce] bg-[#f4ebe3]/50">
+              <div className="text-[11px] text-[#716a65] flex items-center gap-1 mb-1">
                 <Globe className="w-3 h-3" />
                 Form / Platform
               </div>
-              <div className="font-semibold text-zinc-900 truncate" title={form.form_name || form.platform_source || ''}>
+              <div className="font-semibold text-[#111113] truncate" title={form.form_name || form.platform_source || ''}>
                 {form.form_name || form.platform_source || '—'}
               </div>
             </div>
-            <div className="p-2.5 rounded-lg border border-zinc-100 bg-white">
-              <div className="text-[11px] text-zinc-600 flex items-center gap-1 mb-1">
+            <div className="p-3 rounded-2xl border border-[#e6d8ce] bg-[#f4ebe3]/50">
+              <div className="text-[11px] text-[#716a65] flex items-center gap-1 mb-1">
                 <Target className="w-3 h-3" />
                 Target goal
               </div>
-              <div className="font-semibold text-zinc-900">{form.target_goal || '—'}</div>
+              <div className="font-semibold text-[#111113]">{form.target_goal || '—'}</div>
             </div>
           </div>
 
           <div className="p-3 bg-zinc-50 rounded-lg border border-zinc-200/60 space-y-1">
-            <div className="text-[11px] text-zinc-600 font-medium">Enquiry / requirement</div>
+            <div className="text-[11px] text-[#716a65] font-medium">Enquiry / requirement</div>
             <div className="text-xs text-zinc-800 leading-relaxed">
               {form.requirement || '—'}
             </div>

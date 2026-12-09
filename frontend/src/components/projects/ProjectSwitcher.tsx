@@ -73,13 +73,13 @@ export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({ isCollapsed, o
 
   return (
     <div className="px-3 pb-3">
-      <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 px-1 pb-1.5 flex items-center gap-1">
-        <Layers className="w-3 h-3 text-zinc-400" /> Project workspace
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500 px-1 pb-1.5 flex items-center gap-1">
+        <Layers className="w-3 h-3 text-pink-400" /> Project workspace
       </div>
       <div className="relative">
         <span
-          className="absolute left-2.5 top-1/2 -translate-y-1/2 w-2 h-2 rounded-full shrink-0 shadow-xs"
-          style={{ background: active?.color || '#10b981' }}
+          className="absolute left-3 top-1/2 -translate-y-1/2 w-2 h-2 rounded-full shrink-0 shadow-xs"
+          style={{ background: active?.color || '#f472b6' }}
         />
         <select
           value={selected}
@@ -88,19 +88,19 @@ export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({ isCollapsed, o
             setSelected(e.target.value);
             setSelectedProjectId(e.target.value);
           }}
-          className="w-full appearance-none pl-7 pr-7 py-2 rounded-lg border border-zinc-800 bg-zinc-900 text-xs font-medium text-zinc-200 hover:border-zinc-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 truncate cursor-pointer transition shadow-2xs"
+          className="w-full appearance-none pl-7 pr-7 py-2 rounded-xl border border-neutral-800 bg-neutral-900/90 text-xs font-semibold text-neutral-200 hover:border-neutral-700 focus:outline-none focus:ring-1 focus:ring-pink-400 truncate cursor-pointer transition shadow-xs"
           title="Switch project workspace"
         >
-          <option value={ALL_PROJECTS_ID} className="bg-zinc-900 text-zinc-200">
+          <option value={ALL_PROJECTS_ID} className="bg-neutral-900 text-neutral-200">
             All Projects (roll-up)
           </option>
           {projects.map((p) => (
-            <option key={p.id} value={p.id} className="bg-zinc-900 text-zinc-200">
+            <option key={p.id} value={p.id} className="bg-neutral-900 text-neutral-200">
               {p.name}{p.is_default ? ' · Default' : ''}{p.status !== 'ACTIVE' ? ` (${p.status})` : ''}
             </option>
           ))}
         </select>
-        <ChevronDown className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <ChevronDown className="w-3.5 h-3.5 text-neutral-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
       </div>
       {active && (
         <div className="px-1 pt-1 text-[10px] text-zinc-400 truncate">

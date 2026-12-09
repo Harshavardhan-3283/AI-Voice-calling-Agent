@@ -181,12 +181,12 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden flex justify-end bg-black/40 backdrop-blur-xs transition-opacity animate-in fade-in">
-      <div className="w-full max-w-3xl bg-zinc-50 h-full flex flex-col shadow-modal border-l border-zinc-200 overflow-y-auto">
+      <div className="w-full max-w-3xl bg-[#fbf7f4] h-full flex flex-col shadow-2xl border-l border-[#e6d8ce] overflow-y-auto">
         {/* Drawer Header */}
-        <div className="bg-white border-b border-zinc-200 px-6 py-4 sticky top-0 z-10 flex items-center justify-between shadow-xs">
+        <div className="bg-[#fdfaf7] border-b border-[#e6d8ce] px-6 py-4 sticky top-0 z-10 flex items-center justify-between shadow-xs">
           <div>
             <div className="flex items-center gap-3">
-              <h2 className="text-lg font-bold text-zinc-900 tracking-tight">
+              <h2 className="text-lg font-bold text-[#111113] tracking-tight">
                 {call?.lead_name || 'Call Details'}
               </h2>
               {call?.status && (
@@ -197,7 +197,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-4 text-xs text-zinc-500 mt-1.5">
+            <div className="flex items-center gap-4 text-xs text-[#716a65] mt-1.5">
               <span className="flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5 text-zinc-400" />
                 {call ? formatDuration(call.duration_seconds) : '—'}
@@ -219,7 +219,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
             {call?.lead_id && onOpenLead && (
               <button
                 onClick={() => onOpenLead(call.lead_id)}
-                className="px-3 py-1.5 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition flex items-center gap-1.5"
+                className="px-3.5 py-1.5 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-xs font-semibold text-[#111113] hover:bg-[#111113] hover:text-white transition flex items-center gap-1.5 shadow-2xs"
                 title="View full lead timeline"
               >
                 <span>Lead Profile</span>
@@ -228,7 +228,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
             )}
             <button
               onClick={onClose}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 transition"
+              className="p-1.5 rounded-full text-[#716a65] hover:text-[#111113] hover:bg-[#f4ebe3] transition cursor-pointer"
               title="Close drawer"
             >
               <X className="w-5 h-5" />
@@ -246,7 +246,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
           <div className="p-6 space-y-6">
             {/* Audio Player Section */}
             <div className="space-y-1.5">
-              <div className="text-xs font-semibold text-zinc-700 uppercase tracking-wider">
+              <div className="text-xs font-semibold text-[#111113] uppercase tracking-wider">
                 Audio Recording
               </div>
               {recordingUrl ? (
@@ -258,7 +258,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                   onTimeUpdate={(t) => setCurrentAudioTime(t)}
                 />
               ) : (
-                <p className="rounded-xl border border-zinc-200 bg-white p-4 text-xs text-zinc-500">No recording for this call.</p>
+                <p className="rounded-2xl border border-[#e6d8ce] bg-[#fdfaf7] p-4 text-xs text-[#716a65]">No recording for this call.</p>
               )}
             </div>
 
@@ -316,17 +316,17 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                     ];
 
               return (
-                <div className="bg-white rounded-xl border border-zinc-200/80 shadow-xs overflow-hidden">
-                  <div className="px-4 py-3 border-b border-zinc-100 flex items-center justify-between">
+                <div className="bg-[#fdfaf7] rounded-2xl md:rounded-3xl border border-[#e6d8ce] shadow-xs overflow-hidden">
+                  <div className="px-4 py-3 border-b border-[#ede0d5] flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <div className="w-7 h-7 rounded-lg bg-zinc-100 text-zinc-700 flex items-center justify-center">
+                      <div className="w-7 h-7 rounded-lg bg-zinc-100 text-[#111113] flex items-center justify-center">
                         <PhoneCall className="w-3.5 h-3.5" />
                       </div>
                       <div>
                         <h3 className="text-xs font-bold text-zinc-900 tracking-tight">
                           Call Attempts
                         </h3>
-                        <p className="text-[11px] text-zinc-500">
+                        <p className="text-[11px] text-[#716a65]">
                           {attempts.length === 1
                             ? '1 attempt'
                             : `${attempts.length} attempts`}
@@ -337,7 +337,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
 
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs text-left">
-                      <thead className="bg-zinc-50 border-b border-zinc-100 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
+                      <thead className="bg-zinc-50 border-b border-[#ede0d5] text-[11px] font-semibold text-[#716a65] uppercase tracking-wider">
                         <tr>
                           <th className="px-4 py-2.5 font-semibold">Attempt</th>
                           <th className="px-4 py-2.5 font-semibold">Date</th>
@@ -345,7 +345,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                           <th className="px-4 py-2.5 font-semibold">Status</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-zinc-100">
+                      <tbody className="divide-y divide-[#ede0d5]/60">
                         {attempts.map((attempt) => {
                           const attemptId = attempt.call_id || attempt.id || attempt.call_code;
                           const isCurrent =
@@ -370,8 +370,8 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                               <td className="px-4 py-2.5 font-medium text-zinc-800 whitespace-nowrap">
                                 Attempt {n + 1}
                               </td>
-                              <td className="px-4 py-2.5 text-zinc-700 whitespace-nowrap">{date}</td>
-                              <td className="px-4 py-2.5 text-zinc-700 whitespace-nowrap font-mono text-[11px]">
+                              <td className="px-4 py-2.5 text-[#111113] whitespace-nowrap">{date}</td>
+                              <td className="px-4 py-2.5 text-[#111113] whitespace-nowrap font-mono text-[11px]">
                                 {time}
                               </td>
                               <td className="px-4 py-2.5">
@@ -434,7 +434,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
 
               return (
                 <div className="bg-white rounded-xl border border-zinc-200/80 shadow-xs p-5 space-y-3">
-                  <div className="flex items-center gap-2.5 border-b border-zinc-100 pb-3">
+                  <div className="flex items-center gap-2.5 border-b border-[#ede0d5] pb-3">
                     <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
                       <MessageSquare className="w-4 h-4" />
                     </div>
@@ -448,7 +448,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                   ) : null}
 
                   {leadPhone && leadPhone !== '—' && (
-                    <p className="text-[11px] text-zinc-500 font-mono">{leadPhone}</p>
+                    <p className="text-[11px] text-[#716a65] font-mono">{leadPhone}</p>
                   )}
                 </div>
               );

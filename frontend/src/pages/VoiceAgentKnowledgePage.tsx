@@ -376,12 +376,12 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold text-zinc-900 tracking-tight">Voice Agent Knowledge</h1>
+            <h1 className="text-xl font-bold text-[#111113] tracking-tight">Voice Agent Knowledge</h1>
             <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
               Real Estate Telugu Pack
             </span>
           </div>
-          <p className="text-xs text-zinc-500 mt-1">
+          <p className="text-xs text-[#716a65] mt-1">
             Configure your builder business and project facts. Approved knowledge is compiled into strict Telugu for Maya.
           </p>
         </div>
@@ -389,10 +389,10 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={handleOpenPreview}
-            className="px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-medium transition flex items-center gap-1.5 shadow-sm"
+            className="px-3.5 py-1.5 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] hover:bg-[#ede0d5] text-[#111113] text-xs font-semibold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
             title="Preview prompt facts as spoken by AI"
           >
-            <Eye className="w-3.5 h-3.5 text-zinc-500" />
+            <Eye className="w-3.5 h-3.5 text-[#716a65]" />
             <span>Preview Agent Facts</span>
           </button>
 
@@ -428,7 +428,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                 : 'No Active Profile Version Published'}
             </span>
             {activeVersion && (
-              <span className="text-zinc-600 ml-2">
+              <span className="text-[#716a65] ml-2">
                 Published {new Date(activeVersion.published_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
                 {activeVersion.published_by ? ` by ${activeVersion.published_by}` : ''}
               </span>
@@ -441,7 +441,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-3 text-[11px] text-zinc-500 font-mono">
+        <div className="flex items-center gap-3 text-[11px] text-[#716a65] font-mono">
           <span>Autosave: {autosaveStatus}</span>
           {activeVersion?.facts_hash && (
             <span title={`Facts SHA-256: ${activeVersion.facts_hash}`}>
@@ -466,13 +466,13 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
       )}
 
       {/* Navigation Tabs */}
-      <div className="flex border-b border-zinc-200 gap-1 overflow-x-auto text-xs font-medium">
+      <div className="flex border-b border-[#e6d8ce] gap-1 overflow-x-auto text-xs font-medium">
         <button
           onClick={() => setActiveTab('projects')}
           className={`px-4 py-2.5 border-b-2 flex items-center gap-2 whitespace-nowrap transition ${
             activeTab === 'projects'
-              ? 'border-zinc-900 text-zinc-900 font-semibold'
-              : 'border-transparent text-zinc-500 hover:text-zinc-800'
+              ? 'border-zinc-900 text-[#111113] font-semibold'
+              : 'border-transparent text-[#716a65] hover:text-zinc-800'
           }`}
         >
           <Layers className="w-3.5 h-3.5" />
@@ -483,8 +483,8 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
           onClick={() => setActiveTab('business')}
           className={`px-4 py-2.5 border-b-2 flex items-center gap-2 whitespace-nowrap transition ${
             activeTab === 'business'
-              ? 'border-zinc-900 text-zinc-900 font-semibold'
-              : 'border-transparent text-zinc-500 hover:text-zinc-800'
+              ? 'border-zinc-900 text-[#111113] font-semibold'
+              : 'border-transparent text-[#716a65] hover:text-zinc-800'
           }`}
         >
           <Building2 className="w-3.5 h-3.5" />
@@ -495,8 +495,8 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
           onClick={() => setActiveTab('agent')}
           className={`px-4 py-2.5 border-b-2 flex items-center gap-2 whitespace-nowrap transition ${
             activeTab === 'agent'
-              ? 'border-zinc-900 text-zinc-900 font-semibold'
-              : 'border-transparent text-zinc-500 hover:text-zinc-800'
+              ? 'border-zinc-900 text-[#111113] font-semibold'
+              : 'border-transparent text-[#716a65] hover:text-zinc-800'
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" />
@@ -507,8 +507,8 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
           onClick={() => setActiveTab('history')}
           className={`px-4 py-2.5 border-b-2 flex items-center gap-2 whitespace-nowrap transition ${
             activeTab === 'history'
-              ? 'border-zinc-900 text-zinc-900 font-semibold'
-              : 'border-transparent text-zinc-500 hover:text-zinc-800'
+              ? 'border-zinc-900 text-[#111113] font-semibold'
+              : 'border-transparent text-[#716a65] hover:text-zinc-800'
           }`}
         >
           <History className="w-3.5 h-3.5" />
@@ -522,7 +522,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
           {/* Projects List Selector (Left) */}
           <div className="lg:col-span-3 space-y-3">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-zinc-700">Project List</span>
+              <span className="font-semibold text-[#111113]">Project List</span>
               {canEdit && projects.length < 20 && (
                 <button
                   onClick={handleAddProject}
@@ -559,7 +559,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                           </span>
                         )}
                       </div>
-                      <div className={`text-[10px] truncate ${isSelected ? 'text-zinc-400' : 'text-zinc-500'}`}>
+                      <div className={`text-[10px] truncate ${isSelected ? 'text-zinc-400' : 'text-[#716a65]'}`}>
                         {proj.project_name_te || proj.location_en || 'Telugu name pending'}
                       </div>
                     </div>
@@ -586,10 +586,10 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
             {currentProject && (
               <div className="space-y-6">
                 {/* Project Metadata Card */}
-                <div className="bg-white rounded-2xl border border-zinc-200/80 p-5 space-y-4 shadow-subtle">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-3">
+                <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] p-6 space-y-4 shadow-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#ede0d5] pb-3">
                     <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-bold text-zinc-900">
+                      <h3 className="text-sm font-bold text-[#111113]">
                         {currentProject.project_name_en || 'Project Details'}
                       </h3>
                       {currentProject.is_default ? (
@@ -600,7 +600,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                         canEdit && (
                           <button
                             onClick={() => handleSetDefaultProject(selectedProjectIndex)}
-                            className="text-[11px] text-zinc-500 hover:text-zinc-800 underline"
+                            className="text-[11px] text-[#716a65] hover:text-zinc-800 underline"
                           >
                             Set as Default
                           </button>
@@ -627,7 +627,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                   {/* Form fields grid */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                     <div>
-                      <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                         Project Name (English) *
                       </label>
                       <input
@@ -641,7 +641,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                         Project Name (Telugu Script)
                       </label>
                       <input
@@ -655,7 +655,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                         Location (English) *
                       </label>
                       <input
@@ -669,7 +669,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                         Nearby Places / Landmarks
                       </label>
                       <input
@@ -683,7 +683,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                         Price Range (English)
                       </label>
                       <input
@@ -697,7 +697,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                         Approvals & Registration
                       </label>
                       <input
@@ -711,7 +711,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                         Possession Timeline
                       </label>
                       <input
@@ -725,7 +725,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                         Booking Token & Payment Terms
                       </label>
                       <input
@@ -739,7 +739,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                     </div>
 
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                         Amenities & Clubhouse
                       </label>
                       <input
@@ -753,7 +753,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                     </div>
 
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                         Bank Loans & Parking Info
                       </label>
                       <input
@@ -769,21 +769,21 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                 </div>
 
                 {/* Telugu Knowledge Pack Draft Generator & Line-by-Line Review */}
-                <div className="bg-white rounded-2xl border border-zinc-200/80 p-5 space-y-4 shadow-subtle">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-3">
+                <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] p-6 space-y-4 shadow-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#ede0d5] pb-3">
                     <div>
-                      <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
+                      <h3 className="text-sm font-bold text-[#111113] flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-emerald-600" />
                         Approved Telugu Facts Pack (Prompt Lines)
                       </h3>
-                      <p className="text-[11px] text-zinc-500 mt-0.5">
+                      <p className="text-[11px] text-[#716a65] mt-0.5">
                         These numbered lines form the exact reference data &lt;&lt;&lt;FACTS Maya uses during live calls.
                       </p>
                     </div>
 
                     <div className="flex items-center gap-3">
                       {draftCost && (
-                        <span className="text-[10px] font-mono bg-zinc-50 border border-zinc-200 px-2 py-1 rounded text-zinc-600">
+                        <span className="text-[10px] font-mono bg-zinc-50 border border-zinc-200 px-2 py-1 rounded text-[#716a65]">
                           Gen Cost: {draftCost.paise}p ({draftCost.tokens} tokens)
                         </span>
                       )}
@@ -813,7 +813,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                   {/* Facts Textarea & Live Line-level Validation */}
                   <div className="space-y-3">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-zinc-700">Telugu Facts Editor</span>
+                      <span className="font-semibold text-[#111113]">Telugu Facts Editor</span>
                       <span className={`text-[11px] font-mono ${validationSummary.valid ? 'text-emerald-700' : 'text-amber-700 font-semibold'}`}>
                         {validationSummary.lines.length} / 30 lines • {validationSummary.invalidLinesCount} invalid
                       </span>
@@ -831,7 +831,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                     {/* Line-by-Line Live Validation Inspector */}
                     {validationSummary.lines.length > 0 && (
                       <div className="border border-zinc-200 rounded-xl overflow-hidden bg-zinc-50/50">
-                        <div className="px-3.5 py-2 bg-zinc-100 border-b border-zinc-200 text-[11px] font-semibold text-zinc-700 flex justify-between">
+                        <div className="px-3.5 py-2 bg-zinc-100 border-b border-[#e6d8ce] text-[11px] font-semibold text-[#111113] flex justify-between">
                           <span>Line-by-Line Verification Status</span>
                           <span>{validationSummary.valid ? 'All Lines Valid (Ready to Publish)' : 'Issues Found'}</span>
                         </div>
@@ -872,16 +872,16 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                   {/* Publish & Approval Action Box */}
                   {canEdit && (
                     <div className="mt-4 pt-4 border-t border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-zinc-50/80 p-4 rounded-xl border border-zinc-200/80">
-                      <label className="flex items-start gap-2.5 cursor-pointer text-xs text-zinc-700 select-none">
+                      <label className="flex items-start gap-2.5 cursor-pointer text-xs text-[#111113] select-none">
                         <input
                           type="checkbox"
                           checked={approvalConfirmed}
                           onChange={(e) => setApprovalConfirmed(e.target.checked)}
-                          className="mt-0.5 w-4 h-4 rounded text-zinc-900 border-zinc-300 focus:ring-0"
+                          className="mt-0.5 w-4 h-4 rounded text-[#111113] border-zinc-300 focus:ring-0"
                         />
                         <span>
                           I have verified the Telugu text and approve it for live calls.
-                          <span className="block text-[11px] text-zinc-500">
+                          <span className="block text-[11px] text-[#716a65]">
                             Publishing will update active version on the voice platform.
                           </span>
                         </span>
@@ -915,17 +915,17 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
 
       {/* TAB 2: BUSINESS DETAILS */}
       {activeTab === 'business' && (
-        <div className="bg-white rounded-2xl border border-zinc-200/80 p-6 space-y-6 shadow-subtle">
-          <div className="border-b border-zinc-100 pb-3">
-            <h3 className="text-sm font-bold text-zinc-900">Organization & Sales Contact</h3>
-            <p className="text-[11px] text-zinc-500 mt-0.5">
+        <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] p-6 space-y-6 shadow-xs">
+          <div className="border-b border-[#ede0d5] pb-3">
+            <h3 className="text-sm font-bold text-[#111113]">Organization & Sales Contact</h3>
+            <p className="text-[11px] text-[#716a65] mt-0.5">
               General details about the builder organization.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <div>
-              <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+              <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                 Business Name (English) *
               </label>
               <input
@@ -942,7 +942,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+              <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                 Business Name (Telugu Script)
               </label>
               <input
@@ -960,7 +960,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
 
             <div className="sm:col-span-2">
               <div className="flex justify-between items-center mb-1">
-                <label className="text-[11px] font-semibold text-zinc-700">About the Builder</label>
+                <label className="text-[11px] font-semibold text-[#111113]">About the Builder</label>
                 <span className="text-[10px] text-zinc-400 font-mono">{(profile.about_en || '').length} / 1000 chars</span>
               </div>
               <textarea
@@ -977,7 +977,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+              <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                 Service Areas / Cities
               </label>
               <input
@@ -994,7 +994,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+              <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                 Site Visit Hours Text
               </label>
               <input
@@ -1011,7 +1011,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+              <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                 Free Pickup Slogan / Text
               </label>
               <input
@@ -1037,7 +1037,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                     setProfile({ ...profile, share_contact: e.target.checked });
                     markDirty();
                   }}
-                  className="rounded text-zinc-900"
+                  className="rounded text-[#111113]"
                 />
                 <span>Allow Maya to share direct sales team contact over the phone</span>
               </label>
@@ -1045,7 +1045,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
               {profile.share_contact && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-zinc-50 p-4 rounded-xl border border-zinc-200">
                   <div>
-                    <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+                    <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                       Sales Contact Person Name
                     </label>
                     <input
@@ -1062,7 +1062,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+                    <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                       Sales Contact Phone Number
                     </label>
                     <input
@@ -1086,17 +1086,17 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
 
       {/* TAB 3: AGENT BEHAVIOR */}
       {activeTab === 'agent' && (
-        <div className="bg-white rounded-2xl border border-zinc-200/80 p-6 space-y-6 shadow-subtle">
-          <div className="border-b border-zinc-100 pb-3">
-            <h3 className="text-sm font-bold text-zinc-900">Agent Persona & Conversation Goals</h3>
-            <p className="text-[11px] text-zinc-500 mt-0.5">
+        <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] p-6 space-y-6 shadow-xs">
+          <div className="border-b border-[#ede0d5] pb-3">
+            <h3 className="text-sm font-bold text-[#111113]">Agent Persona & Conversation Goals</h3>
+            <p className="text-[11px] text-[#716a65] mt-0.5">
               Fine-tune Maya's conversation steering and guardrails.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <div>
-              <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+              <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                 AI Agent Name
               </label>
               <input
@@ -1113,7 +1113,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
+              <label className="block text-[11px] font-semibold text-[#111113] mb-1">
                 Primary Call Goal
               </label>
               <select
@@ -1132,7 +1132,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
             </div>
 
             <div className="sm:col-span-2 space-y-2">
-              <label className="block text-[11px] font-semibold text-zinc-700">
+              <label className="block text-[11px] font-semibold text-[#111113]">
                 Qualifying Questions (At most 5, Maya asks naturally one at a time)
               </label>
               <textarea
@@ -1152,7 +1152,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
             </div>
 
             <div className="sm:col-span-2 space-y-2">
-              <label className="block text-[11px] font-semibold text-zinc-700 flex items-center gap-1.5">
+              <label className="block text-[11px] font-semibold text-[#111113] flex items-center gap-1.5">
                 <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
                 <span>Strictly Forbidden Topics / Never-Say Rules (At most 20)</span>
               </label>
@@ -1177,11 +1177,11 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
 
       {/* TAB 4: VERSION HISTORY */}
       {activeTab === 'history' && (
-        <div className="bg-white rounded-2xl border border-zinc-200/80 p-6 space-y-4 shadow-subtle">
-          <div className="border-b border-zinc-100 pb-3 flex items-center justify-between">
+        <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] p-6 space-y-4 shadow-xs">
+          <div className="border-b border-[#ede0d5] pb-3 flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-bold text-zinc-900">Published Version History</h3>
-              <p className="text-[11px] text-zinc-500 mt-0.5">
+              <h3 className="text-sm font-bold text-[#111113]">Published Version History</h3>
+              <p className="text-[11px] text-[#716a65] mt-0.5">
                 Each approved version is permanently preserved and frozen for ongoing calls.
               </p>
             </div>
@@ -1192,7 +1192,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
           ) : (
             <div className="border border-zinc-200 rounded-xl overflow-hidden text-xs">
               <table className="w-full text-left">
-                <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-600 font-semibold text-[11px]">
+                <thead className="bg-zinc-50 border-b border-[#e6d8ce] text-[#716a65] font-semibold text-[11px]">
                   <tr>
                     <th className="py-2.5 px-3">Version</th>
                     <th className="py-2.5 px-3">Published At</th>
@@ -1206,16 +1206,16 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                   {historyList.map((ver) => (
                     <tr key={ver.id || ver.version} className="hover:bg-zinc-50/50">
                       <td className="py-2.5 px-3 font-bold font-mono">v{ver.version}</td>
-                      <td className="py-2.5 px-3 text-zinc-600">
+                      <td className="py-2.5 px-3 text-[#716a65]">
                         {new Date(ver.published_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
                       </td>
-                      <td className="py-2.5 px-3 text-zinc-600">{ver.published_by || '—'}</td>
-                      <td className="py-2.5 px-3 text-zinc-600">{ver.project_count || 1} project(s)</td>
+                      <td className="py-2.5 px-3 text-[#716a65]">{ver.published_by || '—'}</td>
+                      <td className="py-2.5 px-3 text-[#716a65]">{ver.project_count || 1} project(s)</td>
                       <td className="py-2.5 px-3">
                         <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
                           ver.status === 'ACTIVE'
                             ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                            : 'bg-zinc-100 text-zinc-600'
+                            : 'bg-zinc-100 text-[#716a65]'
                         }`}>
                           {ver.status}
                         </span>
@@ -1228,7 +1228,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
                               disabled={publishing}
                               className="px-2.5 py-1 rounded bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-[11px] font-medium transition inline-flex items-center gap-1"
                             >
-                              <RotateCcw className="w-3 h-3 text-zinc-600" />
+                              <RotateCcw className="w-3 h-3 text-[#716a65]" />
                               <span>Rollback</span>
                             </button>
                           )}
@@ -1247,18 +1247,18 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
       {showPreviewModal && previewFacts && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-zinc-200 shadow-xl max-w-2xl w-full max-h-[80vh] flex flex-col overflow-hidden animate-in fade-in duration-150">
-            <div className="p-4 border-b border-zinc-100 flex items-center justify-between">
+            <div className="p-4 border-b border-[#ede0d5] flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-bold text-zinc-900">
+                <h3 className="text-sm font-bold text-[#111113]">
                   Preview What Maya Knows ({previewFacts.company_name})
                 </h3>
-                <p className="text-[11px] text-zinc-500">
+                <p className="text-[11px] text-[#716a65]">
                   Exact facts lines passed to Maya's system prompt during calls.
                 </p>
               </div>
               <button
                 onClick={() => setShowPreviewModal(false)}
-                className="p-1 text-zinc-400 hover:text-zinc-700 rounded-lg"
+                className="p-1 text-zinc-400 hover:text-[#111113] rounded-lg"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1267,7 +1267,7 @@ export const VoiceAgentKnowledgePage: React.FC = () => {
             <div className="p-5 overflow-y-auto space-y-4 text-xs font-sans">
               {(previewFacts.projects || []).map((proj: any, idx: number) => (
                 <div key={idx} className="border border-zinc-200 rounded-xl p-4 bg-zinc-50/50 space-y-2">
-                  <div className="font-semibold text-zinc-900 flex items-center justify-between">
+                  <div className="font-semibold text-[#111113] flex items-center justify-between">
                     <span>{proj.project_name}</span>
                     {proj.is_default && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-medium">

@@ -369,33 +369,33 @@ export function CompanyAdminApp() {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-50 flex text-zinc-900 font-sans antialiased w-full overflow-x-hidden">
+    <div className="min-h-screen bg-[#fbf7f4] flex text-[#111113] font-sans antialiased w-full overflow-x-hidden">
       {/* COMPANY ADMIN SIDEBAR */}
       <aside
-        className={`fixed top-0 left-0 bottom-0 z-30 bg-zinc-950 border-r border-zinc-800 flex flex-col transition-all duration-200 select-none text-white overflow-y-auto overflow-x-hidden ${
-          isSidebarCollapsed ? 'w-16' : 'w-56'
+        className={`fixed top-3 left-3 bottom-3 z-30 flex flex-col transition-all duration-200 select-none bg-[#111113] rounded-3xl shadow-xl border border-neutral-800 text-white ${
+          isSidebarCollapsed ? 'w-16' : 'w-64'
         }`}
       >
         {/* Branding Header */}
-        <div className="h-16 flex items-center justify-between px-3 border-b border-zinc-800/80 shrink-0">
+        <div className="h-16 flex items-center justify-between px-4 border-b border-neutral-800/60 shrink-0">
           {!isSidebarCollapsed ? (
             <>
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-emerald-500 text-zinc-950 flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
+                <div className="w-8 h-8 rounded-full bg-[#f7c2d2] text-[#111113] flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
                   CA
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-bold text-white truncate tracking-tight flex items-center gap-1.5">
-                    <span>Company Admin</span>
+                  <div className="text-sm font-bold text-white truncate tracking-tight">
+                    VoiceCRM Admin
                   </div>
-                  <div className="text-[10px] text-zinc-400 truncate">Internal Platform Portal</div>
+                  <div className="text-[10px] text-neutral-400 truncate">Internal Platform Portal</div>
                 </div>
               </div>
 
               <button
                 type="button"
                 onClick={() => setIsSidebarCollapsed(true)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition cursor-pointer"
+                className="p-1.5 rounded-full text-neutral-400 hover:text-white hover:bg-neutral-800 transition cursor-pointer"
                 title="Collapse sidebar"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -405,58 +405,57 @@ export function CompanyAdminApp() {
             <button
               type="button"
               onClick={() => setIsSidebarCollapsed(false)}
-              className="w-full h-full flex items-center justify-center gap-1 text-zinc-400 hover:text-white hover:bg-zinc-900/80 rounded-lg transition group cursor-pointer"
+              className="w-full h-full flex items-center justify-center text-neutral-400 hover:text-white transition cursor-pointer"
               title="Expand sidebar"
             >
-              <div className="w-8 h-8 rounded-xl bg-emerald-500 text-zinc-950 flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
+              <div className="w-8 h-8 rounded-full bg-[#f7c2d2] text-[#111113] flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
                 CA
               </div>
-              <ChevronRight className="w-4 h-4 text-zinc-400 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all" />
             </button>
           )}
         </div>
 
         {/* SIDEBAR NAVIGATION ITEMS (STRICTLY 6 SECTIONS) */}
-        <div className="flex-1 py-4 px-2 space-y-1 overflow-y-auto">
+        <div className="flex-1 py-4 px-3 space-y-1.5 overflow-y-auto">
           {/* 1. Dashboard */}
           <button
             onClick={() => setCurrentPage('dashboard')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition group relative ${
               currentPage === 'dashboard'
-                ? 'bg-zinc-800 text-white font-semibold'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                ? 'bg-neutral-800/90 text-white shadow-xs'
+                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
             } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
             title={isSidebarCollapsed ? 'Dashboard' : undefined}
           >
             <LayoutDashboard
               className={`w-4 h-4 shrink-0 transition-colors ${
-                currentPage === 'dashboard' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+                currentPage === 'dashboard' ? 'text-[#f7c2d2]' : 'text-zinc-400 group-hover:text-zinc-200'
               }`}
             />
             {!isSidebarCollapsed && <span className="truncate flex-1 text-left">Dashboard</span>}
-            {currentPage === 'dashboard' && (
-              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            {currentPage === 'dashboard' && !isSidebarCollapsed && (
+              <div className="w-1.5 h-1.5 rounded-full bg-[#f7c2d2] ml-auto shrink-0" />
             )}
           </button>
 
           {/* Overall Dashboard */}
           <button
             onClick={() => setCurrentPage('overall-dashboard')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition group relative ${
               currentPage === 'overall-dashboard'
-                ? 'bg-zinc-800 text-white font-semibold'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                ? 'bg-neutral-800/90 text-white shadow-xs'
+                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
             } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
             title={isSidebarCollapsed ? 'Overall Dashboard' : undefined}
           >
             <LayoutGrid
               className={`w-4 h-4 shrink-0 transition-colors ${
-                currentPage === 'overall-dashboard' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+                currentPage === 'overall-dashboard' ? 'text-[#f7c2d2]' : 'text-zinc-400 group-hover:text-zinc-200'
               }`}
             />
             {!isSidebarCollapsed && <span className="truncate flex-1 text-left">Overall Dashboard</span>}
-            {currentPage === 'overall-dashboard' && (
-              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            {currentPage === 'overall-dashboard' && !isSidebarCollapsed && (
+              <div className="w-1.5 h-1.5 rounded-full bg-[#f7c2d2] ml-auto shrink-0" />
             )}
           </button>
 
@@ -472,16 +471,16 @@ export function CompanyAdminApp() {
                   setIsMasterExpanded(!isMasterExpanded);
                 }
               }}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition group relative ${
                 currentPage.startsWith('master')
                   ? 'text-white'
-                  : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
               } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
               title={isSidebarCollapsed ? 'Master' : undefined}
             >
               <FolderOpen
                 className={`w-4 h-4 shrink-0 transition-colors ${
-                  currentPage.startsWith('master') ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+                  currentPage.startsWith('master') ? 'text-[#f7c2d2]' : 'text-zinc-400 group-hover:text-zinc-200'
                 }`}
               />
               {!isSidebarCollapsed && (
@@ -505,14 +504,14 @@ export function CompanyAdminApp() {
                   className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition relative ${
                     currentPage === 'master-clients'
                       ? 'bg-zinc-800/80 text-white font-semibold'
-                      : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
+                      : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40/60'
                   }`}
                 >
                   <Users className="w-3.5 h-3.5 text-zinc-400" />
                   <span className="truncate">Clients</span>
-                  {currentPage === 'master-clients' && (
-                    <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-emerald-400 rounded-r" />
-                  )}
+                  {currentPage === 'master-clients' && !isSidebarCollapsed && (
+              <div className="w-1.5 h-1.5 rounded-full bg-[#f7c2d2] ml-auto shrink-0" />
+            )}
                 </button>
 
                 {/* Master -> Master Creations */}
@@ -521,14 +520,14 @@ export function CompanyAdminApp() {
                   className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition relative ${
                     currentPage === 'master-creations'
                       ? 'bg-zinc-800/80 text-white font-semibold'
-                      : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
+                      : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40/60'
                   }`}
                 >
                   <UserPlus className="w-3.5 h-3.5 text-zinc-400" />
                   <span className="truncate">Master Creations</span>
-                  {currentPage === 'master-creations' && (
-                    <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-emerald-400 rounded-r" />
-                  )}
+                  {currentPage === 'master-creations' && !isSidebarCollapsed && (
+              <div className="w-1.5 h-1.5 rounded-full bg-[#f7c2d2] ml-auto shrink-0" />
+            )}
                 </button>
               </div>
             )}
@@ -537,17 +536,17 @@ export function CompanyAdminApp() {
           {/* Enquiries / Subscription Access Requests */}
           <button
             onClick={() => setCurrentPage('enquiries')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition group relative ${
               currentPage === 'enquiries'
-                ? 'bg-zinc-800 text-white font-semibold'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                ? 'bg-neutral-800/90 text-white shadow-xs'
+                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
             } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
             title={isSidebarCollapsed ? 'Enquiries' : undefined}
           >
             <div className="relative shrink-0 flex items-center justify-center">
               <Inbox
                 className={`w-4 h-4 transition-colors ${
-                  currentPage === 'enquiries' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+                  currentPage === 'enquiries' ? 'text-[#f7c2d2]' : 'text-zinc-400 group-hover:text-zinc-200'
                 }`}
               />
               {isSidebarCollapsed && pendingEnquiriesCount > 0 && (
@@ -558,154 +557,137 @@ export function CompanyAdminApp() {
               <div className="flex items-center justify-between flex-1 min-w-0">
                 <span className="truncate">Enquiries</span>
                 {pendingEnquiriesCount > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-[#f7d070] text-[#111113] shrink-0">
                     {pendingEnquiriesCount}
                   </span>
                 )}
               </div>
             )}
-            {currentPage === 'enquiries' && (
-              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            {currentPage === 'enquiries' && !isSidebarCollapsed && (
+              <div className="w-1.5 h-1.5 rounded-full bg-[#f7c2d2] ml-auto shrink-0" />
             )}
           </button>
 
           {/* 4. Revision & Billing (Combined) */}
           <button
             onClick={() => setCurrentPage('revision-billing')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition group relative ${
               currentPage === 'revision-billing'
-                ? 'bg-zinc-800 text-white font-semibold'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                ? 'bg-neutral-800/90 text-white shadow-xs'
+                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
             } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
             title={isSidebarCollapsed ? 'Revision & Billing' : undefined}
           >
             <FileSpreadsheet
               className={`w-4 h-4 shrink-0 transition-colors ${
-                currentPage === 'revision-billing' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+                currentPage === 'revision-billing' ? 'text-[#f7c2d2]' : 'text-zinc-400 group-hover:text-zinc-200'
               }`}
             />
             {!isSidebarCollapsed && <span className="truncate flex-1 text-left">Revision & Billing</span>}
-            {currentPage === 'revision-billing' && (
-              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            {currentPage === 'revision-billing' && !isSidebarCollapsed && (
+              <div className="w-1.5 h-1.5 rounded-full bg-[#f7c2d2] ml-auto shrink-0" />
             )}
           </button>
 
           {/* 4. Client Forms */}
           <button
             onClick={() => setCurrentPage('forms')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition group relative ${
               currentPage === 'forms' || currentPage === 'client-forms'
-                ? 'bg-zinc-800 text-white font-semibold'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                ? 'bg-neutral-800/90 text-white shadow-xs'
+                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
             } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
             title={isSidebarCollapsed ? 'Client Forms' : undefined}
           >
             <Globe
               className={`w-4 h-4 shrink-0 transition-colors ${
                 currentPage === 'forms' || currentPage === 'client-forms'
-                  ? 'text-emerald-400'
+                  ? 'text-[#f7c2d2]'
                   : 'text-zinc-400 group-hover:text-zinc-200'
               }`}
             />
             {!isSidebarCollapsed && (
               <div className="flex items-center justify-between flex-1 truncate">
                 <span className="truncate">Client Forms</span>
-                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-emerald-400 border border-emerald-500/30">
+                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-[#f7c2d2] border border-emerald-500/30">
                   API
                 </span>
               </div>
             )}
-            {(currentPage === 'forms' || currentPage === 'client-forms') && (
-              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            {(currentPage === 'forms' || currentPage === 'client-forms') && !isSidebarCollapsed && (
+              <div className="w-1.5 h-1.5 rounded-full bg-[#f7c2d2] ml-auto shrink-0" />
             )}
           </button>
 
           {/* 6. API & Integrations */}
           <button
             onClick={() => setCurrentPage('integrations')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition group relative ${
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition group relative ${
               currentPage === 'integrations'
-                ? 'bg-zinc-800 text-white font-semibold'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                ? 'bg-neutral-800/90 text-white shadow-xs'
+                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
             } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
             title={isSidebarCollapsed ? 'API & Integrations' : undefined}
           >
             <Plug
               className={`w-4 h-4 shrink-0 transition-colors ${
-                currentPage === 'integrations' ? 'text-emerald-400' : 'text-zinc-400 group-hover:text-zinc-200'
+                currentPage === 'integrations' ? 'text-[#f7c2d2]' : 'text-zinc-400 group-hover:text-zinc-200'
               }`}
             />
             {!isSidebarCollapsed && <span className="truncate flex-1 text-left">API & Integrations</span>}
-            {currentPage === 'integrations' && (
-              <div className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-400 rounded-r" />
+            {currentPage === 'integrations' && !isSidebarCollapsed && (
+              <div className="w-1.5 h-1.5 rounded-full bg-[#f7c2d2] ml-auto shrink-0" />
             )}
           </button>
 
         </div>
 
         {/* Footer — profile gear opens profile only (no Settings nav item) */}
-        <div className="border-t border-zinc-800/80 p-3 bg-zinc-950">
+        <div className="border-t border-neutral-800/60 p-3 bg-[#0d0d0f] rounded-b-3xl">
           {!isSidebarCollapsed ? (
             <div className="flex items-center justify-between gap-1">
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
+                <div className="w-8 h-8 rounded-full bg-[#f7c2d2] text-[#111113] flex items-center justify-center text-xs font-bold shrink-0">
                   {(adminName || 'A').slice(0, 2).toUpperCase()}
                 </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold text-white truncate">{adminName || 'Admin'}</div>
-                  <div className="text-[10px] text-zinc-400 truncate flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3 text-emerald-400" /> Platform Admin
-                  </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">{adminName || 'Admin'}</div>
+                  <div className="text-[10px] text-neutral-400 truncate">Platform Admin</div>
                 </div>
               </div>
               <button
                 type="button"
                 title="Admin Profile"
                 onClick={() => setCurrentPage('profile')}
-                className={`p-1.5 rounded-lg transition ${
+                className={`p-2 rounded-full transition ${
                   currentPage === 'profile'
-                    ? 'text-emerald-400 bg-zinc-800'
-                    : 'text-zinc-500 hover:text-white hover:bg-zinc-800'
+                    ? 'text-[#f7c2d2] bg-neutral-800'
+                    : 'text-neutral-400 hover:text-white hover:bg-neutral-800/60'
                 }`}
               >
-                <Settings className="w-3.5 h-3.5" />
+                <Settings className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 title="Sign out"
                 onClick={handleAdminLogout}
-                className="p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                className="p-2 rounded-full text-neutral-400 hover:text-rose-400 hover:bg-neutral-800/60 cursor-pointer transition"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-4 h-4" />
               </button>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2">
-              <button
-                type="button"
-                title="Admin Profile"
-                onClick={() => setCurrentPage('profile')}
-                className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-bold"
-              >
+              <div className="w-8 h-8 rounded-full bg-[#f7c2d2] text-[#111113] flex items-center justify-center text-xs font-bold">
                 {(adminName || 'A').slice(0, 1).toUpperCase()}
-              </button>
-              <button
-                type="button"
-                title="Admin Profile"
-                onClick={() => setCurrentPage('profile')}
-                className={`p-1 rounded-lg transition ${
-                  currentPage === 'profile' ? 'text-emerald-400' : 'text-zinc-500 hover:text-white'
-                }`}
-              >
-                <Settings className="w-3.5 h-3.5" />
-              </button>
+              </div>
               <button
                 type="button"
                 title="Sign out"
                 onClick={handleAdminLogout}
-                className="p-1 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 transition cursor-pointer"
+                className="p-1.5 rounded-full text-neutral-400 hover:text-rose-400 hover:bg-neutral-800/60 transition cursor-pointer"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-4 h-4" />
               </button>
             </div>
           )}
@@ -715,14 +697,19 @@ export function CompanyAdminApp() {
       {/* MAIN CONTENT WORKSPACE */}
       <div
         className={`min-w-0 flex-1 w-full flex flex-col transition-all duration-200 overflow-x-hidden ${
-          isSidebarCollapsed ? 'ml-16' : 'ml-56'
+          isSidebarCollapsed ? 'ml-20' : 'ml-72'
         }`}
       >
         {/* Top Header */}
-        <header className="h-16 bg-white border-b border-zinc-200 px-6 flex items-center sticky top-0 z-20 shadow-2xs shrink-0">
-          <h1 className="text-base font-bold text-zinc-900 tracking-tight flex items-center gap-2">
+        <header className="h-16 bg-[#fbf7f4]/80 backdrop-blur-md border-b border-[#eadfd8] px-6 flex items-center justify-between sticky top-0 z-20 shrink-0">
+          <h1 className="text-base font-bold text-[#111113] tracking-tight flex items-center gap-2">
             <span>{getHeaderTitle()}</span>
           </h1>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[#f4ebe3] text-[#111113] border border-[#e6d8ce]">
+              Platform Admin
+            </span>
+          </div>
         </header>
 
         {/* Page Content Body — remount on nav / tab return so lists refetch */}

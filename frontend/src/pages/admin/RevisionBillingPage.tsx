@@ -433,7 +433,7 @@ export const RevisionBillingPage: React.FC = () => {
         <div className="p-12 text-center text-zinc-400 text-xs">{emptyMsg}</div>
       ) : (
         <table className="w-full text-left text-xs">
-          <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
+          <thead className="bg-[#f4ebe3] border-b border-[#eadfd8] text-[#716a65] uppercase tracking-wider text-[10px] font-bold">
             <tr>
               <th className="px-4 py-3 font-semibold">Type</th>
               <th className="px-4 py-3 font-semibold">Name</th>
@@ -452,7 +452,7 @@ export const RevisionBillingPage: React.FC = () => {
   return (
                 <tr
                   key={call.id}
-                  className="hover:bg-zinc-50/80 cursor-pointer"
+                  className="hover:bg-[#fbf7f4]/80 cursor-pointer"
                   onClick={() => handleSelectCall(call)}
                 >
                   <td className="px-4 py-3">
@@ -539,7 +539,7 @@ export const RevisionBillingPage: React.FC = () => {
                   <button
                     type="button"
               onClick={handleRefresh}
-              className="flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50"
+              className="flex items-center gap-1.5 text-xs font-bold text-[#111113] hover:text-[#554f4b] px-3.5 py-1.5 rounded-full bg-[#f4ebe3] border border-[#e6d8ce] transition cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
@@ -600,7 +600,7 @@ export const RevisionBillingPage: React.FC = () => {
               placeholder="Search…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50 focus:outline-none focus:border-zinc-900"
+              className="w-full pl-8 pr-3 py-1.5 rounded-full bg-[#f4ebe3] border border-[#e6d8ce] text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none font-medium"
             />
           </div>
 
@@ -611,10 +611,10 @@ export const RevisionBillingPage: React.FC = () => {
                 key={mode}
               type="button"
                 onClick={() => handlePeriodModeChange(mode)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition ${
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold capitalize transition ${
                   periodMode === mode
-                    ? 'bg-zinc-900 text-white'
-                    : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                    ? 'bg-[#111113] text-white shadow-xs'
+                    : 'bg-[#f4ebe3] text-[#716a65] hover:text-[#111113]'
                 }`}
               >
                 {mode}
@@ -626,7 +626,7 @@ export const RevisionBillingPage: React.FC = () => {
                 type="date"
                 value={selectedDay}
                 onChange={(e) => setSelectedDay(e.target.value)}
-                className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs"
+                className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] text-xs font-semibold outline-none"
               />
             )}
 
@@ -638,7 +638,7 @@ export const RevisionBillingPage: React.FC = () => {
                     setSelectedYear(Number(e.target.value));
                     setSelectedMonth(null);
                   }}
-                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-medium"
+                  className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] text-xs font-semibold outline-none"
                 >
                   {Array.from({ length: 6 }, (_, i) => new Date().getFullYear() - i).map((y) => (
                     <option key={y} value={y}>
@@ -652,7 +652,7 @@ export const RevisionBillingPage: React.FC = () => {
                     const v = e.target.value;
                     setSelectedMonth(v === '' ? null : Number(v));
                   }}
-                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-medium min-w-[130px]"
+                  className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] text-xs font-semibold outline-none min-w-[130px]"
                 >
                   <option value="">None</option>
                   {MONTH_NAMES.map((name, idx) => (
@@ -673,7 +673,7 @@ export const RevisionBillingPage: React.FC = () => {
             <select
               value={sourceFilter}
               onChange={(e) => setSourceFilter(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs"
+              className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] text-xs font-semibold outline-none"
             >
               <option value="ALL">All call types</option>
               <option value="NUMBER_CALL">Number Calls</option>
@@ -684,7 +684,7 @@ export const RevisionBillingPage: React.FC = () => {
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'ALL' | PlatformCallStatus)}
-              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-medium"
+              className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] text-xs font-semibold outline-none"
               title="Filter by call status"
             >
               <option value="ALL">All statuses</option>
@@ -697,7 +697,7 @@ export const RevisionBillingPage: React.FC = () => {
             <select
               value={outputFilter}
               onChange={(e) => setOutputFilter(e.target.value as 'ALL' | PlatformCallOutput)}
-              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-medium"
+              className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] text-xs font-semibold outline-none"
               title="Filter by call output"
             >
               <option value="ALL">All outputs</option>
@@ -712,7 +712,7 @@ export const RevisionBillingPage: React.FC = () => {
               <select
                 value={paymentFilter}
                 onChange={(e) => setPaymentFilter(e.target.value as 'ALL' | PaymentStatus)}
-                className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-medium"
+                className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] text-xs font-semibold outline-none"
                 title="Filter by payment status"
               >
                 <option value="ALL">All payments</option>
@@ -767,43 +767,43 @@ export const RevisionBillingPage: React.FC = () => {
               periodMode === 'monthly' ? 'lg:grid-cols-6' : 'lg:grid-cols-5'
             }`}
           >
-            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-3xl p-5 shadow-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-bold flex items-center gap-1">
                 <PhoneCall className="w-3 h-3" /> All calls
               </div>
-              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.all}</div>
+              <div className="mt-1 text-lg font-bold text-[#111113] font-bold">{monthStats.all}</div>
             </div>
-            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-3xl p-5 shadow-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-bold flex items-center gap-1">
                 <PhoneIncoming className="w-3 h-3" /> Number
               </div>
-              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.number}</div>
+              <div className="mt-1 text-lg font-bold text-[#111113] font-bold">{monthStats.number}</div>
             </div>
-            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-3xl p-5 shadow-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-bold flex items-center gap-1">
                 <PhoneOutgoing className="w-3 h-3" /> Instant
               </div>
-              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.instant}</div>
+              <div className="mt-1 text-lg font-bold text-[#111113] font-bold">{monthStats.instant}</div>
             </div>
-            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-3xl p-5 shadow-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-bold flex items-center gap-1">
                 <Clock className="w-3 h-3" /> Duration
               </div>
-              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">
+              <div className="mt-1 text-lg font-bold text-[#111113] font-bold">
                 {formatCallDuration(monthStats.secs)}
               </div>
             </div>
-            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-3xl p-5 shadow-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-bold flex items-center gap-1">
                 <IndianRupee className="w-3 h-3" /> Bill
               </div>
-              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">
+              <div className="mt-1 text-lg font-bold text-[#111113] font-bold">
                 ₹{monthStats.bill.toFixed(2)}
               </div>
             </div>
             {periodMode === 'monthly' && (
-              <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-                <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">
+              <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-3xl p-5 shadow-xs">
+                <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-bold">
                   Payment
                 </div>
                 <div className="mt-1.5 flex flex-col gap-2">
@@ -844,8 +844,8 @@ export const RevisionBillingPage: React.FC = () => {
       )}
 
       {/* Records */}
-      <div className="bg-white border border-zinc-200/80 rounded-xl shadow-sm overflow-hidden">
-        <div className="px-4 py-3 border-b border-zinc-100 text-xs font-semibold text-zinc-800">
+      <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-3xl shadow-xs overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#eadfd8] text-xs font-bold text-[#111113]">
           {periodMode === 'monthly' && selectedMonth == null && (
             <>Month-wise overview — {selectedYear} (call records listed below each month)</>
           )}
@@ -875,7 +875,7 @@ export const RevisionBillingPage: React.FC = () => {
         ) : periodMode === 'yearly' ? (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-              <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
+              <thead className="bg-[#f4ebe3] border-b border-[#eadfd8] text-[#716a65] uppercase tracking-wider text-[10px] font-bold">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Year</th>
                   <th className="px-4 py-3 font-semibold">All calls</th>
@@ -888,7 +888,7 @@ export const RevisionBillingPage: React.FC = () => {
             </thead>
               <tbody className="divide-y divide-zinc-100">
                 {yearlyRows.map((row) => (
-                  <tr key={row.key} className="hover:bg-zinc-50/80">
+                  <tr key={row.key} className="hover:bg-[#fbf7f4]/80">
                     <td className="px-4 py-3 font-semibold">{row.label}</td>
                     <td className="px-4 py-3 font-mono">{row.allCalls}</td>
                     <td className="px-4 py-3 font-mono">{row.numberCalls}</td>
@@ -924,7 +924,7 @@ export const RevisionBillingPage: React.FC = () => {
               <>
         <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
+                    <thead className="bg-[#f4ebe3] border-b border-[#eadfd8] text-[#716a65] uppercase tracking-wider text-[10px] font-bold">
                       <tr>
                         <th className="px-4 py-3 font-semibold">Month</th>
                         <th className="px-4 py-3 font-semibold">All calls</th>
@@ -940,7 +940,7 @@ export const RevisionBillingPage: React.FC = () => {
                       {monthlyOverviewRows.map((row) => {
                         const mNum = Number(row.key.split('-')[1]);
                   return (
-                          <tr key={row.key} className="hover:bg-zinc-50/80">
+                          <tr key={row.key} className="hover:bg-[#fbf7f4]/80">
                             <td className="px-4 py-3 font-semibold">{row.label}</td>
                             <td className="px-4 py-3 font-mono">{row.allCalls}</td>
                             <td className="px-4 py-3 font-mono">{row.numberCalls}</td>

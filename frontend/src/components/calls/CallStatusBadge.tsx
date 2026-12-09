@@ -138,48 +138,48 @@ export const CallStatusBadge: React.FC<CallStatusBadgeProps> = ({
   const normalized = normalizeCallStatus(status, outcome, duration_seconds);
 
   let config = {
-    bg: 'bg-zinc-100 text-zinc-700 border-zinc-200',
-    icon: <PhoneOff className="w-3.5 h-3.5 text-zinc-500" />,
+    bg: 'bg-[#f4ebe3] text-[#716a65] border-[#e6d8ce]',
+    icon: <PhoneOff className="w-3.5 h-3.5 text-[#716a65]" />,
     label: 'Not answered' as string,
   };
 
   switch (normalized) {
     case 'Answered':
       config = {
-        bg: 'bg-blue-50 text-blue-800 border-blue-200/90',
-        icon: <PhoneCall className="w-3.5 h-3.5 text-blue-600" />,
+        bg: 'bg-[#dcfce7] text-[#166534] border-[#86efac]/80',
+        icon: <PhoneCall className="w-3.5 h-3.5 text-[#166534]" />,
         label: 'Answered',
       };
       break;
     case 'Busy':
       config = {
-        bg: 'bg-amber-50 text-amber-800 border-amber-200/90',
-        icon: <PhoneMissed className="w-3.5 h-3.5 text-amber-600" />,
+        bg: 'bg-[#fde9a8] text-[#855800] border-[#f7d070]',
+        icon: <PhoneMissed className="w-3.5 h-3.5 text-[#855800]" />,
         label: 'Busy',
       };
       break;
     case 'Failed':
       config = {
-        bg: 'bg-rose-50 text-rose-800 border-rose-200/90',
-        icon: <XCircle className="w-3.5 h-3.5 text-rose-600" />,
+        bg: 'bg-[#fce7eb] text-[#be185d] border-[#f7c2d2]',
+        icon: <XCircle className="w-3.5 h-3.5 text-[#be185d]" />,
         label: 'Failed',
       };
       break;
     case 'Not answered':
     default:
       config = {
-        bg: 'bg-zinc-100 text-zinc-700 border-zinc-200',
-        icon: <PhoneOff className="w-3.5 h-3.5 text-zinc-500" />,
+        bg: 'bg-[#f4ebe3] text-[#716a65] border-[#e6d8ce]',
+        icon: <PhoneOff className="w-3.5 h-3.5 text-[#716a65]" />,
         label: 'Not answered',
       };
       break;
   }
 
-  const padding = size === 'sm' ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs';
+  const padding = size === 'sm' ? 'px-2.5 py-0.5 text-[11px]' : 'px-3 py-1 text-xs';
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 font-semibold rounded-md border ${config.bg} ${padding} transition-all whitespace-nowrap`}
+      className={`inline-flex items-center gap-1.5 font-semibold rounded-full border ${config.bg} ${padding} transition-all whitespace-nowrap shadow-2xs`}
     >
       <span className="leading-none shrink-0">{config.icon}</span>
       <span>{config.label}</span>
@@ -200,17 +200,17 @@ export const CallOutputBadge: React.FC<CallOutputBadgeProps> = ({
 }) => {
   const output = normalizeCallOutput(outcome, status);
   if (!output) {
-    return <span className="text-[11px] text-zinc-400">—</span>;
+    return <span className="text-[11px] text-[#716a65]">—</span>;
   }
 
-  const padding = size === 'sm' ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs';
+  const padding = size === 'sm' ? 'px-2.5 py-0.5 text-[11px]' : 'px-3 py-1 text-xs';
 
   if (output === 'Appointment') {
     return (
       <span
-        className={`inline-flex items-center gap-1.5 font-semibold rounded-md border bg-emerald-50 text-emerald-800 border-emerald-200/90 ${padding} whitespace-nowrap`}
+        className={`inline-flex items-center gap-1.5 font-semibold rounded-full border bg-[#cbe6f7] text-[#1e5a87] border-[#89c6ef] ${padding} whitespace-nowrap shadow-2xs`}
       >
-        <CalendarCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+        <CalendarCheck className="w-3.5 h-3.5 text-[#1e5a87] shrink-0" />
         <span>Appointment</span>
       </span>
     );
@@ -218,9 +218,9 @@ export const CallOutputBadge: React.FC<CallOutputBadgeProps> = ({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 font-semibold rounded-md border bg-violet-50 text-violet-800 border-violet-200/90 ${padding} whitespace-nowrap`}
+      className={`inline-flex items-center gap-1.5 font-semibold rounded-full border bg-[#f7c2d2]/50 text-[#9d174d] border-[#f7c2d2] ${padding} whitespace-nowrap shadow-2xs`}
     >
-      <RefreshCw className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+      <RefreshCw className="w-3.5 h-3.5 text-[#9d174d] shrink-0" />
       <span>Followup</span>
     </span>
   );

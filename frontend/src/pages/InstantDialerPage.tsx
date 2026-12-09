@@ -646,11 +646,11 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     <div className="space-y-6 pb-12">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
+          <h2 className="text-xl font-bold text-[#111113] tracking-tight flex items-center gap-2">
             <Zap className="w-5 h-5 text-amber-500" />
             Instant Call
           </h2>
-          <p className="text-xs text-zinc-600 mt-0.5">
+          <p className="text-xs text-[#716a65] mt-0.5">
             {activeOption === 'auto'
               ? 'Auto: website integrations or enter a lead below to place an AI call'
               : 'Bulk: upload Excel/CSV to place Instant calls'}
@@ -660,8 +660,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           <button
             type="button"
             onClick={() => handleOptionChange('auto')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
-              activeOption === 'auto' ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600'
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+              activeOption === 'auto' ? 'bg-[#111113] text-white shadow-2xs' : 'bg-[#fdfaf7] border border-[#e6d8ce] text-[#716a65] hover:bg-[#f4ebe3]'
             }`}
           >
             <Bot className="w-3.5 h-3.5" /> Auto
@@ -669,8 +669,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           <button
             type="button"
             onClick={() => handleOptionChange('manual')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
-              activeOption === 'manual' ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600'
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+              activeOption === 'manual' ? 'bg-[#111113] text-white shadow-2xs' : 'bg-[#fdfaf7] border border-[#e6d8ce] text-[#716a65] hover:bg-[#f4ebe3]'
             }`}
           >
             <FileSpreadsheet className="w-3.5 h-3.5" /> Bulk
@@ -690,12 +690,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       {/* Auto: integrations + lead form */}
       {activeOption === 'auto' && (
         <div className="space-y-4">
-          <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-sm space-y-3">
-            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
+          <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-6 shadow-xs space-y-3">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#111113]">
               <Bot className="w-4 h-4 text-emerald-600" />
               Website & platform form integrations
             </div>
-            <p className="text-[11px] text-zinc-500">
+            <p className="text-[11px] text-[#716a65]">
               Valid enquiry submissions hit{' '}
               <code className="font-mono bg-zinc-100 px-1 rounded">/applications/submit</code> with
               your API key, save the lead, and trigger an Instant Auto call. Webhook retries use{' '}
@@ -706,27 +706,27 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
           <form
             onSubmit={handleManualSubmit}
-            className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-sm space-y-4"
+            className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-6 shadow-xs space-y-4"
           >
-            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#111113]">
               <User className="w-4 h-4 text-sky-600" />
               Lead entry
             </div>
-            <p className="text-[11px] text-zinc-500">
+            <p className="text-[11px] text-[#716a65]">
               Enter a lead and place an Instant Auto call. For Excel/CSV upload, use the Bulk tab.
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <label className="text-xs space-y-1">
-                <span className="text-zinc-600 font-medium">Lead name *</span>
+                <span className="text-[#716a65] font-semibold">Lead name *</span>
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
+                  className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113]"
                   placeholder="Ravi Kumar"
                   required
                 />
               </label>
-              <label className="md:col-span-2 flex items-start gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-3 text-sm text-zinc-800 cursor-pointer">
+              <label className="md:col-span-2 flex items-start gap-3 rounded-2xl border border-[#e6d8ce] bg-[#f4ebe3]/60 px-4 py-3 text-xs text-[#111113] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={callConsent}
@@ -737,39 +737,39 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 <span>I confirm this person agreed to receive a call, including from an AI voice agent, and post-call WhatsApp messages if requested.</span>
               </label>
               <label className="text-xs space-y-1">
-                <span className="text-zinc-600 font-medium">Phone *</span>
+                <span className="text-[#716a65] font-semibold">Phone *</span>
                 <input
                   value={phone}
                   onChange={handlePhoneChange}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm font-mono focus:outline-none focus:border-zinc-900"
+                  className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs font-mono bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113]"
                   placeholder="+919848012345"
                   required
                 />
               </label>
               <label className="text-xs space-y-1">
-                <span className="text-zinc-600 font-medium">Email</span>
+                <span className="text-[#716a65] font-semibold">Email</span>
                 <input
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
+                  className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113]"
                   placeholder="lead@example.com"
                 />
               </label>
               <label className="text-xs space-y-1">
-                <span className="text-zinc-600 font-medium">City</span>
+                <span className="text-[#716a65] font-semibold">City</span>
                 <input
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
+                  className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113]"
                 />
               </label>
               <label className="text-xs space-y-1">
-                <span className="text-zinc-600 font-medium">Spoken Language</span>
+                <span className="text-[#716a65] font-semibold">Spoken Language</span>
                 <select
                   value={selectedLanguage}
                   onChange={(e) => setSelectedLanguage(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900 bg-white"
+                  className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113] bg-white"
                 >
                   <option value="">Default (Agent Setting)</option>
                   {SUPPORTED_LANGUAGES.map((l) => (
@@ -780,22 +780,22 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 </select>
               </label>
               <label className="text-xs space-y-1 md:col-span-2">
-                <span className="text-zinc-600 font-medium">Enquiry details *</span>
+                <span className="text-[#716a65] font-semibold">Enquiry details *</span>
                 <textarea
                   value={leadContext}
                   onChange={(e) => setLeadContext(e.target.value)}
                   rows={3}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
+                  className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113]"
                   placeholder="3BHK consultation / GST filing / site visit…"
                   required
                 />
               </label>
               <label className="text-xs space-y-1">
-                <span className="text-zinc-600 font-medium">Target goal</span>
+                <span className="text-[#716a65] font-semibold">Target goal</span>
                 <select
                   value={targetGoal}
                   onChange={(e) => setTargetGoal(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-zinc-900"
+                  className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113]"
                 >
                   <option>Book Site Visit</option>
                   <option>Book Consultation</option>
@@ -813,7 +813,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             <button
               type="submit"
               disabled={isCalling || subscriptionExpired}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-zinc-900 text-white text-xs font-semibold hover:bg-zinc-800 disabled:opacity-50"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#111113] text-white text-xs font-semibold hover:bg-black transition shadow-xs disabled:opacity-50 cursor-pointer"
             >
               <Phone className={`w-3.5 h-3.5 ${isCalling ? 'animate-pulse' : ''}`} />
               {subscriptionExpired
@@ -828,9 +828,9 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
       {/* Bulk: Excel / CSV upload */}
       {activeOption === 'manual' && (
-        <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-sm space-y-4">
+        <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-6 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#111113]">
               <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
               Bulk Excel / CSV upload
             </div>
@@ -851,7 +851,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               <button
                 type="button"
                 onClick={downloadLeadTemplate}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 text-zinc-700 hover:bg-zinc-50 text-[11px] font-medium"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] hover:bg-[#f4ebe3] text-[11px] font-medium transition shadow-2xs cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 Download template
@@ -860,7 +860,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 type="button"
                 disabled={bulkUploading}
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 text-[11px] font-medium"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#111113] text-white hover:bg-black disabled:opacity-50 text-[11px] font-semibold transition shadow-2xs cursor-pointer"
               >
                 <Upload className={`w-3.5 h-3.5 ${bulkUploading ? 'animate-pulse' : ''}`} />
                 {bulkUploading ? 'Uploading…' : `Upload Excel / CSV (max ${bulkLimit} at a time)`}
@@ -874,7 +874,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               />
             </div>
           </div>
-          <p className="text-[11px] text-zinc-500 flex items-start gap-1.5">
+          <p className="text-[11px] text-[#716a65] flex items-start gap-1.5">
             <FileSpreadsheet className="w-3.5 h-3.5 mt-0.5 shrink-0 text-emerald-600" />
             Upload Excel/CSV to place Instant Bulk calls. Confirmation shows rows uploaded, extracted,
             and call status for this batch.
@@ -891,7 +891,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             </div>
           )}
           {bulkConfirm && (
-            <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-4 space-y-3">
+            <div className="rounded-2xl border border-[#e6d8ce] bg-[#f4ebe3]/50 p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-semibold text-zinc-900 flex items-center gap-1.5">
                   <FileSpreadsheet className="w-3.5 h-3.5 text-violet-600" />
@@ -937,7 +937,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       )}
 
       {/* Records table */}
-      <div className="bg-white border border-zinc-200/80 rounded-xl shadow-sm overflow-hidden">
+      <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl shadow-xs overflow-hidden">
         <div className="p-4 border-b border-zinc-100 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
           <div className="relative flex-1 min-w-0 max-w-xs">
             <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -945,7 +945,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search…"
-              className="w-full pl-8 pr-3 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50 focus:outline-none focus:border-zinc-900"
+              className="w-full pl-8 pr-3.5 py-1.5 text-xs border border-[#e6d8ce] rounded-full bg-[#fdfaf7] text-[#111113] placeholder-[#9c938c] focus:outline-none focus:border-[#111113]"
             />
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
@@ -953,10 +953,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             <button
               type="button"
               onClick={() => setDayFilter('ALL')}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+              className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
                 dayFilter === 'ALL'
-                  ? 'bg-zinc-900 text-white border-zinc-900 shadow-2xs'
-                  : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
+                  ? 'bg-[#111113] text-white border-[#111113] shadow-2xs'
+                  : 'bg-[#fdfaf7] text-[#716a65] border-[#e6d8ce] hover:bg-[#f4ebe3]'
               }`}
             >
               All days
@@ -970,7 +970,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-2 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50 font-medium text-zinc-700 cursor-pointer"
+              className="px-3 py-1.5 text-xs border border-[#e6d8ce] rounded-full bg-[#fdfaf7] font-semibold text-[#111113] shadow-2xs cursor-pointer"
             >
               <option value="ALL">All statuses</option>
               {CALL_STATUS_FILTER_OPTIONS.map((s) => (
@@ -982,7 +982,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             <select
               value={outputFilter}
               onChange={(e) => setOutputFilter(e.target.value)}
-              className="px-2 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50 font-medium text-zinc-700 cursor-pointer"
+              className="px-3 py-1.5 text-xs border border-[#e6d8ce] rounded-full bg-[#fdfaf7] font-semibold text-[#111113] shadow-2xs cursor-pointer"
             >
               <option value="ALL">All outputs</option>
               {CALL_OUTPUT_FILTER_OPTIONS.map((o) => (
@@ -995,7 +995,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               type="button"
               onClick={exportInstantCalls}
               disabled={filtered.length === 0}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 text-[11px] font-medium"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] hover:bg-[#f4ebe3] disabled:opacity-40 text-[11px] font-semibold shadow-2xs cursor-pointer"
               title="Download Excel"
             >
               <Download className="w-3.5 h-3.5" />
@@ -1007,7 +1007,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 setDayFilter(localYMD());
                 loadCalls();
               }}
-              className="p-1.5 rounded-lg border border-zinc-200 text-zinc-500 hover:bg-zinc-50 cursor-pointer"
+              className="p-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#716a65] hover:bg-[#f4ebe3] hover:text-[#111113] shadow-2xs cursor-pointer"
               title="Refresh records (resets to today)"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -1077,7 +1077,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         ) : (
             <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
+              <thead className="bg-[#f7efe8]/70 border-b border-[#e6d8ce] text-[#716a65] uppercase tracking-wider text-[11px] font-semibold">
                 <tr>
                   <th className="w-10 px-3 py-3 text-center">
                     <input
@@ -1098,11 +1098,11 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   <th className="px-4 py-3 font-semibold">Action</th>
                   </tr>
                 </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-[#ede0d5]/60">
                 {filtered.map((call) => (
                   <tr
                     key={call.id}
-                    className="hover:bg-zinc-50/80 cursor-pointer"
+                    className="hover:bg-[#f9f3ee]/80 cursor-pointer transition"
                     onClick={() => onSelectCall(call)}
                   >
                     <td className="w-10 px-3 py-3 text-center" onClick={(e) => e.stopPropagation()}>
@@ -1189,7 +1189,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                                 e.stopPropagation();
                                 onSelectCall(call);
                               }}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] hover:bg-[#111113] hover:text-white text-[11px] font-medium transition shadow-2xs cursor-pointer"
                               title="View details"
                             >
                               <Eye className="w-3.5 h-3.5" />

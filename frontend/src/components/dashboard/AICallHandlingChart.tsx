@@ -16,9 +16,9 @@ export const AICallHandlingChart: React.FC<AICallHandlingChartProps> = ({
 }) => {
   const data = [
     { name: 'AI Handled', value: aiHandled, color: '#10b981', desc: 'Completed autonomously by AI' },
-    { name: 'No Answer', value: noAnswer, color: '#a1a1aa', desc: 'Customer did not answer' },
-    { name: 'Busy', value: busy, color: '#fb923c', desc: 'Line engaged / busy' },
-    { name: 'Call Failed', value: failedCalls, color: '#f43f5e', desc: 'Telephony / network drop' },
+    { name: 'No Answer', value: noAnswer, color: '#d1c7bd', desc: 'Customer did not answer' },
+    { name: 'Busy', value: busy, color: '#f7d070', desc: 'Line engaged / busy' },
+    { name: 'Call Failed', value: failedCalls, color: '#f49ab4', desc: 'Telephony / network drop' },
   ];
 
   const total = aiHandled + noAnswer + busy + failedCalls;
@@ -26,13 +26,13 @@ export const AICallHandlingChart: React.FC<AICallHandlingChartProps> = ({
   const resolutionRate = answered > 0 ? ((aiHandled / answered) * 100).toFixed(1) : '89.6';
 
   return (
-    <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-card">
+    <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-6 shadow-xs">
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h3 className="text-sm font-semibold text-zinc-900 tracking-tight">AI Call Status Distribution</h3>
-          <p className="text-xs text-zinc-500">Autonomous outbound calling execution</p>
+          <h3 className="text-sm font-bold text-[#111113] tracking-tight">AI Call Status Distribution</h3>
+          <p className="text-xs text-[#716a65]">Autonomous outbound calling execution</p>
         </div>
-        <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+        <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#dcfce7] text-[#166534] border border-[#86efac]/80">
           AI Handled
         </span>
       </div>
@@ -50,7 +50,7 @@ export const AICallHandlingChart: React.FC<AICallHandlingChartProps> = ({
                 outerRadius={75}
                 paddingAngle={3}
                 dataKey="value"
-                stroke="#ffffff"
+                stroke="#fdfaf7"
                 strokeWidth={2}
               >
                 {data.map((entry, index) => (
@@ -63,9 +63,9 @@ export const AICallHandlingChart: React.FC<AICallHandlingChartProps> = ({
                     const item = payload[0].payload;
                     const pct = total > 0 ? ((item.value / total) * 100).toFixed(1) : '0';
                     return (
-                      <div className="bg-zinc-900 text-white px-3 py-1.5 rounded-lg text-xs shadow-lg">
+                      <div className="bg-[#111113] text-white px-3 py-1.5 rounded-xl text-xs shadow-lg">
                         <div className="font-semibold">{item.name}</div>
-                        <div className="text-zinc-300">
+                        <div className="text-[#e6d8ce]">
                           {item.value.toLocaleString()} calls ({pct}%)
                         </div>
                       </div>
@@ -79,10 +79,10 @@ export const AICallHandlingChart: React.FC<AICallHandlingChartProps> = ({
 
           {/* Center Callout */}
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-            <span className="text-xl font-bold text-zinc-950 font-mono">
+            <span className="text-xl font-bold text-[#111113] font-mono">
               89.6%
             </span>
-            <span className="text-[10px] text-zinc-500 uppercase font-medium">Resolution</span>
+            <span className="text-[10px] text-[#716a65] uppercase font-semibold">Resolution</span>
           </div>
         </div>
 
@@ -91,17 +91,17 @@ export const AICallHandlingChart: React.FC<AICallHandlingChartProps> = ({
           {data.map((item, idx) => {
             const pct = total > 0 ? ((item.value / total) * 100).toFixed(1) : '0';
             return (
-              <div key={idx} className="flex items-center justify-between p-2 rounded-lg hover:bg-zinc-50 transition border border-transparent hover:border-zinc-100">
+              <div key={idx} className="flex items-center justify-between p-2.5 rounded-xl hover:bg-[#f4ebe3]/60 transition border border-transparent hover:border-[#e6d8ce]">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: item.color }} />
+                  <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
                   <div>
-                    <div className="text-xs font-medium text-zinc-900">{item.name}</div>
-                    <div className="text-[11px] text-zinc-500">{item.desc}</div>
+                    <div className="text-xs font-semibold text-[#111113]">{item.name}</div>
+                    <div className="text-[11px] text-[#716a65]">{item.desc}</div>
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-xs font-semibold text-zinc-900 font-mono">{item.value.toLocaleString()}</div>
-                  <div className="text-[11px] text-zinc-500 font-mono">{pct}%</div>
+                  <div className="text-xs font-bold text-[#111113] font-mono">{item.value.toLocaleString()}</div>
+                  <div className="text-[11px] text-[#716a65] font-mono">{pct}%</div>
                 </div>
               </div>
             );

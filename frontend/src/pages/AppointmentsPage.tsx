@@ -192,11 +192,11 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
     <div className="space-y-6 pb-12">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
+          <h2 className="text-xl font-bold text-[#111113] tracking-tight flex items-center gap-2">
             <CalendarCheck className="w-5 h-5 text-emerald-600" />
             Appointments
           </h2>
-          <p className="text-xs text-zinc-600 mt-0.5">
+          <p className="text-xs text-[#716a65] mt-0.5">
             Same record layout as Number Calls and Instant Call sidebars
           </p>
         </div>
@@ -206,7 +206,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
             type="button"
             onClick={exportAppointments}
             disabled={filtered.length === 0}
-            className="flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 disabled:opacity-40"
+            className="flex items-center gap-1.5 text-xs text-[#111113] hover:bg-[#f4ebe3] px-3.5 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] disabled:opacity-40 transition shadow-2xs cursor-pointer"
             title="Download Excel"
           >
             <Download className="w-3.5 h-3.5" />
@@ -217,7 +217,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
               setDayFilter(localYMD());
               loadAppointments();
             }}
-            className="flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 cursor-pointer"
+            className="flex items-center gap-1.5 text-xs text-[#111113] hover:bg-[#f4ebe3] px-3.5 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] cursor-pointer transition shadow-2xs"
             title="Refresh records (resets to today)"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -229,27 +229,27 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
       {/* Search left, filters right */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
         <div className="relative flex-1 min-w-0 max-w-md">
-          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[#716a65] absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             placeholder={
               currentTab === 'number'
-                ? 'Search caller phoneâ€¦'
-                : 'Search lead name, phoneâ€¦'
+                ? 'Search caller phone…'
+                : 'Search lead name, phone…'
             }
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 text-xs bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
+            className="w-full pl-9 pr-4 py-2 text-xs bg-[#fdfaf7] border border-[#e6d8ce] rounded-full text-[#111113] placeholder-[#9c938c] focus:outline-none focus:border-[#111113]"
           />
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
           <button
             type="button"
             onClick={() => handleTabClick('number')}
-            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer shadow-2xs ${
               currentTab === 'number'
-                ? 'bg-zinc-900 text-white'
-                : 'bg-zinc-50 border border-zinc-200 text-zinc-600 hover:bg-zinc-100'
+                ? 'bg-[#111113] text-white'
+                : 'bg-[#fdfaf7] border border-[#e6d8ce] text-[#716a65] hover:bg-[#f4ebe3]'
             }`}
           >
             <PhoneIncoming className="w-3.5 h-3.5" />
@@ -258,10 +258,10 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
           <button
             type="button"
             onClick={() => handleTabClick('instant')}
-            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer shadow-2xs ${
               currentTab === 'instant'
-                ? 'bg-zinc-900 text-white'
-                : 'bg-zinc-50 border border-zinc-200 text-zinc-600 hover:bg-zinc-100'
+                ? 'bg-[#111113] text-white'
+                : 'bg-[#fdfaf7] border border-[#e6d8ce] text-[#716a65] hover:bg-[#f4ebe3]'
             }`}
           >
             <Zap className="w-3.5 h-3.5" />
@@ -273,10 +273,10 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                 key={f}
                 type="button"
                 onClick={() => setInstantSubFilter((prev) => (prev === f ? 'ALL' : f))}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition ${
+                className={`px-3 py-1.5 rounded-full text-[11px] font-semibold border transition cursor-pointer shadow-2xs ${
                   instantSubFilter === f
-                    ? 'bg-zinc-900 text-white border-zinc-900'
-                    : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
+                    ? 'bg-[#111113] text-white border-[#111113]'
+                    : 'bg-[#fdfaf7] text-[#716a65] border-[#e6d8ce] hover:bg-[#f4ebe3]'
                 }`}
               >
                 {f === 'AUTO' ? (
@@ -290,14 +290,14 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                 )}
               </button>
             ))}
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Day</span>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#716a65]">Day</span>
           <button
             type="button"
             onClick={() => setDayFilter('ALL')}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+            className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
               dayFilter === 'ALL'
-                ? 'bg-zinc-900 text-white border-zinc-900 shadow-2xs'
-                : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
+                ? 'bg-[#111113] text-white border-[#111113] shadow-2xs'
+                : 'bg-[#fdfaf7] text-[#716a65] border-[#e6d8ce] hover:bg-[#f4ebe3]'
             }`}
           >
             All days
@@ -306,24 +306,24 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
             type="date"
             value={dayFilter === 'ALL' ? '' : dayFilter}
             onChange={(e) => setDayFilter(e.target.value || 'ALL')}
-            className="px-2 py-1 rounded-lg border border-zinc-200 bg-white text-xs focus:outline-none focus:border-zinc-900"
+            className="px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-xs text-[#111113] focus:outline-none focus:border-[#111113]"
           />
         </div>
       </div>
 
-      <div className="bg-white border border-zinc-200/80 rounded-xl shadow-sm overflow-hidden">
+      <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl shadow-xs overflow-hidden">
         {loading ? (
-          <div className="p-12 text-center text-zinc-400 text-xs">Loading appointmentsâ€¦</div>
+          <div className="p-12 text-center text-[#716a65] text-xs">Loading appointments…</div>
         ) : error ? (
-          <div className="p-12 text-center text-xs text-red-600 flex flex-col items-center gap-2">
+          <div className="p-12 text-center text-xs text-rose-600 flex flex-col items-center gap-2">
             <AlertCircle className="w-5 h-5" />
             {error}
-            <button onClick={loadAppointments} className="mt-2 px-3 py-1.5 rounded-lg border border-zinc-200">
+            <button onClick={loadAppointments} className="mt-2 px-3.5 py-1.5 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113]">
               Retry
             </button>
           </div>
         ) : filtered.length === 0 ? (
-          <div className="p-12 text-center text-zinc-400 text-xs">
+          <div className="p-12 text-center text-[#716a65] text-xs">
             {dayFilter !== 'ALL'
               ? `No ${
                   currentTab === 'number' ? 'Number Call' : 'Instant Call'
@@ -336,7 +336,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
           /* Same columns as Number Calls sidebar */
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
+              <thead className="bg-[#f7efe8]/70 border-b border-[#e6d8ce] text-[#716a65] uppercase tracking-wider text-[11px] font-semibold">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Num</th>
                   <th className="px-4 py-3 font-semibold">Call date &amp; time</th>
@@ -347,23 +347,23 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                   <th className="px-4 py-3 font-semibold">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-[#ede0d5]/60">
                 {filtered.map((apt) => (
                   <tr
                     key={apt.id}
-                    className="hover:bg-zinc-50/80 cursor-pointer"
+                    className="hover:bg-[#f9f3ee]/80 cursor-pointer transition"
                     onClick={() => openLinkedCall(apt)}
                   >
-                    <td className="px-4 py-3 font-mono font-semibold text-zinc-900">
+                    <td className="px-4 py-3 font-mono font-semibold text-[#111113]">
                       {apt.lead_phone || '—'}
                     </td>
-                    <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
+                    <td className="px-4 py-3 text-[#716a65] whitespace-nowrap">
                       {formatDateTime(apt.scheduled_at || apt.created_at)}
                     </td>
-                    <td className="px-4 py-3 font-mono text-zinc-700">
+                    <td className="px-4 py-3 font-mono text-[#111113]">
                       {formatCallDuration(apt.call_duration_seconds)}
                     </td>
-                    {hasBilling && (<td className="px-4 py-3 font-mono font-medium text-zinc-900">{formatBillAmount(apt.call_duration_seconds)}</td>)}
+                    {hasBilling && (<td className="px-4 py-3 font-mono font-medium text-[#111113]">{formatBillAmount(apt.call_duration_seconds)}</td>)}
                     <td className="px-4 py-3">
                       <CallStatusBadge
                         status="COMPLETED"
@@ -382,7 +382,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                           e.stopPropagation();
                           openLinkedCall(apt);
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] hover:bg-[#111113] hover:text-white text-[11px] font-medium transition shadow-2xs"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         View
@@ -397,7 +397,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
           /* Same columns as Instant Call sidebar */
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
+              <thead className="bg-[#f7efe8]/70 border-b border-[#e6d8ce] text-[#716a65] uppercase tracking-wider text-[11px] font-semibold">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Name</th>
                   <th className="px-4 py-3 font-semibold">Num</th>
@@ -409,26 +409,26 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                   <th className="px-4 py-3 font-semibold">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-[#ede0d5]/60">
                 {filtered.map((apt) => (
                   <tr
                     key={apt.id}
-                    className="hover:bg-zinc-50/80 cursor-pointer"
+                    className="hover:bg-[#f9f3ee]/80 cursor-pointer transition"
                     onClick={() => openLinkedCall(apt)}
                   >
-                    <td className="px-4 py-3 font-medium text-zinc-900">
+                    <td className="px-4 py-3 font-semibold text-[#111113]">
                       {apt.lead_name || '—'}
                     </td>
-                    <td className="px-4 py-3 font-mono font-semibold text-zinc-900">
+                    <td className="px-4 py-3 font-mono font-semibold text-[#111113]">
                       {apt.lead_phone || '—'}
                     </td>
-                    <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
+                    <td className="px-4 py-3 text-[#716a65] whitespace-nowrap">
                       {formatDateTime(apt.scheduled_at || apt.created_at)}
                     </td>
-                    <td className="px-4 py-3 font-mono text-zinc-700">
+                    <td className="px-4 py-3 font-mono text-[#111113]">
                       {formatCallDuration(apt.call_duration_seconds)}
                     </td>
-                    {hasBilling && (<td className="px-4 py-3 font-mono font-medium text-zinc-900">{formatBillAmount(apt.call_duration_seconds)}</td>)}
+                    {hasBilling && (<td className="px-4 py-3 font-mono font-medium text-[#111113]">{formatBillAmount(apt.call_duration_seconds)}</td>)}
                     <td className="px-4 py-3">
                       <CallStatusBadge
                         status="COMPLETED"
@@ -447,7 +447,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                           e.stopPropagation();
                           openLinkedCall(apt);
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] hover:bg-[#111113] hover:text-white text-[11px] font-medium transition shadow-2xs"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         View

@@ -407,7 +407,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
         <div className="p-12 text-center text-zinc-400 text-xs">{emptyMsg}</div>
       ) : (
         <table className="w-full text-left text-xs">
-          <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
+          <thead className="bg-[#f7efe8]/70 border-b border-[#e6d8ce] text-[#716a65] uppercase tracking-wider text-[11px] font-semibold">
             <tr>
               <th className="px-4 py-3 font-semibold">Type</th>
               <th className="px-4 py-3 font-semibold">Name</th>
@@ -420,13 +420,13 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
               <th className="px-4 py-3 font-semibold">Action</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-zinc-100">
+          <tbody className="divide-y divide-[#ede0d5]/60">
             {list.map((call) => {
               const number = isNumberCall(call);
               return (
                 <tr
                   key={call.id}
-                  className="hover:bg-zinc-50/80 cursor-pointer"
+                  className="hover:bg-[#f9f3ee]/80 cursor-pointer transition"
                   onClick={() => onSelectCall?.(call)}
                 >
                   <td className="px-4 py-3">
@@ -476,7 +476,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                         e.stopPropagation();
                         onSelectCall?.(call);
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] hover:bg-[#111113] hover:text-white text-[11px] font-medium transition shadow-2xs"
                     >
                       <Eye className="w-3.5 h-3.5" />
                       View
@@ -495,17 +495,17 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     <div className="space-y-6 pb-12">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div>
-          <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
+          <h2 className="text-xl font-bold text-[#111113] tracking-tight flex items-center gap-2">
             <PhoneCall className="w-5 h-5 text-emerald-600" />
             Dashboard
           </h2>
-          <p className="text-xs text-zinc-600 mt-0.5">
+          <p className="text-xs text-[#716a65] mt-0.5">
             Call Status: Answered, Failed, Not answered, Busy · Call Output: Followup, Appointment
           </p>
       </div>
         <button
           onClick={handleRefresh}
-          className="flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50"
+          className="flex items-center gap-1.5 text-xs text-[#111113] hover:bg-[#f4ebe3] px-3.5 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] transition shadow-2xs cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           Refresh
@@ -522,7 +522,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
               placeholder="Search…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 text-xs border border-zinc-200 rounded-lg bg-zinc-50 focus:outline-none focus:border-zinc-900"
+              className="w-full pl-8 pr-3.5 py-1.5 text-xs border border-[#e6d8ce] rounded-full bg-[#fdfaf7] text-[#111113] placeholder-[#9c938c] focus:outline-none focus:border-[#111113]"
             />
           </div>
 
@@ -533,10 +533,10 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                 key={mode}
                 type="button"
                 onClick={() => handlePeriodModeChange(mode)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition ${
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold capitalize transition shadow-2xs cursor-pointer ${
                   periodMode === mode
-                    ? 'bg-zinc-900 text-white'
-                    : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                    ? 'bg-[#111113] text-white'
+                    : 'bg-[#fdfaf7] border border-[#e6d8ce] text-[#716a65] hover:bg-[#f4ebe3]'
                 }`}
               >
                 {mode}
@@ -548,7 +548,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                 type="date"
                 value={selectedDay}
                 onChange={(e) => setSelectedDay(e.target.value)}
-                className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs"
+                className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs"
               />
             )}
 
@@ -560,7 +560,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                     setSelectedYear(Number(e.target.value));
                     setSelectedMonth(null);
                   }}
-                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-medium"
+                  className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs font-medium"
                   title="Select year"
                 >
                   {Array.from({ length: 6 }, (_, i) => new Date().getFullYear() - i).map((y) => (
@@ -575,7 +575,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                     const v = e.target.value;
                     setSelectedMonth(v === '' ? null : Number(v));
                   }}
-                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-medium min-w-[130px]"
+                  className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs font-medium min-w-[130px]"
                   title="Select month"
                 >
                   <option value="">None</option>
@@ -619,7 +619,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
             <select
               value={sourceFilter}
               onChange={(e) => setSourceFilter(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs"
+              className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs"
             >
               <option value="ALL">All call types</option>
               <option value="NUMBER_CALL">Number Calls</option>
@@ -629,7 +629,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'ALL' | PlatformCallStatus)}
-              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs"
+              className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs"
               title="Filter by call status"
             >
               <option value="ALL">All statuses</option>
@@ -642,7 +642,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
             <select
               value={outputFilter}
               onChange={(e) => setOutputFilter(e.target.value as 'ALL' | PlatformCallOutput)}
-              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs"
+              className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs"
               title="Filter by call output"
             >
               <option value="ALL">All outputs</option>
@@ -681,49 +681,49 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
       {/* TOP: selected month / day stats (hidden when month = None) */}
       {(periodMode === 'daily' || (periodMode === 'monthly' && selectedMonth != null)) && (
         <div className="space-y-2">
-          <div className="text-xs font-semibold text-zinc-700 px-0.5">
+          <div className="text-xs font-bold text-[#111113] px-0.5">
             {periodMode === 'monthly' ? 'Month stats' : 'Day stats'} — {monthStats.label}
                 </div>
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold flex items-center gap-1">
                 <PhoneCall className="w-3 h-3" /> All calls
                 </div>
-              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.all}</div>
+              <div className="mt-1 text-lg font-bold text-[#111113] font-mono">{monthStats.all}</div>
               </div>
-            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold flex items-center gap-1">
                 <PhoneIncoming className="w-3 h-3" /> Number
             </div>
-              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.number}</div>
+              <div className="mt-1 text-lg font-bold text-[#111113] font-mono">{monthStats.number}</div>
                   </div>
-            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold flex items-center gap-1">
                 <PhoneOutgoing className="w-3 h-3" /> Instant
                   </div>
-              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">{monthStats.instant}</div>
+              <div className="mt-1 text-lg font-bold text-[#111113] font-mono">{monthStats.instant}</div>
                     </div>
-            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold flex items-center gap-1">
                 <Clock className="w-3 h-3" /> Duration
                     </div>
-              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">
+              <div className="mt-1 text-lg font-bold text-[#111113] font-mono">
                 {formatCallDuration(monthStats.secs)}
                     </div>
                     </div>
             {hasBilling && (
-            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold flex items-center gap-1">
                 <IndianRupee className="w-3 h-3" /> Bill
                   </div>
-              <div className="mt-1 text-lg font-bold text-zinc-950 font-mono">
+              <div className="mt-1 text-lg font-bold text-[#111113] font-mono">
                 ₹{monthStats.bill.toFixed(2)}
                   </div>
                 </div>
             )}
             {hasBilling ? (
-            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Payment</div>
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold">Payment</div>
               <div
                 className={`mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-semibold ${paymentBadgeCls(monthStats.payment)}`}
               >
@@ -738,9 +738,9 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                     </div>
                     </div>
             ) : (
-            <div className="bg-white border border-zinc-200 rounded-xl p-4 shadow-sm">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Plan</div>
-              <div className="mt-1 text-sm font-bold text-zinc-950">
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold">Plan</div>
+              <div className="mt-1 text-sm font-bold text-[#111113]">
                 {authUser?.plan_tier || 'Subscription'} · no billing
               </div>
               <div className="text-[11px] text-zinc-500 mt-0.5">
@@ -753,8 +753,8 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
       )}
 
       {/* BOTTOM: records */}
-      <div className="bg-white border border-zinc-200/80 rounded-xl shadow-sm overflow-hidden">
-        <div className="px-4 py-3 border-b border-zinc-100 text-xs font-semibold text-zinc-800">
+      <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl shadow-xs overflow-hidden">
+        <div className="px-4 py-3 border-b border-[#e6d8ce] text-xs font-bold text-[#111113]">
           {periodMode === 'monthly' && selectedMonth == null && (
             <>Month-wise overview — {selectedYear} (call records listed below each month)</>
           )}
@@ -778,7 +778,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
         ) : periodMode === 'yearly' ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
+              <thead className="bg-[#f7efe8]/70 border-b border-[#e6d8ce] text-[#716a65] uppercase tracking-wider text-[11px] font-semibold">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Year</th>
                   <th className="px-4 py-3 font-semibold">All calls</th>
@@ -791,9 +791,9 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                   <th className="px-4 py-3 font-semibold">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-[#ede0d5]/60">
                 {yearlyRows.map((row) => (
-                  <tr key={row.key} className="hover:bg-zinc-50/80">
+                  <tr key={row.key} className="hover:bg-[#f9f3ee]/80 transition">
                     <td className="px-4 py-3 font-semibold">{row.label}</td>
                     <td className="px-4 py-3 font-mono">{row.allCalls}</td>
                     <td className="px-4 py-3 font-mono">{row.numberCalls}</td>
@@ -828,7 +828,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                           setSelectedMonth(null); // reset to None
                           setPeriodMode('monthly');
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] hover:bg-[#111113] hover:text-white text-[11px] font-medium transition shadow-2xs"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         View months
@@ -849,7 +849,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                             <>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 uppercase tracking-wider text-[10px]">
+                    <thead className="bg-[#f7efe8]/70 border-b border-[#e6d8ce] text-[#716a65] uppercase tracking-wider text-[11px] font-semibold">
                       <tr>
                         <th className="px-4 py-3 font-semibold">Month</th>
                         <th className="px-4 py-3 font-semibold">All calls</th>
@@ -862,11 +862,11 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                         <th className="px-4 py-3 font-semibold">Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-100">
+                    <tbody className="divide-y divide-[#ede0d5]/60">
                       {monthlyOverviewRows.map((row) => {
                         const mNum = Number(row.key.split('-')[1]);
                         return (
-                          <tr key={row.key} className="hover:bg-zinc-50/80">
+                          <tr key={row.key} className="hover:bg-[#f9f3ee]/80 transition">
                             <td className="px-4 py-3 font-semibold">{row.label}</td>
                             <td className="px-4 py-3 font-mono">{row.allCalls}</td>
                             <td className="px-4 py-3 font-mono">{row.numberCalls}</td>
@@ -897,7 +897,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                           <button
                                 type="button"
                                 onClick={() => setSelectedMonth(mNum)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-100 text-[11px] font-medium"
+                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] hover:bg-[#111113] hover:text-white text-[11px] font-medium transition shadow-2xs"
                               >
                                 <Eye className="w-3.5 h-3.5" />
                                 View
@@ -915,7 +915,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                   .filter((row) => row.calls.length > 0)
                   .map((row) => (
                     <div key={`calls-${row.key}`} className="border-t border-zinc-200">
-                      <div className="px-4 py-3 bg-zinc-50/80 text-xs font-semibold text-zinc-800 flex items-center justify-between">
+                      <div className="px-4 py-3 bg-[#f7efe8]/70 text-xs font-bold text-[#111113] border-b border-[#e6d8ce] flex items-center justify-between">
                         <span>All call records — {row.label}</span>
                         <span className="text-[10px] font-medium text-zinc-500">
                           {row.allCalls} call{row.allCalls === 1 ? '' : 's'}

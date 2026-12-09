@@ -25,11 +25,11 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
     >
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-xl font-bold tracking-tight text-zinc-950">{title}</h1>
+          <h1 className="text-xl font-bold tracking-tight text-[#111113]">{title}</h1>
           {badge}
         </div>
         {description ? (
-          <p className="text-xs text-zinc-600 mt-0.5 max-w-3xl">{description}</p>
+          <p className="text-xs text-[#716a65] mt-0.5 max-w-3xl">{description}</p>
         ) : null}
       </div>
       {actions ? (

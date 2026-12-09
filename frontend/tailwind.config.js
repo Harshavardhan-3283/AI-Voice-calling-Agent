@@ -19,18 +19,32 @@ export default {
   theme: {
     extend: {
       colors: {
+        pastel: {
+          canvas: '#fbf7f4',
+          card: '#fdfaf7',
+          input: '#f4ebe3',
+          border: '#e6d8ce',
+          pink: '#f7c2d2',
+          pinkDark: '#f49ab4',
+          yellow: '#f7d070',
+          yellowLight: '#fde9a8',
+          blue: '#cbe6f7',
+          blueDark: '#89c6ef',
+          dark: '#111113',
+          muted: '#716a65',
+        },
         brand: {
-          50: '#f0fdf4',
-          100: '#dcfce7',
-          500: '#10b981',
-          600: '#059669',
-          700: '#047857',
+          50: '#fdf2f4',
+          100: '#fce7eb',
+          500: '#f472b6',
+          600: '#db2777',
+          700: '#be185d',
         },
         sidebar: {
-          bg: '#ffffff',
-          border: '#e4e4e7',
-          hover: '#f4f4f5',
-          active: '#18181b',
+          bg: '#0d0d0f',
+          border: '#26262a',
+          hover: '#1e1e24',
+          active: '#27272a',
         }
       },
       // Inter is the sole platform typeface (including former mono usages)

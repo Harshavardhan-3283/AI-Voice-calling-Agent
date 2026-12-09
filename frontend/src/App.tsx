@@ -17,7 +17,6 @@ import { OverallDashboardPage } from './pages/OverallDashboardPage';
 import { TeamPage } from './pages/TeamPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ProfilePage } from './pages/ProfilePage';
-import { VoiceAgentKnowledgePage } from './pages/VoiceAgentKnowledgePage';
 import { LoginPage } from './pages/LoginPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { CallDetailDrawer } from './components/calls/CallDetailDrawer';
@@ -69,9 +68,6 @@ const VALID_CLIENT_PAGES = [
   'manage-users',
   'settings',
   'profile',
-  'knowledge',
-  'agent-knowledge',
-  'voice-agent-knowledge',
 ];
 
 export function isPageAllowed(
@@ -312,16 +308,6 @@ export function App() {
 
     const ok = isAuthenticated();
 
-    // If unauthenticated user opens root http://localhost:3000/ directly without /login or /signup,
-    // redirect them to the public Landing Website
-    if (!ok && !isExplicitAuthPath) {
-      const landingUrl =
-        (import.meta.env.VITE_LANDING_URL as string | undefined) ||
-        'http://localhost:5000';
-      window.location.replace(landingUrl);
-      return;
-    }
-
     setLoggedIn(ok);
     setNeedsPasswordChange(ok && mustChangePassword());
     setAuthReady(true);
@@ -458,11 +444,10 @@ export function App() {
       console.error(e);
     }
 
-    const landingUrl =
-      (import.meta.env.VITE_LANDING_URL as string | undefined) ||
-      'http://localhost:5000';
-    // Full navigation away — prevents bfcache restore of authenticated UI
-    window.location.replace(landingUrl);
+    const landingUrl = import.meta.env.VITE_LANDING_URL as string | undefined;
+    if (landingUrl && landingUrl !== 'http://localhost:5000') {
+      window.location.replace(landingUrl);
+    }
   };
 
   const setCurrentPage = (page: string) => {
@@ -637,10 +622,6 @@ export function App() {
         return <ProfilePage />;
       case 'settings':
         return <SettingsPage />;
-      case 'knowledge':
-      case 'agent-knowledge':
-      case 'voice-agent-knowledge':
-        return <VoiceAgentKnowledgePage />;
       default:
         return (
           <CallsPage
@@ -700,7 +681,7 @@ export function App() {
 
   return (
     <CallingSettingsProvider>
-      <div className="min-h-screen bg-zinc-50 flex text-zinc-900 font-sans antialiased">
+      <div className="min-h-screen bg-[#fbf7f4] flex text-zinc-900 font-sans antialiased">
         {/* Sidebar stays visible while pending — content area is gated */}
         <Sidebar
           currentPage={currentPage}
@@ -712,8 +693,9 @@ export function App() {
             setIsSimulatorOpen(true);
           }}
           liveCallActive={liveCallActive}
+          onLogout={handleLogout}
           onUpgradePlan={() => setIsUpgradePlanOpen(true)}
-          canUpgradePlan={Boolean(sessionUser && !sessionUser.is_super_admin)}
+          canUpgradePlan={Boolean(sessionUser)}
           upgradePlanPending={enquiryPendingLocked}
           isAccessApproved={!accessGated}
           hasSubmittedEnquiry={hasSubmittedEnquiry}
@@ -745,7 +727,7 @@ export function App() {
 
         <div
           className={`flex-1 flex flex-col transition-all duration-200 ${
-            isSidebarCollapsed ? 'ml-16' : 'ml-64'
+            isSidebarCollapsed ? 'ml-20' : 'ml-72'
           }`}
         >
           <Header
@@ -761,6 +743,7 @@ export function App() {
             userRole={authUser?.client_role_name || (authUser?.is_super_admin ? 'Super Admin' : 'Admin')}
             organizationName={authUser?.organization_name || 'Client Portal'}
             onLogout={handleLogout}
+            onUpgradePlan={() => setIsUpgradePlanOpen(true)}
             globalCallingSeconds={accessGated ? 0 : globalCallingStats.totalSeconds}
             globalCallsCount={accessGated ? 0 : globalCallingStats.totalCalls}
           />

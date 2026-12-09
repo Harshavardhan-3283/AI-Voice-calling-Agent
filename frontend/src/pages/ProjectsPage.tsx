@@ -221,10 +221,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
     <div className="space-y-6 pb-12">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
+          <h2 className="text-xl font-bold text-[#111113] tracking-tight flex items-center gap-2">
             <Briefcase className="w-5 h-5 text-emerald-600" /> Projects
           </h2>
-          <p className="text-xs text-zinc-600 mt-0.5">
+          <p className="text-xs text-[#716a65] mt-0.5">
             One login, many projects. Each project has its own leads, calls, appointments, forms and AI agent —
             billing stays at client level. Select a project to work inside it, or All Projects for the roll-up.
           </p>
@@ -232,7 +232,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
         <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={load}
-            className="flex items-center gap-1.5 text-xs text-zinc-600 px-3 py-2 rounded-lg border border-zinc-200 hover:bg-zinc-50"
+            className="flex items-center gap-1.5 text-xs text-[#716a65] px-3 py-2 rounded-lg border border-zinc-200 hover:bg-zinc-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
@@ -248,7 +248,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
       </div>
 
       {canManageProjects && !platformAllowsCreate && (
-        <div className="px-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200 text-zinc-600 text-xs flex items-center gap-2">
+        <div className="px-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200 text-[#716a65] text-xs flex items-center gap-2">
           <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {DENIED_PROJECT_CREATE}
         </div>
       )}
@@ -260,8 +260,8 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
       )}
 
       {canCreate && showCreate && (
-        <form onSubmit={handleCreate} className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-sm space-y-3">
-          <div className="text-sm font-semibold text-zinc-900">Create project</div>
+        <form onSubmit={handleCreate} className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-3xl p-6 shadow-xs space-y-4">
+          <div className="text-sm font-semibold text-[#111113]">Create project</div>
           <div className="grid sm:grid-cols-2 gap-3">
             <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder="Project name * (e.g. Skyline Towers, Kokapet)" className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full" />
@@ -276,7 +276,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
             placeholder="Description — what this project sells / who the AI should talk about" rows={2}
             className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full" />
           <div className="flex items-center gap-3">
-            <label className="text-[11px] text-zinc-500 flex items-center gap-2">
+            <label className="text-[11px] text-[#716a65] flex items-center gap-2">
               Colour <input type="color" value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} className="w-8 h-7 rounded border border-zinc-200" />
             </label>
             <div className="flex-1" />
@@ -298,13 +298,13 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search projects by name, code, or location…"
-            className="w-full pl-9 pr-9 py-2 bg-white border border-zinc-200/90 rounded-xl text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900 transition shadow-2xs"
+            className="w-full pl-9 pr-9 py-2 bg-white border border-zinc-200/90 rounded-full text-xs text-[#111113] placeholder:text-[#9c938c] focus:outline-none focus:border-[#111113] transition shadow-2xs"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-zinc-400 hover:text-zinc-600 rounded-md transition cursor-pointer"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-zinc-400 hover:text-[#716a65] rounded-md transition cursor-pointer"
               title="Clear search"
             >
               <X className="w-3.5 h-3.5" />
@@ -318,7 +318,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as any)}
-              className="pl-3.5 pr-8 py-2 bg-white border border-zinc-200/90 rounded-xl text-xs font-medium text-zinc-800 focus:outline-none focus:ring-1 focus:ring-zinc-900 transition cursor-pointer shadow-2xs appearance-none"
+              className="pl-4 pr-8 py-2 bg-[#fdfaf7] border border-[#e6d8ce] rounded-full text-xs font-semibold text-[#111113] focus:outline-none focus:border-[#111113] transition cursor-pointer shadow-2xs appearance-none"
             >
               <option value="ACTIVE">Active ({counts.ACTIVE})</option>
               <option value="ALL">All Projects ({counts.ALL})</option>
@@ -334,7 +334,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
         <div className="py-16 text-center text-xs text-zinc-400">Loading projects…</div>
       ) : filteredProjects.length === 0 ? (
         <div className="py-16 text-center text-xs text-zinc-400 bg-white border border-dashed border-zinc-200 rounded-2xl p-8 space-y-2">
-          <p className="font-semibold text-zinc-700">
+          <p className="font-semibold text-[#111113]">
             {searchQuery
               ? `No projects found matching "${searchQuery}"`
               : statusFilter === 'ARCHIVED'
@@ -365,10 +365,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                   key={p.id}
                   className={`border rounded-2xl p-5 shadow-sm transition ${
                     isActive
-                      ? 'border-emerald-600 ring-1 ring-emerald-600 bg-white'
+                      ? 'border-emerald-600 ring-2 ring-emerald-600/30 bg-[#fdfaf7]'
                       : archived
                       ? 'border-zinc-200 bg-zinc-50/70'
-                      : 'border-zinc-200 bg-white'
+                      : 'border-[#e6d8ce] bg-[#fdfaf7]'
                   }`}
                 >
                   {editingId === p.id ? (
@@ -433,11 +433,11 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                             <Briefcase className="w-4 h-4" />
                           </span>
                           <div className="min-w-0">
-                            <div className="text-sm font-semibold text-zinc-900 truncate flex items-center gap-1.5">
+                            <div className="text-sm font-semibold text-[#111113] truncate flex items-center gap-1.5">
                               {p.name}
                               {p.is_default && <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />}
                             </div>
-                            <div className="text-[11px] text-zinc-500 truncate flex items-center gap-1.5 mt-0.5">
+                            <div className="text-[11px] text-[#716a65] truncate flex items-center gap-1.5 mt-0.5">
                               <span className="font-mono">{p.code}</span>
                               <span>·</span>
                               <span
@@ -446,7 +446,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
                                     : p.status === 'PAUSED'
                                     ? 'bg-amber-50 text-amber-700 border border-amber-200/60'
-                                    : 'bg-zinc-100 text-zinc-600 border border-zinc-200'
+                                    : 'bg-zinc-100 text-[#716a65] border border-zinc-200'
                                 }`}
                               >
                                 {p.status}
@@ -457,7 +457,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {archived && (
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600 border border-zinc-200">
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-zinc-100 text-[#716a65] border border-zinc-200">
                               Archived
                             </span>
                           )}
@@ -470,7 +470,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                       </div>
 
                       {p.description && (
-                        <p className="text-[11px] text-zinc-500 mt-2 line-clamp-2">{p.description}</p>
+                        <p className="text-[11px] text-[#716a65] mt-2 line-clamp-2">{p.description}</p>
                       )}
 
                       <div className="grid grid-cols-4 gap-2 mt-4 text-center">
@@ -482,7 +482,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                         ].map((s) => (
                           <div key={s.label} className="rounded-lg bg-zinc-50 border border-zinc-100 py-2">
                             <s.icon className="w-3.5 h-3.5 mx-auto text-zinc-400" />
-                            <div className="text-sm font-semibold text-zinc-900">{s.v}</div>
+                            <div className="text-sm font-semibold text-[#111113]">{s.v}</div>
                             <div className="text-[10px] text-zinc-400">{s.label}</div>
                           </div>
                         ))}
@@ -571,7 +571,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
       {/* Confirmation Modal */}
       {pendingConfirm && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-zinc-200 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+          <div className="bg-[#fdfaf7] rounded-3xl max-w-md w-full p-6 shadow-2xl border border-[#e6d8ce] space-y-4 animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-start gap-3.5">
               <div
                 className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
@@ -581,7 +581,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                     ? 'bg-emerald-50 text-emerald-600 border border-emerald-200'
                     : pendingConfirm.type === 'PAUSE'
                     ? 'bg-amber-50 text-amber-600 border border-amber-200'
-                    : 'bg-zinc-100 text-zinc-900 border border-zinc-200'
+                    : 'bg-zinc-100 text-[#111113] border border-zinc-200'
                 }`}
               >
                 {pendingConfirm.type === 'ARCHIVE' && <Archive className="w-5 h-5" />}
@@ -592,28 +592,28 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
               </div>
 
               <div className="min-w-0 flex-1">
-                <h3 className="text-base font-bold text-zinc-950">
+                <h3 className="text-base font-bold text-[#111113]">
                   {pendingConfirm.type === 'ARCHIVE' && 'Archive Project'}
                   {pendingConfirm.type === 'UNARCHIVE' && 'Unarchive Project'}
                   {pendingConfirm.type === 'PAUSE' && 'Pause Project'}
                   {pendingConfirm.type === 'ACTIVATE' && 'Activate Project'}
                   {pendingConfirm.type === 'DEFAULT' && 'Set as Default Project'}
                 </h3>
-                <p className="text-xs text-zinc-600 mt-1">
+                <p className="text-xs text-[#716a65] mt-1">
                   Are you sure you want to{' '}
-                  <span className="font-semibold text-zinc-900">
+                  <span className="font-semibold text-[#111113]">
                     {pendingConfirm.type === 'ARCHIVE' && 'archive'}
                     {pendingConfirm.type === 'UNARCHIVE' && 'unarchive'}
                     {pendingConfirm.type === 'PAUSE' && 'pause'}
                     {pendingConfirm.type === 'ACTIVATE' && 'activate'}
                     {pendingConfirm.type === 'DEFAULT' && 'set as default'}
                   </span>{' '}
-                  <span className="font-bold text-zinc-900">"{pendingConfirm.project.name}"</span>?
+                  <span className="font-bold text-[#111113]">"{pendingConfirm.project.name}"</span>?
                 </p>
               </div>
             </div>
 
-            <div className="bg-zinc-50 rounded-xl p-3 text-xs text-zinc-600 border border-zinc-200/80 leading-relaxed">
+            <div className="bg-zinc-50 rounded-xl p-3 text-xs text-[#716a65] border border-zinc-200/80 leading-relaxed">
               {pendingConfirm.type === 'ARCHIVE' && (
                 <p>
                   Archived projects are removed from the active workspace switcher. Historical calls, leads, and recordings remain fully intact and accessible under <b>All Projects</b>.
@@ -646,7 +646,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                 type="button"
                 onClick={() => setPendingConfirm(null)}
                 disabled={actionLoading}
-                className="px-3.5 py-2 rounded-xl text-xs font-medium border border-zinc-200 text-zinc-700 hover:bg-zinc-50 transition cursor-pointer disabled:opacity-50"
+                className="px-3.5 py-2 rounded-xl text-xs font-medium border border-zinc-200 text-[#111113] hover:bg-zinc-50 transition cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>

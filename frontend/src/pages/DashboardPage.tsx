@@ -68,10 +68,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       {/* Top Banner & Filter Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
+          <h2 className="text-xl font-bold text-[#111113] tracking-tight flex items-center gap-2">
             AI Voice Operations
           </h2>
-          <p className="text-xs text-zinc-600 mt-0.5">
+          <p className="text-xs text-[#716a65] mt-0.5">
             Monitor your AI agent, conversations, leads and appointments.
           </p>
         </div>
@@ -79,12 +79,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         {/* Top-Right Selectors */}
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Agent Selector */}
-          <div className="flex items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs text-zinc-700">
+          <div className="flex items-center gap-2 bg-[#fdfaf7] border border-[#e6d8ce] rounded-full px-3.5 py-1.5 text-xs text-[#111113] shadow-2xs">
             <Bot className="w-3.5 h-3.5 text-emerald-700" />
             <select
               value={selectedAgent}
               onChange={(e) => setSelectedAgent(e.target.value)}
-              className="bg-transparent text-xs font-medium focus:outline-none cursor-pointer"
+              className="bg-transparent text-xs font-semibold text-[#111113] focus:outline-none cursor-pointer"
             >
               <option value="all">All AI Agents (Telugu)</option>
               <option value="te_sales_01">Telugu Sales Agent</option>
@@ -92,12 +92,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </div>
 
           {/* Date Range Selector */}
-          <div className="flex items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs text-zinc-700">
-            <Calendar className="w-3.5 h-3.5 text-zinc-500" />
+          <div className="flex items-center gap-2 bg-[#fdfaf7] border border-[#e6d8ce] rounded-full px-3.5 py-1.5 text-xs text-[#111113] shadow-2xs">
+            <Calendar className="w-3.5 h-3.5 text-[#716a65]" />
             <select
               value={dateRange}
               onChange={(e) => setDateRange(e.target.value)}
-              className="bg-transparent text-xs font-medium focus:outline-none cursor-pointer"
+              className="bg-transparent text-xs font-semibold text-[#111113] focus:outline-none cursor-pointer"
             >
               <option value="last_7_days">Last 7 days</option>
               <option value="last_30_days">Last 30 days</option>
@@ -108,7 +108,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           {/* Refresh Button */}
           <button
             onClick={loadDashboardData}
-            className="p-2 rounded-lg bg-zinc-50 border border-zinc-200 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 transition"
+            className="p-2 rounded-full bg-[#fdfaf7] border border-[#e6d8ce] text-[#716a65] hover:text-[#111113] hover:bg-[#f4ebe3] transition shadow-2xs"
             title="Refresh dashboard metrics"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />

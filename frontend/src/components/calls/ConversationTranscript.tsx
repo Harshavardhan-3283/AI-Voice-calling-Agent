@@ -22,18 +22,18 @@ export const ConversationTranscript: React.FC<ConversationTranscriptProps> = ({
   };
 
   return (
-    <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-card space-y-4">
-      <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-        <h3 className="text-sm font-semibold text-zinc-900 tracking-tight">
+    <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-5 shadow-xs space-y-4">
+      <div className="flex items-center justify-between border-b border-[#ede0d5] pb-3">
+        <h3 className="text-sm font-bold text-[#111113] tracking-tight">
           Conversation Transcript
         </h3>
 
         <button
           onClick={() => setShowEnglishTranslation(!showEnglishTranslation)}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition ${
+          className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition shadow-2xs ${
             showEnglishTranslation
-              ? 'bg-zinc-900 text-white border-zinc-900'
-              : 'bg-zinc-100 text-zinc-700 border-zinc-200 hover:bg-zinc-200'
+              ? 'bg-[#111113] text-white border-[#111113]'
+              : 'bg-[#f4ebe3] text-[#716a65] border-[#e6d8ce] hover:bg-[#ede0d5]'
           }`}
           title="Toggle English translation"
         >
@@ -55,9 +55,9 @@ export const ConversationTranscript: React.FC<ConversationTranscriptProps> = ({
             <div
               key={msg.id || index}
               onClick={() => onSeekToMessage && onSeekToMessage(msg.start_time)}
-              className={`flex items-start gap-3 p-3 rounded-xl border transition cursor-pointer ${
+              className={`flex items-start gap-3 p-3.5 rounded-2xl border transition cursor-pointer ${
                 isActive
-                  ? 'bg-emerald-50/70 border-emerald-300 ring-1 ring-emerald-200 shadow-sm'
+                  ? 'bg-[#e6f7ec] border-[#86efac] ring-1 ring-[#86efac]/50 shadow-xs'
                   : isAI
                   ? 'bg-zinc-50/70 border-zinc-200/70 hover:bg-zinc-100/70'
                   : 'bg-white border-zinc-200/70 hover:bg-zinc-50'
@@ -76,7 +76,7 @@ export const ConversationTranscript: React.FC<ConversationTranscriptProps> = ({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-zinc-900">
+                    <span className="text-xs font-semibold text-[#111113]">
                       {isAI ? '🤖 Telugu AI Voice Agent' : '👤 Customer / Lead'}
                     </span>
                     {isActive && (
@@ -92,14 +92,14 @@ export const ConversationTranscript: React.FC<ConversationTranscriptProps> = ({
                 </div>
 
                 {/* Telugu Spoken Text */}
-                <p className="text-xs text-zinc-900 leading-relaxed font-normal">
+                <p className="text-xs text-[#111113] leading-relaxed font-normal">
                   "{msg.text}"
                 </p>
 
                 {/* English Translation */}
                 {showEnglishTranslation && msg.translation_en && (
-                  <p className="text-[11px] text-zinc-500 italic mt-1 bg-white/70 p-1.5 rounded border border-zinc-100">
-                    <span className="font-semibold not-italic text-zinc-600 mr-1">EN:</span>
+                  <p className="text-[11px] text-[#716a65] italic mt-1 bg-white/70 p-1.5 rounded border border-zinc-100">
+                    <span className="font-semibold not-italic text-[#716a65] mr-1">EN:</span>
                     {msg.translation_en}
                   </p>
                 )}

@@ -235,7 +235,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight">
             Leads & Voice Calling Attempts
           </h2>
-          <p className="text-xs text-zinc-600 mt-0.5">
+          <p className="text-xs text-[#716a65] mt-0.5">
             Every website form submission and manual lead is tracked with proof of consent and automated AI calling status.
           </p>
         </div>
@@ -243,14 +243,14 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
         <div className="flex items-center gap-2">
           <button
             onClick={() => setShowBulkModal(true)}
-            className="px-3.5 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 rounded-xl text-xs font-semibold flex items-center gap-2 transition border border-zinc-200/80 shadow-xs"
+            className="px-4 py-2 bg-[#fdfaf7] hover:bg-[#f4ebe3] text-[#111113] rounded-full text-xs font-semibold flex items-center gap-2 transition border border-[#e6d8ce] shadow-2xs cursor-pointer"
           >
             <Upload className="w-4 h-4 text-zinc-600" />
             <span>Bulk Import (Multilingual)</span>
           </button>
           <button
             onClick={() => setShowAddModal(true)}
-            className="px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-sm"
+            className="px-4 py-2 bg-[#111113] hover:bg-black text-white rounded-full text-xs font-semibold flex items-center gap-2 transition shadow-xs cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Add New Lead</span>
@@ -259,7 +259,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
       </div>
 
       {/* Filter Tabs & Search */}
-      <div className="bg-white border border-zinc-200/80 rounded-xl p-4 shadow-card space-y-3">
+      <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-5 shadow-xs space-y-3">
         <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
           <div className="relative w-full sm:w-80">
             <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -268,13 +268,13 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
               placeholder="Search by name, phone, or company..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-4 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 focus:bg-white transition"
+              className="w-full pl-9 pr-4 py-2 text-xs bg-[#fdfaf7] border border-[#e6d8ce] rounded-full text-[#111113] placeholder-[#9c938c] focus:outline-none focus:border-[#111113] transition"
             />
           </div>
 
           <button
             onClick={loadLeads}
-            className="flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition ml-auto"
+            className="flex items-center gap-1.5 text-xs text-[#111113] hover:bg-[#f4ebe3] px-3.5 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] transition ml-auto shadow-2xs cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -282,15 +282,15 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
         </div>
 
         {/* Filter Badges */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-t border-zinc-100 pt-3">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-t border-[#ede0d5] pt-3">
           {leadStatuses.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setStatusFilter(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition ${
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                 statusFilter === tab.id
-                  ? 'bg-zinc-900 text-white shadow-xs'
-                  : 'bg-zinc-100 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/80'
+                  ? 'bg-[#111113] text-white shadow-2xs'
+                  : 'bg-[#f4ebe3] text-[#716a65] hover:text-[#111113] hover:bg-[#ede0d5]'
               }`}
             >
               {tab.label}
@@ -300,10 +300,10 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
       </div>
 
       {/* Leads Table */}
-      <div className="bg-white border border-zinc-200/80 rounded-xl shadow-card overflow-hidden">
+      <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-zinc-50/75 border-b border-zinc-200/80 text-zinc-600 uppercase font-semibold text-[11px] tracking-wider">
+            <thead className="bg-[#f7efe8]/70 border-b border-[#e6d8ce] text-[#716a65] uppercase font-semibold text-[11px] tracking-wider">
               <tr>
                 <th className="py-3 px-4">Lead</th>
                 <th className="py-3 px-4">Phone</th>
@@ -314,7 +314,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
                 <th className="py-3 px-4 text-center">Appointment</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-[#ede0d5]/60">
               {loading ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-zinc-400">
@@ -335,21 +335,21 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onSelectLead }) => {
                       setSelectedLead(lead);
                       if (onSelectLead) onSelectLead(lead.id);
                     }}
-                    className="hover:bg-zinc-50/80 cursor-pointer transition group"
+                    className="hover:bg-[#f9f3ee]/80 cursor-pointer transition group"
                   >
                     <td className="py-3.5 px-4">
-                      <div className="font-semibold text-zinc-900 group-hover:text-black">
+                      <div className="font-semibold text-[#111113] group-hover:text-black">
                         {lead.name}
                       </div>
-                      <div className="text-[11px] text-zinc-600">{lead.company || lead.requirement || 'Direct Lead'}</div>
+                      <div className="text-[11px] text-[#716a65]">{lead.company || lead.requirement || 'Direct Lead'}</div>
                     </td>
 
-                    <td className="py-3.5 px-4 font-mono text-zinc-600">
+                    <td className="py-3.5 px-4 font-mono text-[#716a65]">
                       {lead.phone}
                     </td>
 
                     <td className="py-3.5 px-4">
-                      <span className="px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 font-medium">
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#f4ebe3] text-[#716a65] font-semibold">
                         {lead.source}
                       </span>
                     </td>
