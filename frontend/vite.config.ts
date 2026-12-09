@@ -20,6 +20,10 @@ export default defineConfig(({ mode }) => {
           target: `http://127.0.0.1:${crmApiPort}`,
           changeOrigin: true,
         },
+        '/embed': {
+          target: `http://127.0.0.1:${crmApiPort}`,
+          changeOrigin: true,
+        },
         '/ws': {
           target: `ws://127.0.0.1:${crmApiPort}`,
           ws: true,

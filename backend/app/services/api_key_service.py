@@ -71,6 +71,26 @@ def create_api_key(
     return record, raw_key
 
 
+def _origin_permitted(origin_clean: str, allowed_origins: Optional[List[str]]) -> bool:
+    """Empty allowed_origins or '*' permits all origins; supports exact and '*.domain' patterns."""
+    normalized = [a.strip().rstrip("/") for a in (allowed_origins or []) if a and a.strip()]
+    if not normalized or "*" in normalized:
+        return True
+    if origin_clean in normalized:
+        return True
+    for pattern in normalized:
+        if "*." in pattern:
+            scheme_sep = "://"
+            if scheme_sep in pattern and scheme_sep in origin_clean:
+                p_scheme, p_host = pattern.split(scheme_sep, 1)
+                o_scheme, o_host = origin_clean.split(scheme_sep, 1)
+                if p_scheme == o_scheme and p_host.startswith("*."):
+                    suffix = p_host[1:]  # '.example.com'
+                    if o_host.endswith(suffix) and len(o_host) > len(suffix):
+                        return True
+    return False
+
+
 def verify_api_key(
     db: Session,
     raw_key: str,
@@ -134,9 +154,7 @@ def verify_api_key(
         if matched_key.key_type == "secret":
             return None, "Secret keys must not be used in browsers"
         if matched_key.key_type == "publishable":
-            allowed = matched_key.allowed_origins or []
-            normalized_allowed = [a.strip().rstrip("/") for a in allowed]
-            if "*" not in normalized_allowed and origin_clean not in normalized_allowed:
+            if not _origin_permitted(origin_clean, matched_key.allowed_origins):
                 return None, f"Origin '{origin}' not permitted for this publishable key"
     else:
         # No Origin header

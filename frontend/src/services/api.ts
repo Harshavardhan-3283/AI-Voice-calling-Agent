@@ -14,7 +14,8 @@ import {
   Application,
   ApplicationDetail,
   ApiKeyItem,
-  AutoCallSettings
+  AutoCallSettings,
+  RecentApiSubmissionItem
 } from '../types';
 import { getClientOrganizationId } from './clientContext';
 
@@ -1302,12 +1303,20 @@ export const api = {
     });
   },
 
+  getRecentApiSubmissions: async (limit = 20) => {
+    return fetchJson<RecentApiSubmissionItem[]>(`${API_BASE}/api-keys/recent-submissions?limit=${limit}`);
+  },
+
   submitPublicLead: async (
     payload: {
       name: string;
       phone: string;
       email?: string;
+      requirement?: string;
       notes?: string;
+      project_id?: string;
+      preferred_language?: string;
+      platform_source?: string;
       consent_given: boolean;
       consent_text: string;
       source_url?: string;

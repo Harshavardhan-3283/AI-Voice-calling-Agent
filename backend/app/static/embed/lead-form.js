@@ -50,10 +50,20 @@
       (scriptTag ? scriptTag.getAttribute("data-api-key") : null) ||
       (form.querySelector("input[name='api_key']") ? form.querySelector("input[name='api_key']").value : "");
 
-    var apiUrl =
+    var rawApiUrl =
       form.getAttribute("data-api-url") ||
       (scriptTag ? scriptTag.getAttribute("data-api-url") : null) ||
-      (window.location.origin + "/api/v1/public/leads");
+      window.location.origin;
+    rawApiUrl = String(rawApiUrl).replace(/\/+$/, "");
+    var apiUrl = rawApiUrl.indexOf("/api/v1/public/leads") !== -1
+      ? rawApiUrl
+      : rawApiUrl + "/api/v1/public/leads";
+
+    var projectId =
+      form.getAttribute("data-project-id") ||
+      (scriptTag ? scriptTag.getAttribute("data-project-id") : null) ||
+      (form.querySelector("input[name='project_id']") ? form.querySelector("input[name='project_id']").value : "") ||
+      "";
 
     var lang = (form.getAttribute("data-lang") || (scriptTag ? scriptTag.getAttribute("data-lang") : null) || "en").toLowerCase();
     var msg = MESSAGES[lang] || MESSAGES.en;
@@ -146,7 +156,10 @@
         phone: cleanPhone,
         email: email || null,
         requirement: req || null,
+        project_id: projectId || null,
         project_name: proj || null,
+        preferred_language: lang || null,
+        platform_source: "Embed Widget",
         hp: hp,
         consent_given: true,
         consent_text: consentText.substring(0, 600),

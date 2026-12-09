@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Key,
   Copy,
@@ -9,24 +9,46 @@ import {
   ShieldCheck,
   AlertCircle,
   Plus,
-  Trash2,
   Globe,
   Sliders,
   Send,
   CheckCircle2,
-  Info,
   Code,
-  Clock,
-  Sparkles,
+  Pencil,
+  Activity,
+  ArrowRight,
+  Lock,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { getAuthUser } from '../services/authContext';
 import { canUseWebsiteIntegrations } from '../services/platformAccess';
-import { ApiKeyItem, AutoCallSettings } from '../types';
+import {
+  ApiKeyItem,
+  AutoCallSettings,
+  ProjectItem,
+  RecentApiSubmissionItem,
+} from '../types';
+import {
+  buildAllLanguageSnippets,
+  CodeLanguageId,
+} from '../utils/leadIntakeSnippets';
+
+const LANGUAGE_OPTIONS = [
+  { value: '', label: 'Organization Default' },
+  { value: 'te', label: 'Telugu (te)' },
+  { value: 'en', label: 'English (en)' },
+  { value: 'hi', label: 'Hindi (hi)' },
+  { value: 'ta', label: 'Tamil (ta)' },
+  { value: 'kn', label: 'Kannada (kn)' },
+  { value: 'mr', label: 'Marathi (mr)' },
+];
 
 export const ApiKeyPage: React.FC = () => {
   const [keys, setKeys] = useState<ApiKeyItem[]>([]);
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [submissions, setSubmissions] = useState<RecentApiSubmissionItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingSubmissions, setLoadingSubmissions] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -45,23 +67,39 @@ export const ApiKeyPage: React.FC = () => {
   const [originsInput, setOriginsInput] = useState('');
   const [creatingKey, setCreatingKey] = useState(false);
 
+  // Edit key modal state
+  const [editingKey, setEditingKey] = useState<ApiKeyItem | null>(null);
+  const [editKeyName, setEditKeyName] = useState('');
+  const [editOriginsInput, setEditOriginsInput] = useState('');
+  const [savingKeyEdit, setSavingKeyEdit] = useState(false);
+
   // Newly created key display modal
   const [newlyCreatedKey, setNewlyCreatedKey] = useState<{ raw_key: string; name: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
   const [maskedKey, setMaskedKey] = useState(false);
 
-  // Embed code tab
-  const [activeTab, setActiveTab] = useState<'embed' | 'html'>('embed');
+  // Code & Integration Studio state
+  const defaultBaseUrl =
+    typeof window !== 'undefined' && (window.location.port === '3001' || window.location.port === '3002')
+      ? 'http://localhost:8000'
+      : typeof window !== 'undefined'
+        ? window.location.origin
+        : 'http://localhost:8000';
+  const [baseUrl, setBaseUrl] = useState<string>(defaultBaseUrl);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>('');
+  const [selectedLanguage, setSelectedLanguage] = useState<string>('te');
+  const [platformSource, setPlatformSource] = useState<string>('Website Form');
+  const [injectSessionKey, setInjectSessionKey] = useState<boolean>(true);
+  const [activeCodeLang, setActiveCodeLang] = useState<CodeLanguageId>('html');
   const [copiedSnippet, setCopiedSnippet] = useState(false);
+  const [copiedEndpoint, setCopiedEndpoint] = useState(false);
+  const [showReference, setShowReference] = useState(false);
 
-  // API reference example tab
-  const [refTab, setRefTab] = useState<'curl' | 'js' | 'php'>('curl');
-  const [copiedRef, setCopiedRef] = useState(false);
-
-  // Test form state
+  // Test form state (also serves as session raw key holder)
   const [testApiKey, setTestApiKey] = useState('');
   const [testName, setTestName] = useState('Ravi Varma');
   const [testPhone, setTestPhone] = useState('+919848012345');
+  const [testEmail, setTestEmail] = useState('');
   const [testNotes, setTestNotes] = useState('Interested in 3BHK East facing unit');
   const [testConsent, setTestConsent] = useState(true);
   const [testingForm, setTestingForm] = useState(false);
@@ -69,7 +107,20 @@ export const ApiKeyPage: React.FC = () => {
 
   const allowed = canUseWebsiteIntegrations(getAuthUser());
 
-  const loadData = async () => {
+  const refreshSubmissions = useCallback(async () => {
+    if (!allowed) return;
+    setLoadingSubmissions(true);
+    try {
+      const recent = await api.getRecentApiSubmissions(20);
+      setSubmissions(Array.isArray(recent) ? recent : []);
+    } catch {
+      // Keep previous list if recent submissions endpoint fails transiently
+    } finally {
+      setLoadingSubmissions(false);
+    }
+  }, [allowed]);
+
+  const loadData = useCallback(async () => {
     if (!allowed) {
       setLoading(false);
       setError('Website form / API key integrations are not included in your subscription plan.');
@@ -78,26 +129,30 @@ export const ApiKeyPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [keysList, settings] = await Promise.all([
+      const [keysList, settings, projectList, recent] = await Promise.all([
         api.getApiKeys(),
         api.getAutoCallSettings().catch(() => ({
           auto_call_new_leads: false,
           auto_call_delay_seconds: 30,
           auto_call_sources: ['website'],
         })),
+        api.getProjects().catch(() => []),
+        api.getRecentApiSubmissions(20).catch(() => []),
       ]);
       setKeys(keysList);
       setAutoCall(settings);
+      setProjects(Array.isArray(projectList) ? projectList : []);
+      setSubmissions(Array.isArray(recent) ? recent : []);
     } catch (err: any) {
       setError(err?.message || 'Failed to load website integration settings');
     } finally {
       setLoading(false);
     }
-  };
+  }, [allowed]);
 
   useEffect(() => {
     loadData();
-  }, [allowed]);
+  }, [loadData]);
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -138,11 +193,46 @@ export const ApiKeyPage: React.FC = () => {
       setOriginsInput('');
       setNewlyCreatedKey({ raw_key: created.raw_key, name: created.name });
       setTestApiKey(created.raw_key);
+      setInjectSessionKey(true);
       await loadData();
     } catch (err: any) {
       setError(err?.message || 'Failed to generate API key');
     } finally {
       setCreatingKey(false);
+    }
+  };
+
+  const openEditModal = (item: ApiKeyItem) => {
+    setEditingKey(item);
+    setEditKeyName(item.name);
+    setEditOriginsInput((item.allowed_origins || []).join(', '));
+  };
+
+  const handleUpdateKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingKey || !editKeyName.trim()) return;
+    setSavingKeyEdit(true);
+    setError(null);
+    try {
+      const origins =
+        editingKey.key_type === 'publishable'
+          ? editOriginsInput
+              .split(/[,\n]/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined;
+      await api.updateApiKey(editingKey.id, {
+        name: editKeyName.trim(),
+        ...(origins !== undefined ? { allowed_origins: origins } : {}),
+      });
+      setEditingKey(null);
+      setSuccessMsg('API key updated.');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update API key');
+    } finally {
+      setSavingKeyEdit(false);
     }
   };
 
@@ -174,6 +264,7 @@ export const ApiKeyPage: React.FC = () => {
       const rotated = await api.rotateApiKey(keyId);
       setNewlyCreatedKey({ raw_key: rotated.raw_key, name: `${name} (Rotated)` });
       setTestApiKey(rotated.raw_key);
+      setInjectSessionKey(true);
       await loadData();
     } catch (err: any) {
       setError(err?.message || 'Failed to rotate key');
@@ -182,10 +273,9 @@ export const ApiKeyPage: React.FC = () => {
 
   const handleRunTestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Only the key prefix is stored, so the full key has to come from the client.
     const rawKey = testApiKey.trim();
     if (!rawKey) {
-      setError('Paste your full API key (shown once when it was generated) to send a test lead.');
+      setError('Paste or generate a publishable API key (plk_pub_...) to send a test lead from the browser.');
       return;
     }
 
@@ -197,15 +287,20 @@ export const ApiKeyPage: React.FC = () => {
         {
           name: testName.trim(),
           phone: testPhone.trim(),
-          notes: testNotes.trim(),
+          email: testEmail.trim() || undefined,
+          requirement: testNotes.trim() || undefined,
+          project_id: selectedProjectId || undefined,
+          preferred_language: selectedLanguage || undefined,
+          platform_source: platformSource.trim() || 'Website Form',
           consent_given: testConsent,
           consent_text:
-            'నేను వెన్నెల హైట్స్ ప్రతినిధి నుండి వాయిస్ కాల్ ద్వారా వివరాలు పొందడానికి అంగీకరిస్తున్నాను. (I agree to receive a call regarding Vennela Heights).',
+            'I agree to receive a call from the AI voice agent regarding property details.',
           source_url: window.location.href,
         },
         rawKey
       );
       setTestResult({ success: true, data: res });
+      await refreshSubmissions();
     } catch (err: any) {
       setTestResult({ success: false, error: err?.message || 'Submission failed' });
     } finally {
@@ -213,38 +308,22 @@ export const ApiKeyPage: React.FC = () => {
     }
   };
 
-  const activePubKey = keys.find((k) => k.active && k.key_type === 'publishable');
-  const embedSnippet = `<script
-  src="${window.location.origin}/embed/lead-form.js"
-  data-api-key="${activePubKey?.key_prefix || 'plk_pub_your_key_here'}"
-  data-api-url="${window.location.origin}"
-  data-lang="te"
-  defer>
-</script>`;
+  const normalizedBaseUrl = baseUrl.trim().replace(/\/+$/, '') || 'http://localhost:8000';
+  const leadsEndpoint = `${normalizedBaseUrl}/api/v1/public/leads`;
 
-  const htmlFormSnippet = `<!-- Vennela Heights Website Lead Intake Form -->
-<form action="${window.location.origin}/api/v1/public/leads" method="POST" id="voice-lead-form">
-  <input type="hidden" name="hp" value="" style="display:none !important;" tabindex="-1" autocomplete="off" />
-  
-  <label for="lead-name">పేరు (Name):</label>
-  <input type="text" id="lead-name" name="name" required placeholder="మీ పేరు" />
+  const snippets = useMemo(
+    () =>
+      buildAllLanguageSnippets({
+        baseUrl: normalizedBaseUrl,
+        apiKey: injectSessionKey && testApiKey.trim() ? testApiKey.trim() : 'YOUR_API_KEY',
+        projectId: selectedProjectId || undefined,
+        language: selectedLanguage || undefined,
+        platformSource: platformSource.trim() || 'Website Form',
+      }),
+    [normalizedBaseUrl, injectSessionKey, testApiKey, selectedProjectId, selectedLanguage, platformSource]
+  );
 
-  <label for="lead-phone">ఫోన్ నంబర్ (Phone):</label>
-  <input type="tel" id="lead-phone" name="phone" required placeholder="+91 98480 12345" />
-
-  <label for="lead-notes">ఆసక్తి (Requirement):</label>
-  <input type="text" id="lead-notes" name="notes" placeholder="2BHK / 3BHK" />
-
-  <div style="margin-top: 10px;">
-    <input type="checkbox" id="lead-consent" name="consent_given" value="true" required checked />
-    <label for="lead-consent" style="font-size: 12px;">
-      నేను వెన్నెల హైట్స్ ప్రతినిధి నుండి వాయిస్ కాల్ ద్వారా వివరాలు పొందడానికి అంగీకరిస్తున్నాను.
-    </label>
-    <input type="hidden" name="consent_text" value="నేను వెన్నెల హైట్స్ ప్రతినిధి నుండి వాయిస్ కాల్ ద్వారా వివరాలు పొందడానికి అంగీకరిస్తున్నాను." />
-  </div>
-
-  <button type="submit" style="margin-top: 12px; padding: 8px 16px;">వివరాలు పంపండి (Submit)</button>
-</form>`;
+  const activeSnippet = snippets.find((s) => s.id === activeCodeLang) || snippets[0];
 
   const handleCopySnippet = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -252,93 +331,55 @@ export const ApiKeyPage: React.FC = () => {
     setTimeout(() => setCopiedSnippet(false), 2000);
   };
 
-  // API reference: the same endpoint the snippets above post to
-  const leadsEndpoint = `${window.location.origin}/api/v1/public/leads`;
+  const handleCopyEndpoint = () => {
+    navigator.clipboard.writeText(leadsEndpoint);
+    setCopiedEndpoint(true);
+    setTimeout(() => setCopiedEndpoint(false), 2000);
+  };
+
   const apiHeaders: [string, string, string][] = [
-    ['Content-Type', 'application/json', 'Required. Form posts (application/x-www-form-urlencoded) also work.'],
-    ['X-Api-Key', 'YOUR_API_KEY', 'Required. The full key shown once when you generated it.'],
-    ['Idempotency-Key', 'unique-id-per-submission', 'Optional. Re-sending the same id never creates a second lead or call.'],
+    ['Content-Type', 'application/json', 'Required for JSON. Standard HTML forms (application/x-www-form-urlencoded) also work.'],
+    ['X-Api-Key', 'YOUR_API_KEY', 'Required. Pass in header (or api_key field for plain HTML form POST).'],
+    ['Idempotency-Key', 'unique-id-per-submission', 'Optional. Re-sending the same ID never creates a duplicate lead or call.'],
   ];
   const apiFields: [string, string, string][] = [
-    ['phone', 'Required', '10-digit Indian mobile, with or without +91. Also accepted: mobile, phone_number.'],
-    ['consent_given', 'Required', 'true: the visitor agreed to be called by an AI voice agent.'],
-    ['name', 'Recommended', 'Visitor name. Also accepted: full_name.'],
-    ['email', 'Optional', 'Visitor email.'],
-    ['requirement', 'Optional', 'What they asked for. Also accepted: message, notes, enquiry.'],
-    ['consent_text', 'Optional', 'The consent wording the visitor saw.'],
-    ['any other field', 'Optional', 'Kept on the lead and shown in the call details (up to 50 fields), e.g. budget, city.'],
+    ['phone', 'Required', '10-digit Indian mobile, with or without +91. Aliases: mobile, phone_number.'],
+    ['consent_given', 'Required', 'true: visitor agreed to be contacted by the AI voice agent.'],
+    ['name', 'Recommended', 'Lead full name. Aliases: full_name, customer_name.'],
+    ['email', 'Optional', 'Lead email address.'],
+    ['requirement', 'Optional', 'Inquiry / unit interest. Aliases: message, notes, enquiry.'],
+    ['project_id', 'Optional', 'Routes the lead & AI agent knowledge to a specific project (defaults to main project).'],
+    ['preferred_language', 'Optional', 'Language code for AI agent call (e.g. te, en, hi, ta, kn, mr).'],
+    ['platform_source', 'Optional', 'Origin label shown in CRM (e.g. Website Form, WordPress, Zapier, Meta).'],
+    ['consent_text', 'Optional', 'Exact consent copy displayed to the visitor (hashed & audited).'],
+    ['any custom field', 'Optional', 'Up to 50 extra fields (budget, city, unit_type, utm_source) stored on the lead.'],
   ];
-  const exampleBody = `{
-  "name": "Ravi Kumar",
-  "phone": "9848012345",
-  "email": "ravi@example.com",
-  "requirement": "3BHK, east facing",
-  "budget": "85 lakh",
-  "consent_given": true,
-  "consent_text": "I agree to receive a call from an AI voice agent."
-}`;
-  const apiExamples: Record<'curl' | 'js' | 'php', string> = {
-    curl: `curl -X POST "${leadsEndpoint}" \\
-  -H "Content-Type: application/json" \\
-  -H "X-Api-Key: YOUR_API_KEY" \\
-  -d '${exampleBody.replace(/\n\s*/g, ' ')}'`,
-    js: `// Browser (publishable key; add your website to its allowed origins)
-const form = document.querySelector('#contact-form');
-form.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const data = Object.fromEntries(new FormData(form));
-  const res = await fetch('${leadsEndpoint}', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Api-Key': 'YOUR_API_KEY' },
-    body: JSON.stringify({ ...data, consent_given: true }),
-  });
-  const result = await res.json();
-  console.log(result.call.status); // QUEUED when auto-call is on
-});`,
-    php: `<?php // Server side (secret key): e.g. in your contact-form handler
-$payload = [
-  'name' => $_POST['name'],
-  'phone' => $_POST['phone'],
-  'email' => $_POST['email'] ?? '',
-  'requirement' => $_POST['message'] ?? '',
-  'consent_given' => true,
-];
-$ch = curl_init('${leadsEndpoint}');
-curl_setopt_array($ch, [
-  CURLOPT_POST => true,
-  CURLOPT_RETURNTRANSFER => true,
-  CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Api-Key: YOUR_API_KEY'],
-  CURLOPT_POSTFIELDS => json_encode($payload),
-]);
-$response = json_decode(curl_exec($ch), true);
-curl_close($ch);`,
-  };
-  const exampleResponse = `HTTP 201 Created
-{
-  "lead_id": "8f3c...",
-  "status": "created",
-  "message": "Lead received successfully.",
-  "call": { "status": "QUEUED", "delay_seconds": 30, "scheduled_for": "2026-10-29T10:15:30+00:00" }
-}`;
 
-  const handleCopyRef = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedRef(true);
-    setTimeout(() => setCopiedRef(false), 2000);
+  const getCallBadgeStyle = (callStatus: string) => {
+    const s = (callStatus || 'IDLE').toUpperCase();
+    if (s === 'QUEUED' || s === 'CALLING' || s === 'IN_PROGRESS') {
+      return 'bg-blue-50 text-blue-700 border-blue-200';
+    }
+    if (s === 'COMPLETED' || s === 'ANSWERED') {
+      return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+    }
+    if (s === 'BLOCKED' || s === 'FAILED') {
+      return 'bg-rose-50 text-rose-700 border-rose-200';
+    }
+    return 'bg-zinc-100 text-[#716a65] border-zinc-200';
   };
 
   return (
-    <div className="space-y-6 pb-16 max-w-5xl">
+    <div className="space-y-6 pb-16 max-w-6xl">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-[#111113] tracking-tight flex items-center gap-2">
             <Globe className="w-5 h-5 text-emerald-600" />
-            API
+            API & Forms
           </h2>
           <p className="text-xs text-[#716a65] mt-1">
-            Connect your website forms to the AI Voice Agent CRM. Manage publishable/secret keys, configure automatic
-            calling, and see the Lead API reference.
+            Generate API keys and connect external websites, apps, or webhook platforms directly to your AI Voice Agent.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -360,6 +401,32 @@ curl_close($ch);`,
             Generate Key
           </button>
         </div>
+      </div>
+
+      {/* End-to-End Flow Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+        {[
+          { step: '1', title: 'Generate API Key', desc: 'Publishable for browsers, Secret for servers' },
+          { step: '2', title: 'Pick Any Language', desc: 'Copy ready code for HTML, JS, Python, PHP, Go…' },
+          { step: '3', title: 'Submit Lead Data', desc: 'Validated, deduplicated & consent-hashed' },
+          { step: '4', title: 'AI Agent Calls', desc: 'Queued to Instant Call → Auto automatically' },
+        ].map((item, idx) => (
+          <div
+            key={item.step}
+            className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl p-3.5 flex items-start gap-2.5 relative"
+          >
+            <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+              {item.step}
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[#111113] flex items-center gap-1">
+                {item.title}
+                {idx < 3 && <ArrowRight className="w-3 h-3 text-zinc-400 hidden sm:inline" />}
+              </div>
+              <p className="text-[11px] text-[#716a65] leading-snug mt-0.5">{item.desc}</p>
+            </div>
+          </div>
+        ))}
       </div>
 
       {/* Notifications */}
@@ -386,7 +453,7 @@ curl_close($ch);`,
             <div>
               <h3 className="text-sm font-bold text-[#111113]">Automatic AI Voice Outreach</h3>
               <p className="text-[11px] text-[#716a65]">
-                Trigger outbound Telugu voice calls automatically when a visitor submits your website form
+                Trigger outbound AI voice calls automatically whenever an external form or platform submits a lead
               </p>
             </div>
           </div>
@@ -405,10 +472,10 @@ curl_close($ch);`,
           <div className="flex items-center justify-between p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80">
             <div>
               <label htmlFor="auto-call-toggle" className="text-xs font-semibold text-[#111113] cursor-pointer">
-                Auto-call new website leads
+                Auto-call new API & website leads
               </label>
               <p className="text-[11px] text-[#716a65]">
-                When enabled, qualified web leads are instantly queued for AI calling within standard calling hours (09:00–21:00 IST).
+                When enabled, incoming leads are queued into Instant Call → Auto after the configured delay.
               </p>
             </div>
             <input
@@ -435,7 +502,7 @@ curl_close($ch);`,
               step={5}
               value={autoCall.auto_call_delay_seconds}
               onChange={(e) =>
-                setAutoCall({ ...autoCall, auto_call_delay_seconds: parseInt(e.target.value) || 0 })
+                setAutoCall({ ...autoCall, auto_call_delay_seconds: parseInt(e.target.value, 10) || 0 })
               }
               className="w-full accent-emerald-600 cursor-pointer"
             />
@@ -465,7 +532,8 @@ curl_close($ch);`,
               Active Organization Keys
             </h3>
             <p className="text-[11px] text-[#716a65] mt-0.5">
-              Secret keys for server-to-server endpoints; publishable keys for browser-rendered forms
+              Publishable keys (<code className="font-mono">plk_pub_</code>) for browser forms & widgets; Secret keys (
+              <code className="font-mono">plk_live_</code>) for backend servers & webhooks.
             </p>
           </div>
           <span className="text-xs text-zinc-400 font-mono">
@@ -496,7 +564,7 @@ curl_close($ch);`,
               ) : keys.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-zinc-400">
-                    No API keys created yet. Click "Generate Key" to create your first publishable key.
+                    No API keys created yet. Click &quot;Generate Key&quot; to create your first publishable or secret key.
                   </td>
                 </tr>
               ) : (
@@ -518,9 +586,11 @@ curl_close($ch);`,
                       </span>
                     </td>
                     <td className="py-3 px-4 font-mono text-[11px] text-[#716a65] max-w-xs truncate">
-                      {k.allowed_origins && k.allowed_origins.length > 0
-                        ? k.allowed_origins.join(', ')
-                        : 'All origins (*)'}
+                      {k.key_type === 'secret'
+                        ? 'Server-only (no browser Origin)'
+                        : k.allowed_origins && k.allowed_origins.length > 0
+                          ? k.allowed_origins.join(', ')
+                          : 'All origins (*)'}
                     </td>
                     <td className="py-3 px-4 text-[#716a65]">
                       {new Date(k.created_at).toLocaleDateString()}
@@ -542,6 +612,14 @@ curl_close($ch);`,
                     <td className="py-3 px-4 text-right space-x-1 whitespace-nowrap">
                       {k.active && (
                         <>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(k)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-100 text-[#111113] text-[11px] font-medium transition"
+                            title="Edit key name or allowed origins"
+                          >
+                            <Pencil className="w-3 h-3" /> Edit
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleRotate(k.id, k.name)}
@@ -569,292 +647,480 @@ curl_close($ch);`,
         </div>
       </div>
 
-      {/* API Reference */}
+      {/* Multi-Language Integration Studio */}
       <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs p-6 space-y-5">
-        <div className="border-b border-[#ede0d5] pb-3">
-          <h3 className="text-sm font-bold text-[#111113] flex items-center gap-2">
-            <Code className="w-4 h-4 text-emerald-600" />
-            Lead API
-          </h3>
-          <p className="text-[11px] text-[#716a65]">
-            Send your website's contact-form leads to the CRM. Each new lead is saved to your account and, when
-            auto-call is on, called by your AI voice agent. The call appears under Instant Call → Auto.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold tracking-wide">POST</span>
-          <code className="font-mono text-xs text-[#111113] break-all">{leadsEndpoint}</code>
-          <button
-            type="button"
-            onClick={() => handleCopyRef(leadsEndpoint)}
-            className="px-2 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-[#716a65] text-[11px] flex items-center gap-1"
-          >
-            <Copy className="w-3 h-3" /> Copy
-          </button>
-        </div>
-
-        <div>
-          <h4 className="text-xs font-semibold text-[#111113] mb-2">Headers</h4>
-          <div className="overflow-x-auto rounded-xl border border-zinc-200">
-            <table className="w-full text-left text-xs">
-              <tbody className="divide-y divide-[#ede0d5]/60">
-                {apiHeaders.map(([header, value, note]) => (
-                  <tr key={header}>
-                    <td className="py-2 px-3 font-mono text-[#111113] whitespace-nowrap">{header}</td>
-                    <td className="py-2 px-3 font-mono text-[#716a65] whitespace-nowrap">{value}</td>
-                    <td className="py-2 px-3 text-[#716a65]">{note}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div>
-          <h4 className="text-xs font-semibold text-[#111113] mb-2">Body fields</h4>
-          <div className="overflow-x-auto rounded-xl border border-zinc-200">
-            <table className="w-full text-left text-xs">
-              <tbody className="divide-y divide-[#ede0d5]/60">
-                {apiFields.map(([field, need, note]) => (
-                  <tr key={field}>
-                    <td className="py-2 px-3 font-mono text-[#111113] whitespace-nowrap">{field}</td>
-                    <td className="py-2 px-3 whitespace-nowrap">
-                      <span
-                        className={`text-[10px] font-semibold ${need === 'Required' ? 'text-rose-700' : 'text-[#716a65]'}`}
-                      >
-                        {need}
-                      </span>
-                    </td>
-                    <td className="py-2 px-3 text-[#716a65]">{note}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
-            <h4 className="text-xs font-semibold text-[#111113]">Example</h4>
-            <div className="flex items-center gap-1 bg-zinc-100 p-1 rounded-xl">
-              {(['curl', 'js', 'php'] as const).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => setRefTab(tab)}
-                  className={`px-3 py-1 text-xs font-semibold rounded-lg transition ${
-                    refTab === tab ? 'bg-[#111113] text-white shadow-2xs' : 'text-[#716a65] hover:text-[#111113]'
-                  }`}
-                >
-                  {tab === 'curl' ? 'cURL' : tab === 'js' ? 'JavaScript' : 'PHP'}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="relative">
-            <pre className="p-4 rounded-xl bg-zinc-900 text-emerald-300 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap leading-relaxed">
-              {apiExamples[refTab]}
-            </pre>
-            <button
-              type="button"
-              onClick={() => handleCopyRef(apiExamples[refTab])}
-              className="absolute top-3 right-3 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-medium flex items-center gap-1.5 transition"
-            >
-              {copiedRef ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedRef ? 'Copied!' : 'Copy'}</span>
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <h4 className="text-xs font-semibold text-[#111113] mb-2">Response</h4>
-          <pre className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 text-[#111113] font-mono text-[11px] overflow-x-auto whitespace-pre-wrap leading-relaxed">
-            {exampleResponse}
-          </pre>
-          <ul className="mt-2 text-[11px] text-[#716a65] space-y-1 list-disc pl-4">
-            <li>
-              <code className="font-mono">call.status</code>: <code className="font-mono">QUEUED</code> (called after
-              the delay set above), <code className="font-mono">IDLE</code> (auto-call is off),{' '}
-              <code className="font-mono">BLOCKED</code> (plan expired or minutes used up; the lead is still saved),{' '}
-              <code className="font-mono">deduplicated</code> (same number within 24 hours; not called again).
-            </li>
-            <li>
-              Errors: <code className="font-mono">401</code> missing or wrong key, <code className="font-mono">403</code>{' '}
-              website not in the key's allowed origins or integrations not in your plan,{' '}
-              <code className="font-mono">422</code> invalid phone or no consent, <code className="font-mono">429</code>{' '}
-              too many requests.
-            </li>
-            <li>
-              Use a publishable key in browser code (limit it to your website's origins) and a secret key only on your
-              server.
-            </li>
-          </ul>
-        </div>
-      </div>
-
-      {/* Embed & Integration Guide */}
-      <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#ede0d5] pb-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#ede0d5] pb-4">
           <div>
             <h3 className="text-sm font-bold text-[#111113] flex items-center gap-2">
               <Code className="w-4 h-4 text-emerald-600" />
-              Website Integration Snippet
+              Connect External Websites & Platforms (All Languages)
             </h3>
-            <p className="text-[11px] text-[#716a65]">
-              Embed this script tag on your landing pages to enable instant Telugu voice call leads
+            <p className="text-[11px] text-[#716a65] mt-0.5">
+              Configure your endpoint, target project, and language — then copy ready-to-run code for any website, backend, or webhook platform.
             </p>
           </div>
-          <div className="flex items-center gap-1 bg-zinc-100 p-1 rounded-xl">
+          <div className="flex items-center gap-2">
+            <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold tracking-wide">
+              POST
+            </span>
+            <code className="font-mono text-[11px] text-[#111113] bg-zinc-100 px-2.5 py-1 rounded-lg border border-zinc-200">
+              /api/v1/public/leads
+            </code>
             <button
               type="button"
-              onClick={() => setActiveTab('embed')}
-              className={`px-3 py-1 text-xs font-semibold rounded-lg transition ${
-                activeTab === 'embed' ? 'bg-[#111113] text-white shadow-2xs' : 'text-[#716a65] hover:text-[#111113]'
-              }`}
+              onClick={handleCopyEndpoint}
+              className="px-2.5 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-[#111113] text-[11px] font-medium flex items-center gap-1"
             >
-              Embed Script
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('html')}
-              className={`px-3 py-1 text-xs font-semibold rounded-lg transition ${
-                activeTab === 'html' ? 'bg-[#111113] text-white shadow-2xs' : 'text-[#716a65] hover:text-[#111113]'
-              }`}
-            >
-              Full HTML Form
+              {copiedEndpoint ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+              {copiedEndpoint ? 'Copied URL' : 'Copy Full URL'}
             </button>
           </div>
         </div>
 
-        <div className="relative">
-          <pre className="p-4 rounded-xl bg-zinc-900 text-emerald-300 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap leading-relaxed">
-            {activeTab === 'embed' ? embedSnippet : htmlFormSnippet}
-          </pre>
+        {/* Snippet Builder Controls */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 bg-zinc-50/90 border border-zinc-200/80 rounded-2xl p-4">
+          <div>
+            <label className="text-[11px] font-semibold text-[#111113] block mb-1">
+              API Base URL
+            </label>
+            <input
+              type="text"
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              className="w-full text-xs px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg font-mono focus:outline-none focus:border-zinc-900"
+              placeholder="https://your-api-domain.com"
+            />
+            <div className="flex items-center gap-2 mt-1 text-[10px]">
+              <button
+                type="button"
+                onClick={() => setBaseUrl('http://localhost:8000')}
+                className="text-emerald-700 hover:underline font-medium"
+              >
+                Local API (:8000)
+              </button>
+              <span className="text-zinc-300">•</span>
+              <button
+                type="button"
+                onClick={() => setBaseUrl(window.location.origin)}
+                className="text-[#716a65] hover:underline"
+              >
+                Current Origin
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-semibold text-[#111113] block mb-1">
+              Target Project (Optional)
+            </label>
+            <select
+              value={selectedProjectId}
+              onChange={(e) => setSelectedProjectId(e.target.value)}
+              className="w-full text-xs px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
+            >
+              <option value="">Organization Default Project</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.code})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-semibold text-[#111113] block mb-1">
+              Preferred Call Language
+            </label>
+            <select
+              value={selectedLanguage}
+              onChange={(e) => setSelectedLanguage(e.target.value)}
+              className="w-full text-xs px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
+            >
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-semibold text-[#111113] block mb-1">
+              Source Label
+            </label>
+            <input
+              type="text"
+              value={platformSource}
+              onChange={(e) => setPlatformSource(e.target.value)}
+              className="w-full text-xs px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
+              placeholder="Website Form / WordPress / Meta"
+            />
+          </div>
+
+          <div className="md:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200/70">
+            <label className="inline-flex items-center gap-2 text-[11px] text-[#111113] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={injectSessionKey}
+                onChange={(e) => setInjectSessionKey(e.target.checked)}
+                className="w-3.5 h-3.5 text-emerald-600 rounded border-zinc-300"
+              />
+              <span>
+                Inject active session key into code examples{' '}
+                {testApiKey.trim()
+                  ? `(${testApiKey.trim().slice(0, 14)}••••)`
+                  : '(generate or paste a key in the tester below)'}
+              </span>
+            </label>
+            <span className="text-[10px] text-[#716a65] inline-flex items-center gap-1">
+              <Lock className="w-3 h-3 text-zinc-500" />
+              Never place <code className="font-mono">plk_live_</code> secret keys in browser HTML/JS.
+            </span>
+          </div>
+        </div>
+
+        {/* Language Selector Pills */}
+        <div className="flex flex-wrap gap-1.5 bg-zinc-100/90 p-1.5 rounded-2xl border border-zinc-200/70">
+          {snippets.map((lang) => (
+            <button
+              key={lang.id}
+              type="button"
+              onClick={() => setActiveCodeLang(lang.id)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-xl transition ${
+                activeCodeLang === lang.id
+                  ? 'bg-[#111113] text-white shadow-2xs'
+                  : 'text-[#716a65] hover:text-[#111113] hover:bg-white/70'
+              }`}
+            >
+              {lang.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Active Code Viewer */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  activeSnippet.runtime === 'browser'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : activeSnippet.runtime === 'server'
+                      ? 'bg-purple-50 text-purple-800 border-purple-200'
+                      : 'bg-zinc-100 text-[#111113] border-zinc-200'
+                }`}
+              >
+                {activeSnippet.recommendedKey}
+              </span>
+              <span className="text-xs text-[#716a65]">{activeSnippet.description}</span>
+            </div>
+          </div>
+
+          <div className="relative">
+            <pre className="p-4 rounded-2xl bg-zinc-900 text-emerald-300 font-mono text-[11px] overflow-x-auto whitespace-pre leading-relaxed max-h-[420px]">
+              {activeSnippet.code}
+            </pre>
+            <button
+              type="button"
+              onClick={() => handleCopySnippet(activeSnippet.code)}
+              className="absolute top-3 right-3 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-medium flex items-center gap-1.5 transition"
+            >
+              {copiedSnippet ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedSnippet ? 'Copied!' : 'Copy Code'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Toggleable API Contract Reference */}
+        <div className="border-t border-[#ede0d5] pt-3">
           <button
             type="button"
-            onClick={() => handleCopySnippet(activeTab === 'embed' ? embedSnippet : htmlFormSnippet)}
-            className="absolute top-3 right-3 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-medium flex items-center gap-1.5 transition"
+            onClick={() => setShowReference(!showReference)}
+            className="text-xs font-semibold text-[#111113] hover:text-emerald-700 flex items-center gap-1.5"
           >
-            {copiedSnippet ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copiedSnippet ? 'Copied!' : 'Copy'}</span>
+            <Code className="w-3.5 h-3.5 text-emerald-600" />
+            {showReference ? 'Hide API Headers, Body Fields & Status Codes' : 'View API Headers, Body Fields & Status Codes'}
           </button>
+
+          {showReference && (
+            <div className="mt-4 space-y-4">
+              <div>
+                <h4 className="text-xs font-semibold text-[#111113] mb-2">Headers</h4>
+                <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+                  <table className="w-full text-left text-xs">
+                    <tbody className="divide-y divide-[#ede0d5]/60">
+                      {apiHeaders.map(([header, value, note]) => (
+                        <tr key={header}>
+                          <td className="py-2 px-3 font-mono text-[#111113] whitespace-nowrap">{header}</td>
+                          <td className="py-2 px-3 font-mono text-[#716a65] whitespace-nowrap">{value}</td>
+                          <td className="py-2 px-3 text-[#716a65]">{note}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div>
+                <h4 className="text-xs font-semibold text-[#111113] mb-2">Body Fields</h4>
+                <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+                  <table className="w-full text-left text-xs">
+                    <tbody className="divide-y divide-[#ede0d5]/60">
+                      {apiFields.map(([field, need, note]) => (
+                        <tr key={field}>
+                          <td className="py-2 px-3 font-mono text-[#111113] whitespace-nowrap">{field}</td>
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            <span
+                              className={`text-[10px] font-semibold ${
+                                need === 'Required' ? 'text-rose-700' : 'text-[#716a65]'
+                              }`}
+                            >
+                              {need}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 text-[#716a65]">{note}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200 text-[11px] text-[#716a65] space-y-1">
+                <div>
+                  <strong className="text-[#111113]">Responses:</strong>{' '}
+                  <code className="font-mono">201 Created</code> new lead stored;{' '}
+                  <code className="font-mono">202 Accepted</code> idempotent replay, 24h phone deduplication, or honeypot discard.
+                </div>
+                <div>
+                  <strong className="text-[#111113]">call.status:</strong>{' '}
+                  <code className="font-mono">QUEUED</code> (AI call scheduled),{' '}
+                  <code className="font-mono">IDLE</code> (auto-call off),{' '}
+                  <code className="font-mono">BLOCKED</code> (plan/quota inactive — lead still saved),{' '}
+                  <code className="font-mono">deduplicated</code> (already submitted within 24h).
+                </div>
+                <div>
+                  <strong className="text-[#111113]">Errors:</strong>{' '}
+                  <code className="font-mono">401</code> invalid/missing key,{' '}
+                  <code className="font-mono">403</code> origin blocked or secret key used in browser,{' '}
+                  <code className="font-mono">422</code> invalid Indian mobile or missing consent,{' '}
+                  <code className="font-mono">429</code> rate limit (60/min key, 20/min IP, 3/hr phone).
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Inline Test Lead Sender */}
-      <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs p-6">
-        <div className="flex items-center gap-2.5 border-b border-[#ede0d5] pb-3 mb-4">
-          <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700">
-            <Send className="w-4 h-4" />
-          </div>
-          <div>
-            <h3 className="text-sm font-bold text-[#111113]">Test Website Intake Form</h3>
-            <p className="text-[11px] text-[#716a65]">
-              Simulate a visitor submitting your website form. Verifies consent hashing, anti-spam, deduplication and auto-calling.
-            </p>
-          </div>
-        </div>
-
-        <form onSubmit={handleRunTestSubmit} className="space-y-4 max-w-xl">
-          <div>
-            <label className="text-[11px] font-semibold text-[#111113] block mb-1">API Key *</label>
-            <input
-              type="password"
-              required
-              value={testApiKey}
-              onChange={(e) => setTestApiKey(e.target.value)}
-              className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 font-mono"
-              placeholder="Paste the full publishable key"
-              autoComplete="off"
-            />
-            <p className="text-[11px] text-[#716a65] mt-1">
-              Use a publishable key whose allowed origins include this page ({window.location.origin}) or all origins.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="text-[11px] font-semibold text-[#111113] block mb-1">Full Name *</label>
-              <input
-                type="text"
-                required
-                value={testName}
-                onChange={(e) => setTestName(e.target.value)}
-                className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
-                placeholder="Ramesh Reddy"
-              />
+      {/* Live Tester + Recent External Submissions Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Inline Test Lead Sender */}
+        <div className="lg:col-span-5 bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs p-6">
+          <div className="flex items-center gap-2.5 border-b border-[#ede0d5] pb-3 mb-4">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700">
+              <Send className="w-4 h-4" />
             </div>
             <div>
-              <label className="text-[11px] font-semibold text-[#111113] block mb-1">Phone Number *</label>
+              <h3 className="text-sm font-bold text-[#111113]">Test Live Lead Intake</h3>
+              <p className="text-[11px] text-[#716a65]">
+                Send a real submission to <code className="font-mono">/api/v1/public/leads</code> and verify it end-to-end.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleRunTestSubmit} className="space-y-3.5">
+            <div>
+              <label className="text-[11px] font-semibold text-[#111113] block mb-1">
+                Publishable API Key *
+              </label>
               <input
-                type="text"
+                type="password"
                 required
-                value={testPhone}
-                onChange={(e) => setTestPhone(e.target.value)}
+                value={testApiKey}
+                onChange={(e) => setTestApiKey(e.target.value)}
                 className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 font-mono"
-                placeholder="+91 98480 12345"
+                placeholder="Paste plk_pub_... (auto-filled when you generate a key)"
+                autoComplete="off"
               />
+              <p className="text-[10px] text-[#716a65] mt-1">
+                Browser tests require a <code className="font-mono">plk_pub_</code> key allowing{' '}
+                <code className="font-mono">{window.location.origin}</code> or all origins.
+              </p>
             </div>
-          </div>
 
-          <div>
-            <label className="text-[11px] font-semibold text-[#111113] block mb-1">Requirement / Notes</label>
-            <input
-              type="text"
-              value={testNotes}
-              onChange={(e) => setTestNotes(e.target.value)}
-              className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
-              placeholder="3BHK East facing, budget 85L"
-            />
-          </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-[11px] font-semibold text-[#111113] block mb-1">Full Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={testName}
+                  onChange={(e) => setTestName(e.target.value)}
+                  className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#111113] block mb-1">Phone Number *</label>
+                <input
+                  type="text"
+                  required
+                  value={testPhone}
+                  onChange={(e) => setTestPhone(e.target.value)}
+                  className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 font-mono"
+                />
+              </div>
+            </div>
 
-          <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 flex items-start gap-2.5">
-            <input
-              id="test-consent"
-              type="checkbox"
-              checked={testConsent}
-              onChange={(e) => setTestConsent(e.target.checked)}
-              required
-              className="w-4 h-4 text-emerald-600 rounded border-zinc-300 mt-0.5 cursor-pointer"
-            />
-            <label htmlFor="test-consent" className="text-[11px] text-[#111113] leading-snug cursor-pointer">
-              <strong>Consent Proof:</strong> నేను వెన్నెల హైట్స్ ప్రతినిధి నుండి వాయిస్ కాల్ ద్వారా వివరాలు పొందడానికి అంగీకరిస్తున్నాను. (I agree to receive a call regarding Vennela Heights).
-            </label>
-          </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-[11px] font-semibold text-[#111113] block mb-1">Email (Optional)</label>
+                <input
+                  type="email"
+                  value={testEmail}
+                  onChange={(e) => setTestEmail(e.target.value)}
+                  className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
+                  placeholder="lead@example.com"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#111113] block mb-1">Requirement</label>
+                <input
+                  type="text"
+                  value={testNotes}
+                  onChange={(e) => setTestNotes(e.target.value)}
+                  className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
+                />
+              </div>
+            </div>
 
-          <div className="flex items-center gap-3">
+            <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 flex items-start gap-2.5">
+              <input
+                id="test-consent"
+                type="checkbox"
+                checked={testConsent}
+                onChange={(e) => setTestConsent(e.target.checked)}
+                required
+                className="w-4 h-4 text-emerald-600 rounded border-zinc-300 mt-0.5 cursor-pointer"
+              />
+              <label htmlFor="test-consent" className="text-[11px] text-[#111113] leading-snug cursor-pointer">
+                <strong>Consent Proof:</strong> I agree to receive a call from the AI voice agent regarding property details.
+              </label>
+            </div>
+
             <button
               type="submit"
               disabled={testingForm}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold shadow-sm transition disabled:opacity-50"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold shadow-sm transition disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
               <span>{testingForm ? 'Submitting…' : 'Submit Test Lead'}</span>
             </button>
-            <span className="text-[11px] text-[#716a65]">
-              With auto-call on, this places a real call to the number above.
-            </span>
+
+            {testResult && (
+              <div
+                className={`p-3 rounded-xl border text-xs space-y-1 ${
+                  testResult.success
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-900'
+                }`}
+              >
+                <div className="font-semibold flex items-center gap-1.5">
+                  {testResult.success ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-600" />
+                  )}
+                  {testResult.success ? 'Lead Submitted!' : 'Submission Failed'}
+                </div>
+                <pre className="text-[10px] font-mono bg-white/80 p-2 rounded border border-zinc-200 overflow-x-auto">
+                  {JSON.stringify(testResult.data || testResult.error, null, 2)}
+                </pre>
+              </div>
+            )}
+          </form>
+        </div>
+
+        {/* Recent External Submissions Feed */}
+        <div className="lg:col-span-7 bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs overflow-hidden flex flex-col">
+          <div className="p-5 border-b border-[#ede0d5] flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-bold text-[#111113] flex items-center gap-2">
+                <Activity className="w-4 h-4 text-emerald-600" />
+                Recent External API Submissions
+              </h3>
+              <p className="text-[11px] text-[#716a65] mt-0.5">
+                Live leads arriving from your websites, apps, or webhook integrations
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={refreshSubmissions}
+              disabled={loadingSubmissions}
+              className="px-3 py-1.5 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-[#111113] inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingSubmissions ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
           </div>
 
-          {testResult && (
-            <div
-              className={`p-3.5 rounded-xl border text-xs space-y-1 ${
-                testResult.success
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-rose-50 border-rose-200 text-rose-900'
-              }`}
-            >
-              <div className="font-semibold flex items-center gap-1.5">
-                {testResult.success ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <AlertCircle className="w-4 h-4 text-rose-600" />}
-                {testResult.success ? 'Lead Created Successfully!' : 'Submission Failed'}
-              </div>
-              <pre className="text-[10px] font-mono bg-white/70 p-2 rounded border border-zinc-200 overflow-x-auto">
-                {JSON.stringify(testResult.data || testResult.error, null, 2)}
-              </pre>
-            </div>
-          )}
-        </form>
+          <div className="overflow-x-auto flex-1">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-zinc-50/75 border-b border-zinc-200/80 text-[#716a65] uppercase font-semibold text-[10px] tracking-wider">
+                <tr>
+                  <th className="py-2.5 px-4">Lead</th>
+                  <th className="py-2.5 px-4">Source / Key</th>
+                  <th className="py-2.5 px-4">AI Call Status</th>
+                  <th className="py-2.5 px-4">Received</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#ede0d5]/60">
+                {submissions.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-10 text-center text-zinc-400 text-xs">
+                      No external API submissions yet. Use the tester on the left or one of the code snippets above to send your first lead.
+                    </td>
+                  </tr>
+                ) : (
+                  submissions.map((sub) => (
+                    <tr key={sub.id} className="hover:bg-[#f9f3ee]/80 transition">
+                      <td className="py-2.5 px-4">
+                        <div className="font-semibold text-[#111113]">{sub.name}</div>
+                        <div className="font-mono text-[11px] text-[#716a65]">{sub.phone}</div>
+                        {sub.requirement && (
+                          <div className="text-[10px] text-[#716a65] truncate max-w-[200px]">{sub.requirement}</div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <div className="text-[11px] font-medium text-[#111113]">{sub.source}</div>
+                        <div className="text-[10px] text-[#716a65]">
+                          {sub.api_key_name || 'API Key'}
+                          {sub.preferred_language ? ` · ${sub.preferred_language}` : ''}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${getCallBadgeStyle(
+                            sub.call_status
+                          )}`}
+                        >
+                          {sub.call_status || 'IDLE'}
+                        </span>
+                        {sub.call_skip_reason && (
+                          <div className="text-[10px] text-rose-600 mt-0.5 max-w-[180px] truncate" title={sub.call_skip_reason}>
+                            {sub.call_skip_reason}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-[11px] text-[#716a65] whitespace-nowrap">
+                        {sub.created_at ? new Date(sub.created_at).toLocaleString() : '—'}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       {/* Generate Key Modal */}
@@ -875,7 +1141,7 @@ curl_close($ch);`,
                   value={keyName}
                   onChange={(e) => setKeyName(e.target.value)}
                   className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
-                  placeholder="e.g. Vennela Heights Landing Page"
+                  placeholder="e.g. Landing Page / CRM Webhook"
                 />
               </div>
 
@@ -892,7 +1158,7 @@ curl_close($ch);`,
                     }`}
                   >
                     <div className="text-xs font-bold">Publishable</div>
-                    <div className="text-[10px] text-[#716a65]">For browser scripts & web forms (plk_pub_)</div>
+                    <div className="text-[10px] text-[#716a65]">Browser forms & scripts (plk_pub_)</div>
                   </button>
                   <button
                     type="button"
@@ -904,7 +1170,7 @@ curl_close($ch);`,
                     }`}
                   >
                     <div className="text-xs font-bold">Secret</div>
-                    <div className="text-[10px] text-[#716a65]">For backend server calls only (plk_live_)</div>
+                    <div className="text-[10px] text-[#716a65]">Backend servers & webhooks (plk_live_)</div>
                   </button>
                 </div>
               </div>
@@ -919,7 +1185,7 @@ curl_close($ch);`,
                     value={originsInput}
                     onChange={(e) => setOriginsInput(e.target.value)}
                     className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 font-mono"
-                    placeholder="https://vennelaheights.com, http://localhost:3000"
+                    placeholder="https://yoursite.com, http://localhost:3002"
                   />
                   <p className="text-[10px] text-[#716a65] mt-1">
                     Comma-separated list. If empty, allows requests from any website origin.
@@ -948,6 +1214,64 @@ curl_close($ch);`,
         </div>
       )}
 
+      {/* Edit Key Modal */}
+      {editingKey && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-md shadow-modal border border-zinc-200">
+            <h3 className="text-base font-bold text-[#111113] mb-1">Edit API Key</h3>
+            <p className="text-xs text-[#716a65] mb-4 font-mono">{editingKey.key_prefix}••••••••</p>
+
+            <form onSubmit={handleUpdateKey} className="space-y-3.5">
+              <div>
+                <label className="text-xs font-medium text-[#111113] block mb-1">Key Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={editKeyName}
+                  onChange={(e) => setEditKeyName(e.target.value)}
+                  className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
+                />
+              </div>
+
+              {editingKey.key_type === 'publishable' && (
+                <div>
+                  <label className="text-xs font-medium text-[#111113] block mb-1">
+                    Allowed Domains / Origins
+                  </label>
+                  <input
+                    type="text"
+                    value={editOriginsInput}
+                    onChange={(e) => setEditOriginsInput(e.target.value)}
+                    className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 font-mono"
+                    placeholder="https://yoursite.com (leave empty for all origins)"
+                  />
+                  <p className="text-[10px] text-[#716a65] mt-1">
+                    Comma-separated origins. Leave empty to allow all origins.
+                  </p>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingKey(null)}
+                  className="px-3 py-2 text-xs text-[#716a65] hover:text-[#111113]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingKeyEdit}
+                  className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold shadow-sm transition disabled:opacity-50"
+                >
+                  {savingKeyEdit ? 'Saving…' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Show Raw Key Once Modal */}
       {newlyCreatedKey && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
@@ -965,7 +1289,7 @@ curl_close($ch);`,
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <div>
-                <strong>Important:</strong> Copy your key now. For security, this raw key is stored as a cryptographic hash on our servers and will never be shown again!
+                <strong>Important:</strong> Copy your key now. It is hashed on our servers and will not be shown again — we also preloaded it into the code snippets and live tester for this session.
               </div>
             </div>
 

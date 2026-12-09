@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import require_client_org_id, get_current_user
-from app.models.models import ApiKey, Organization, User
+from app.models.models import ApiKey, Lead, Organization, User
 from app.services.platform_permissions import assert_website_integrations_enabled
 from app.services.api_key_service import (
     create_api_key,
@@ -104,6 +104,47 @@ def update_auto_call_settings(
         "auto_call_delay_seconds": int(org.auto_call_delay_seconds or 30),
         "auto_call_sources": org.auto_call_sources or ["website"],
     }
+
+
+@router.get("/recent-submissions")
+def list_recent_api_submissions(
+    limit: int = 20,
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_website_org_id),
+) -> List[Dict[str, Any]]:
+    """Return recent leads submitted via public API keys / external website forms."""
+    safe_limit = max(1, min(int(limit or 20), 50))
+    leads = (
+        db.query(Lead)
+        .filter(
+            Lead.organization_id == org_id,
+            Lead.consent_hash.isnot(None),
+        )
+        .order_by(Lead.created_at.desc())
+        .limit(safe_limit)
+        .all()
+    )
+    items: List[Dict[str, Any]] = []
+    for lead in leads:
+        custom = lead.custom_fields if isinstance(lead.custom_fields, dict) else {}
+        items.append(
+            {
+                "id": lead.id,
+                "project_id": lead.project_id,
+                "name": lead.name,
+                "phone": lead.phone,
+                "email": lead.email,
+                "requirement": lead.requirement,
+                "source": lead.source or "Website Form",
+                "preferred_language": lead.preferred_language,
+                "call_status": lead.call_status or "IDLE",
+                "call_skip_reason": lead.call_skip_reason,
+                "consent_hash": lead.consent_hash,
+                "api_key_name": custom.get("api_key_name"),
+                "created_at": lead.created_at.isoformat() if lead.created_at else None,
+            }
+        )
+    return items
 
 
 @router.get("", response_model=List[ApiKeyOut])

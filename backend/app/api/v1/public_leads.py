@@ -25,8 +25,23 @@ _NAME_KEYS = ("name", "full_name", "fullname", "customer_name")
 _PHONE_KEYS = ("phone", "mobile", "phone_number", "mobile_number", "contact_number")
 _EMAIL_KEYS = ("email", "email_address")
 _REQUIREMENT_KEYS = ("requirement", "requirements", "message", "notes", "enquiry", "inquiry", "comments")
+_LANGUAGE_KEYS = ("preferred_language", "language", "lang")
+_SOURCE_KEYS = ("platform_source", "source")
 # Control fields: read by the endpoint, never stored as form data.
-_CONTROL_KEYS = {"api_key", "hp", "website_url_hp", "consent_given", "consent_text", "idempotency_key"}
+_CONTROL_KEYS = {
+    "api_key",
+    "hp",
+    "website_url_hp",
+    "consent_given",
+    "consent_text",
+    "idempotency_key",
+    "project_id",
+    "preferred_language",
+    "language",
+    "lang",
+    "platform_source",
+    "source",
+}
 MAX_EXTRA_FIELDS = 50
 MAX_FIELD_LENGTH = 1000
 
@@ -68,7 +83,7 @@ def _queue_auto_call(db: Session, org: Organization, lead: Lead, consent_text: s
         city=form_fields.get("city"),
         lead_context=lead.requirement or "Website enquiry",
         call_source="INSTANT_AUTO",
-        platform_source="Website API",
+        platform_source=(lead.source or "Website API")[:128],
         event_id=key,
         preferred_language=lead.preferred_language,
         consent_given=True,
@@ -87,21 +102,21 @@ def _queue_auto_call(db: Session, org: Organization, lead: Lead, consent_text: s
             lead_id=lead.id,
             call_source="INSTANT_AUTO",
             idempotency_key=key,
-            payload={"instant_call": instant.model_dump(), "source": "Website API"},
+            payload={"instant_call": instant.model_dump(), "source": lead.source or "Website API"},
             max_attempts=1,
             delay_seconds=delay,
         )
     except HTTPException as exc:
         # The lead is kept; only the AI call is blocked (plan expired, minutes used up, ...).
         lead.call_status = "BLOCKED"
-        lead.call_skip_reason = str(exc.detail)[:255]
+        lead.call_skip_reason = str(exc.detail)[:64]
         db.commit()
         return {"status": "BLOCKED", "reason": str(exc.detail)}
     if not queued.get("success"):
         lead.call_status = "BLOCKED"
-        lead.call_skip_reason = str(queued.get("error") or "Call could not be queued")[:255]
+        lead.call_skip_reason = str(queued.get("error") or "Call could not be queued")[:64]
         db.commit()
-        return {"status": "BLOCKED", "reason": lead.call_skip_reason}
+        return {"status": "BLOCKED", "reason": str(queued.get("error") or "Call could not be queued")}
 
     lead.call_status = "QUEUED"
     lead.call_skip_reason = None
@@ -341,6 +356,14 @@ async def submit_public_lead(
         }
 
     # 9. Create Lead record
+    from app.services.project_service import resolve_write_project_id
+
+    requested_project_id = str(raw_body_data.get("project_id") or "").strip() or None
+    try:
+        resolved_project_id = resolve_write_project_id(db, org.id, requested_project_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Project not found for this organization")
+
     now_utc = datetime.now(timezone.utc)
     consent_h = hashlib.sha256(consent_text.encode("utf-8")).hexdigest()
 
@@ -348,21 +371,28 @@ async def submit_public_lead(
     lead_email = _first(raw_body_data, _EMAIL_KEYS) or None
     lead_company = str(raw_body_data.get("company") or "").strip() or None
     lead_req = _first(raw_body_data, _REQUIREMENT_KEYS) or None
+    lead_lang = _first(raw_body_data, _LANGUAGE_KEYS)[:32] or None
+    lead_source = (_first(raw_body_data, _SOURCE_KEYS) or "Website Form")[:64]
 
     new_lead = Lead(
         organization_id=org.id,
+        project_id=resolved_project_id,
         name=lead_name[:255],
         phone=lead_phone,
         email=lead_email,
         company=lead_company,
         requirement=lead_req,
+        preferred_language=lead_lang,
         custom_fields={
             **form_fields,
             "messaging_consent": True,
             "consent_text": consent_text,
             "inquiry": lead_req,
+            "intake_channel": "public_api",
+            "api_key_id": api_key_record.id,
+            "api_key_name": api_key_record.name,
         },
-        source="Website Form",
+        source=lead_source,
         idempotency_key=idempotency_key,
         is_dnc=False,
         consent_text=consent_text,
@@ -386,8 +416,10 @@ async def submit_public_lead(
     return {
         "id": new_lead.id,
         "lead_id": new_lead.id,
+        "project_id": new_lead.project_id,
         "name": new_lead.name,
         "phone": new_lead.phone,
+        "source": new_lead.source,
         "call_status": new_lead.call_status or "IDLE",
         "call_scheduled_for": call_info.get("scheduled_for"),
         "consent_proof_hash": new_lead.consent_hash,

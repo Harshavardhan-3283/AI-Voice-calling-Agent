@@ -305,6 +305,22 @@ export interface AutoCallSettings {
   auto_call_sources: string[];
 }
 
+export interface RecentApiSubmissionItem {
+  id: string;
+  project_id?: string | null;
+  name: string;
+  phone: string;
+  email?: string | null;
+  requirement?: string | null;
+  source: string;
+  preferred_language?: string | null;
+  call_status: string;
+  call_skip_reason?: string | null;
+  consent_hash?: string | null;
+  api_key_name?: string | null;
+  created_at?: string | null;
+}
+
 export interface LeadTimelineEvent {
   id: string;
   event_type: 'LEAD_CREATED' | 'CALL_ATTEMPT' | 'QUALIFICATION' | 'APPOINTMENT';
