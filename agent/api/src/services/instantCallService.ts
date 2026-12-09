@@ -255,67 +255,122 @@ export async function placeInstantCall(
   return { httpStatus: 202, body: { voice_call_id: callId, status: "queued" }, dispatch };
 }
 
-/** Dial a call that was stored as `scheduled` because MAX_CONCURRENT_CALLS was full. */
-export async function resumeScheduledInstantCall(callId: string, tenantId: string): Promise<void> {
-  const row = await query<{
-    id: string;
-    lead_id: string;
-    agent_id: string;
-    status: string;
-    name: string;
-    phone_e164: string;
-    agent_name: string;
-    voice: string;
-    system_prompt: string;
-    project_name: string;
-    company_name: string;
-  }>(
-    `SELECT c.id, c.lead_id, c.agent_id, c.status, l.name, l.phone_e164,
-            a.name AS agent_name, a.voice, a.system_prompt, a.project_name, a.company_name
-     FROM calls c
-     JOIN leads l ON l.id = c.lead_id
-     JOIN agents a ON a.id = c.agent_id
-     WHERE c.id = $1 AND c.tenant_id = $2`,
-    [callId, tenantId]
-  );
-  const call = row.rows[0];
-  if (!call || call.status !== "scheduled") return;
+const CREDIT_BLOCK_RECHECK_MS = 30 * 60 * 1000;
 
-  const gate = await evaluateDialGate(
-    tenantId,
-    { id: call.lead_id, tenant_id: tenantId, name: call.name, phone_e164: call.phone_e164, attempts: 0, status: "pending" },
-    undefined,
-    { hasTrainingConcept: true }
-  );
-  if (!gate.allowed && gate.action === "retry_10s") {
-    await enqueueDialLead(call.lead_id, tenantId, {
-      delayMs: 10000,
-      reason: "retry_concurrency",
-      customJobId: `instant-${callId}-${Date.now()}`,
-      instantCallId: callId,
-    });
-    return;
-  }
-  if (!gate.allowed) {
-    const reason = GATE_REASON_MAP[gate.reason] || "not_allowlisted";
-    await query(
-      `UPDATE calls SET status = 'blocked', outcome = $2, ended_at = NOW() WHERE id = $1`,
-      [callId, `blocked_${reason}`]
+/** Dial a call that was stored as `scheduled` because MAX_CONCURRENT_CALLS was full. */
+export async function resumeScheduledInstantCall(
+  callId: string,
+  tenantId: string,
+  overrideNow?: Date
+): Promise<void> {
+  if ((await getDialBlockReason()) || !resolveProviderOrNull()) {
+    const stillScheduled = await query<{ id: string }>(
+      `SELECT id FROM calls WHERE id = $1 AND tenant_id = $2 AND status = 'scheduled'`,
+      [callId, tenantId]
     );
+    if (stillScheduled.rows.length > 0) {
+      await enqueueDialLead(stillScheduled.rows[0].id, tenantId, {
+        delayMs: CREDIT_BLOCK_RECHECK_MS,
+        reason: "provider_blocked",
+        customJobId: `instant-${callId}-${Date.now()}`,
+        instantCallId: callId,
+      });
+    }
     return;
   }
-  if (await getDialBlockReason() || !resolveProviderOrNull()) {
-    await enqueueDialLead(call.lead_id, tenantId, {
-      delayMs: 10000,
-      reason: "provider_blocked",
+
+  const outcome = await withTransaction(async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`instant_call:${tenantId}`]);
+
+    const row = await client.query<{
+      id: string;
+      lead_id: string;
+      agent_id: string;
+      status: string;
+      training_concept: string | null;
+      name: string;
+      phone_e164: string;
+      lead_attempts: number;
+      lead_status: string;
+      agent_name: string;
+      voice: string;
+      system_prompt: string;
+      project_name: string;
+      company_name: string;
+    }>(
+      `SELECT c.id, c.lead_id, c.agent_id, c.status, c.training_concept,
+              l.name, l.phone_e164, l.attempts AS lead_attempts, l.status AS lead_status,
+              a.name AS agent_name, a.voice, a.system_prompt, a.project_name, a.company_name
+       FROM calls c
+       JOIN leads l ON l.id = c.lead_id
+       JOIN agents a ON a.id = c.agent_id
+       WHERE c.id = $1 AND c.tenant_id = $2
+       FOR UPDATE OF c`,
+      [callId, tenantId]
+    );
+    const call = row.rows[0];
+    if (!call || call.status !== "scheduled") return { action: "noop" as const };
+
+    const gate = await evaluateDialGate(
+      tenantId,
+      {
+        id: call.lead_id,
+        tenant_id: tenantId,
+        name: call.name,
+        phone_e164: call.phone_e164,
+        attempts: Number(call.lead_attempts || 0),
+        status: call.lead_status || "pending",
+      },
+      overrideNow,
+      { hasTrainingConcept: Boolean(call.training_concept?.trim()) }
+    );
+
+    if (!gate.allowed && gate.action === "retry_10s") {
+      return { action: "requeue" as const, delayMs: 10000, reason: "retry_concurrency" as const, leadId: call.lead_id };
+    }
+    if (!gate.allowed && gate.action === "reschedule") {
+      const delayMs = Math.max(60_000, Number(gate.details?.delayMs || 60_000));
+      return { action: "requeue" as const, delayMs, reason: "reschedule_window" as const, leadId: call.lead_id };
+    }
+    if (!gate.allowed) {
+      const reason = GATE_REASON_MAP[gate.reason] || "not_allowlisted";
+      await client.query(
+        `UPDATE calls SET status = 'blocked', outcome = $2, ended_at = NOW() WHERE id = $1`,
+        [callId, `blocked_${reason}`]
+      );
+      await client.query(
+        `INSERT INTO call_events (call_id, type, payload_json) VALUES ($1, 'dial_gate_blocked', $2)`,
+        [callId, JSON.stringify({ reason: gate.reason, source: "crm_instant_scheduled" })]
+      );
+      return { action: "blocked" as const };
+    }
+
+    await client.query("UPDATE leads SET status = 'calling', attempts = attempts + 1 WHERE id = $1", [call.lead_id]);
+    await client.query(
+      `UPDATE calls SET status = 'queued', started_at = COALESCE(started_at, NOW()) WHERE id = $1`,
+      [callId]
+    );
+    await client.query(
+      `INSERT INTO call_events (call_id, type, payload_json) VALUES ($1, 'dial_initiated', $2)`,
+      [callId, JSON.stringify({ ...gate.details, phone: undefined, source: "crm_instant_scheduled" })]
+    );
+    return { action: "dispatch" as const, call };
+  });
+
+  if (outcome.action === "requeue") {
+    await enqueueDialLead(outcome.leadId, tenantId, {
+      delayMs: outcome.delayMs,
+      reason: outcome.reason,
       customJobId: `instant-${callId}-${Date.now()}`,
       instantCallId: callId,
     });
     return;
   }
+  if (outcome.action !== "dispatch") return;
+
   const provider = resolveProviderOrNull();
   if (!provider) return;
-  await query(`UPDATE calls SET status = 'queued', started_at = COALESCE(started_at, NOW()) WHERE id = $1`, [callId]);
+  const { call } = outcome;
   await dispatchOutboundCall({
     provider,
     callId,

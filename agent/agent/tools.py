@@ -785,6 +785,10 @@ def create_call_tools(
             item: What to send on WhatsApp: 'details', 'packages', 'brochure', or 'location'.
         """
         clean_item = (item or "").strip().lower()
+        if clean_item in ("address", "directions", "map", "maps"):
+            clean_item = "location"
+        elif clean_item in ("enquiry", "inquiry", "info", "information"):
+            clean_item = "details"
         if clean_item not in ("brochure", "location", "details", "packages", "package_details"):
             logger.warning("[Tool: send_on_whatsapp] Invalid item: %s", item)
             return "Invalid item. Please specify 'brochure' or 'location'."

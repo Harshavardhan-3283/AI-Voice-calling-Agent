@@ -497,10 +497,39 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
         }
 
         const bookingEvt = await query<{ payload_json: any }>(
-          "SELECT payload_json FROM call_events WHERE call_id = $1 AND type = 'appointment_booked' LIMIT 1",
+          "SELECT payload_json FROM call_events WHERE call_id = $1 AND type IN ('site_visit_booked', 'site_visit_updated', 'appointment_booked') ORDER BY created_at DESC LIMIT 1",
           [call.id]
         );
         const bookingData = bookingEvt.rows[0]?.payload_json || null;
+
+        const waEvents = await query<{ payload_json: any }>(
+          "SELECT payload_json FROM call_events WHERE call_id = $1 AND type = 'whatsapp_requested' ORDER BY created_at ASC",
+          [call.id]
+        );
+        const whatsappRequests = Array.from(
+          new Set(
+            waEvents.rows
+              .map((r) => String(r.payload_json?.item || "").toLowerCase().trim())
+              .map((item) =>
+                item === "details" || item === "packages" || item === "package_details" || item === "enquiry" || item === "inquiry"
+                  ? "brochure"
+                  : item === "address" || item === "directions" || item === "map" || item === "maps"
+                    ? "location"
+                    : item
+              )
+              .filter((item) => item === "brochure" || item === "location")
+          )
+        );
+
+        const callMetaRes = await query<{ outcome: string | null; score: string | null }>(
+          "SELECT c.outcome, l.score FROM calls c LEFT JOIN leads l ON l.id = c.lead_id WHERE c.id = $1",
+          [call.id]
+        );
+        const realOutcome = callMetaRes.rows[0]?.outcome || "completed";
+        const rawScore = (callMetaRes.rows[0]?.score || "").trim().toUpperCase();
+        const scoreMap: Record<string, number> = { HOT: 9, WARM: 6, COLD: 3 };
+        const parsedScore = rawScore in scoreMap ? scoreMap[rawScore] : Number(rawScore);
+        const realScore = Number.isFinite(parsedScore) ? parsedScore : 0;
 
         const finalDuration = normalized.duration_seconds || 0;
         await enqueueCrmEvent(call.tenant_id, crmOrgId, "call.completed", {
@@ -508,13 +537,14 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
           crm_org_id: crmOrgId,
           voice_call_id: call.id,
           status: "COMPLETED",
-          outcome: "completed",
-          duration_seconds: finalDuration,
-          call_score: 8.0,
+          outcome: realOutcome,
+          call_score: Number.isFinite(realScore) ? realScore : 0,
           transcript,
           recording_url: `/service/calls/${call.id}/recording`,
           summary: `Call completed (${finalDuration}s)`,
+          duration_seconds: finalDuration,
           booking: bookingData,
+          whatsapp_requests: whatsappRequests,
         });
 
         deliverPendingCrmEvents().catch(() => {});

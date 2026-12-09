@@ -103,3 +103,14 @@ async def test_flush_sends_speech_end_only_in_manual_mode(endpointing, expect_sp
     assert ("speech_end" in events) is expect_speech_end
     if expect_speech_end:
         assert events.index("speech_start") < events.index("speech_end")
+
+
+def test_realtime_auto_detect_maps_unknown_to_auto():
+    stt_inst = SarvamSTTProvider(api_key="fake").create_stt(language="unknown", sample_rate=8000)
+    assert stt_inst._opts.language == "auto"
+
+
+def test_v4_auto_detect_maps_auto_to_unknown(monkeypatch):
+    monkeypatch.setenv("STT_ENGINE", "v4")
+    stt_inst = SarvamSTTProvider(api_key="fake").create_stt(language="auto", sample_rate=8000)
+    assert stt_inst._opts.language == "unknown"

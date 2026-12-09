@@ -104,6 +104,7 @@ def create_appointment(
     payload: AppointmentCreate,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     call_flow_source = None
     project_id = payload.project_id
@@ -120,11 +121,18 @@ def create_appointment(
         lead_row = db.query(Lead).filter(Lead.id == payload.lead_id, Lead.organization_id == org_id).first()
         project_id = lead_row.project_id if lead_row else None
     from app.services.project_service import resolve_write_project_id
+    from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
 
     try:
         project_id = resolve_write_project_id(db, org_id, project_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    allowed_when_unscoped(db, current_user, project_id)
+    if not any(
+        page_allowed_for_project(db, current_user, page, project_id)
+        for page in ("appointments", "appointments-number", "appointments-instant")
+    ):
+        raise HTTPException(status_code=403, detail="You do not have access to appointments for this project.")
 
     linked_lead = None
     if payload.lead_id:
@@ -169,6 +177,7 @@ def update_appointment(
     payload: AppointmentUpdate,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     apt = db.query(Appointment).options(
         joinedload(Appointment.lead),
@@ -176,6 +185,16 @@ def update_appointment(
     ).filter(Appointment.id == apt_id, Appointment.organization_id == org_id).first()
     if not apt:
         raise HTTPException(status_code=404, detail="Appointment not found")
+    from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
+
+    apt_pid = apt.project_id or (apt.call_session.project_id if apt.call_session else None)
+    if apt_pid:
+        allowed_when_unscoped(db, current_user, apt_pid)
+    if not any(
+        page_allowed_for_project(db, current_user, page, apt_pid)
+        for page in ("appointments", "appointments-number", "appointments-instant")
+    ):
+        raise HTTPException(status_code=403, detail="You do not have access to appointments for this project.")
 
     if payload.title is not None:
         apt.title = payload.title

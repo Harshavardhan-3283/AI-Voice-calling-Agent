@@ -112,18 +112,23 @@ async def receive_voice_platform_event(
     db.add(webhook_rec)
 
     # Dispatch event handlers
+    completed_call_id: Optional[str] = None
     if event_type == "call.completed":
-        _handle_call_completed(db, payload)
+        completed_call_id = _handle_call_completed(db, payload)
     elif event_type == "lead.dnc":
         _handle_lead_dnc(db, payload)
     else:
         logger.info("[voice-webhook] Unhandled event type: %s", event_type)
 
     db.commit()
+    if completed_call_id:
+        from app.services.follow_up_service import schedule_voice_call_follow_up
+
+        schedule_voice_call_follow_up(completed_call_id)
     return {"status": "processed", "event_id": x_voice_event_id}
 
 
-def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
+def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> Optional[str]:
     crm_lead_id = payload.get("crm_lead_id")
     crm_org_id = payload.get("crm_org_id")
     voice_call_id = payload.get("voice_call_id")
@@ -229,6 +234,18 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
         from app.services.appointment_sync import apply_booking
 
         apply_booking(db, lead, call_session, booking, appointment_cls=AppointmentModel, now=now)
+
+    if call_session and not call_session.voice_snapshot:
+        call_session.voice_snapshot = {
+            **payload,
+            "status": call_status.lower(),
+            "outcome": outcome,
+        }
+        call_session.voice_snapshot_at = now
+
+    if call_session and call_status == "COMPLETED":
+        return call_session.id
+    return None
 
 
 def _handle_lead_dnc(db: Session, payload: Dict[str, Any]) -> None:

@@ -76,9 +76,10 @@ def get_auto_call_settings(
     org = db.query(Organization).filter(Organization.id == org_id).first()
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
+    delay_val = getattr(org, "auto_call_delay_seconds", None)
     return {
         "auto_call_new_leads": bool(getattr(org, "auto_call_new_leads", False)),
-        "auto_call_delay_seconds": int(getattr(org, "auto_call_delay_seconds", 30)),
+        "auto_call_delay_seconds": 30 if delay_val is None else int(delay_val),
         "auto_call_sources": getattr(org, "auto_call_sources", ["website"]) or ["website"],
     }
 
@@ -101,7 +102,7 @@ def update_auto_call_settings(
     db.refresh(org)
     return {
         "auto_call_new_leads": bool(org.auto_call_new_leads),
-        "auto_call_delay_seconds": int(org.auto_call_delay_seconds or 30),
+        "auto_call_delay_seconds": 30 if org.auto_call_delay_seconds is None else int(org.auto_call_delay_seconds),
         "auto_call_sources": org.auto_call_sources or ["website"],
     }
 

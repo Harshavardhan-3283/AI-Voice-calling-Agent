@@ -99,8 +99,17 @@ class FollowUpService:
         db.refresh(row)
         return row
 
+    @staticmethod
+    def _resolve_wa_credentials(settings: Optional[FollowUpSettings] = None) -> Tuple[Optional[str], Optional[str]]:
+        """Prefer per-client Meta credentials when provided; otherwise fall back to platform .env."""
+        pnid = (getattr(settings, "whatsapp_phone_number_id", None) or "").strip() or None
+        secrets = (getattr(settings, "secrets", None) or {}) if settings else {}
+        token = str(secrets.get("whatsapp_access_token") or "").strip() or None
+        return pnid, token
+
     def serialize_settings(self, row: FollowUpSettings) -> Dict[str, Any]:
         secrets = row.secrets or {}
+        wa_pnid, wa_token = self._resolve_wa_credentials(row)
         return {
             "id": row.id,
             "organization_id": row.organization_id,
@@ -118,7 +127,7 @@ class FollowUpService:
             "whatsapp": {
                 "phone_number_id": row.whatsapp_phone_number_id,
                 "business_account_id": row.whatsapp_business_account_id,
-                "configured": bool(whatsapp_service.is_configured()),
+                "configured": bool(whatsapp_service.is_configured(wa_pnid, wa_token)),
                 "access_token_masked": _mask_secret(secrets.get("whatsapp_access_token")),
                 "has_access_token": bool(secrets.get("whatsapp_access_token")),
             },
@@ -185,8 +194,8 @@ class FollowUpService:
             secrets[dest] = text
 
         row.secrets = secrets
-        # WhatsApp sends from the single platform number configured via platform environment credentials.
-        row.whatsapp_configured = bool(whatsapp_service.is_configured())
+        wa_pnid, wa_token = self._resolve_wa_credentials(row)
+        row.whatsapp_configured = bool(whatsapp_service.is_configured(wa_pnid, wa_token))
         if (row.sms_provider or "").upper() == "TWILIO":
             row.sms_configured = bool(secrets.get("twilio_account_sid") and secrets.get("twilio_auth_token"))
         else:
@@ -197,10 +206,11 @@ class FollowUpService:
         db.refresh(row)
         return row
 
-    @staticmethod
-    def _client_whatsapp_ready(settings: Optional[FollowUpSettings] = None) -> bool:
-        """WhatsApp readiness is determined by platform credentials."""
-        return bool(whatsapp_service.is_configured())
+    @classmethod
+    def _client_whatsapp_ready(cls, settings: Optional[FollowUpSettings] = None) -> bool:
+        """WhatsApp readiness checks per-client Meta credentials first, then platform .env."""
+        wa_pnid, wa_token = cls._resolve_wa_credentials(settings)
+        return bool(whatsapp_service.is_configured(wa_pnid, wa_token))
 
     def _channels_for(self, settings: FollowUpSettings) -> List[str]:
         pref = (settings.preferred_channel or "WHATSAPP").upper()
@@ -352,14 +362,15 @@ class FollowUpService:
         db.commit()
 
         secrets = settings.secrets or {}
+        wa_pnid, wa_token = self._resolve_wa_credentials(settings)
         result: Dict[str, Any] = {"success": False, "status": "FAILED", "error": "Unknown channel"}
 
         try:
-            if channel == "WHATSAPP" and not whatsapp_service.is_configured():
+            if channel == "WHATSAPP" and not whatsapp_service.is_configured(wa_pnid, wa_token):
                 result = {
                     "success": False,
                     "status": "FAILED",
-                    "error": "WhatsApp Cloud API not configured on platform (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN).",
+                    "error": "WhatsApp Cloud API not configured (set Phone Number ID & Access Token in Settings or .env).",
                 }
             elif channel == "WHATSAPP":
                 tpl = self._wa_template_name(rule_type, settings)
@@ -388,8 +399,8 @@ class FollowUpService:
                     website_url=settings.website_url or "",
                     link_url=link_url,
                     custom_body=body,
-                    phone_number_id=None,
-                    access_token=None,
+                    phone_number_id=wa_pnid,
+                    access_token=wa_token,
                     send_pdf=send_pdf and not tpl,
                     template_name=tpl,
                     template_language=lang,
@@ -486,7 +497,7 @@ class FollowUpService:
                 if channel == "WHATSAPP" and not whatsapp_enabled(org):
                     results.append({"channel": channel, "skipped": True, "reason": "WhatsApp not in plan"})
                     continue
-                if channel == "WHATSAPP" and not whatsapp_service.is_configured():
+                if channel == "WHATSAPP" and not self._client_whatsapp_ready(settings):
                     results.append({"channel": channel, "skipped": True, "reason": "WhatsApp not configured"})
                     continue
                 if channel == "SMS" and not settings.sms_configured:
@@ -602,11 +613,43 @@ class FollowUpService:
 
         booking = detail.get("booking") if isinstance(detail.get("booking"), dict) else None
         raw_requests = detail.get("whatsapp_requests") or []
-        requested_items = [str(it).lower().strip() for it in raw_requests if it]
+        requested_items: List[str] = []
+        for it in raw_requests:
+            clean_it = str(it).lower().strip()
+            if clean_it in ("details", "packages", "package_details", "enquiry", "inquiry"):
+                clean_it = "brochure"
+            elif clean_it in ("address", "directions", "map", "maps"):
+                clean_it = "location"
+            if clean_it and clean_it not in requested_items:
+                requested_items.append(clean_it)
 
-        # Default rule: keep "site visit booked → location" and drop the automatic brochure for HOT leads
-        if booking and "location" not in requested_items:
-            requested_items.append("location")
+        outcome_u = str(detail.get("outcome") or call.outcome or "").upper()
+        lead_meta = detail.get("lead") if isinstance(detail.get("lead"), dict) else {}
+        try:
+            score_num = float(lead_meta.get("score") or detail.get("call_score") or 0)
+        except (TypeError, ValueError):
+            score_num = 0.0
+        has_booking = bool(booking) or "APPOINTMENT" in outcome_u or "BOOKED" in outcome_u
+
+        settings = self.get_or_create_settings(db, call.organization_id)
+        if not settings.enabled:
+            return {"skipped": True, "reason": "Follow-up disabled for this client"}
+
+        if has_booking and "location" not in requested_items and "appointment" not in requested_items:
+            location_available = bool(
+                (settings.maps_url or "").strip() or (settings.site_visit_address or "").strip()
+            )
+            if settings.rule_site_visit_send_location and location_available:
+                requested_items.append("location")
+            elif settings.rule_appointment_send_confirmation:
+                requested_items.append("appointment")
+
+        is_enquiry_or_interested = any(
+            kw in outcome_u for kw in ("INTERESTED", "QUALIFIED", "CALLBACK", "HOT", "ENQUIRY", "INQUIRY")
+        ) or score_num >= 6.0
+        if settings.rule_interested_send_brochure and is_enquiry_or_interested and "brochure" not in requested_items:
+            if (settings.brochure_pdf_url or settings.website_url or "").strip():
+                requested_items.append("brochure")
 
         if not requested_items:
             return {"skipped": True, "reason": "No follow-up requested on the call"}
@@ -622,10 +665,6 @@ class FollowUpService:
         if not org:
             return {"skipped": True, "reason": "Organization not found"}
 
-        settings = self.get_or_create_settings(db, call.organization_id)
-        if not settings.enabled:
-            return {"skipped": True, "reason": "Follow-up disabled for this client"}
-
         from app.services.platform_permissions import whatsapp_enabled
         if not whatsapp_enabled(org):
             return {
@@ -634,14 +673,24 @@ class FollowUpService:
                 "results": [{"channel": "WHATSAPP", "skipped": True, "reason": "WhatsApp not in plan"}],
             }
 
-        if not whatsapp_service.is_configured():
+        if not self._client_whatsapp_ready(settings):
             return {
                 "skipped": True,
                 "reason": "WhatsApp not configured",
                 "results": [{"channel": "WHATSAPP", "skipped": True, "reason": "WhatsApp not configured"}],
             }
 
-        if settings.require_messaging_consent and not lead_has_messaging_consent(lead, require_explicit=True):
+        lead_fields = lead.custom_fields if isinstance(lead.custom_fields, dict) else {}
+        if lead_fields.get("opt_out") or lead_fields.get("messaging_consent") is False:
+            return {"skipped": True, "reason": "Lead opted out of messaging"}
+        explicit_call_wa_consent = bool(raw_requests) or (
+            has_booking and str(getattr(call, "call_source", "") or "").upper() == "NUMBER_CALL"
+        )
+        if (
+            settings.require_messaging_consent
+            and not explicit_call_wa_consent
+            and not lead_has_messaging_consent(lead, require_explicit=True)
+        ):
             return {"skipped": True, "reason": "Lead messaging consent missing"}
 
         appointment_time = None
@@ -674,6 +723,8 @@ class FollowUpService:
                     results.append({"item": "location", "skipped": True, "reason": "No location link configured"})
                     continue
                 rule_type = "LOCATION"
+            elif item == "appointment":
+                rule_type = "APPOINTMENT_BOOKED"
             else:
                 continue
 
@@ -786,7 +837,17 @@ async def run_voice_call_follow_up(call_id: str) -> Dict[str, Any]:
     db = SessionLocal()
     try:
         call = db.query(CallSession).filter(CallSession.id == call_id).first()
-        if not call or not call.voice_snapshot:
+        if not call:
+            return {"skipped": True, "reason": "Call not found"}
+        if not call.voice_snapshot and call.voice_call_id:
+            from app.services import voice_service_client as voice_service
+
+            voice_res = voice_service.get_call(call.voice_call_id, org_id=call.organization_id)
+            if voice_res.ok and isinstance(voice_res.data, dict):
+                call.voice_snapshot = voice_res.data
+                call.voice_snapshot_at = datetime.now(timezone.utc)
+                db.commit()
+        if not call.voice_snapshot:
             return {"skipped": True, "reason": "No final voice result"}
         return await follow_up_service.process_voice_call_completion(db, call, call.voice_snapshot)
     except Exception:

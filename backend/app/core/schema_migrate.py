@@ -507,3 +507,9 @@ def ensure_all_schema() -> None:
     ensure_business_profile_schema()
     ensure_api_keys_and_lead_intake_schema()
     ensure_multilingual_schema()
+    try:
+        from app.models.models import DeletedCallUsage
+
+        DeletedCallUsage.__table__.create(bind=engine, checkfirst=True)
+    except Exception:
+        logger.exception("[schema] Failed to ensure deleted_call_usages table")

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_client_org_id
 from app.models.models import CallSession, Organization, Project, ClientPaymentPeriod, User
-from app.services.team_service import allowed_project_ids
+from app.services.team_service import allowed_project_ids, page_allowed_for_project
 
 router = APIRouter()
 
@@ -118,6 +118,9 @@ def get_overall_dashboard(
     active_project_id = project_id if (project_id and project_id in valid_pids) else "ALL"
     if project_id and project_id not in ("ALL", "", None) and project_id not in valid_pids and allowed is not None:
         raise HTTPException(status_code=403, detail="You do not have access to this project.")
+    scoped_pid = None if active_project_id == "ALL" else active_project_id
+    if not page_allowed_for_project(db, current_user, "overall-dashboard", scoped_pid):
+        raise HTTPException(status_code=403, detail="You do not have access to Overall Dashboard.")
 
     # 2. Base CallSession query scoped to organization and optional project
     call_q = _scope_calls(

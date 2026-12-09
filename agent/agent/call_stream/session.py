@@ -610,7 +610,7 @@ class CallStreamSession:
         # unless STT_AUTO_DETECT is turned off.
         auto_detect = os.environ.get("STT_AUTO_DETECT", "true").strip().lower() not in ("0", "false", "no")
         stt_lang = os.environ.get("STT_LANGUAGE") or (
-            "unknown" if auto_detect else normalize_tts_language(language_mode)
+            "auto" if auto_detect else normalize_tts_language(language_mode)
         )
         tts_provider = self._custom_tts_provider or get_tts_provider(language=language_mode)
 

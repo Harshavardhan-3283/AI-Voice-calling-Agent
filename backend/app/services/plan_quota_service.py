@@ -19,7 +19,7 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models.models import CallSession, Organization
+from app.models.models import CallSession, DeletedCallUsage, Organization
 
 # Strict AI-calling validity for subscription orgs (from activation date/time)
 SUBSCRIPTION_VALIDITY_DAYS = 30
@@ -273,17 +273,37 @@ def month_bounds_utc(now: Optional[datetime] = None) -> Tuple[datetime, datetime
     return start, end
 
 
+def total_duration_seconds(
+    db: Session,
+    org_id: Optional[str] = None,
+    *,
+    start: Optional[datetime] = None,
+    end: Optional[datetime] = None,
+) -> int:
+    """Sum CallSession.duration_seconds plus DeletedCallUsage.duration_seconds so deleted projects never erase usage."""
+    call_q = db.query(func.coalesce(func.sum(CallSession.duration_seconds), 0))
+    del_q = db.query(func.coalesce(func.sum(DeletedCallUsage.duration_seconds), 0))
+    if org_id is not None:
+        call_q = call_q.filter(CallSession.organization_id == org_id)
+        del_q = del_q.filter(DeletedCallUsage.organization_id == org_id)
+    if start is not None:
+        call_q = call_q.filter(CallSession.started_at >= start)
+        del_q = del_q.filter(DeletedCallUsage.started_at >= start)
+    if end is not None:
+        call_q = call_q.filter(CallSession.started_at < end)
+        del_q = del_q.filter(DeletedCallUsage.started_at < end)
+
+    active_sec = int(call_q.scalar() or 0)
+    try:
+        deleted_sec = int(del_q.scalar() or 0)
+    except Exception:
+        deleted_sec = 0
+    return active_sec + deleted_sec
+
+
 def minutes_used_this_month(db: Session, org_id: str) -> float:
     start, end = month_bounds_utc()
-    total_sec = (
-        db.query(func.coalesce(func.sum(CallSession.duration_seconds), 0))
-        .filter(
-            CallSession.organization_id == org_id,
-            CallSession.started_at >= start,
-            CallSession.started_at < end,
-        )
-        .scalar()
-    )
+    total_sec = total_duration_seconds(db, org_id, start=start, end=end)
     try:
         return round(float(total_sec or 0) / 60.0, 2)
     except (TypeError, ValueError):

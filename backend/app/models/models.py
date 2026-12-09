@@ -827,3 +827,16 @@ class DncAuditLog(Base):
     actor_id = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
+
+class DeletedCallUsage(Base):
+    """Preserves billed/quota call duration seconds when a project and its CallSessions are deleted."""
+    __tablename__ = "deleted_call_usages"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    project_id = Column(String(64), nullable=True)
+    call_session_id = Column(String(64), nullable=True)
+    duration_seconds = Column(Integer, nullable=False, default=0)
+    started_at = Column(DateTime, nullable=False, default=utc_now, index=True)
+    created_at = Column(DateTime, default=utc_now)
+

@@ -106,6 +106,7 @@ def get_lead(
     lead_id: str,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     lead = db.query(Lead).options(
         joinedload(Lead.call_sessions),
@@ -114,6 +115,10 @@ def get_lead(
     
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
+    from app.services.team_service import allowed_when_unscoped
+
+    if lead.project_id:
+        allowed_when_unscoped(db, current_user, lead.project_id)
         
     out = LeadOut.model_validate(lead)
     out.total_calls_count = len(lead.call_sessions)
@@ -128,6 +133,7 @@ def get_lead_timeline(
     lead_id: str,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     lead = db.query(Lead).options(
         joinedload(Lead.call_sessions).joinedload(CallSession.intelligence),
@@ -136,6 +142,10 @@ def get_lead_timeline(
     
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
+    from app.services.team_service import allowed_when_unscoped
+
+    if lead.project_id:
+        allowed_when_unscoped(db, current_user, lead.project_id)
         
     events: List[LeadTimelineEvent] = []
     
@@ -511,15 +521,29 @@ async def trigger_instant_lead_call(
     payload: InstantCallPayload,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Manual Instant Call: validates lead, saves to PostgreSQL, triggers outgoing AI call.
     Organization is always taken from the JWT — body organization_id is ignored if spoofed.
     """
     from app.core.validation import normalize_email, normalize_phone, require_non_empty
+    from app.services.project_service import resolve_write_project_id
+    from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
 
     if payload.organization_id and payload.organization_id not in ("", org_id):
         raise HTTPException(status_code=403, detail="Cannot place calls for another organization")
+
+    try:
+        target_pid = resolve_write_project_id(db, org_id, payload.project_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    allowed_when_unscoped(db, current_user, target_pid)
+    if not any(
+        page_allowed_for_project(db, current_user, page, target_pid)
+        for page in ("instant-call", "instant-call-auto", "instant-call-manual")
+    ):
+        raise HTTPException(status_code=403, detail="You do not have permission to place Instant Calls.")
 
     try:
         require_non_empty(payload.name, "Lead name")
@@ -583,6 +607,7 @@ def bulk_import_leads(
     payload: BulkImportPayload,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Bulk imports leads into PostgreSQL.
@@ -611,11 +636,18 @@ def bulk_import_leads(
         assert_bulk_calling_allowed(org, batch_size=len(payload.leads))
 
     from app.services.project_service import resolve_write_project_id
+    from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
 
     try:
         bulk_project_id = resolve_write_project_id(db, org_id, payload.project_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    allowed_when_unscoped(db, current_user, bulk_project_id)
+    if not any(
+        page_allowed_for_project(db, current_user, page, bulk_project_id)
+        for page in ("instant-call", "instant-call-manual")
+    ):
+        raise HTTPException(status_code=403, detail="You do not have permission for Bulk Instant Calls.")
 
     now = datetime.now(timezone.utc)
     batch_id = payload.batch_id or f"batch_{org_id}_{int(time.time())}_{uuid.uuid4().hex[:6]}"
@@ -627,10 +659,13 @@ def bulk_import_leads(
     )
 
     created_count = 0
+    reused_existing = 0
     skipped_dup = 0
     invalid = 0
     queued_for_call = 0
+    queue_failed = 0
     invalid_rows: List[dict] = []
+    seen_phones_in_batch: set = set()
 
     for idx, item in enumerate(payload.leads):
         name = (item.get("name") or "").strip() or "Prospective Customer"
@@ -649,12 +684,20 @@ def bulk_import_leads(
         elif not phone.startswith("+"):
             phone = f"+{digits}" if digits.startswith("91") else f"+91{digits[-10:]}"
 
+        if phone in seen_phones_in_batch:
+            skipped_dup += 1
+            continue
+        seen_phones_in_batch.add(phone)
+
         lead_lang = item.get("language") or item.get("preferred_language") or payload.language
         existing = db.query(Lead).filter(
             Lead.phone == phone, Lead.organization_id == org_id, Lead.project_id == bulk_project_id
         ).first()
         if existing:
-            skipped_dup += 1
+            if not payload.queue_calls:
+                skipped_dup += 1
+                continue
+            reused_existing += 1
             lead_for_queue = existing
             if lead_lang and not lead_for_queue.preferred_language:
                 lead_for_queue.preferred_language = lead_lang
@@ -687,45 +730,113 @@ def bulk_import_leads(
         if payload.queue_calls:
             db.flush()
             effective_lang = lead_lang or lead_for_queue.preferred_language
-            res = enqueue_outbound_call(
-                db,
-                organization_id=org_id,
-                project_id=bulk_project_id,
-                name=lead_for_queue.name,
-                phone=lead_for_queue.phone,
-                lead_id=lead_for_queue.id,
-                call_source="INSTANT_MANUAL",
-                idempotency_key=f"bulk_{batch_id}_{lead_for_queue.phone}",
-                batch_id=batch_id,
-                payload={
-                    "email": lead_for_queue.email,
-                    "lead_context": lead_for_queue.requirement,
-                    "source": "Bulk Upload",
-                    "platform_source": "Bulk Excel",
-                    "book_appointment": True,
-                    "preferred_language": effective_lang,
-                    "language_mode": effective_lang,
-                },
-            )
-            if res.get("success") and not res.get("duplicate"):
+            try:
+                res = enqueue_outbound_call(
+                    db,
+                    organization_id=org_id,
+                    project_id=bulk_project_id,
+                    name=lead_for_queue.name,
+                    phone=lead_for_queue.phone,
+                    lead_id=lead_for_queue.id,
+                    call_source="INSTANT_MANUAL",
+                    idempotency_key=f"bulk_{batch_id}_{lead_for_queue.phone}",
+                    batch_id=batch_id,
+                    payload={
+                        "email": lead_for_queue.email,
+                        "lead_context": lead_for_queue.requirement,
+                        "source": "Bulk Upload",
+                        "platform_source": "Bulk Excel",
+                        "book_appointment": True,
+                        "preferred_language": effective_lang,
+                        "language_mode": effective_lang,
+                    },
+                )
+            except HTTPException as he:
+                queue_failed += 1
+                invalid_rows.append({"row": idx + 1, "reason": str(he.detail), "phone": phone})
+                continue
+
+            if res.get("duplicate"):
+                skipped_dup += 1
+            elif res.get("success"):
                 queued_for_call += 1
+            else:
+                queue_failed += 1
+                invalid_rows.append({"row": idx + 1, "reason": res.get("error") or "queue_failed", "phone": phone})
 
     db.commit()
     return {
         "success": True,
         "batch_id": batch_id,
         "imported_count": created_count,
+        "existing_leads_count": reused_existing,
         "skipped_duplicates": skipped_dup,
         "invalid_count": invalid,
+        "queue_failed_count": queue_failed,
         "invalid_rows": invalid_rows[:50],
         "queued_for_call": queued_for_call,
         "concurrency_limit": concurrency,
         "in_flight_jobs": in_flight,
         "total_submitted": len(payload.leads),
         "message": (
-            f"Imported {created_count} leads (batch {batch_id}). "
+            f"Imported {created_count} new leads ({reused_existing} existing reused, batch {batch_id}). "
             f"Duplicates skipped: {skipped_dup}. Invalid: {invalid}. "
-            f"Jobs queued: {queued_for_call} (worker concurrency={concurrency})."
+            f"Jobs queued: {queued_for_call}, failed: {queue_failed} (worker concurrency={concurrency})."
         ),
     }
+
+
+@router.get("/bulk-batches/{batch_id}")
+def get_bulk_batch_status(
+    batch_id: str,
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
+):
+    """Return batch-scoped CallJob + linked CallSession status for live bulk upload tracking."""
+    from app.models.models import CallJob, CallSession
+    from app.services.team_service import allowed_project_ids
+
+    jobs = (
+        db.query(CallJob)
+        .filter(CallJob.organization_id == org_id, CallJob.batch_id == batch_id)
+        .order_by(CallJob.created_at.asc())
+        .all()
+    )
+    allowed = allowed_project_ids(db, current_user)
+    if allowed is not None:
+        jobs = [j for j in jobs if j.project_id in allowed]
+
+    session_ids = [j.call_session_id for j in jobs if j.call_session_id]
+    idem_keys = [j.idempotency_key for j in jobs if j.idempotency_key]
+    sessions_by_id = {}
+    sessions_by_idem = {}
+    if session_ids or idem_keys:
+        conds = []
+        if session_ids:
+            conds.append(CallSession.id.in_(session_ids))
+        if idem_keys:
+            conds.append(CallSession.idempotency_key.in_(idem_keys))
+        from sqlalchemy import or_
+        for s in db.query(CallSession).filter(CallSession.organization_id == org_id, or_(*conds)).all():
+            sessions_by_id[s.id] = s
+            if s.idempotency_key:
+                sessions_by_idem[s.idempotency_key] = s
+
+    rows = []
+    for j in jobs:
+        sess = sessions_by_id.get(j.call_session_id) or sessions_by_idem.get(j.idempotency_key)
+        rows.append(
+            {
+                "job_id": j.id,
+                "name": j.name,
+                "phone": j.phone,
+                "job_status": (j.status or "QUEUED").upper(),
+                "call_session_id": sess.id if sess else j.call_session_id,
+                "call_status": (sess.status if sess else None),
+                "outcome": (sess.outcome if sess else None),
+                "last_error": j.last_error,
+            }
+        )
+    return {"batch_id": batch_id, "jobs": rows}
 

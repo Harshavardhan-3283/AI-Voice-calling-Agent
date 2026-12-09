@@ -152,7 +152,18 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     skipped: number;
     status: 'Completed' | 'Partial' | 'Failed' | 'Processing' | 'Queued';
   } | null>(null);
-  const [bulkRows, setBulkRows] = useState<{ name: string; phone: string }[] | null>(null);
+  const [bulkRows, setBulkRows] = useState<
+    {
+      name: string;
+      phone: string;
+      jobStatus?: string;
+      callStatus?: string | null;
+      outcome?: string | null;
+      error?: string | null;
+      callSessionId?: string | null;
+    }[] | null
+  >(null);
+  const [bulkBatchId, setBulkBatchId] = useState<string | null>(null);
 
   const callSource = activeOption === 'auto' ? 'INSTANT_AUTO' : 'INSTANT_MANUAL';
 
@@ -184,18 +195,82 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   }, [loadCalls]);
 
   useEffect(() => {
-    if (!bulkRows?.length) return;
-    const waiting = bulkRows.some((row) => {
-      const tail = phoneTail(row.phone);
-      const match = calls.find((call) => phoneTail(call.lead_phone) === tail);
-      return BULK_STILL_RUNNING.has((match?.status || '').toUpperCase());
-    });
-    if (!waiting) return;
+    if (!bulkBatchId || !bulkRows?.length) return;
+    const isTerminalRow = (row: NonNullable<typeof bulkRows>[number]) => {
+      const js = (row.jobStatus || 'QUEUED').toUpperCase();
+      if (js === 'FAILED' || js === 'DEAD' || js === 'CANCELLED') return true;
+      if (js === 'COMPLETED') {
+        const cs = (row.callStatus || '').toUpperCase();
+        return Boolean(cs) && !BULK_STILL_RUNNING.has(cs);
+      }
+      return false;
+    };
+    if (bulkRows.every(isTerminalRow)) return;
+
+    let cancelled = false;
+    const pollBatch = async () => {
+      try {
+        const res = await api.getBulkBatchStatus(bulkBatchId);
+        if (cancelled || !Array.isArray(res?.jobs)) return;
+        const byTail = new Map(res.jobs.map((j) => [phoneTail(j.phone), j]));
+        setBulkRows((prev) =>
+          (prev || []).map((row) => {
+            const job = byTail.get(phoneTail(row.phone));
+            if (!job) return row;
+            return {
+              ...row,
+              jobStatus: job.job_status,
+              callStatus: job.call_status,
+              outcome: job.outcome,
+              error: job.last_error,
+              callSessionId: job.call_session_id,
+            };
+          })
+        );
+        const anyRunning = res.jobs.some((j) => {
+          const js = (j.job_status || 'QUEUED').toUpperCase();
+          if (js === 'QUEUED' || js === 'RUNNING') return true;
+          if (js === 'COMPLETED') {
+            const cs = (j.call_status || '').toUpperCase();
+            return !cs || BULK_STILL_RUNNING.has(cs);
+          }
+          return false;
+        });
+        const jobFailures = res.jobs.filter((j) =>
+          ['FAILED', 'DEAD', 'CANCELLED'].includes((j.job_status || '').toUpperCase())
+        ).length;
+        const jobPlaced = res.jobs.length - jobFailures;
+        setBulkConfirm((prev) =>
+          prev
+            ? {
+                ...prev,
+                placed: jobPlaced,
+                failed: jobFailures,
+                status: anyRunning
+                  ? 'Queued'
+                  : jobPlaced === 0 && jobFailures > 0
+                    ? 'Failed'
+                    : jobFailures > 0
+                      ? 'Partial'
+                      : 'Completed',
+              }
+            : prev
+        );
+        await loadCalls();
+      } catch {
+        /* retry next tick */
+      }
+    };
+
+    void pollBatch();
     const timer = window.setInterval(() => {
-      loadCalls();
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [bulkRows, calls, loadCalls]);
+      void pollBatch();
+    }, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [bulkBatchId, bulkRows, loadCalls]);
 
   useEffect(() => {
     const onSettingsUpdate = () => {
@@ -511,7 +586,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         return;
       }
 
-      setBulkRows(leads.map((lead) => ({ name: lead.name, phone: lead.phone })));
+      setBulkBatchId(null);
+      setBulkRows(leads.map((lead) => ({ name: lead.name, phone: lead.phone, jobStatus: 'QUEUED' })));
       setBulkProgress(`Queuing ${leads.length} calls for this project…`);
       setBulkConfirm({
         fileName: file.name,
@@ -537,16 +613,18 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           source: 'Excel Upload',
         })),
       });
+      setBulkBatchId(queued.batch_id || null);
       const placed = queued.queued_for_call || 0;
-      const fail = Math.max(0, leads.length - placed - (queued.skipped_duplicates || 0));
+      const dupSkipped = queued.skipped_duplicates || 0;
+      const fail = queued.queue_failed_count ?? Math.max(0, leads.length - placed - dupSkipped);
       setBulkConfirm({
         fileName: file.name,
         rowsInFile: rows.length,
         extracted: leads.length,
         placed,
         failed: fail,
-        skipped: skipped + (queued.skipped_duplicates || 0),
-        status: placed > 0 ? 'Queued' : 'Failed',
+        skipped: skipped + dupSkipped,
+        status: placed > 0 ? (fail > 0 ? 'Partial' : 'Queued') : 'Failed',
       });
       setBanner(null);
       await loadCalls();
@@ -965,14 +1043,21 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                       </tr>
                     </thead>
                     <tbody>
-                      {bulkRows.map((row) => {
-                        const match = calls.find((call) => phoneTail(call.lead_phone) === phoneTail(row.phone));
+                      {bulkRows.map((row, idx) => {
+                        const match = row.callSessionId
+                          ? calls.find((call) => call.id === row.callSessionId)
+                          : undefined;
+                        const displayStatus = match?.status || row.callStatus || row.jobStatus || 'QUEUED';
+                        const displayOutcome =
+                          match?.outcome ||
+                          row.outcome ||
+                          (row.error ? `Failed: ${row.error}` : 'PENDING');
                         return (
-                          <tr key={row.phone} className="border-t border-zinc-100">
+                          <tr key={`${row.phone}-${idx}`} className="border-t border-zinc-100">
                             <td className="px-2 py-1.5">{row.name}</td>
                             <td className="px-2 py-1.5">{row.phone}</td>
-                            <td className="px-2 py-1.5">{match?.status || 'QUEUED'}</td>
-                            <td className="px-2 py-1.5">{match?.outcome || 'PENDING'}</td>
+                            <td className="px-2 py-1.5">{displayStatus}</td>
+                            <td className="px-2 py-1.5">{displayOutcome}</td>
                           </tr>
                         );
                       })}

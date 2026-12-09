@@ -72,6 +72,7 @@ try:
     from agent.lead_scoring import build_sales_lead_summary, compute_lead_score
     from agent.metrics_tracker import TurnMetricsTracker, clean_plain_text
     from agent.normalizer import (
+        INDIC_SCRIPT_MAP,
         bind_speech_language,
         convert_loanwords_to_latin,
         detect_text_language,
@@ -92,7 +93,14 @@ try:
     from agent.safety import CallSafetyManager
     from agent.providers.cartesia import cartesia_speaks
     from agent.spoken_lines import GOODBYE_INSTRUCTION, greeting_instruction, has_said_goodbye, opening_note
-    from agent.training_grounding import extract_facts, ground_reply, retrieve, unknown_line
+    from agent.training_grounding import (
+        extract_facts,
+        extract_prompt_facts,
+        ground_reply,
+        retrieve,
+        stream_grounded_text,
+        unknown_line,
+    )
     from agent.tools import create_call_tools
 except ImportError:
     from api_client import ApiClient
@@ -101,6 +109,7 @@ except ImportError:
     from lead_scoring import build_sales_lead_summary, compute_lead_score
     from metrics_tracker import TurnMetricsTracker, clean_plain_text
     from normalizer import (
+        INDIC_SCRIPT_MAP,
         bind_speech_language,
         convert_loanwords_to_latin,
         detect_text_language,
@@ -121,7 +130,14 @@ except ImportError:
     from safety import CallSafetyManager
     from providers.cartesia import cartesia_speaks
     from spoken_lines import GOODBYE_INSTRUCTION, greeting_instruction, has_said_goodbye, opening_note
-    from training_grounding import extract_facts, ground_reply, retrieve, unknown_line
+    from training_grounding import (
+        extract_facts,
+        extract_prompt_facts,
+        ground_reply,
+        retrieve,
+        stream_grounded_text,
+        unknown_line,
+    )
     from tools import create_call_tools
 
 def configure_logging() -> None:
@@ -1234,62 +1250,90 @@ class TeluguVoiceAgent(Agent):
 
             self.tracker.on_llm_first_sentence_ready()
 
-            facts = extract_facts(getattr(self, "instructions", "") or "")
+            facts = extract_prompt_facts(getattr(self, "instructions", "") or "")
+            call_lang = (
+                getattr(self, "_caller_language", None)
+                or getattr(self, "language_mode", None)
+                or (getattr(self, "speech_language", None) or {}).get("lang")
+            )
+            first_was_grounded_fallback = False
             if facts:
-                parts = [first_chunk]
-                async for more in text_iter:
-                    parts.append(more)
-                safe, blocked = ground_reply("".join(parts), facts)
-                if blocked:
+                grounded_iter = stream_grounded_text(first_chunk, text_iter, facts, language=call_lang)
+                try:
+                    first_chunk, first_was_grounded_fallback = await grounded_iter.__anext__()
+                except StopAsyncIteration:
+                    return
+                if first_was_grounded_fallback:
                     logger.warning(
                         "[Training] call=%s reply replaced because it stated an amount that is not in this project's Training Room",
                         self.call_id,
                     )
-                first_chunk = safe
 
-                async def _grounded_only():
-                    if False:
-                        yield ""
+                async def _grounded_text_only():
+                    async for chunk_txt, was_blocked in grounded_iter:
+                        if was_blocked:
+                            logger.warning(
+                                "[Training] call=%s reply replaced because it stated an amount that is not in this project's Training Room",
+                                self.call_id,
+                            )
+                        yield chunk_txt
 
-                text_iter = _grounded_only()
+                text_iter = _grounded_text_only()
 
-            # The caller's language, set on the previous turn, wins over a short reply in the old language.
+            # Speak in the language/script of the text itself so Telugu Unicode is never fed to an English voice.
+            # _caller_language / call_lang only serve as fallback when first_chunk has no script/language cue.
             pending_lang = getattr(self, "_caller_language", None)
-            detected_lang = pending_lang or detect_text_language(first_chunk, default="te-IN")
-            opts = getattr(activity.tts, "_opts", None)
+            fallback_lang = pending_lang or call_lang or "te-IN"
+            detected_lang = detect_text_language(first_chunk, default="") or (
+                call_lang if first_was_grounded_fallback else None
+            ) or fallback_lang
+            active_tts = activity.tts
+            opts = getattr(active_tts, "_opts", None)
             code = getattr(opts, "target_language_code", None)
             if not code:
                 lang_obj = getattr(opts, "language", None)
                 code = getattr(lang_obj, "language", None) or lang_obj
             current_lang = str(code or "")
-            caller_switched = bool(pending_lang) and current_lang[:2] != detected_lang[:2]
+            caller_switched = bool(pending_lang) and detected_lang[:2] == pending_lang[:2] and current_lang[:2] != detected_lang[:2]
             if (
                 opts is not None
                 and current_lang[:2] != detected_lang[:2]
                 and (caller_switched or len(first_chunk.split()) >= (4 if detected_lang.startswith("en") else 3))
             ):
                 switched_engine = False
-                if not cartesia_speaks(detected_lang) and getattr(activity.tts, "provider", "") == "Cartesia":
-                    activity.tts = SarvamTTSProvider().create_tts(
-                        sample_rate=8000,
-                        language=detected_lang,
-                        output_audio_codec=os.environ.get("TTS_OUTPUT_AUDIO_CODEC", "linear16"),
-                    )
-                    wrapped_tts = activity.tts
-                    opts = getattr(activity.tts, "_opts", None)
+                if not cartesia_speaks(detected_lang) and getattr(active_tts, "provider", "") == "Cartesia":
+                    # AgentActivity.tts is a read-only property in livekit-agents; switch wrapped_tts locally.
+                    fallback_sarvam = getattr(self, "_sarvam_fallback_tts", None)
+                    if fallback_sarvam is None:
+                        sample_rate = getattr(opts, "sample_rate", 8000)
+                        if not isinstance(sample_rate, int) or sample_rate <= 0:
+                            sample_rate = 8000
+                        fallback_sarvam = SarvamTTSProvider().create_tts(
+                            sample_rate=sample_rate,
+                            language=detected_lang,
+                            output_audio_codec=os.environ.get("TTS_OUTPUT_AUDIO_CODEC", "linear16"),
+                        )
+                        self._sarvam_fallback_tts = fallback_sarvam
+                    active_tts = fallback_sarvam
+                    wrapped_tts = fallback_sarvam
+                    if temporary_adapter is not None:
+                        await temporary_adapter.aclose()
+                        temporary_adapter = None
+                    opts = getattr(active_tts, "_opts", None)
                     switched_engine = True
                 stt_opts = getattr(getattr(activity, "stt", None), "_opts", None)
-                if stt_opts is not None and hasattr(stt_opts, "language"):
+                if stt_opts is not None and hasattr(stt_opts, "language") and stt_opts.language != "auto":
                     stt_opts.language = detected_lang
-                if switched_engine or switch_tts_language(activity.tts, detected_lang, telugu_voice=self.telugu_voice):
+                if switched_engine or switch_tts_language(active_tts, detected_lang, telugu_voice=self.telugu_voice):
                     if self.speech_language is not None:
                         self.speech_language["lang"] = detected_lang  # the normalizer follows the switch
                     logger.info(
                         "[TTS Language Switch] In-call switch: %s -> %s (model=%s, voice=%s, turn text: '%s')",
                         current_lang,
                         detected_lang,
-                        getattr(activity.tts._opts, "model", ""),
-                        getattr(activity.tts._opts, "voice", None) or getattr(activity.tts._opts, "speaker", ""),
+                        getattr(getattr(active_tts, "_opts", None), "model", ""),
+                        getattr(getattr(active_tts, "_opts", None), "voice", None)
+                        or getattr(getattr(active_tts, "_opts", None), "speaker", ""),
                         first_chunk[:40],
                     )
 
@@ -1379,10 +1423,25 @@ class TeluguVoiceAgent(Agent):
             if last_user and not system_turn:
                 caller_text = getattr(last_user, "text_content", "") or ""
                 heard = detect_text_language(caller_text, default=self.language_mode or "te-IN")
-                if heard and heard[:2] != (self.language_mode or "")[:2] and len(caller_text.split()) >= 2:
-                    self._caller_language = heard
-                    self.language_mode = heard
-                    logger.info("[STT Language] caller language %s", heard)
+                cur_prefix = (self.language_mode or "te-IN")[:2].lower()
+                if heard and heard[:2].lower() != cur_prefix:
+                    words = re.findall(r"[A-Za-z]+", caller_text)
+                    # Require sustained evidence before flipping call language: avoid flipping on
+                    # 2-word code-switches ("Thank you") or stray STT script noise ("Joslin Ahmed ஐயா").
+                    should_switch = False
+                    if heard.startswith("en"):
+                        should_switch = len(words) >= 4
+                    else:
+                        rng = INDIC_SCRIPT_MAP.get(heard)
+                        if rng:
+                            indic_chars = sum(1 for ch in caller_text if rng[0] <= ord(ch) <= rng[1])
+                            should_switch = indic_chars >= 6 and len(caller_text.split()) >= 2
+                        else:
+                            should_switch = len(caller_text.split()) >= 4
+                    if should_switch:
+                        self._caller_language = heard
+                        self.language_mode = heard
+                        logger.info("[STT Language] caller language %s", heard)
 
             # Item 2: History pruning beyond 12 user turns
             user_indices = [
@@ -1703,6 +1762,17 @@ def get_greeting_text(context: dict) -> str:
     project_name = context.get("project") or ("Vennela Heights" if lang.startswith("en") else "ವೆನ್ನೆಲ ಹೈಟ್ಸ್" if lang.startswith("kn") else "వెన్నెల హైట్స్")
 
     template = strip_ai_label(template)
+    # Training Room UI uses square-bracket placeholders alongside Python {var} placeholders.
+    bracket_replacements = (
+        (r"\[\s*Business\s+Name\s*\]", company_name),
+        (r"\[\s*Company\s+Name\s*\]", company_name),
+        (r"\[\s*Customer\s+Name\s*\]", lead_name),
+        (r"\[\s*Lead\s+Name\s*\]", lead_name),
+        (r"\[\s*Agent\s+Name\s*\]", agent_name),
+        (r"\[\s*Project\s+Name\s*\]", project_name),
+    )
+    for pattern, value in bracket_replacements:
+        template = re.sub(pattern, lambda _m, v=value: v, template, flags=re.IGNORECASE)
     try:
         return template.format(
             lead_name=lead_name,

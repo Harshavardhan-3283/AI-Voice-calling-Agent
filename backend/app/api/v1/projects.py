@@ -176,8 +176,8 @@ def delete_project(
     """Permanently delete a project and the calls, appointments, uploads, and training that belong to it."""
     from app.models.models import (
         AgentConfig, Application, Appointment, AuditLog, CallJob, CallOutcomeIntelligence,
-        CallRecording, CallSession, ClientRole, ConversationMessage, FollowUpMessage,
-        KnowledgeDocument, Lead,
+        CallRecording, CallSession, ClientRole, ConversationMessage, DeletedCallUsage,
+        FollowUpMessage, KnowledgeDocument, Lead,
     )
     from app.services import voice_service_client as voice_service
     from app.services.team_service import can_create_projects
@@ -269,6 +269,29 @@ def delete_project(
         (CallJob.project_id == project.id) | (CallJob.lead_id.in_(_ids_or_none(lead_ids))),
     ).delete(synchronize_session=False)
     if call_ids:
+        # Preserve call duration seconds for quota and billing before deleting CallSession rows.
+        usage_rows = (
+            db.query(
+                CallSession.id,
+                CallSession.project_id,
+                CallSession.duration_seconds,
+                CallSession.started_at,
+                CallSession.created_at,
+            )
+            .filter(CallSession.id.in_(call_ids))
+            .all()
+        )
+        for cid, c_pid, dur, started_at, created_at in usage_rows:
+            if int(dur or 0) > 0:
+                db.add(
+                    DeletedCallUsage(
+                        organization_id=org_id,
+                        project_id=c_pid or project.id,
+                        call_session_id=cid,
+                        duration_seconds=int(dur or 0),
+                        started_at=started_at or created_at,
+                    )
+                )
         db.query(CallSession).filter(CallSession.id.in_(call_ids)).delete(synchronize_session=False)
     if lead_ids:
         db.query(Lead).filter(Lead.id.in_(lead_ids)).delete(synchronize_session=False)

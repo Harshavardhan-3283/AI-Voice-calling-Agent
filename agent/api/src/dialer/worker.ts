@@ -262,7 +262,7 @@ export async function processDialJob(job: Job<DialJobData>, overrideNow?: Date):
 
   const { leadId, tenantId, attempt = 1, instantCallId } = job.data;
   if (instantCallId) {
-    const { resumeScheduledInstantCall } = await import("../services/instantCallService");
+    const { resumeScheduledInstantCall } = await import("../services/instantCallService.js");
     await resumeScheduledInstantCall(instantCallId, tenantId);
     return;
   }

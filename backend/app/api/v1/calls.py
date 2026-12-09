@@ -113,8 +113,22 @@ def _owned_call(db: Session, call_id: str, org_id: str, current_user: Optional[U
         project_id = call.project_id or (call.lead.project_id if call.lead else None)
         if allowed is not None and (not project_id or project_id not in allowed):
             raise HTTPException(status_code=403, detail="You do not have access to this project.")
-        needed = "number-calls" if (call.call_source or "") == "NUMBER_CALL" else "instant-call"
-        if not page_allowed_for_project(db, current_user, needed, project_id):
+        is_number = (call.call_source or "").upper() == "NUMBER_CALL"
+        allowed_pages = (
+            ("number-calls", "dashboard", "overall-dashboard", "analytics", "appointments", "appointments-number")
+            if is_number
+            else (
+                "instant-call",
+                "instant-call-auto",
+                "instant-call-manual",
+                "dashboard",
+                "overall-dashboard",
+                "analytics",
+                "appointments",
+                "appointments-instant",
+            )
+        )
+        if not any(page_allowed_for_project(db, current_user, page, project_id) for page in allowed_pages):
             raise HTTPException(status_code=403, detail="You do not have access to these calls.")
     return call
 
@@ -343,36 +357,6 @@ def get_call_details(
                 "call_code": call.call_code,
             },
         )
-    elif is_answered:
-        msg_lines = [
-            f"నమస్కారం {cust_name} గారు! 🙏",
-            "Agent తరపున మా Telugu AI Voice Assistant తో మాట్లాడినందుకు ధన్యవాదాలు.",
-        ]
-        if apt_str:
-            msg_lines.append(f"📅 మీ అపాయింట్‌మెంట్ ఖరారైంది: {apt_str}")
-        if req_text and req_text != "General Consultation":
-            msg_lines.append(f"📌 రిక్వైర్మెంట్: {req_text}")
-        msg_lines.append("📄 బ్రోచర్ లింక్ & అపాయింట్‌మెంట్ వివరాలు షేర్ చేయబడ్డాయి: https://devdoes.com/brochure.pdf")
-
-        detail.whatsapp_dispatch = WhatsAppDispatchDetails(
-            sent=True,
-            status="DELIVERED",
-            to_phone=cust_phone,
-            recipient_name=cust_name,
-            message_text="\n".join(msg_lines),
-            sent_at=call.ended_at or call.started_at,
-            delivered_at=call.ended_at or call.started_at,
-            channel="WhatsApp Cloud API",
-            requirement=req_text,
-            appointment_time=apt_str,
-            fields={
-                "customer_name": cust_name,
-                "phone": cust_phone,
-                "requirement": req_text,
-                "appointment": apt_str,
-                "call_code": call.call_code,
-            },
-        )
     else:
         detail.whatsapp_dispatch = WhatsAppDispatchDetails(
             sent=False,
@@ -382,8 +366,12 @@ def get_call_details(
             message_text=None,
             channel="WhatsApp Cloud API",
             requirement=req_text,
-            appointment_time=None,
-            error_detail="Call was not answered or busy. WhatsApp follow-up was not triggered.",
+            appointment_time=apt_str,
+            error_detail=(
+                "No WhatsApp follow-up message was dispatched for this call."
+                if is_answered
+                else "Call was not answered or busy. WhatsApp follow-up was not triggered."
+            ),
             fields={
                 "customer_name": cust_name,
                 "phone": cust_phone,
@@ -452,7 +440,9 @@ def get_secure_recording_url(
             filename = f"{call.call_code or call.id}.wav"
             resp_headers["Content-Disposition"] = f'attachment; filename="{filename}"'
         return Response(content=content, status_code=result.status_code, headers=resp_headers)
-    if not call.recording:
+    from app.api.v1.storage import resolve_recording_target
+
+    if not call.recording or not resolve_recording_target(call.recording.storage_key):
         raise HTTPException(status_code=404, detail="No recording found for this call")
 
     expires = datetime.now(timezone.utc) + timedelta(minutes=60)

@@ -59,6 +59,12 @@ class SarvamSTTProvider(STTProvider):
         stt_lang = env_lang if env_lang else (language if language is not None else "te-IN")
         stt_mode = os.environ.get("STT_MODE", "codemix")
         engine = os.environ.get("STT_ENGINE", "realtime").strip().lower() or "realtime"
+        # sarvam.STTRealtime (saaras:v3-realtime) expects "auto" for language detection,
+        # whereas sarvam.STT (saaras:v4) expects "unknown".
+        if engine == "v4" and stt_lang == "auto":
+            stt_lang = "unknown"
+        elif engine != "v4" and stt_lang == "unknown":
+            stt_lang = "auto"
         # "vad": Sarvam ends the utterance after its own silence timer (STT_VAD_MIN_SILENCE_MS). "manual": our
         # Silero VAD ends it; the agent's flush_stt() then sends speech_end and the final transcript comes back
         # at once instead of after Sarvam's timer.
