@@ -83,6 +83,19 @@ class StreamProtocol:
 
 
 VOBIZ_FRAME_PCM_BYTES = 320  # 20 ms at 8 kHz PCM16 = 160 mu-law bytes (docs: 20-60 ms chunks recommended)
+# Agent audio goes out in 60 ms playAudio chunks by default (STREAM_CHUNK_MS, 20-60): a third of the messages
+# of 20 ms frames, so tunnel and network jitter starves the carrier's playback less often.
+DEFAULT_VOBIZ_CHUNK_MS = 60
+
+
+def vobiz_chunk_bytes() -> int:
+    """PCM16 bytes per outgoing playAudio chunk: STREAM_CHUNK_MS rounded to 20 ms and kept within 20-60 ms."""
+    try:
+        ms = int(os.environ.get("STREAM_CHUNK_MS") or DEFAULT_VOBIZ_CHUNK_MS)
+    except ValueError:
+        ms = DEFAULT_VOBIZ_CHUNK_MS
+    frames = max(1, min(3, round(ms / 20)))
+    return frames * VOBIZ_FRAME_PCM_BYTES
 VOBIZ_CONTENT_TYPE = "audio/x-mulaw"
 VOBIZ_SAMPLE_RATE = 8000
 _UUID_HEX = re.compile(r"^[0-9a-fA-F]{32}$")
@@ -187,10 +200,10 @@ class NonceCache:
 
 class VobizProtocol(StreamProtocol):
     """Vobiz bidirectional <Stream> (docs/telephony/vobiz-stream.md). Inbound mu-law/8000 requested in the
-    <Stream contentType>; agent audio is sent as playAudio mu-law/8000 in 20 ms chunks."""
+    <Stream contentType>; agent audio is sent as playAudio mu-law/8000 in 60 ms chunks (STREAM_CHUNK_MS)."""
 
     name = "vobiz"
-    chunk_bytes = VOBIZ_FRAME_PCM_BYTES
+    chunk_bytes = VOBIZ_FRAME_PCM_BYTES  # replaced per call by vobiz_chunk_bytes() in __init__
     min_chunk_bytes = VOBIZ_FRAME_PCM_BYTES
     chunk_multiple = VOBIZ_FRAME_PCM_BYTES
     mark_timeout_after_playback = True
@@ -198,6 +211,7 @@ class VobizProtocol(StreamProtocol):
     def __init__(self, query: Optional[Mapping[str, str]] = None, auth_token: Optional[str] = None) -> None:
         self._query = {str(k): str(v) for k, v in (query or {}).items()}
         self._auth_token = auth_token
+        self.chunk_bytes = vobiz_chunk_bytes()
         self._encoding = VOBIZ_CONTENT_TYPE
         self._sample_rate = VOBIZ_SAMPLE_RATE
         self._warned_format = False

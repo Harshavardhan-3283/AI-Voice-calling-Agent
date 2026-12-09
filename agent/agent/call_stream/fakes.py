@@ -151,6 +151,8 @@ class ScriptedFakeLLMStream(llm.LLMStream):
 
         last = items[-1] if items else None
         instruction = last.text_content or "" if getattr(last, "role", None) == "system" and len(items) > 1 else ""
+        if instruction.startswith("ALREADY KNOWN FROM THE CALLER"):
+            instruction = ""  # llm_node's note of what the caller said, not a generate_reply instruction
         if instruction:
             # generate_reply(instructions=...): greeting, silence check, goodbye. The real LLM writes these;
             # the fake says the quoted greeting content (plus the notice when asked) or a fixed fake reply.

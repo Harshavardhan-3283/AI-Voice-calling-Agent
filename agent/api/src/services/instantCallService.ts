@@ -118,7 +118,22 @@ export async function placeInstantCall(
 
   if (input.concept && input.concept.trim()) {
     const comp = input.company_name?.trim() || agent.company_name;
-    const proj = input.project_name?.trim() || agent.project_name;
+    const isGenericOrCity = (name?: string | null) => {
+      if (!name) return true;
+      const clean = name.trim().toLowerCase();
+      return (
+        clean === "enquiry" ||
+        clean === "hyderabad" ||
+        clean === "bengaluru" ||
+        clean === "bangalore" ||
+        clean === "mumbai" ||
+        clean === "delhi" ||
+        clean === "visakhapatnam" ||
+        clean === "vizag" ||
+        clean === "vijayawada"
+      );
+    };
+    const proj = (!isGenericOrCity(input.project_name) ? input.project_name!.trim() : null) || agent.project_name || "ఫ్యామిలీ హెల్త్ చెకప్";
     const dynamicPrompt = buildDynamicBusinessSystemPrompt({
       companyName: comp,
       projectName: proj,
@@ -154,6 +169,7 @@ export async function placeInstantCall(
 
     // Duplicate check: the same phone within DUPLICATE_WINDOW_SECONDS returns the existing call
     // (off with ENFORCE_DUPLICATE_CHECKS=false, for the owner's repeated test calls)
+    // Commented out per user request to allow repeated test calls to the same number:
     // if (config.enforceDuplicateChecks) {
     //   const dup = await client.query<{ id: string; status: string }>(
     //     `SELECT c.id, c.status FROM calls c JOIN leads l ON l.id = c.lead_id

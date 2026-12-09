@@ -24,3 +24,22 @@ def test_latest_answer_wins_and_unrelated_text_gives_no_note():
     assert known_facts_note(["Hello", "Yes speaking", "ok"]) is None
     note = known_facts_note(["70 lakhs అండి"])
     assert note is not None and "Do not ask for these again" in note and '"70 lakhs అండి"' in note
+
+
+def test_call_3b76e1ed_answers_are_all_known():
+    """Call 3b76e1ed asked budget, timing, city and the visit again after the caller had answered them."""
+    caller = [
+        "ఆ అవును చెప్పండి.",
+        "నేను 2 BHK చూస్తున్నానండి.",
+        "అది కూటి లోపు ఉంటుందండి",  # the STT's spelling of కోటి
+        "ఇప్పుడు immediate-గా ఉంటే immediate-గా purchase చేస్తానండి.",
+        "నేను Vijayawada-లో ఉంటానండి.",
+        "నేను ఒకసారి అంటే మొత్తం చూసి decide చేసుకుంటాను దాన్ని బట్టి నేను వస్తా.",
+    ]
+    facts = known_facts(caller)
+    assert facts["budget"] == "అది కూటి లోపు ఉంటుందండి"
+    assert "immediate" in facts["when they plan to buy"]
+    assert "Vijayawada" in facts["where they live"]
+    assert "decide" in facts["site visit"]
+    # "it will be under one crore" is a budget, not where they live
+    assert "where they live" not in known_facts(["అది కోటి లోపు ఉంటుందండి"])

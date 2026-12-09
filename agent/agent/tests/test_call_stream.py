@@ -186,8 +186,8 @@ async def test_r4_and_r8_stream_session_parity(monkeypatch):
     assert turn_handling is not None
     # LiveKit's default cloud turn detector has no Telugu support and would hold every turn for max_delay
     assert turn_handling["turn_detection"] == "vad"
-    assert turn_handling["endpointing"]["min_delay"] == 0.7
-    assert turn_handling["endpointing"]["max_delay"] == 1.5
+    assert turn_handling["endpointing"]["min_delay"] == 0.3
+    assert turn_handling["endpointing"]["max_delay"] == 1.2
     assert turn_handling["interruption"]["min_words"] == 0  # pauses on the caller's voice, no transcript wait
     assert turn_handling["interruption"]["min_duration"] == 0.4
     assert session.safety_manager is not None
@@ -521,7 +521,7 @@ async def test_9_14_dnc_caller_apology_and_close():
 
     sizes = _sent_media_sizes(ws)
     assert sizes, "apology audio was sent"
-    assert all(n == 320 for n in sizes)  # 20 ms Vobiz frames
+    assert all(n % 320 == 0 and n <= 960 for n in sizes)  # whole 20 ms frames, at most 60 ms per chunk
     assert session.agent_session is None  # no greeting
     assert session.reject_reason == "dnc"
     assert session._finalized is True

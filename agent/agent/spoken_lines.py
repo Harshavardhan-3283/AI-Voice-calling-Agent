@@ -7,7 +7,8 @@ own words. This module holds those instructions and the checks that read what th
 
 
 GOODBYE_INSTRUCTION = (
-    "The call is ending now. Say a short, warm goodbye in the language of this call, in one sentence. "
+    "The call is ending now. Say a short, respectful goodbye in the language of this call, in one sentence "
+    "(e.g., 'ధన్యవాదాలు అండి, నమస్తే' in Telugu). Never say 'Have a great day!' or add English cheeriness. "
     "Do not ask anything."
 )
 SILENCE_CHECK_INSTRUCTION = (
@@ -43,8 +44,8 @@ def rejection_prompt(reason: str, language: str) -> str:
 
 # Words that show the agent already said goodbye (then no closing goodbye is asked for)
 FAREWELL_WORDS: tuple[str, ...] = (
-    "ధన్యవాదాలు", "మంచి రోజు", "థాంక్యూ", "బై", "ఉంటానండి", "నమస్కారం",
-    "thank you", "thanks", "bye", "good day",
+    "ధన్యవాదాలు", "మంచి రోజు", "థాంక్యూ", "బై", "ఉంటానండి", "నమస్కారం", "కలుద్దాం", "నమస్తే", "జాగ్రత్త", "శుభదినం",
+    "thank you", "thanks", "bye", "good day", "take care",
     "धन्यवाद", "शुक्रिया", "ಧನ್ಯವಾದ", "நன்றி", "നന്ദി", "ধন্যবাদ", "આભાર", "ਧੰਨਵਾਦ", "ଧନ୍ୟବାଦ",
 )
 
@@ -80,14 +81,15 @@ def greeting_instruction(opener: str, asks_for_lead: bool, recorded: bool, langu
     lang = language_name(language)
     if asks_for_lead:
         return (
-            f"The call has just been answered. Open the call now: in one short sentence, in natural spoken {lang} "
-            f"(in its own script), greet the caller and ask whether you are speaking with the person named here: "
-            f"\"{opener}\". Say nothing else, then wait for their answer."
+            f"The call has just been answered. Open the call now: in one short, relaxed sentence (under 10 words), in "
+            f"natural spoken {lang} (in its own script), greet the caller and ask whether you are speaking with the "
+            f"person named here: \"{opener}\". Say nothing else, then wait for their answer."
         )
     notice = " Also say that this call is recorded for quality." if recorded else ""
     return (
         f"The call has just been answered. Open the call now, in natural spoken {lang} (in its own script), in your "
-        f"own words, in at most two short sentences, with this content: \"{opener}\".{notice}"
+        f"own words, like a person calling, not an announcement: at most two short sentences, under 20 words in all, "
+        f"with this content: \"{opener}\".{notice}"
     )
 
 
@@ -97,7 +99,8 @@ def opening_note(intro: str, recorded: bool) -> str:
     notice = " Then say that this call is recorded for quality." if recorded else ""
     return (
         "\n\nCALL OPENING (this call): you opened by asking whether you are speaking with the lead. When the caller "
-        f"confirms, introduce yourself in the caller's language, with this content: \"{intro}\"{notice} If they say it is a "
+        f"confirms, introduce yourself in the caller's language in two short spoken sentences, with this content: "
+        f"\"{intro}\"{notice} If they say it is a "
         "wrong number, apologise briefly and end the call. If they ask who is calling, introduce yourself and ask "
         "again for the lead."
     )

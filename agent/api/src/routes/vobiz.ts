@@ -3,6 +3,7 @@ import { query } from "../db/index";
 import { config } from "../config";
 import { recordCreditFailure, recordPermanentFailure } from "../dialer/dispatch";
 import { findInboundNumber } from "../services/phoneNumberService";
+import { getCallContext } from "../services/callService";
 import {
   isEarlierNonTerminalStatus,
   isTerminalStatus,
@@ -206,6 +207,13 @@ router.post("/status", async (req: Request, res: Response, next: NextFunction) =
     }
 
     let mapped = event === "Ring" ? "ringing" : VOBIZ_STATUS_MAP[rawStatus];
+
+    // Pre-warm call context as soon as phone starts ringing so pickup has 0ms context delay
+    if (call && !isTerminalStatus(call.status) && (event.toLowerCase() === "ring" || rawStatus === "ringing" || mapped === "ringing")) {
+      prewarmStreamContext(call.id, callUuid).catch((err) =>
+        console.warn(`[Vobiz Webhook] pre-warm on Ring failed: ${err.message || err}`)
+      );
+    }
     if (mapped === "completed" && !body.AnswerTime && UNANSWERED_CAUSES[String(body.HangupCause || "")]) {
       mapped = UNANSWERED_CAUSES[String(body.HangupCause)];
     }
@@ -262,6 +270,28 @@ export async function hangupAfterAgentEnd(
     await provider.hangup(providerCallId);
   } catch (err: any) {
     console.warn(`[Vobiz] hangup after agent end skipped for call ${callId}: ${err?.name || "error"}`);
+  }
+}
+
+async function prewarmStreamContext(callId: string, callUuid: string): Promise<void> {
+  const context = await getCallContext(callId);
+  if (!context) return;
+  const streamPort = process.env.STREAM_SERVER_PORT || "8765";
+  const res = await fetch(`http://127.0.0.1:${streamPort}/internal/prewarm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      call_sid: callUuid,
+      call_id: callId,
+      action: "accept",
+      direction: "outbound",
+      is_dnc: false,
+      context,
+    }),
+    signal: AbortSignal.timeout(1500),
+  });
+  if (res.ok) {
+    console.log(`[Vobiz Webhook] pre-warmed context for call ${callId} (${callUuid}) on Ring`);
   }
 }
 

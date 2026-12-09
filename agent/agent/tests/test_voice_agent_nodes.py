@@ -106,6 +106,53 @@ async def test_tts_node_uncached_utterance(agent_setup):
 
 
 @pytest.mark.asyncio
+async def test_tts_node_reply_opening_with_comma_phrase_is_pushed_whole_without_flush(agent_setup):
+    """Call 5321fdef: a reply opening "సరే అండి," was flushed after that phrase and Sarvam dropped the rest,
+    so the caller heard 1 s of a 6 s reply. Every word must reach the voice engine, with no flush."""
+    agent, _ = agent_setup
+
+    async def reply():
+        yield "సరే అండి,"
+        yield " కోటి లోపు బడ్జెట్. మీరు ఎప్పటిలోపు కొనాలని అనుకుంటున్నారు?"
+
+    mock_activity = MagicMock()
+    mock_activity._resolve_expressive_options.return_value = None
+    mock_activity.session.conn_options.tts_conn_options = MagicMock()
+
+    class MockStream:
+        def __init__(self):
+            self.push_text = MagicMock()
+            self.flush = MagicMock()
+            self.end_input = MagicMock()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc_val, exc_tb):
+            return None
+
+        def __aiter__(self):
+            async def _gen():
+                await asyncio.sleep(0.01)
+                frame = rtc.AudioFrame(data=b"\x00" * 640, sample_rate=16000, num_channels=1, samples_per_channel=320)
+                yield MagicMock(frame=frame)
+
+            return _gen()
+
+    mock_stream = MockStream()
+    mock_activity.tts.stream.return_value = mock_stream
+
+    with patch.object(agent, "_get_activity_or_raise", return_value=mock_activity):
+        async for _ in agent.tts_node(reply(), MagicMock()):
+            pass
+
+    pushed = "".join(call.args[0] for call in mock_stream.push_text.call_args_list)
+    assert "సరే అండి" in pushed and "ఎప్పటిలోపు కొనాలని అనుకుంటున్నారు" in pushed
+    mock_stream.flush.assert_not_called()
+    mock_stream.end_input.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_after_cached_acknowledgement_playout_4_word_caller_sentence_must_be_answered(agent_setup):
     """Verifies that after an agent reply starting with a cached acknowledgement finishes playing,
     the agent returns to listening and a subsequent 4-word caller sentence is answered (never ignored).
@@ -685,3 +732,15 @@ async def test_llm_node_says_nothing_fixed_when_all_fail(agent_setup):
         assert chunks == []  # no fixed apology line: every word comes from the LLM
 
 
+
+
+@pytest.mark.asyncio
+async def test_filter_passes_the_opening_phrase_through_before_the_sentence_ends():
+    from agent.main import filter_tts_chunks
+
+    async def rest():
+        yield "మా దగ్గర టూ బీహెచ్కే ఫ్లాట్లు ఉన్నాయి. "
+
+    out = [c async for c in filter_tts_chunks("ఓ, మంచిదండి, ", rest())]
+    assert out[0].strip() == "ఓ, మంచిదండి,"
+    assert "ఫ్లాట్లు ఉన్నాయి." in "".join(out[1:])

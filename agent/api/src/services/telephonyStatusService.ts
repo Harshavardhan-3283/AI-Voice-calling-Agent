@@ -482,10 +482,19 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
           "SELECT speaker, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY seq ASC",
           [call.id]
         );
-        const transcript = turnsRes.rows.map((t) => ({
-          role: t.speaker === "agent" ? "agent" : "user",
-          text: t.text,
-        }));
+        const transcript: Array<{ role: string; text: string }> = [];
+        for (const t of turnsRes.rows) {
+          const role = t.speaker === "agent" ? "agent" : "user";
+          const trimmed = (t.text || "").trim();
+          if (!trimmed) continue;
+          if (
+            transcript.length === 0 ||
+            transcript[transcript.length - 1].role !== role ||
+            transcript[transcript.length - 1].text !== trimmed
+          ) {
+            transcript.push({ role, text: trimmed });
+          }
+        }
 
         const bookingEvt = await query<{ payload_json: any }>(
           "SELECT payload_json FROM call_events WHERE call_id = $1 AND type = 'appointment_booked' LIMIT 1",

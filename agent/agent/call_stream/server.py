@@ -118,6 +118,7 @@ class CallStreamServer:
         self.app.router.add_post("/vobiz/stream-status", self.handle_vobiz_stream_status)
         self._vobiz_nonces = NonceCache()
         self.app.router.add_get("/healthz", self.handle_healthz)
+        self.app.router.add_post("/internal/prewarm", self.handle_internal_prewarm)
         if self.fake_providers:
             self.app.router.add_post("/_fake/stt-script", self.handle_fake_stt_script)
         self._warm_task: Optional[asyncio.Task[bool]] = None
@@ -385,6 +386,25 @@ class CallStreamServer:
             }
         )
 
+    async def handle_internal_prewarm(self, request: web.Request) -> web.Response:
+        """Pre-warms call context from Vobiz Ring webhook so handle_start is instant."""
+        try:
+            data = await request.json()
+            call_sid = data.get("call_sid") or data.get("CallUUID") or data.get("call_id")
+            if call_sid and data.get("context"):
+                try:
+                    from agent.call_stream.session import prewarm_call_context
+                except ImportError:
+                    from call_stream.session import prewarm_call_context
+                prewarm_call_context(str(call_sid), data)
+                if data.get("call_id"):
+                    prewarm_call_context(str(data["call_id"]), data)
+                logger.info("[CallStreamServer] Pre-warmed call context for %s", call_sid)
+                return web.json_response({"status": "ok", "prewarmed": True})
+        except Exception as e:
+            logger.warning("[CallStreamServer] handle_internal_prewarm error: %s", e)
+        return web.json_response({"status": "ignored"}, status=200)
+
     async def handle_fake_stt_script(self, request: web.Request) -> web.Response:
         """Fake mode only: sets the transcripts the fake STT returns for the next caller utterances."""
         body = await request.json()
@@ -455,7 +475,14 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    logging.basicConfig(level=logging.INFO)
+    import sys
+
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    if not any(isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler) for h in root.handlers):
+        sh = logging.StreamHandler(sys.stdout)
+        sh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        root.addHandler(sh)
     asyncio.run(
         run_server(
             fake_providers=True if args.fake_providers else None,

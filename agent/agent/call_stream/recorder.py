@@ -26,8 +26,8 @@ BYTES_PER_SECOND = SAMPLE_RATE * 2
 CUSTOMER = "customer"
 AGENT = "agent"
 # Frames that arrive up to this much behind their wall-clock position are written as they are
-# (normal network jitter); beyond it the channel is padded with silence.
-PAD_THRESHOLD_MS = 40
+# (normal network jitter over tunnels/Wi-Fi); beyond it the channel is padded with silence.
+PAD_THRESHOLD_MS = 250
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -82,6 +82,18 @@ class CallRecorder:
         if self.failed or self.closed or not pcm:
             return
         try:
+            # Strip WAV / RIFF header if present
+            if pcm.startswith(b"RIFF") and len(pcm) >= 44:
+                data_idx = pcm[:100].find(b"data")
+                if data_idx != -1 and len(pcm) >= data_idx + 8:
+                    pcm = pcm[data_idx + 8 :]
+                else:
+                    pcm = pcm[44:]
+            if len(pcm) % 2 != 0:
+                pcm = pcm[: len(pcm) - 1]
+            if not pcm:
+                return
+
             expected = int(round((self._clock() - self._t0) * BYTES_PER_SECOND)) & ~1
             behind = expected - self._written[channel]
             f = self._files[channel]
@@ -129,12 +141,30 @@ class CallRecorder:
             self._remove_temps()
             return None
         try:
+            total_bytes = int(round((self._clock() - self._t0) * BYTES_PER_SECOND)) & ~1
+            total_samples = total_bytes // 2
+
             customer = np.fromfile(self._paths[CUSTOMER], dtype="<i2")
             agent = np.fromfile(self._paths[AGENT], dtype="<i2")
-            frames = max(len(customer), len(agent))
+
+            frames = max(len(customer), len(agent), total_samples)
+            if len(customer) < frames:
+                customer = np.pad(customer, (0, frames - len(customer)), mode="constant", constant_values=0)
+            elif len(customer) > frames:
+                customer = customer[:frames]
+
+            if len(agent) < frames:
+                agent = np.pad(agent, (0, frames - len(agent)), mode="constant", constant_values=0)
+            elif len(agent) > frames:
+                agent = agent[:frames]
+
+            # Clip int16 to prevent overflow and digital crackle
+            customer = np.clip(customer, -32768, 32767).astype("<i2")
+            agent = np.clip(agent, -32768, 32767).astype("<i2")
+
             stereo = np.zeros(frames * 2, dtype="<i2")
-            stereo[0 : len(customer) * 2 : 2] = customer
-            stereo[1 : len(agent) * 2 : 2] = agent
+            stereo[0 : frames * 2 : 2] = customer
+            stereo[1 : frames * 2 : 2] = agent
 
             wav_path = self.directory / f"{self.name}.wav"
             with wave.open(str(wav_path), "wb") as w:

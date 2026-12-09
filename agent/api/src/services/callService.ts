@@ -518,7 +518,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       l.crm_project_id,
       CASE WHEN cb.id IS NOT NULL THEN 'callback' ELSE COALESCE(l.source, 'website') END AS lead_source,
       COALESCE(a.name, 'మాయ') AS agent_name,
-      CASE WHEN a.voice IN ('bulbul-v3', 'bulbul:v3', 'bulbul', 'bulbul:v4', 'bulbul:v4-flash') THEN 'roopa' ELSE COALESCE(a.voice, 'roopa') END AS voice,
+      CASE WHEN a.voice IN ('bulbul-v3', 'bulbul:v3', 'bulbul', 'bulbul:v4', 'bulbul:v4-flash') THEN 'kavitha_te_conversation' ELSE COALESCE(a.voice, 'kavitha_te_conversation') END AS voice,
       COALESCE(c.language_mode, l.preferred_language, a.language_mode, 'te-IN') AS language_mode,
       a.system_prompt,
       a.greeting_templates,
@@ -603,7 +603,10 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       system_prompt: systemPrompt,
       project_facts: facts,
       greeting_templates: greetingTemplates,
-      visit_hours: { start: "10:00", end: "18:00" },
+      visit_hours: {
+        start: process.env.SITE_VISIT_START_HOUR || "06:00",
+        end: process.env.SITE_VISIT_END_HOUR || "21:00",
+      },
       channel: row.provider_call_id?.startsWith("browser_test_") ? "browser" : "telephony",
     };
   }
@@ -705,12 +708,15 @@ export async function getCallContext(callId: string): Promise<CallContext | null
         project: row.agent_project_name || "వెన్నెల హైట్స్",
         company_name: row.agent_company_name || "ఆరుణ్య డెవలపర్స్",
         agent_name: row.agent_name || "మాయ",
-        voice: row.voice || "roopa",
+        voice: row.voice || "kavitha_te_conversation",
         language_mode: row.language_mode || "te-IN",
         system_prompt: row.system_prompt || REAL_ESTATE_SYSTEM_PROMPT,
         project_facts: facts,
         greeting_templates: row.greeting_templates || DEFAULT_GREETING_TEMPLATES,
-        visit_hours: { start: "10:00", end: "18:00" },
+        visit_hours: {
+        start: process.env.SITE_VISIT_START_HOUR || "06:00",
+        end: process.env.SITE_VISIT_END_HOUR || "21:00",
+      },
         channel: row.provider_call_id?.startsWith("browser_test_") ? "browser" : "telephony",
       };
     }
@@ -754,12 +760,15 @@ export async function getCallContext(callId: string): Promise<CallContext | null
     project: projectNameTe,
     company_name: companyNameTe,
     agent_name: agentName,
-    voice: row.voice || "roopa",
+    voice: row.voice || "kavitha_te_conversation",
     language_mode: row.language_mode || "te-IN",
     system_prompt: systemPrompt,
     project_facts: factsTe,
     greeting_templates: greetingTemplates,
-    visit_hours: { start: "10:00", end: "18:00" },
+    visit_hours: {
+      start: process.env.SITE_VISIT_START_HOUR || "06:00",
+      end: process.env.SITE_VISIT_END_HOUR || "21:00",
+    },
     channel: row.provider_call_id?.startsWith("browser_test_") ? "browser" : "telephony",
     profile_version_id: version.id,
     profile_project_id: selectedProject.id,

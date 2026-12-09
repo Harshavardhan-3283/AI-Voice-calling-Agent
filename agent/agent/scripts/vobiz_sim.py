@@ -4,7 +4,7 @@
 Speaks Vobiz's protocol to the stream server (docs/telephony/vobiz-stream.md): start with the per-call token in
 the URL query and extra_headers, 20 ms mu-law media, playedStream answers to checkpoints (over the HTTP
 status route by default), and a WebSocket close at the end (Vobiz sends no stop event). Checks the
-frames the server sends (playAudio: 160 mu-law bytes, audio/x-mulaw, 8000, streamId) and the clearAudio
+frames the server sends (playAudio: 160-480 mu-law bytes = 20-60 ms, audio/x-mulaw, 8000, streamId) and the clearAudio
 on barge-in. Uses the same client as scripts/fake_vobiz.py.
 
   agent/.venv/bin/python scripts/vobiz_sim.py --barge-in
@@ -86,7 +86,7 @@ def summary(r: VobizStreamResult, args: argparse.Namespace) -> bool:
     print("=" * 60)
     print("VOBIZ STREAM SIMULATOR")
     print(f"Greeting received:        {'YES' if r.greeting_bytes > 0 else 'NO'} ({r.greeting_bytes} PCM bytes)")
-    print(f"Agent frames:             {r.agent_chunks} playAudio, sizes {'all 160 mu-law bytes (20 ms)' if frames_ok else r.chunk_size_errors[:3]}")
+    print(f"Agent frames:             {r.agent_chunks} playAudio, sizes {'all whole 20 ms frames, 20-60 ms per chunk' if frames_ok else r.chunk_size_errors[:3]}")
     print(f"Protocol errors:          {r.protocol_errors[:3] or 'none'}")
     print(f"Checkpoints received:     {r.checkpoints}")
     print(f"playedStream sent:        WebSocket {r.played_ws}, HTTP {r.played_http} (HTTP status {sorted(set(map(str, r.played_http_status)))}, matched {r.played_http_matched})")

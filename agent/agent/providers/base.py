@@ -35,8 +35,12 @@ class TTSProvider(ABC):
     def create_tts(
         self,
         voice: Optional[str] = None,
-        sample_rate: int = 16000,
+        sample_rate: Optional[int] = None,
         pace: Optional[float] = None,
+        temperature: Optional[float] = None,
+        language: Optional[str] = None,
+        output_audio_codec: Optional[str] = None,
+        enable_preprocessing: Optional[bool] = None,
     ) -> tts.TTS:
         """Create a streaming TTS instance with specified voice, sample rate, and pace."""
         pass

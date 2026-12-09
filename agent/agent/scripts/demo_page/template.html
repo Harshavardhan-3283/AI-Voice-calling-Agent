@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Agent Sample Calls</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hind:wght@400;500;600&family=Hind+Guntur:wght@400;500;600&family=Rozha+One&display=swap">
+<style>
+/* Layout: a listening room. Header and language switch, a grid of business cards, then one large player with a read-along transcript. */
+:root {
+  --bg: #f4f6f5;
+  --surface: #ffffff;
+  --ink: #15211d;
+  --muted: #56645f;
+  --line: #d9e0dd;
+  --agent: #0e6b5c;
+  --agent-soft: #e2f1ed;
+  --caller: #9a6200;
+  --caller-soft: #fbf0d9;
+  --focus: #1f5fd1;
+  --font-display: "Rozha One", "Hind", Georgia, serif;
+  --font-body: "Hind", "Hind Guntur", "Noto Sans", system-ui, sans-serif;
+  --font-te: "Hind Guntur", "Noto Sans Telugu", "Hind", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1513; --surface: #17201d; --ink: #e6eeea; --muted: #9fb0aa; --line: #2a3632;
+    --agent: #55c7ad; --agent-soft: #173029; --caller: #f0bd52; --caller-soft: #33290f; --focus: #8cb3ff;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1513; --surface: #17201d; --ink: #e6eeea; --muted: #9fb0aa; --line: #2a3632;
+  --agent: #55c7ad; --agent-soft: #173029; --caller: #f0bd52; --caller-soft: #33290f; --focus: #8cb3ff;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 18px; line-height: 1.55;
+  padding: 28px 16px 56px;
+}
+.wrap { max-width: 1040px; margin: 0 auto; display: grid; gap: 28px; }
+header { display: grid; gap: 8px; }
+h1 { font-family: var(--font-display); font-weight: 400; font-size: clamp(2rem, 5vw, 2.9rem); line-height: 1.1; margin: 0; text-wrap: balance; }
+.lede { margin: 0; max-width: 62ch; color: var(--muted); font-size: 1.05rem; }
+.honest { margin: 0; max-width: 62ch; font-size: 0.92rem; color: var(--muted); }
+.honest strong { color: var(--ink); font-weight: 600; }
+
+.langs { display: flex; flex-wrap: wrap; gap: 10px; }
+.lang {
+  font: inherit; font-size: 1.1rem; font-weight: 600; padding: 10px 20px; min-height: 48px; border-radius: 999px;
+  border: 2px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer;
+}
+.lang[aria-pressed="true"] { border-color: var(--agent); background: var(--agent-soft); color: var(--agent); }
+.lang .en { font-weight: 400; color: var(--muted); font-size: 0.85rem; margin-left: 6px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+.card {
+  font: inherit; text-align: left; display: grid; gap: 6px; padding: 18px 18px 16px; border-radius: 14px;
+  border: 2px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; min-width: 0;
+}
+.card:hover { border-color: var(--muted); }
+.card[aria-current="true"] { border-color: var(--agent); }
+.card .kind { font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.card .name { font-size: 1.2rem; font-weight: 600; line-height: 1.3; }
+.card .meta { font-size: 0.92rem; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.card .meta .play { color: var(--agent); font-weight: 600; }
+
+.player { background: var(--surface); border: 2px solid var(--line); border-radius: 18px; padding: 22px; display: grid; gap: 18px; min-width: 0; }
+.player h2 { margin: 0; font-size: 1.45rem; line-height: 1.25; text-wrap: balance; }
+.player .sub { margin: 4px 0 0; color: var(--muted); font-size: 0.95rem; }
+.controls { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.big {
+  font: inherit; font-size: 1.15rem; font-weight: 600; min-height: 56px; padding: 0 28px; border-radius: 999px; border: 0;
+  background: var(--agent); color: var(--surface); cursor: pointer; display: inline-flex; align-items: center; gap: 10px;
+}
+.big svg { width: 20px; height: 20px; fill: currentColor; }
+.time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 1rem; }
+.bar { flex: 1 1 220px; height: 10px; border-radius: 999px; background: var(--line); position: relative; cursor: pointer; min-width: 160px; }
+.bar i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--agent); width: 0%; }
+.toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 0.95rem; color: var(--muted); cursor: pointer; }
+.toggle input { width: 20px; height: 20px; accent-color: var(--agent); }
+.legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 0.92rem; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.legend .a::before { background: var(--agent); } .legend .c::before { background: var(--caller); }
+
+.script { display: grid; gap: 10px; max-height: 560px; overflow-y: auto; padding-right: 4px; }
+.line { display: grid; gap: 2px; padding: 10px 14px; border-radius: 12px; max-width: 86%; cursor: pointer; border: 2px solid transparent; }
+.line.agent { background: var(--agent-soft); justify-self: start; }
+.line.customer { background: var(--caller-soft); justify-self: end; }
+.line.now { border-color: var(--agent); }
+.line.customer.now { border-color: var(--caller); }
+.line .who { font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; }
+.line .text { font-size: 1.12rem; }
+.line[lang="te"] .text { font-family: var(--font-te); }
+.line .gloss { font-size: 0.9rem; color: var(--muted); }
+.script.no-gloss .gloss { display: none; }
+.chip { font-size: 0.72rem; letter-spacing: 0.04em; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; text-transform: none; }
+.chip.cut { color: var(--agent); } .chip.in { color: var(--caller); }
+.foot { font-size: 0.88rem; color: var(--muted); max-width: 70ch; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+@media (max-width: 520px) { .line { max-width: 100%; } .player { padding: 16px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Hear the voice agent</h1>
+    <p class="lede">Sample calls in your language. Choose a language, pick a business, and press play. The words light up as they are spoken.</p>
+    <p class="honest"><strong>How these were made:</strong> the agent's side is our live system, with the same voice, wording rules and booking steps as a real call. The customer is played by a simulated caller so every call can be shown in full, including the moment the customer cuts in and the agent stops to listen.</p>
+  </header>
+
+  <div class="langs" id="langs" role="group" aria-label="Language"></div>
+  <div class="cards" id="cards"></div>
+
+  <section class="player" id="player" aria-live="polite">
+    <div>
+      <h2 id="p-title"></h2>
+      <p class="sub" id="p-sub"></p>
+    </div>
+    <div class="controls">
+      <button class="big" id="play" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-icon" d="M7 4l13 8-13 8z"/></svg><span id="play-label">Play call</span></button>
+      <div class="bar" id="bar" role="slider" aria-label="Position in the call" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bar-fill"></i></div>
+      <span class="time" id="time">0:00 / 0:00</span>
+    </div>
+    <div class="controls">
+      <div class="legend"><span class="a">Voice agent</span><span class="c">Customer</span></div>
+      <label class="toggle" for="gloss-toggle"><input type="checkbox" id="gloss-toggle" checked> Show English meaning</label>
+    </div>
+    <div class="script" id="script"></div>
+    <audio id="audio" preload="metadata"></audio>
+  </section>
+
+  <p class="foot">Recorded at clear studio quality for listening here. On a phone call the same voice comes through the phone network's narrower sound. Business names and details in these calls are made up for the demo.</p>
+</div>
+
+<script>
+const DATA = /*DATA*/;
+const LANGS = /*LANGS*/;
+const ORDER = ["real_estate", "plots", "edtech", "hospital_appointment", "lab_packages", "follow_up"];
+const KIND = {
+  real_estate: "Real estate", plots: "Real estate · land", edtech: "Education",
+  hospital_appointment: "Hospital", lab_packages: "Diagnostics", follow_up: "Real estate · follow-up",
+};
+const $ = (id) => document.getElementById(id);
+const audio = $("audio");
+let lang = LANGS[0].code, cat = ORDER.find((k) => DATA[LANGS[0].code][k]);
+try { const s = JSON.parse(localStorage.getItem("demo-pick") || "{}"); if (DATA[s.lang] && DATA[s.lang][s.cat]) { lang = s.lang; cat = s.cat; } } catch (e) {}
+
+const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+function renderLangs() {
+  $("langs").innerHTML = "";
+  for (const l of LANGS) {
+    const b = document.createElement("button");
+    b.className = "lang"; b.type = "button"; b.setAttribute("aria-pressed", String(l.code === lang));
+    b.textContent = l.native;
+    if (l.native !== l.english) { const en = document.createElement("span"); en.className = "en"; en.textContent = l.english; b.append(en); }
+    b.onclick = () => { lang = l.code; if (!DATA[lang][cat]) cat = ORDER.find((k) => DATA[lang][k]); select(false); };
+    $("langs").append(b);
+  }
+}
+
+function renderCards() {
+  $("cards").innerHTML = "";
+  for (const key of ORDER) {
+    const d = DATA[lang][key]; if (!d) continue;
+    const b = document.createElement("button");
+    b.className = "card"; b.type = "button"; if (key === cat) b.setAttribute("aria-current", "true");
+    b.innerHTML = `<span class="kind"></span><span class="name"></span><span class="meta"><span class="co"></span><span>${fmt(d.duration)}</span><span class="play">Listen</span></span>`;
+    b.querySelector(".kind").textContent = KIND[key];
+    b.querySelector(".name").textContent = d.title;
+    b.querySelector(".co").textContent = d.company;
+    b.onclick = () => { cat = key; select(true); };
+    $("cards").append(b);
+  }
+}
+
+function renderPlayer(autoplay) {
+  const d = DATA[lang][cat];
+  $("p-title").textContent = d.title;
+  $("p-sub").textContent = `${d.company} · ${LANGS.find((l) => l.code === lang).english} · ${fmt(d.duration)}`;
+  audio.src = `audio/${lang}/${cat}.mp3`;
+  const sc = $("script"); sc.innerHTML = "";
+  const tag = lang.slice(0, 2);
+  d.turns.forEach((t, i) => {
+    const el = document.createElement("div");
+    el.className = `line ${t.speaker}`; el.lang = tag; el.dataset.i = i; el.tabIndex = 0;
+    const who = document.createElement("span"); who.className = "who";
+    who.textContent = t.speaker === "agent" ? "Voice agent" : "Customer";
+    if (t.interrupted) { const c = document.createElement("span"); c.className = "chip cut"; c.textContent = "cut off here"; who.append(c); }
+    if (t.note === "interrupts") { const c = document.createElement("span"); c.className = "chip in"; c.textContent = "cuts in"; who.append(c); }
+    const text = document.createElement("span"); text.className = "text"; text.textContent = t.text;
+    el.append(who, text);
+    if (t.english && lang !== "en-IN") { const g = document.createElement("span"); g.className = "gloss"; g.textContent = t.english; el.append(g); }
+    const seek = () => { audio.currentTime = t.start; audio.play().catch(() => {}); };
+    el.onclick = seek; el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); seek(); } };
+    sc.append(el);
+  });
+  $("time").textContent = `0:00 / ${fmt(d.duration)}`;
+  $("bar-fill").style.width = "0%";
+  setPlaying(false);
+  if (autoplay) audio.play().catch(() => {});
+}
+
+function select(autoplay) {
+  try { localStorage.setItem("demo-pick", JSON.stringify({ lang, cat })); } catch (e) {}
+  renderLangs(); renderCards(); renderPlayer(autoplay);
+}
+
+function setPlaying(on) {
+  $("play-label").textContent = on ? "Pause" : (audio.currentTime > 0 && !audio.ended ? "Resume" : "Play call");
+  $("play-icon").setAttribute("d", on ? "M6 4h4v16H6zM14 4h4v16h-4z" : "M7 4l13 8-13 8z");
+}
+
+let current = -1;
+audio.ontimeupdate = () => {
+  const d = DATA[lang][cat], t = audio.currentTime, dur = audio.duration || d.duration;
+  $("time").textContent = `${fmt(t)} / ${fmt(dur)}`;
+  $("bar-fill").style.width = `${(t / dur) * 100}%`;
+  $("bar").setAttribute("aria-valuenow", String(Math.round((t / dur) * 100)));
+  let idx = -1;
+  d.turns.forEach((x, i) => { if (t >= x.start - 0.05) idx = i; });
+  if (idx !== current) {
+    current = idx;
+    document.querySelectorAll(".line.now").forEach((n) => n.classList.remove("now"));
+    const el = document.querySelector(`.line[data-i="${idx}"]`);
+    if (el) {
+      el.classList.add("now");
+      const sc = $("script");
+      const top = el.offsetTop - sc.offsetTop - sc.clientHeight / 3;
+      sc.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    }
+  }
+};
+audio.onplay = () => setPlaying(true);
+audio.onpause = () => setPlaying(false);
+audio.onended = () => setPlaying(false);
+$("play").onclick = () => (audio.paused ? audio.play().catch(() => {}) : audio.pause());
+const seekBar = (x) => { const r = $("bar").getBoundingClientRect(); audio.currentTime = Math.max(0, Math.min(1, (x - r.left) / r.width)) * (audio.duration || DATA[lang][cat].duration); };
+$("bar").onclick = (e) => seekBar(e.clientX);
+$("bar").onkeydown = (e) => {
+  if (e.key === "ArrowRight") audio.currentTime += 5;
+  if (e.key === "ArrowLeft") audio.currentTime -= 5;
+};
+$("gloss-toggle").onchange = (e) => $("script").classList.toggle("no-gloss", !e.target.checked);
+select(false);
+</script>
+</body>
+</html>

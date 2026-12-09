@@ -4,6 +4,7 @@ python-dotenv==1.2.3
 tzdata>=2024.1; platform_system == "Windows"
 livekit-agents==1.8.3
 livekit-plugins-sarvam==1.8.3
+livekit-plugins-cartesia==1.8.10
 livekit-plugins-openai==1.8.3
 livekit-plugins-silero==1.8.3
 livekit-plugins-noise-cancellation==0.3.2

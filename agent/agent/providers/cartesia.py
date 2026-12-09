@@ -1,0 +1,200 @@
+"""Cartesia Sonic Streaming Text-to-Speech provider for ultra-low latency voice synthesis.
+
+Supports Telugu ('te'), Hindi ('hi'), and Indian English ('en') with emotional dynamics.
+Integrates with LiveKit Agents via livekit-plugins-cartesia.
+"""
+
+import asyncio
+import logging
+import os
+import re
+import uuid
+from typing import Optional
+
+import aiohttp
+from livekit.agents import tts, utils
+from livekit.plugins import cartesia
+
+from .base import TTSProvider
+
+logger = logging.getLogger(__name__)
+
+# Map common language codes to Cartesia 2-letter ISO codes
+LANGUAGE_MAP: dict[str, str] = {
+    "te-in": "te",
+    "telugu": "te",
+    "te": "te",
+    "hi-in": "hi",
+    "hindi": "hi",
+    "hi": "hi",
+    "en-in": "en",
+    "english": "en",
+    "en": "en",
+    "ta-in": "ta",
+    "tamil": "ta",
+    "ta": "ta",
+    "kn-in": "kn",
+    "kannada": "kn",
+    "kn": "kn",
+    "ml-in": "ml",
+    "malayalam": "ml",
+    "ml": "ml",
+    "mr-in": "mr",
+    "marathi": "mr",
+    "mr": "mr",
+    "bn-in": "bn",
+    "bengali": "bn",
+    "bn": "bn",
+    "gu-in": "gu",
+    "gujarati": "gu",
+    "gu": "gu",
+    "pa-in": "pa",
+    "punjabi": "pa",
+    "pa": "pa",
+}
+
+# Native voices from Cartesia's catalog
+DEFAULT_CARTESIA_VOICES: dict[str, str] = {
+    "te": "cf061d8b-a752-4865-81a2-57570a6e0565",  # Ramya - Warm Conversational (Telugu, feminine)
+    "hi": "ce45ddca-5f4b-4047-ada3-3fce2bc78acd",  # Kavya - Clear Briefing (Hindi, feminine)
+    "en": "f8f5f1b2-f02d-4d8e-a40d-fd850a487b3d",  # Kiara - Joyful Woman (Indian English, feminine)
+}
+
+# Friendly name aliases for Cartesia voices
+CARTESIA_VOICE_ALIASES: dict[str, str] = {
+    "deepthi": "062c17da-6ab6-4ecc-9f8a-d2a3dace8003",
+    "pavan": "ebecd063-10f4-422e-a8ff-556ce5c4d4e4",
+    "divya": "292708e4-1200-4214-a3b7-f522a88c7284",
+    "ramya": "cf061d8b-a752-4865-81a2-57570a6e0565",
+    "shanti": "4418bb06-8329-49a1-bb11-53bb64ca0547",
+    "vidya": "3a8e6fea-81e5-4d4d-8755-86093146cdb8",
+    "bhavani": "76961778-5ce4-4aa9-9cdf-66a029d61a8f",
+    "sarika": "330c4fa0-1da3-4c55-8e97-951bfd724e20",
+    "charan": "82c2afc8-ebbc-4802-8ccf-036dc0fa1e3b",
+    "vikram": "38bded0a-3ab4-42d1-8e47-2e0b6b10ced9",
+    "kavya": "ce45ddca-5f4b-4047-ada3-3fce2bc78acd",
+    "kiara": "f8f5f1b2-f02d-4d8e-a40d-fd850a487b3d",
+}
+
+DEFAULT_CARTESIA_VOICE = DEFAULT_CARTESIA_VOICES["te"]
+
+_UUID_REGEX = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+
+
+def is_valid_uuid(val: Optional[str]) -> bool:
+    """Checks whether val is a valid UUID string required by Cartesia."""
+    if not val or not isinstance(val, str):
+        return False
+    return bool(_UUID_REGEX.match(val.strip()))
+
+
+def voice_for_cartesia_language(lang: str, custom_voice: Optional[str] = None) -> str:
+    """Returns the Cartesia voice ID (UUID) for a given language.
+
+    Validates that any custom or configured voice is a valid UUID or alias so Sarvam voice names
+    (e.g. 'kavitha_te_conversation') never cause Cartesia API 400 errors.
+    """
+    raw = (lang or "te").strip().lower()
+    target_lang = LANGUAGE_MAP.get(raw, raw[:2] if len(raw) >= 2 else "te")
+
+    # 1. Custom voice passed as alias or valid UUID
+    if custom_voice:
+        clean = custom_voice.strip().lower()
+        if clean in CARTESIA_VOICE_ALIASES:
+            return CARTESIA_VOICE_ALIASES[clean]
+        if is_valid_uuid(custom_voice):
+            return custom_voice.strip()
+
+    # 2. Language-specific environment variable override
+    env_voice = None
+    if target_lang == "te":
+        env_voice = os.environ.get("CARTESIA_VOICE_TE")
+    elif target_lang == "hi":
+        env_voice = os.environ.get("CARTESIA_VOICE_HI")
+    elif target_lang == "en":
+        env_voice = os.environ.get("CARTESIA_VOICE_EN")
+
+    if env_voice:
+        clean_env = env_voice.strip().lower()
+        if clean_env in CARTESIA_VOICE_ALIASES:
+            return CARTESIA_VOICE_ALIASES[clean_env]
+        if is_valid_uuid(env_voice):
+            return env_voice.strip()
+
+    # 3. Generic CARTESIA_VOICE env var
+    generic_voice = os.environ.get("CARTESIA_VOICE")
+    if generic_voice:
+        clean_gen = generic_voice.strip().lower()
+        if clean_gen in CARTESIA_VOICE_ALIASES:
+            return CARTESIA_VOICE_ALIASES[clean_gen]
+        if is_valid_uuid(generic_voice):
+            return generic_voice.strip()
+
+    # 4. Built-in defaults
+    return DEFAULT_CARTESIA_VOICES.get(target_lang, DEFAULT_CARTESIA_VOICES["te"])
+
+
+class CartesiaTTSProvider(TTSProvider):
+    """Cartesia Sonic streaming TTS provider with sub-100ms first-byte latency."""
+
+    def __init__(self, api_key: Optional[str] = None, http_session: Optional[aiohttp.ClientSession] = None):
+        self.api_key = api_key or os.environ.get("CARTESIA_API_KEY")
+        self._http_session = http_session
+
+    def _get_http_session(self) -> Optional[aiohttp.ClientSession]:
+        if self._http_session is not None and not self._http_session.closed:
+            return self._http_session
+        try:
+            return utils.http_context.http_session()
+        except RuntimeError:
+            pass
+        try:
+            loop = asyncio.get_running_loop()
+            self._http_session = aiohttp.ClientSession(loop=loop)
+            return self._http_session
+        except RuntimeError:
+            return None
+
+    def create_tts(
+        self,
+        voice: Optional[str] = None,
+        sample_rate: Optional[int] = None,
+        pace: Optional[float] = None,
+        temperature: Optional[float] = None,
+        language: Optional[str] = None,
+        output_audio_codec: Optional[str] = None,
+        enable_preprocessing: Optional[bool] = None,
+    ) -> tts.TTS:
+        model = os.environ.get("CARTESIA_MODEL", "sonic-3")
+        raw_lang = (language or os.environ.get("TTS_LANGUAGE", "te-IN")).strip().lower()
+        target_lang = LANGUAGE_MAP.get(raw_lang, raw_lang[:2] if len(raw_lang) >= 2 else "te")
+
+        # Determine valid Cartesia voice ID
+        selected_voice = voice_for_cartesia_language(target_lang, voice)
+        sr = sample_rate if sample_rate is not None else int(os.environ.get("TTS_SAMPLE_RATE", "8000"))
+        speed = pace if pace is not None else float(os.environ.get("TTS_PACE", "0.92"))
+        session = self._get_http_session()
+
+        logger.info(
+            "[Cartesia TTS] Initializing %s (voice=%s, language=%s, sample_rate=%d, speed=%.2f)",
+            model,
+            selected_voice,
+            target_lang,
+            sr,
+            speed,
+        )
+
+        kwargs: dict = {
+            "api_key": self.api_key,
+            "model": model,
+            "language": target_lang,
+            "encoding": "pcm_s16le",
+            "voice": selected_voice,
+            "sample_rate": sr,
+            "speed": speed,
+            "word_timestamps": False,
+        }
+        if session is not None:
+            kwargs["http_session"] = session
+
+        return cartesia.TTS(**kwargs)

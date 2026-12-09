@@ -51,28 +51,58 @@ class SarvamSTTProvider(STTProvider):
         self.api_key = api_key or os.environ.get("SARVAM_API_KEY")
 
     def create_stt(self, language: Optional[str] = None, sample_rate: int = 16000) -> stt.STT:
-        vad_min_silence_ms = int(os.environ.get("STT_VAD_MIN_SILENCE_MS", "250"))
-        vad_min_speech_ms = int(os.environ.get("STT_VAD_MIN_SPEECH_MS", "100"))
+        vad_min_silence_ms = int(os.environ.get("STT_VAD_MIN_SILENCE_MS", "500"))
+        vad_min_speech_ms = int(os.environ.get("STT_VAD_MIN_SPEECH_MS", "150"))
         # Sarvam Saaras realtime streaming STT strictly requires sample_rate to be 8000 or 16000
         stt_sample_rate = sample_rate if sample_rate in (8000, 16000) else (8000 if sample_rate == 8000 else 16000)
         env_lang = os.environ.get("STT_LANGUAGE")
-        stt_lang = env_lang if env_lang else (language if language is not None else "auto")
+        stt_lang = env_lang if env_lang else (language if language is not None else "te-IN")
+        stt_mode = os.environ.get("STT_MODE", "codemix")
+        engine = os.environ.get("STT_ENGINE", "realtime").strip().lower() or "realtime"
+        # "vad": Sarvam ends the utterance after its own silence timer (STT_VAD_MIN_SILENCE_MS). "manual": our
+        # Silero VAD ends it; the agent's flush_stt() then sends speech_end and the final transcript comes back
+        # at once instead of after Sarvam's timer.
+        endpointing = os.environ.get("STT_ENDPOINTING", "vad").strip().lower() or "vad"
+        if engine == "v4":
+            # saaras:v4 streaming: high VAD sensitivity for noisy phone lines; flush_signal makes our flush
+            # finalize the transcript (same effect as manual endpointing)
+            logger.info(
+                "[Sarvam STT] Initializing saaras:v4 (language=%s, mode=%s, sample_rate=%d)",
+                stt_lang,
+                stt_mode,
+                stt_sample_rate,
+            )
+            return sarvam.STT(
+                language=stt_lang,
+                model="saaras:v4",
+                mode=stt_mode,
+                sample_rate=stt_sample_rate,
+                high_vad_sensitivity=True,
+                flush_signal=True,
+                api_key=self.api_key,
+            )
+        if endpointing not in ("vad", "manual"):
+            raise ValueError(f"STT_ENDPOINTING must be 'vad' or 'manual', not '{endpointing}'")
         logger.info(
-            "[Sarvam STT] Initializing STTStreaming (language=%s, sample_rate=%d, vad_min_silence=%dms)",
+            "[Sarvam STT] Initializing STTRealtime (language=%s, mode=%s, sample_rate=%d, endpointing=%s, vad_min_silence=%dms)",
             stt_lang,
+            stt_mode,
             stt_sample_rate,
+            endpointing,
             vad_min_silence_ms,
         )
-        return sarvam.STTStreaming(
-            language=stt_lang,
-            stream_type="fast",
-            mode="codemix",
-            endpointing="vad",
-            sample_rate=stt_sample_rate,
-            vad_min_silence_ms=vad_min_silence_ms,
-            vad_min_speech_ms=vad_min_speech_ms,
-            api_key=self.api_key,
-        )
+        kwargs: dict[str, Any] = {
+            "language": stt_lang,
+            "stream_type": "fast",
+            "mode": stt_mode,
+            "endpointing": endpointing,
+            "sample_rate": stt_sample_rate,
+            "api_key": self.api_key,
+        }
+        if endpointing == "vad":  # Sarvam's VAD settings apply to its own endpointing only
+            kwargs["vad_min_silence_ms"] = vad_min_silence_ms
+            kwargs["vad_min_speech_ms"] = vad_min_speech_ms
+        return sarvam.STTRealtime(**kwargs)
 
 
 class SarvamLLMProvider(LLMProvider):
@@ -89,8 +119,8 @@ class SarvamLLMProvider(LLMProvider):
                 f"Configured LLM_MODEL '{env_model}' is not in allowed models list: {sorted(ALLOWED_LLM_MODELS)}"
             )
 
-        timeout_ms = float(os.environ.get("LLM_TIMEOUT_MS", "2500"))
-        max_tokens = int(os.environ.get("LLM_MAX_COMPLETION_TOKENS", "150"))
+        timeout_ms = float(os.environ.get("LLM_TIMEOUT_MS", "4000"))
+        max_tokens = int(os.environ.get("LLM_MAX_COMPLETION_TOKENS", "250"))
 
         logger.info(
             "[Sarvam LLM] Initializing LLM (model=%s, base_url=%s, timeout_ms=%.0f, max_tokens=%d)",
@@ -118,7 +148,7 @@ class SarvamLLMProvider(LLMProvider):
             raise ValueError(
                 f"Configured LLM_FALLBACK_MODEL '{fallback_model}' is not in allowed models list: {sorted(ALLOWED_LLM_MODELS)}"
             )
-        max_tokens = int(os.environ.get("LLM_MAX_COMPLETION_TOKENS", "150"))
+        max_tokens = int(os.environ.get("LLM_MAX_COMPLETION_TOKENS", "250"))
         logger.info("[Sarvam LLM] Initializing fallback LLM: %s", fallback_model)
         return openai.LLM(
             model=fallback_model,
@@ -136,7 +166,7 @@ class SarvamLLMProvider(LLMProvider):
 # owner's choice by ear: bulbul:v3 kavitha). TTS_VOICE_<LANG> (e.g. TTS_VOICE_HI=ritu_hi_customer_warm)
 # overrides one language; a name with "_" is a v4-flash persona, any other a v3 speaker.
 LANGUAGE_VOICES: dict[str, tuple[str, str]] = {
-    "te-IN": ("bulbul:v3", "kavitha"),
+    "te-IN": ("bulbul:v4-flash", "kavitha_te_conversation"),
     "hi-IN": ("bulbul:v4-flash", "aparna_hi_customer"),
     "kn-IN": ("bulbul:v4-flash", "chaitra_kn_conversation"),
     "ta-IN": ("bulbul:v3", "ishita"),
@@ -202,9 +232,11 @@ def voice_for_language(language: Optional[str], telugu_voice: Optional[str] = No
     if override:
         return (V4_MODEL if "_" in override else "bulbul:v3"), override
     if lang == "te-IN":
-        model = os.environ.get("TTS_MODEL", "bulbul:v3")
         raw = telugu_voice if telugu_voice and telugu_voice not in INVALID_SPEAKER_NAMES else None
-        raw = raw or os.environ.get("TTS_VOICE") or LANGUAGE_VOICES["te-IN"][1]
+        raw = raw or os.environ.get("TTS_VOICE_TE") or os.environ.get("TTS_VOICE") or LANGUAGE_VOICES["te-IN"][1]
+        model = os.environ.get("TTS_MODEL", V4_MODEL)
+        if "_" in raw or "v4" in model:
+            model = V4_MODEL
         return model, _fit_telugu_voice(raw, model)
     return LANGUAGE_VOICES[lang]
 
@@ -219,11 +251,30 @@ def get_language_appropriate_speaker(
 
 
 def switch_tts_language(tts_instance: Any, language: str, telugu_voice: Optional[str] = None) -> bool:
-    """In-call language switch: language, model and speaker of a live Sarvam TTS. Returns True when
+    """In-call language switch: language, model and speaker of live Sarvam or Cartesia TTS. Returns True when
     something changed. A model change drops the pooled WebSocket (its URL carries the model)."""
     opts = getattr(tts_instance, "_opts", None)
     if opts is None:
         return False
+
+    # Cartesia TTS handling
+    if getattr(tts_instance, "provider", "") == "Cartesia" or hasattr(tts_instance, "update_options"):
+        try:
+            from agent.providers.cartesia import LANGUAGE_MAP, voice_for_cartesia_language
+        except ImportError:
+            from providers.cartesia import LANGUAGE_MAP, voice_for_cartesia_language
+
+        raw = (language or "te").strip().lower()
+        target_lang = LANGUAGE_MAP.get(raw, raw[:2] if len(raw) >= 2 else "te")
+        target_voice = voice_for_cartesia_language(target_lang, telugu_voice)
+
+        current_lang = getattr(getattr(opts, "language", None), "language", None) or str(getattr(opts, "language", "") or "")
+        current_voice = getattr(opts, "voice", None)
+        if current_lang != target_lang or current_voice != target_voice:
+            tts_instance.update_options(language=target_lang, voice=target_voice)
+            return True
+        return False
+
     lang = normalize_tts_language(language)
     current_model = str(getattr(opts, "model", "") or "")
     if current_model.startswith("bulbul:v3"):
@@ -263,38 +314,65 @@ class SarvamTTSProvider(TTSProvider):
     def create_tts(
         self,
         voice: Optional[str] = None,
-        sample_rate: int = 16000,
+        sample_rate: Optional[int] = None,
         pace: Optional[float] = None,
         temperature: Optional[float] = None,
         language: Optional[str] = None,
+        output_audio_codec: Optional[str] = None,
+        enable_preprocessing: Optional[bool] = None,
     ) -> tts.TTS:
         target_lang = normalize_tts_language(language or os.environ.get("TTS_LANGUAGE", "te-IN"))
         selected_model, selected_voice = voice_for_language(target_lang, telugu_voice=voice)
         is_v4 = "v4" in selected_model
 
-        sr = sample_rate or int(os.environ.get("TTS_SAMPLE_RATE", "8000"))
-        env_pace = float(os.environ.get("TTS_PACE", "1.0"))
+        sr = sample_rate if sample_rate is not None else int(os.environ.get("TTS_SAMPLE_RATE", "8000"))
+        env_pace = float(os.environ.get("TTS_PACE", "0.98"))
         selected_pace = pace if pace is not None else env_pace
         validate_tts_pace(selected_pace)
 
-        selected_temp = temperature if temperature is not None else float(os.environ.get("TTS_TEMPERATURE", "0.6"))
+        selected_temp = temperature if temperature is not None else float(os.environ.get("TTS_TEMPERATURE", "0.65"))
+
+        # Determine output_audio_codec:
+        # LiveKit's internal rtc.AudioFrame requires 16-bit linear PCM (linear16).
+        # Using linear16 activates the fast _is_raw_pcm path in AudioEmitter (zero PyAV/FFmpeg overhead)
+        # for both 8000 Hz telephony and 24000 Hz browser/WebRTC. Our telephony transport layer
+        # (audio_io.py / g711.py) converts 8000 Hz linear16 PCM directly into G.711 mulaw.
+        codec = output_audio_codec or os.environ.get("TTS_OUTPUT_AUDIO_CODEC", "linear16")
+
+        # Determine enable_preprocessing:
+        # Default to True. Our pre-TTS normalizer converts "3 BHK" and English terms into phonetic Telugu
+        # ("త్రీ బీహెచ్కే") beforehand, while enable_preprocessing ensures any remaining numbers
+        # are spoken smoothly by Bulbul.
+        if enable_preprocessing is not None:
+            preproc = enable_preprocessing
+        elif "TTS_ENABLE_PREPROCESSING" in os.environ:
+            preproc = os.environ.get("TTS_ENABLE_PREPROCESSING", "true").lower() in ("true", "1", "yes")
+        else:
+            preproc = True
 
         logger.info(
-            "[Sarvam TTS] Initializing %s (speaker=%s, language=%s, sample_rate=%d, pace=%.2f, temp=%.2f)",
+            "[Sarvam TTS] Initializing %s (speaker=%s, language=%s, sample_rate=%d, codec=%s, pace=%.2f, temp=%.2f, preproc=%s)",
             selected_model,
             selected_voice,
             target_lang,
             sr,
+            codec,
             selected_pace,
             selected_temp if not is_v4 else 0.0,
+            preproc,
         )
         kwargs: dict = {
             "target_language_code": target_lang,
             "model": selected_model,
             "speaker": selected_voice,
             "speech_sample_rate": sr,
+            "output_audio_codec": codec,
             "pace": selected_pace,
-            "min_buffer_size": 30,
+            # Sarvam starts synthesizing once 30 characters are buffered (the lowest it accepts) and splits
+            # at 120 (plugin default 150): smaller chunks reach the caller sooner and a barge-in discards less.
+            "min_buffer_size": int(os.environ.get("TTS_MIN_BUFFER_SIZE", "30")),
+            "max_chunk_length": int(os.environ.get("TTS_MAX_CHUNK_LENGTH", "120")),
+            "enable_preprocessing": preproc,
             "api_key": self.api_key,
         }
         if selected_model in ("bulbul:v3", "bulbul:v3-beta"):

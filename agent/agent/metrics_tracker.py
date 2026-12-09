@@ -85,7 +85,7 @@ class TurnMetricsTracker:
         self.api_client = api_client
         self.stt_info = stt_info or "sarvam:saaras:fast:te-IN"
         self.llm_model = llm_model or os.environ.get("LLM_MODEL", "sarvam-105b-conversations")
-        self.tts_voice = tts_voice or os.environ.get("TTS_VOICE", "roopa")
+        self.tts_voice = tts_voice or os.environ.get("TTS_VOICE", "kavitha_te_conversation")
         self.tts_pace = tts_pace if tts_pace is not None else float(os.environ.get("TTS_PACE", "1.0"))
         self.is_telephony = is_telephony
         self.start_time = time.time()

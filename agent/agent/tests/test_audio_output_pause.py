@@ -53,9 +53,10 @@ async def test_pause_stops_sending_and_resume_replays_what_the_caller_did_not_he
     await asyncio.sleep(1.0)
     media = _media(sent)
     replayed = len(media) - len(audio)
-    assert 0 < replayed <= 4800  # up to the 200 ms lead plus one frame was sent again
-    # The caller hears the rest of the sentence from where they stopped hearing it
-    assert media[sent_at_pause:] == audio[sent_at_pause - replayed :]
+    # The unheard lead (up to 200 ms plus a frame) and 0.25 s before it were sent again
+    assert 0 < replayed <= 4800 + 4000
+    # The caller hears the rest of the sentence, picked up a little earlier, after a 20 ms fade-in
+    assert media[sent_at_pause + 320 :] == audio[sent_at_pause - replayed + 320 :]
     await out.aclose()
 
 
@@ -74,7 +75,8 @@ async def test_resume_continues_the_same_audio_in_order():
     await asyncio.sleep(1.2)
     after = _media(sent)[len(before) :]
     frames_before = {before[i : i + 2] for i in range(0, len(before), 320)}
-    frames_after = [after[i : i + 2] for i in range(0, len(after), 320)]
+    frames_after = [after[i + 318 : i + 320] for i in range(0, len(after), 320)]  # each frame's last sample (after the fade-in)
+    frames_before = {before[i + 318 : i + 320] for i in range(0, len(before), 320)}
     # The replay starts with a frame sent before the pause and then follows the original order to the end
     assert frames_after[0] in frames_before
     values = [int.from_bytes(f, "little") for f in frames_after]
