@@ -442,6 +442,20 @@ async def save_my_training_concept(
         if not sync_res.ok:
             logger.warning("[training] Voice platform sync failed: %s", sync_res.error)
 
+    if profile_project is not None and profile_project.receiving_phone_number and voice_service_client.is_enabled():
+        from app.services.training_context import resolve_call_training
+
+        inbound = resolve_call_training(db, org_id, profile_project.id)
+        number_sync = voice_service_client.sync_inbound_training(
+            profile_project.receiving_phone_number,
+            concept=inbound.get("concept"),
+            welcome_message=inbound.get("welcome_message"),
+            agent_name=inbound.get("agent_name"),
+            org_id=org_id,
+        )
+        if not number_sync.ok:
+            logger.warning("[training] Inbound number training sync failed: %s", number_sync.error)
+
     view = _training_view(db, org_id, pid, config)
     view.update({
         "success": True,

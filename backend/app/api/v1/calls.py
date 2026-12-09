@@ -65,20 +65,10 @@ def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
             if not call.intelligence:
                 db.add(intelligence)
         booking = payload.get("booking")
-        if isinstance(booking, dict) and not db.query(Appointment).filter(Appointment.call_session_id == call.id).first():
-            raw_datetime = booking.get("datetime") or booking.get("scheduled_at")
-            try:
-                scheduled_at = datetime.fromisoformat(str(raw_datetime).replace("Z", "+00:00"))
-            except (TypeError, ValueError):
-                scheduled_at = None
-            if scheduled_at:
-                db.add(Appointment(
-                    id=f"voice_apt_{call.id}", organization_id=call.organization_id, lead_id=call.lead_id,
-                    call_session_id=call.id, title=str(booking.get("title") or "AI Site Visit"),
-                    scheduled_at=scheduled_at, appointment_source="AI_VOICE_AGENT", call_flow_source=call.call_source,
-                    notes=str(booking.get("notes") or "Booked by the voice platform."),
-                    location_or_link=str(booking.get("location") or "Site visit"),
-                ))
+        if isinstance(booking, dict) and call.lead:
+            from app.services.appointment_sync import apply_booking
+
+            apply_booking(db, call.lead, call, booking, appointment_cls=Appointment)
     db.commit()
     if first_final and call.voice_snapshot and status == "COMPLETED":
         # Post-call WhatsApp follow-up (idempotent per call, so a second final sync never resends)
@@ -104,7 +94,7 @@ def _voice_message_out(call: CallSession, turn: dict, index: int) -> Conversatio
     )
 
 
-def _owned_call(db: Session, call_id: str, org_id: str) -> CallSession:
+def _owned_call(db: Session, call_id: str, org_id: str, current_user: Optional[User] = None) -> CallSession:
     call = db.query(CallSession).options(
         joinedload(CallSession.lead),
         joinedload(CallSession.messages),
@@ -116,6 +106,16 @@ def _owned_call(db: Session, call_id: str, org_id: str) -> CallSession:
     ).first()
     if not call:
         raise HTTPException(status_code=404, detail="Call session not found")
+    if current_user is not None:
+        from app.services.team_service import allowed_project_ids, page_allowed_for_project
+
+        allowed = allowed_project_ids(db, current_user)
+        project_id = call.project_id or (call.lead.project_id if call.lead else None)
+        if allowed is not None and (not project_id or project_id not in allowed):
+            raise HTTPException(status_code=403, detail="You do not have access to this project.")
+        needed = "number-calls" if (call.call_source or "") == "NUMBER_CALL" else "instant-call"
+        if not page_allowed_for_project(db, current_user, needed, project_id):
+            raise HTTPException(status_code=403, detail="You do not have access to these calls.")
     return call
 
 
@@ -146,19 +146,24 @@ def list_calls(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     call_time = func.coalesce(CallSession.started_at, CallSession.created_at)
     query = db.query(CallSession).options(joinedload(CallSession.lead), joinedload(CallSession.project)).order_by(call_time.desc())
     query = query.filter(CallSession.organization_id == org_id)
 
     from app.services.project_service import validate_project_id
+    from app.services.team_service import allowed_when_unscoped
 
     try:
         pid = validate_project_id(db, org_id, project_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="Project not found for this client")
+    allowed = allowed_when_unscoped(db, current_user, pid)
     if pid:
         query = query.filter(CallSession.project_id == pid)
+    elif allowed is not None:
+        query = query.filter(CallSession.project_id.in_(allowed or ["__no_project_access__"]))
 
     if direction and direction != "ALL":
         query = query.filter(CallSession.direction == direction.upper())
@@ -215,8 +220,9 @@ def get_call_details(
     call_id: str,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
-    call = _owned_call(db, call_id, org_id)
+    call = _owned_call(db, call_id, org_id, current_user)
 
     # The voice platform is authoritative while a feature-flagged call runs.
     # Once final, a CRM snapshot is the source of later reads and remains
@@ -421,8 +427,14 @@ def get_secure_recording_url(
     request: Request,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
-    call = _owned_call(db, call_id, org_id)
+    call = _owned_call(db, call_id, org_id, current_user)
+    from app.services.team_service import page_allowed_for_project
+
+    project_id = call.project_id or (call.lead.project_id if call.lead else None)
+    if not page_allowed_for_project(db, current_user, "recordings", project_id):
+        raise HTTPException(status_code=403, detail="You do not have access to recordings.")
     if call.voice_call_id:
         # Proxy the service response after the local ownership check.  The
         # browser sees neither VOICE_SERVICE_KEY nor VOICE_API_URL.
@@ -464,8 +476,9 @@ def get_call_transcript(
     call_id: str,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
-    call = _owned_call(db, call_id, org_id)
+    call = _owned_call(db, call_id, org_id, current_user)
     return [ConversationMessageOut.model_validate(m) for m in call.messages]
 
 
@@ -478,13 +491,14 @@ async def retry_call(
     call_id: str,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Manually place an AI call for this record.
     """
     from app.api.v1.leads import _trigger_voice_service_call, InstantCallPayload
 
-    call = _owned_call(db, call_id, org_id)
+    call = _owned_call(db, call_id, org_id, current_user)
 
     if call.retry_status == "CALLING" or call.status in ("QUEUED", "RINGING", "IN_PROGRESS"):
         raise HTTPException(

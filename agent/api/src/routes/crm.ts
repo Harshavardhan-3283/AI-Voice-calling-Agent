@@ -38,6 +38,10 @@ const DialSchema = z.object({
   consent_text: z.string().min(5).max(2000),
   preferred_language: z.string().max(50).optional(),
   language_mode: z.string().max(50).optional(),
+  concept: z.string().max(32000).optional(),
+  welcome_message: z.string().max(2000).optional(),
+  agent_name: z.string().max(255).optional(),
+  crm_project_id: z.string().max(128).optional(),
 });
 
 function refParam(req: Request): string {
@@ -108,6 +112,10 @@ router.post("/dial", async (req: Request, res: Response, next: NextFunction) => 
         consentSource: "crm",
         externalRef: body.crm_lead_id,
         preferredLanguage: body.preferred_language || body.language_mode,
+        trainingConcept: body.concept,
+        trainingWelcome: body.welcome_message,
+        trainingAgentName: body.agent_name,
+        crmProjectId: body.crm_project_id,
       });
       res.status(202).json({ status: "queued", duplicate: false, lead_id: result.lead.id, job_id: result.jobId });
     } catch (err) {

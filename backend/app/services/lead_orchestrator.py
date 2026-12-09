@@ -104,7 +104,7 @@ class LeadOrchestrator:
             raise ValueError("organization_id is required — no default-org fallback")
         org_id = organization_id
 
-        from app.models.models import Organization as OrgModel, AgentConfig
+        from app.models.models import Organization as OrgModel
         from app.services.project_service import resolve_write_project_id
 
         try:
@@ -120,19 +120,12 @@ class LeadOrchestrator:
                 "organization_id": org_id,
             }
 
-        # Load per-project Training Room instructions, falling back to org-level
-        agent_cfg = (
-            db_sql.query(AgentConfig)
-            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id == resolved_project_id)
-            .order_by(AgentConfig.updated_at.desc())
-            .first()
-        ) or (
-            db_sql.query(AgentConfig)
-            .filter(AgentConfig.organization_id == org_id)
-            .order_by(AgentConfig.updated_at.desc())
-            .first()
-        )
-        training_instructions = (agent_cfg.system_instructions if agent_cfg else "") or ""
+        # Selected project's Training Room. Empty or stock text falls back to the
+        # organization concept, never to another project's config.
+        from app.services.training_context import resolve_call_training
+
+        training = resolve_call_training(db_sql, org_id, resolved_project_id)
+        training_instructions = training.get("concept") or ""
         org_display_name = org_check.name if org_check else "our team"
 
         # 1. Lead Record (PostgreSQL)
@@ -204,6 +197,11 @@ class LeadOrchestrator:
                 form_submission_id=form_submission_id,
                 idempotency_key=idempotency_key,
                 now=now,
+                concept=training.get("concept"),
+                welcome_message=training.get("welcome_message"),
+                agent_name=training.get("agent_name"),
+                project_name=training.get("project_name"),
+                crm_project_id=resolved_project_id,
             )
 
         # 2. Plivo Outbound Dispatch
@@ -561,6 +559,11 @@ class LeadOrchestrator:
         form_submission_id: Optional[str],
         idempotency_key: Optional[str],
         now: datetime,
+        concept: Optional[str] = None,
+        welcome_message: Optional[str] = None,
+        agent_name: Optional[str] = None,
+        project_name: Optional[str] = None,
+        crm_project_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         consent_text = (
             f"Call requested from the CRM ({resolved_platform}) by organization {org_id} "
@@ -571,9 +574,13 @@ class LeadOrchestrator:
             crm_lead_id=lead_id,
             name=name,
             phone=phone,
-            project=lead_context,
+            project=project_name or lead_context,
             source=source or resolved_platform,
             consent_text=consent_text,
+            concept=concept,
+            welcome_message=welcome_message,
+            agent_name=agent_name,
+            crm_project_id=crm_project_id,
         )
         result = await voice_platform.dial_lead(**dial_kwargs)
         if result.status_code == 404 and result.error == "TENANT_NOT_ONBOARDED":

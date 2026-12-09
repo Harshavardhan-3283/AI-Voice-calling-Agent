@@ -257,15 +257,21 @@ def switch_tts_language(tts_instance: Any, language: str, telugu_voice: Optional
     if opts is None:
         return False
 
-    # Cartesia TTS handling
-    if getattr(tts_instance, "provider", "") == "Cartesia" or hasattr(tts_instance, "update_options"):
+    # Cartesia TTS handling. Sarvam uses a speaker, so a shared update_options method must not take this path.
+    provider_name = getattr(tts_instance, "provider", "") or ""
+    is_cartesia = provider_name == "Cartesia" or (
+        "sarvam" not in provider_name.lower() and hasattr(opts, "voice") and hasattr(tts_instance, "update_options")
+    )
+    if is_cartesia:
         try:
-            from agent.providers.cartesia import LANGUAGE_MAP, voice_for_cartesia_language
+            from agent.providers.cartesia import LANGUAGE_MAP, cartesia_speaks, voice_for_cartesia_language
         except ImportError:
-            from providers.cartesia import LANGUAGE_MAP, voice_for_cartesia_language
+            from providers.cartesia import LANGUAGE_MAP, cartesia_speaks, voice_for_cartesia_language
 
         raw = (language or "te").strip().lower()
         target_lang = LANGUAGE_MAP.get(raw, raw[:2] if len(raw) >= 2 else "te")
+        if not cartesia_speaks(target_lang):
+            return False
         target_voice = voice_for_cartesia_language(target_lang, telugu_voice)
 
         current_lang = getattr(getattr(opts, "language", None), "language", None) or str(getattr(opts, "language", "") or "")

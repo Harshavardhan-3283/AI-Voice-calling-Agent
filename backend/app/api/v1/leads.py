@@ -7,8 +7,8 @@ from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
-from app.core.deps import require_client_org_id
-from app.models.models import Lead, CallSession, Appointment, Application, Project
+from app.core.deps import get_current_user, require_client_org_id
+from app.models.models import Lead, CallSession, Appointment, Application, User
 from app.schemas.schemas import LeadOut, LeadCreate, LeadUpdate, LeadTimelineOut, LeadTimelineEvent
 
 router = APIRouter()
@@ -22,6 +22,7 @@ def list_leads(
     offset: int = Query(0),
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     query = db.query(Lead).options(
         joinedload(Lead.call_sessions),
@@ -29,13 +30,17 @@ def list_leads(
     ).filter(Lead.organization_id == org_id).order_by(Lead.created_at.desc())
 
     from app.services.project_service import validate_project_id
+    from app.services.team_service import allowed_when_unscoped
 
     try:
         pid = validate_project_id(db, org_id, project_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="Project not found for this client")
+    allowed = allowed_when_unscoped(db, current_user, pid)
     if pid:
         query = query.filter(Lead.project_id == pid)
+    elif allowed is not None:
+        query = query.filter(Lead.project_id.in_(allowed or ["__no_project_access__"]))
 
     if status and status != "ALL":
         query = query.filter(Lead.status == status)
@@ -263,7 +268,7 @@ async def _trigger_voice_service_call(
     retry_of: the CallSession this call automatically retries (call queue worker).
     The new call joins that call's retry chain and reuses its form submission.
     """
-    from app.models.models import Lead, CallSession, Organization, AgentConfig
+    from app.models.models import Lead, CallSession, Organization
     from app.services import voice_service_client as voice_service
 
     if not payload.consent_given:
@@ -295,7 +300,12 @@ async def _trigger_voice_service_call(
     project_id = resolve_write_project_id(db, org_id, payload.project_id)
 
     now = datetime.now(timezone.utc)
-    lead = db.query(Lead).filter(Lead.organization_id == org_id, Lead.phone == phone).first()
+    lead_q = db.query(Lead).filter(Lead.organization_id == org_id, Lead.phone == phone)
+    if project_id:
+        lead_q = lead_q.filter(Lead.project_id == project_id)
+    else:
+        lead_q = lead_q.filter(Lead.project_id.is_(None))
+    lead = lead_q.first()
     if not lead:
         lead = Lead(
             id=f"lead_{int(time.time())}_{uuid.uuid4().hex[:6]}",
@@ -418,46 +428,42 @@ async def _trigger_voice_service_call(
             detail=f"Could not save instant call: {type(exc).__name__}",
         ) from exc
 
+    from app.services.training_context import resolve_call_training
+
     org = db.query(Organization).filter(Organization.id == org_id).first()
-    agent_cfg = (
-        db.query(AgentConfig)
-        .filter(AgentConfig.organization_id == org_id)
-        .order_by(AgentConfig.updated_at.desc())
-        .first()
-    )
-    concept = (agent_cfg.system_instructions if agent_cfg else "") or ""
+    training = resolve_call_training(db, org_id, project_id)
     company_name = org.name if org else None
-    resolved_lang = chosen_lang or (agent_cfg.language if agent_cfg else "te-IN")
-    # Voice InstantCallSchema: project_name max 255 — prefer actual project name, fallback to city/industry
-    project = (
-        db.query(Project)
-        .filter(Project.organization_id == org_id)
-        .order_by(Project.created_at.desc())
-        .first()
-    )
+    resolved_lang = chosen_lang or "te-IN"
     short_project = (
-        (project.name if project else "").strip()
+        (training.get("project_name") or "").strip()
         or (payload.city or "").strip()
         or (org.industry if org else "")
         or "Enquiry"
     )[:255]
+    concept = (training.get("concept") or "").strip()
     enquiry = (payload.lead_context or "").strip()
     if enquiry:
         concept = (
             f"{concept}\n\nLead enquiry context:\n{enquiry}".strip()
             if concept
             else f"Lead enquiry context:\n{enquiry}"
-        )[:8000]
+        )
+    concept = concept[:32000]
+    welcome = (training.get("welcome_message") or "")[:2000] or None
+    agent_name = (training.get("agent_name") or "")[:255] or None
 
     result = await voice_service.create_instant_call({
         "crm_call_id": call.id,
         "crm_lead_id": lead.id,
+        "crm_project_id": project_id,
         "org_id": org_id,
         "name": payload.name.strip(),
         "phone": phone,
         "project_name": short_project,
         "company_name": company_name,
         "concept": concept or None,
+        "welcome_message": welcome,
+        "agent_name": agent_name,
         "language_mode": resolved_lang,
         "source": payload.platform_source or "Manual Dialer",
         "consent": {

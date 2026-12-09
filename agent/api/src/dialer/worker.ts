@@ -260,7 +260,12 @@ export async function processDialJob(job: Job<DialJobData>, overrideNow?: Date):
     return;
   }
 
-  const { leadId, tenantId, attempt = 1 } = job.data;
+  const { leadId, tenantId, attempt = 1, instantCallId } = job.data;
+  if (instantCallId) {
+    const { resumeScheduledInstantCall } = await import("../services/instantCallService");
+    await resumeScheduledInstantCall(instantCallId, tenantId);
+    return;
+  }
 
   // 1. Fetch Lead from DB
   const leadRes = await query<{
@@ -408,10 +413,17 @@ export async function processDialJob(job: Job<DialJobData>, overrideNow?: Date):
 
     // Create call record with initial status 'queued'
     const cRes = await client.query<{ id: string }>(
-      `INSERT INTO calls (tenant_id, lead_id, agent_id, status, started_at)
-       VALUES ($1, $2, $3, 'queued', NOW())
+      `INSERT INTO calls (tenant_id, lead_id, agent_id, status, started_at, training_concept, training_welcome, training_agent_name)
+       VALUES ($1, $2, $3, 'queued', NOW(), $4, $5, $6)
        RETURNING id`,
-      [tenantId, leadId, agent.id]
+      [
+        tenantId,
+        leadId,
+        agent.id,
+        job.data.trainingConcept || null,
+        job.data.trainingWelcome || null,
+        job.data.trainingAgentName || null,
+      ]
     );
     const callId = cRes.rows[0].id;
 

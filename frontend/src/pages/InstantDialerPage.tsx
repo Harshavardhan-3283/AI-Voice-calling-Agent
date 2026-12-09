@@ -28,6 +28,7 @@ import {
 } from '../components/calls/CallStatusBadge';
 import { useCallingSettings, CALLING_SETTINGS_UPDATED_EVENT } from '../context/CallingSettingsContext';
 import {
+  getApiProjectId,
   getClientOrganizationId,
   formatCallDuration,
   formatDateTime,
@@ -69,6 +70,21 @@ function callDay(iso?: string): string {
     /* fall through */
   }
   return iso.slice(0, 10);
+}
+
+const BULK_STILL_RUNNING = new Set([
+  '',
+  'QUEUED',
+  'PENDING',
+  'RINGING',
+  'ANSWERED',
+  'IN_PROGRESS',
+  'UNKNOWN',
+  'SCHEDULED',
+]);
+
+function phoneTail(value?: string) {
+  return (value || '').replace(/\D/g, '').slice(-10);
 }
 
 /**
@@ -134,8 +150,9 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     placed: number;
     failed: number;
     skipped: number;
-    status: 'Completed' | 'Partial' | 'Failed' | 'Processing';
+    status: 'Completed' | 'Partial' | 'Failed' | 'Processing' | 'Queued';
   } | null>(null);
+  const [bulkRows, setBulkRows] = useState<{ name: string; phone: string }[] | null>(null);
 
   const callSource = activeOption === 'auto' ? 'INSTANT_AUTO' : 'INSTANT_MANUAL';
 
@@ -165,6 +182,20 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     const t = setTimeout(loadCalls, 200);
     return () => clearTimeout(t);
   }, [loadCalls]);
+
+  useEffect(() => {
+    if (!bulkRows?.length) return;
+    const waiting = bulkRows.some((row) => {
+      const tail = phoneTail(row.phone);
+      const match = calls.find((call) => phoneTail(call.lead_phone) === tail);
+      return BULK_STILL_RUNNING.has((match?.status || '').toUpperCase());
+    });
+    if (!waiting) return;
+    const timer = window.setInterval(() => {
+      loadCalls();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [bulkRows, calls, loadCalls]);
 
   useEffect(() => {
     const onSettingsUpdate = () => {
@@ -348,6 +379,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setBulkRows(null);
 
     if (getAuthUser()?.subscription_expired) {
       setFormError(
@@ -479,52 +511,42 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         return;
       }
 
-      let ok = 0;
-      let fail = 0;
-      for (let i = 0; i < leads.length; i++) {
-        const lead = leads[i];
-        setBulkProgress(`Calling ${i + 1} of ${leads.length}: ${lead.name}`);
-        setBulkConfirm({
-          fileName: file.name,
-          rowsInFile: rows.length,
-          extracted: leads.length,
-          placed: ok,
-          failed: fail,
-          skipped,
-          status: 'Processing',
-            });
-            try {
-          const eventId = `manual_bulk_${orgId}_${lead.phone}_${Date.now()}_${i}`;
-          await api.triggerInstantCall({
-            name: lead.name,
-            phone: lead.phone,
-            email: lead.email || undefined,
-            city: lead.city,
-            lead_context: lead.lead_context,
-            target_goal: lead.target_goal,
-            organization_id: orgId,
-            call_source: 'INSTANT_MANUAL',
-            platform_source: 'Excel Upload',
-            preferred_language: (lead as any).language || bulkLanguage || undefined,
-            language_mode: (lead as any).language || bulkLanguage || undefined,
-            event_id: eventId,
-          });
-          ok += 1;
-        } catch {
-          fail += 1;
-        }
-      }
-
-      const finalStatus =
-        fail === 0 ? 'Completed' : ok === 0 ? 'Failed' : 'Partial';
+      setBulkRows(leads.map((lead) => ({ name: lead.name, phone: lead.phone })));
+      setBulkProgress(`Queuing ${leads.length} calls for this project…`);
       setBulkConfirm({
         fileName: file.name,
         rowsInFile: rows.length,
         extracted: leads.length,
-        placed: ok,
-        failed: fail,
+        placed: 0,
+        failed: 0,
         skipped,
-        status: finalStatus,
+        status: 'Processing',
+      });
+      const queued = await api.bulkImportLeads({
+        queue_calls: true,
+        project_id: getApiProjectId(),
+        language: bulkLanguage || undefined,
+        leads: leads.map((lead) => ({
+          name: lead.name,
+          phone: lead.phone,
+          email: lead.email || undefined,
+          company: lead.city,
+          requirement: lead.lead_context,
+          notes: lead.lead_context,
+          language: lead.language || bulkLanguage || undefined,
+          source: 'Excel Upload',
+        })),
+      });
+      const placed = queued.queued_for_call || 0;
+      const fail = Math.max(0, leads.length - placed - (queued.skipped_duplicates || 0));
+      setBulkConfirm({
+        fileName: file.name,
+        rowsInFile: rows.length,
+        extracted: leads.length,
+        placed,
+        failed: fail,
+        skipped: skipped + (queued.skipped_duplicates || 0),
+        status: placed > 0 ? 'Queued' : 'Failed',
       });
       setBanner(null);
       await loadCalls();
@@ -899,7 +921,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 </p>
                 <span
                   className={`text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-lg border ${
-                    bulkConfirm.status === 'Completed'
+                    bulkConfirm.status === 'Completed' || bulkConfirm.status === 'Queued'
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                       : bulkConfirm.status === 'Partial'
                         ? 'bg-amber-50 text-amber-900 border-amber-200'
@@ -931,6 +953,33 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   </div>
                 ))}
               </div>
+              {bulkRows && bulkRows.length > 0 && (
+                <div className="max-h-48 overflow-auto rounded-lg border border-zinc-200 bg-white">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="sticky top-0 bg-zinc-50 text-zinc-500">
+                      <tr>
+                        <th className="px-2 py-1.5 font-semibold">Name</th>
+                        <th className="px-2 py-1.5 font-semibold">Phone</th>
+                        <th className="px-2 py-1.5 font-semibold">Status</th>
+                        <th className="px-2 py-1.5 font-semibold">Outcome</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bulkRows.map((row) => {
+                        const match = calls.find((call) => phoneTail(call.lead_phone) === phoneTail(row.phone));
+                        return (
+                          <tr key={row.phone} className="border-t border-zinc-100">
+                            <td className="px-2 py-1.5">{row.name}</td>
+                            <td className="px-2 py-1.5">{row.phone}</td>
+                            <td className="px-2 py-1.5">{match?.status || 'QUEUED'}</td>
+                            <td className="px-2 py-1.5">{match?.outcome || 'PENDING'}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -77,6 +77,14 @@ CARTESIA_VOICE_ALIASES: dict[str, str] = {
 }
 
 DEFAULT_CARTESIA_VOICE = DEFAULT_CARTESIA_VOICES["te"]
+# Sonic is given a native voice only for these languages. The others use Sarvam's own speakers.
+CARTESIA_NATIVE_LANGUAGES = frozenset({"te", "hi", "en"})
+
+
+def cartesia_speaks(language: Optional[str]) -> bool:
+    raw = (language or "te").strip().lower().replace("_", "-")
+    target = LANGUAGE_MAP.get(raw, raw[:2] if len(raw) >= 2 else "te")
+    return target in CARTESIA_NATIVE_LANGUAGES
 
 _UUID_REGEX = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 

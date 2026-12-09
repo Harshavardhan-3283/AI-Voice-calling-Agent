@@ -126,6 +126,16 @@ def check_vobiz_required_vars(r: Report) -> None:
     r.item("required variables present", not missing, f"missing {', '.join(missing)}" if missing else "")
 
 
+def check_speech_providers(r: Report) -> None:
+    """Sarvam hears the caller and writes the reply. Cartesia speaks when it is the TTS provider."""
+    r.item("SARVAM_API_KEY present for speech-to-text and the language model", bool(env("SARVAM_API_KEY")))
+    provider = (env("TTS_PROVIDER") or "sarvam").strip().lower()
+    if provider == "cartesia":
+        r.item("CARTESIA_API_KEY present for text-to-speech", bool(env("CARTESIA_API_KEY")))
+        return
+    r.item("TTS_PROVIDER is sarvam or cartesia", provider == "sarvam", "" if provider == "sarvam" else provider)
+
+
 def vobiz_headers() -> dict[str, str]:
     return {"X-Auth-ID": env("VOBIZ_AUTH_ID"), "X-Auth-Token": env("VOBIZ_AUTH_TOKEN"), "Accept": "application/json"}
 
@@ -259,6 +269,7 @@ def main() -> int:
     r = Report()
     readiness, err = api_readiness()
     check_vobiz_required_vars(r)
+    check_speech_providers(r)
     check_vobiz_login(r, args.skip_vobiz)
     check_vobiz_balance(r, args.skip_vobiz)
     check_vobiz_number(r, args.skip_vobiz)

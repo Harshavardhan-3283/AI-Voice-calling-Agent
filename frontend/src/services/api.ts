@@ -446,12 +446,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ project_id: getApiProjectId(), ...lead }),
     }),
-  bulkImportLeads: (payload: { leads: any[]; queue_calls?: boolean; batch_id?: string; language?: string }) =>
+  bulkImportLeads: (payload: {
+    leads: any[];
+    queue_calls?: boolean;
+    batch_id?: string;
+    language?: string;
+    project_id?: string;
+  }) =>
     fetchJson<{
       success: boolean;
       batch_id: string;
       imported_count: number;
       queued_for_call: number;
+      skipped_duplicates?: number;
+      invalid_count?: number;
       message: string;
     }>(`${API_BASE}/leads/bulk-import`, {
       method: 'POST',

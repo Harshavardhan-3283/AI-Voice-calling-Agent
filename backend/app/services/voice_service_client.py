@@ -172,6 +172,69 @@ def get_recording(
     return VoiceServiceResult(False, 0, {}, "Voice service unavailable"), b"", {}
 
 
+def purge_calls(crm_call_ids: list, org_id: Optional[str] = None) -> VoiceServiceResult:
+    """Delete voice-platform calls that belong to these CRM call ids. Missing rows are a no-op."""
+    if not _configured() or not crm_call_ids:
+        return VoiceServiceResult(True, 200, {"deleted": 0})
+    try:
+        with httpx.Client(timeout=settings.VOICE_TIMEOUT_SECONDS) as client:
+            response = client.post(
+                f"{settings.VOICE_API_URL}/service/calls/purge",
+                json={"crm_call_ids": [str(item) for item in crm_call_ids if item][:5000]},
+                headers={**_headers(org_id=org_id), "Content-Type": "application/json"},
+            )
+        return _result(response)
+    except httpx.RequestError as exc:
+        logger.warning("[voice-service] purge-calls request failed: %s", type(exc).__name__)
+        return VoiceServiceResult(False, 0, {}, "Voice service unavailable")
+
+
+def clear_inbound_training(phone: str, org_id: Optional[str] = None) -> VoiceServiceResult:
+    """Remove the Training Room copy stored on an inbound number."""
+    if not _configured() or not (phone or "").strip():
+        return VoiceServiceResult(True, 200, {"updated": 0})
+    try:
+        with httpx.Client(timeout=settings.VOICE_TIMEOUT_SECONDS) as client:
+            response = client.post(
+                f"{settings.VOICE_API_URL}/service/inbound-training/clear",
+                json={"phone": phone},
+                headers={**_headers(org_id=org_id), "Content-Type": "application/json"},
+            )
+        return _result(response)
+    except httpx.RequestError as exc:
+        logger.warning("[voice-service] clear-inbound-training failed: %s", type(exc).__name__)
+        return VoiceServiceResult(False, 0, {}, "Voice service unavailable")
+
+
+def sync_inbound_training(
+    phone: str,
+    *,
+    concept: Optional[str] = None,
+    welcome_message: Optional[str] = None,
+    agent_name: Optional[str] = None,
+    org_id: Optional[str] = None,
+) -> VoiceServiceResult:
+    """Store this project's Training Room on the DID so the next inbound call speaks it."""
+    if not _configured() or not (phone or "").strip():
+        return VoiceServiceResult(True, 200, {"updated": 0})
+    try:
+        with httpx.Client(timeout=settings.VOICE_TIMEOUT_SECONDS) as client:
+            response = client.post(
+                f"{settings.VOICE_API_URL}/service/inbound-training",
+                json={
+                    "phone": phone,
+                    "concept": (concept or "")[:32000] or None,
+                    "welcome_message": (welcome_message or "")[:2000] or None,
+                    "agent_name": (agent_name or "")[:255] or None,
+                },
+                headers={**_headers(org_id=org_id), "Content-Type": "application/json"},
+            )
+        return _result(response)
+    except httpx.RequestError as exc:
+        logger.warning("[voice-service] inbound-training request failed: %s", type(exc).__name__)
+        return VoiceServiceResult(False, 0, {}, "Voice service unavailable")
+
+
 def blocked_message(reason: Optional[str]) -> str:
     return BLOCKED_MESSAGES.get(reason or "", "Voice service unavailable")
 

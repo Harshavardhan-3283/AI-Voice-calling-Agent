@@ -171,6 +171,19 @@ async def telephony_webhook(
             db.commit()
 
             from app.services.lead_orchestrator import lead_orchestrator
+            from app.services.training_context import resolve_call_training
+            from app.services import voice_service_client as voice_service
+
+            routed_project_id = routed_project.id if routed_project else None
+            training = resolve_call_training(db, org.id, routed_project_id)
+            if called_number:
+                voice_service.sync_inbound_training(
+                    _normalize_phone(called_number) or called_number,
+                    concept=training.get("concept"),
+                    welcome_message=training.get("welcome_message"),
+                    agent_name=training.get("agent_name"),
+                    org_id=org.id,
+                )
             caller_name = payload.get("caller_name") or f"Caller {_normalize_phone(caller_number)[-4:]}"
             try:
                 call_res = await lead_orchestrator.execute_instant_lead_call(

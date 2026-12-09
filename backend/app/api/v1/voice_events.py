@@ -223,27 +223,12 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
             next_action=payload.get("recommended_next_action") or "Follow up with site visit details.",
         ))
 
-    # 4. Create Appointment if booked
+    # 4. Create, update, or cancel the one appointment for this call.
     if booking and lead:
-        scheduled_at_raw = booking.get("scheduled_at") or booking.get("datetime")
-        scheduled_at = now
-        if scheduled_at_raw:
-            try:
-                scheduled_at = datetime.fromisoformat(str(scheduled_at_raw).replace("Z", "+00:00"))
-            except Exception:
-                scheduled_at = now
+        from app.models.models import Appointment as AppointmentModel
+        from app.services.appointment_sync import apply_booking
 
-        apt = Appointment(
-            organization_id=lead.organization_id,
-            lead_id=lead.id,
-            call_session_id=call_session.id if call_session else None,
-            title=booking.get("title") or f"Site Visit - {lead.name}",
-            scheduled_at=scheduled_at,
-            appointment_source="VOICE_AGENT",
-            status="SCHEDULED",
-            notes=booking.get("notes") or f"Booked via Voice Agent call {voice_call_id}",
-        )
-        db.add(apt)
+        apply_booking(db, lead, call_session, booking, appointment_cls=AppointmentModel, now=now)
 
 
 def _handle_lead_dnc(db: Session, payload: Dict[str, Any]) -> None:

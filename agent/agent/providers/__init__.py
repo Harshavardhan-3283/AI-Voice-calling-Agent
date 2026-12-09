@@ -6,10 +6,14 @@ from .cartesia import CartesiaTTSProvider
 from .sarvam import SarvamLLMProvider, SarvamSTTProvider, SarvamTTSProvider
 
 
-def get_tts_provider(provider_name: Optional[str] = None) -> TTSProvider:
-    """Returns the configured TTSProvider ('cartesia' or 'sarvam')."""
+def get_tts_provider(provider_name: Optional[str] = None, language: Optional[str] = None) -> TTSProvider:
+    """Cartesia for Telugu, Hindi, and English. Sarvam's native speaker for the other Indian languages."""
     name = (provider_name or os.environ.get("TTS_PROVIDER", "sarvam")).strip().lower()
     if name == "cartesia":
+        from .cartesia import cartesia_speaks
+
+        if language is not None and not cartesia_speaks(language):
+            return SarvamTTSProvider()
         return CartesiaTTSProvider()
     return SarvamTTSProvider()
 

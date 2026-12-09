@@ -1,10 +1,11 @@
 import fs from "fs";
 import { Router, Request, Response, NextFunction } from "express";
+import { z } from "zod";
 import { requireServiceKey } from "../middleware/auth";
 import { InstantCallSchema, placeInstantCall } from "../services/instantCallService";
-import { getPlayableRecording, getServiceCallDetail, parseRange } from "../services/callRecordService";
+import { deleteRecordingsForCrmCalls, getPlayableRecording, getServiceCallDetail, parseRange } from "../services/callRecordService";
 import { query } from "../db/index";
-import { normalizeIndianPhone } from "../utils/phone";
+import { normalizeE164, normalizeIndianPhone } from "../utils/phone";
 import { isNumberDnc, addDncNumber, removeDncNumber } from "../services/dncService";
 import {
   generateProfileDraft,
@@ -43,6 +44,78 @@ router.post("/instant-calls", async (req: Request, res: Response, next: NextFunc
     const body = InstantCallSchema.parse(req.body);
     const result = await placeInstantCall(res.locals.serviceTenantId as string, body);
     res.status(result.httpStatus).json(result.body);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/calls/purge", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const raw = Array.isArray(req.body?.crm_call_ids) ? req.body.crm_call_ids : [];
+    const ids = raw.map((id: unknown) => String(id || "").trim()).filter(Boolean).slice(0, 5000);
+    if (!ids.length) {
+      res.status(200).json({ deleted: 0 });
+      return;
+    }
+    const files = await deleteRecordingsForCrmCalls(res.locals.serviceTenantId as string, ids);
+    const deleted = await query(
+      `DELETE FROM calls WHERE tenant_id = $1 AND crm_call_id = ANY($2::text[])`,
+      [res.locals.serviceTenantId, ids]
+    );
+    res.status(200).json({ deleted: deleted.rowCount ?? 0, files });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const InboundTrainingSchema = z.object({
+  phone: z.string().trim().min(1).max(32),
+  concept: z.string().max(32000).optional().nullable(),
+  welcome_message: z.string().max(2000).optional().nullable(),
+  agent_name: z.string().max(255).optional().nullable(),
+});
+
+router.post("/inbound-training/clear", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const phone = String(req.body?.phone || "").trim();
+    const e164 = normalizeE164(phone);
+    if (!e164) {
+      res.status(422).json({ error: "invalid_number", message: "Enter a valid phone number." });
+      return;
+    }
+    const updated = await query(
+      `UPDATE phone_numbers
+       SET training_concept = NULL, training_welcome = NULL, training_agent_name = NULL
+       WHERE tenant_id = $1 AND e164 = $2`,
+      [res.locals.serviceTenantId, e164]
+    );
+    res.status(200).json({ updated: updated.rowCount ?? 0 });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/inbound-training", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const body = InboundTrainingSchema.parse(req.body);
+    const e164 = normalizeE164(body.phone);
+    if (!e164) {
+      res.status(422).json({ error: "invalid_number", message: "Enter a valid phone number." });
+      return;
+    }
+    const updated = await query(
+      `UPDATE phone_numbers
+       SET training_concept = $3, training_welcome = $4, training_agent_name = $5
+       WHERE tenant_id = $1 AND e164 = $2`,
+      [
+        res.locals.serviceTenantId,
+        e164,
+        body.concept?.trim() || null,
+        body.welcome_message?.trim() || null,
+        body.agent_name?.trim() || null,
+      ]
+    );
+    res.status(200).json({ updated: updated.rowCount ?? 0 });
   } catch (err) {
     next(err);
   }

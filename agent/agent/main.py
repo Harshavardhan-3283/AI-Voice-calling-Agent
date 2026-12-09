@@ -90,7 +90,9 @@ try:
         validate_tts_pace,
     )
     from agent.safety import CallSafetyManager
+    from agent.providers.cartesia import cartesia_speaks
     from agent.spoken_lines import GOODBYE_INSTRUCTION, greeting_instruction, has_said_goodbye, opening_note
+    from agent.training_grounding import extract_facts, ground_reply, retrieve, unknown_line
     from agent.tools import create_call_tools
 except ImportError:
     from api_client import ApiClient
@@ -117,7 +119,9 @@ except ImportError:
         validate_tts_pace,
     )
     from safety import CallSafetyManager
+    from providers.cartesia import cartesia_speaks
     from spoken_lines import GOODBYE_INSTRUCTION, greeting_instruction, has_said_goodbye, opening_note
+    from training_grounding import extract_facts, ground_reply, retrieve, unknown_line
     from tools import create_call_tools
 
 def configure_logging() -> None:
@@ -1230,21 +1234,54 @@ class TeluguVoiceAgent(Agent):
 
             self.tracker.on_llm_first_sentence_ready()
 
-            # Multilingual dynamic switching: detect language of incoming response. Only a reply with a few
-            # words switches: "Sure." in a Telugu call must not change the voice for one sentence.
-            detected_lang = detect_text_language(first_chunk, default="te-IN")
+            facts = extract_facts(getattr(self, "instructions", "") or "")
+            if facts:
+                parts = [first_chunk]
+                async for more in text_iter:
+                    parts.append(more)
+                safe, blocked = ground_reply("".join(parts), facts)
+                if blocked:
+                    logger.warning(
+                        "[Training] call=%s reply replaced because it stated an amount that is not in this project's Training Room",
+                        self.call_id,
+                    )
+                first_chunk = safe
+
+                async def _grounded_only():
+                    if False:
+                        yield ""
+
+                text_iter = _grounded_only()
+
+            # The caller's language, set on the previous turn, wins over a short reply in the old language.
+            pending_lang = getattr(self, "_caller_language", None)
+            detected_lang = pending_lang or detect_text_language(first_chunk, default="te-IN")
             opts = getattr(activity.tts, "_opts", None)
             code = getattr(opts, "target_language_code", None)
             if not code:
                 lang_obj = getattr(opts, "language", None)
                 code = getattr(lang_obj, "language", None) or lang_obj
             current_lang = str(code or "")
+            caller_switched = bool(pending_lang) and current_lang[:2] != detected_lang[:2]
             if (
                 opts is not None
                 and current_lang[:2] != detected_lang[:2]
-                and len(first_chunk.split()) >= (4 if detected_lang.startswith("en") else 3)
+                and (caller_switched or len(first_chunk.split()) >= (4 if detected_lang.startswith("en") else 3))
             ):
-                if switch_tts_language(activity.tts, detected_lang, telugu_voice=self.telugu_voice):
+                switched_engine = False
+                if not cartesia_speaks(detected_lang) and getattr(activity.tts, "provider", "") == "Cartesia":
+                    activity.tts = SarvamTTSProvider().create_tts(
+                        sample_rate=8000,
+                        language=detected_lang,
+                        output_audio_codec=os.environ.get("TTS_OUTPUT_AUDIO_CODEC", "linear16"),
+                    )
+                    wrapped_tts = activity.tts
+                    opts = getattr(activity.tts, "_opts", None)
+                    switched_engine = True
+                stt_opts = getattr(getattr(activity, "stt", None), "_opts", None)
+                if stt_opts is not None and hasattr(stt_opts, "language"):
+                    stt_opts.language = detected_lang
+                if switched_engine or switch_tts_language(activity.tts, detected_lang, telugu_voice=self.telugu_voice):
                     if self.speech_language is not None:
                         self.speech_language["lang"] = detected_lang  # the normalizer follows the switch
                     logger.info(
@@ -1339,6 +1376,14 @@ class TeluguVoiceAgent(Agent):
                 logger.warning("[LLM Node] Suppressing generation: empty caller turn")
                 return
 
+            if last_user and not system_turn:
+                caller_text = getattr(last_user, "text_content", "") or ""
+                heard = detect_text_language(caller_text, default=self.language_mode or "te-IN")
+                if heard and heard[:2] != (self.language_mode or "")[:2] and len(caller_text.split()) >= 2:
+                    self._caller_language = heard
+                    self.language_mode = heard
+                    logger.info("[STT Language] caller language %s", heard)
+
             # Item 2: History pruning beyond 12 user turns
             user_indices = [
                 idx for idx, item in enumerate(chat_ctx.items)
@@ -1362,6 +1407,20 @@ class TeluguVoiceAgent(Agent):
             if note:
                 target_chat_ctx = target_chat_ctx.copy()
                 target_chat_ctx.add_message(role="system", content=note)
+
+            facts = extract_facts(getattr(self, "instructions", "") or "")
+            question = getattr(last_user, "text_content", "") if last_user else ""
+            if facts and question and not system_turn:
+                retrieved = retrieve(facts, question)
+                target_chat_ctx = target_chat_ctx.copy()
+                target_chat_ctx.add_message(
+                    role="system",
+                    content=(
+                        "RETRIEVED TRAINING ROOM for this turn. "
+                        "State a price, discount, hour, address, or policy only when this text contains it. "
+                        f"If it does not, say: {unknown_line(facts)}\n{retrieved}"
+                    ),
+                )
 
             previous_reply = next(
                 (
@@ -1569,65 +1628,70 @@ def get_greeting_text(context: dict) -> str:
         template_key = "property_portal"
 
     template = templates.get(template_key) or templates.get("default")
+    training_welcome = (templates.get("training_welcome") or "").strip()
+    if training_welcome:
+        # Step 2 welcome is the opening, in whatever script it was saved. The caller language
+        # is already in the instruction that asks the model to say this line.
+        template = training_welcome
+    else:
+        # If template is missing or mismatched with selected language (e.g. legacy Telugu template for Kannada/Hindi/English call):
+        has_telugu = bool(template and re.search(r"[\u0c00-\u0c7f]", template))
+        is_mismatched = bool(template and ((has_telugu and not lang.startswith("te")) or (lang.startswith("te") and not has_telugu and not any(k in template for k in ("నమస్తే", "నమస్కారం")))))
 
-    # If template is missing or mismatched with selected language (e.g. legacy Telugu template for Kannada/Hindi/English call):
-    has_telugu = bool(template and re.search(r"[\u0c00-\u0c7f]", template))
-    is_mismatched = bool(template and ((has_telugu and not lang.startswith("te")) or (lang.startswith("te") and not has_telugu and not any(k in template for k in ("నమస్తే", "నమస్కారం")))))
-
-    if not template or is_mismatched:
-        if lang.startswith("kn"):
-            if template_key == "inbound":
-                template = "ನಮಸ್ಕಾರ, ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು {project_name} ಬಗ್ಗೆ ಮಾಹಿತಿ ತಿಳಿಯಲು ಕರೆ ಮಾಡಿದ್ದೀರಾ?"
-            elif template_key == "callback":
-                template = "ನಮಸ್ಕಾರ, ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು ಕರೆ ಮಾಡಲು ತಿಳಿಸಿದ್ದೀರಿ, ಈಗ ಮಾತನಾಡಬಹುದೇ?"
-            elif template_key == "social_ad":
-                template = "ನಮಸ್ಕಾರ, {lead_name} ಅವರೇ? ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು {project_name} ಜಾಹೀರಾತು ನೋಡಿ ಆಸಕ್ತಿ ತೋರಿಸಿದ್ದೀರಲ್ಲ, ಎರಡು ನಿಮಿಷ ಮಾತನಾಡಬಹುದೇ?"
+        if not template or is_mismatched:
+            if lang.startswith("kn"):
+                if template_key == "inbound":
+                    template = "ನಮಸ್ಕಾರ, ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು {project_name} ಬಗ್ಗೆ ಮಾಹಿತಿ ತಿಳಿಯಲು ಕರೆ ಮಾಡಿದ್ದೀರಾ?"
+                elif template_key == "callback":
+                    template = "ನಮಸ್ಕಾರ, ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು ಕರೆ ಮಾಡಲು ತಿಳಿಸಿದ್ದೀರಿ, ಈಗ ಮಾತನಾಡಬಹುದೇ?"
+                elif template_key == "social_ad":
+                    template = "ನಮಸ್ಕಾರ, {lead_name} ಅವರೇ? ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು {project_name} ಜಾಹೀರಾತು ನೋಡಿ ಆಸಕ್ತಿ ತೋರಿಸಿದ್ದೀರಲ್ಲ, ಎರಡು ನಿಮಿಷ ಮಾತನಾಡಬಹುದೇ?"
+                else:
+                    template = "ನಮಸ್ಕಾರ, {lead_name} ಅವರೇ? ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು {project_name} ವಿವರಗಳಿಗಾಗಿ ವಿಚಾರಿಸಿದ್ದೀರಲ್ಲ, ಎರಡು ನಿಮಿಷ ಮಾತನಾಡಬಹುದೇ?"
+            elif lang.startswith("hi"):
+                if template_key == "inbound":
+                    template = "नमस्ते, मैं {company_name} से {agent_name} बोल रही हूँ। क्या आपने {project_name} की जानकारी के लिए कॉल किया है?"
+                elif template_key == "callback":
+                    template = "नमस्ते, मैं {company_name} से {agent_name} बोल रही हूँ। आपने कॉल करने का अनुरोध किया था, क्या अभी बात हो सकती है?"
+                elif template_key == "social_ad":
+                    template = "नमस्ते, क्या मैं {lead_name} जी से बात कर रही हूँ? मैं {company_name} से {agent_name} बोल रही हूँ। आपने {project_name} का विज्ञापन देखा था, क्या दो मिनट बात हो सकती है?"
+                else:
+                    template = "नमस्ते, क्या मैं {lead_name} जी से बात कर रही हूँ? मैं {company_name} से {agent_name} बोल रही हूँ। आपने {project_name} के विवरण के लिए संपर्क किया था, क्या दो मिनट बात हो सकती है?"
+            elif lang.startswith("ta"):
+                if template_key == "inbound":
+                    template = "வணக்கம், நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் {project_name} பற்றி தெரிந்துகொள்ள அழைத்தீர்களா?"
+                elif template_key == "callback":
+                    template = "வணக்கம், நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் திரும்ப அழைக்கக் கோரியிருந்தீர்கள், இப்போது பேசலாமா?"
+                elif template_key == "social_ad":
+                    template = "வணக்கம், {lead_name} அவர்களா? நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் {project_name} விளம்பரத்தைப் பார்த்திருந்தீர்கள், இரண்டு நிமிடம் பேசலாமா?"
+                else:
+                    template = "வணக்கம், {lead_name} அவர்களா? நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் {project_name} விவரங்களுக்கு விசாரித்திருந்தீர்கள், இரண்டு நிமிடம் பேசலாமா?"
+            elif lang.startswith("en") or not lang.startswith("te"):
+                # English also for languages without their own greetings yet, not Telugu
+                if template_key == "inbound":
+                    template = "Hello, I am {agent_name} from {company_name}. Are you calling to know more about {project_name}?"
+                elif template_key == "callback":
+                    template = "Hello, I am {agent_name} from {company_name}. You requested a callback, can we talk now?"
+                elif template_key == "social_ad":
+                    template = "Hello, is this {lead_name}? I am {agent_name} from {company_name}. You showed interest in our {project_name} ad, could we speak for two minutes?"
+                else:
+                    template = "Hello, is this {lead_name}? I am {agent_name} from {company_name}. You enquired regarding {project_name}, could we speak for two minutes?"
             else:
-                template = "ನಮಸ್ಕಾರ, {lead_name} ಅವರೇ? ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು {project_name} ವಿವರಗಳಿಗಾಗಿ ವಿಚಾರಿಸಿದ್ದೀರಲ್ಲ, ಎರಡು ನಿಮಿಷ ಮಾತನಾಡಬಹುದೇ?"
-        elif lang.startswith("hi"):
-            if template_key == "inbound":
-                template = "नमस्ते, मैं {company_name} से {agent_name} बोल रही हूँ। क्या आपने {project_name} की जानकारी के लिए कॉल किया है?"
-            elif template_key == "callback":
-                template = "नमस्ते, मैं {company_name} से {agent_name} बोल रही हूँ। आपने कॉल करने का अनुरोध किया था, क्या अभी बात हो सकती है?"
-            elif template_key == "social_ad":
-                template = "नमस्ते, क्या मैं {lead_name} जी से बात कर रही हूँ? मैं {company_name} से {agent_name} बोल रही हूँ। आपने {project_name} का विज्ञापन देखा था, क्या दो मिनट बात हो सकती है?"
-            else:
-                template = "नमस्ते, क्या मैं {lead_name} जी से बात कर रही हूँ? मैं {company_name} से {agent_name} बोल रही हूँ। आपने {project_name} के विवरण के लिए संपर्क किया था, क्या दो मिनट बात हो सकती है?"
-        elif lang.startswith("ta"):
-            if template_key == "inbound":
-                template = "வணக்கம், நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் {project_name} பற்றி தெரிந்துகொள்ள அழைத்தீர்களா?"
-            elif template_key == "callback":
-                template = "வணக்கம், நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் திரும்ப அழைக்கக் கோரியிருந்தீர்கள், இப்போது பேசலாமா?"
-            elif template_key == "social_ad":
-                template = "வணக்கம், {lead_name} அவர்களா? நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் {project_name} விளம்பரத்தைப் பார்த்திருந்தீர்கள், இரண்டு நிமிடம் பேசலாமா?"
-            else:
-                template = "வணக்கம், {lead_name} அவர்களா? நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் {project_name} விவரங்களுக்கு விசாரித்திருந்தீர்கள், இரண்டு நிமிடம் பேசலாமா?"
-        elif lang.startswith("en") or not lang.startswith("te"):
-            # English also for languages without their own greetings yet, not Telugu
-            if template_key == "inbound":
-                template = "Hello, I am {agent_name} from {company_name}. Are you calling to know more about {project_name}?"
-            elif template_key == "callback":
-                template = "Hello, I am {agent_name} from {company_name}. You requested a callback, can we talk now?"
-            elif template_key == "social_ad":
-                template = "Hello, is this {lead_name}? I am {agent_name} from {company_name}. You showed interest in our {project_name} ad, could we speak for two minutes?"
-            else:
-                template = "Hello, is this {lead_name}? I am {agent_name} from {company_name}. You enquired regarding {project_name}, could we speak for two minutes?"
-        else:
-            if template_key == "inbound":
-                template = (
-                    "నమస్తే అండి, నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
-                    "మీరు {project_name} గురించి అడగడానికి కాల్ చేశారా అండి?"
-                )
-            elif template_key == "callback":
-                template = (
-                    "నమస్కారం అండి, నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
-                    "మీరు ఈ సమయానికి కాల్ చేయమని అడిగారు, ఇప్పుడు మాట్లాడొచ్చా అండి?"
-                )
-            else:
-                template = (
-                    "నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
-                    "మీరు {project_name} గురించి వెబ్సైట్లో ఎంక్వైరీ చేశారు కదా, రెండు నిమిషాలు మాట్లాడొచ్చా అండి?"
-                )
+                if template_key == "inbound":
+                    template = (
+                        "నమస్తే అండి, నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
+                        "మీరు {project_name} గురించి అడగడానికి కాల్ చేశారా అండి?"
+                    )
+                elif template_key == "callback":
+                    template = (
+                        "నమస్కారం అండి, నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
+                        "మీరు ఈ సమయానికి కాల్ చేయమని అడిగారు, ఇప్పుడు మాట్లాడొచ్చా అండి?"
+                    )
+                else:
+                    template = (
+                        "నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
+                        "మీరు {project_name} గురించి వెబ్సైట్లో ఎంక్వైరీ చేశారు కదా, రెండు నిమిషాలు మాట్లాడొచ్చా అండి?"
+                    )
 
     default_lead_name = "Customer" if lang.startswith("en") else "కస్టమర్" if lang.startswith("te") else "ಗ್ರಾಹಕರು" if lang.startswith("kn") else "ग्राहक"
     raw_lead_name = context.get("lead_name") or default_lead_name

@@ -52,6 +52,10 @@ export interface DialJobData {
   reason?: EnqueueReason;
   callbackId?: string;
   concurrencyRetries?: number;
+  instantCallId?: string;
+  trainingConcept?: string | null;
+  trainingWelcome?: string | null;
+  trainingAgentName?: string | null;
 }
 
 export interface EnqueueOptions {
@@ -59,6 +63,10 @@ export interface EnqueueOptions {
   attempt?: number;
   reason?: EnqueueReason;
   customJobId?: string;
+  instantCallId?: string;
+  trainingConcept?: string | null;
+  trainingWelcome?: string | null;
+  trainingAgentName?: string | null;
 }
 
 /**
@@ -89,7 +97,7 @@ export async function enqueueDialLead(
     options = optionsOrDelay;
   }
 
-  const { delayMs = 0, attempt = 1, reason = "initial", customJobId } = options;
+  const { delayMs = 0, attempt = 1, reason = "initial", customJobId, instantCallId, trainingConcept, trainingWelcome, trainingAgentName } = options;
 
   let jobId: string;
   if (customJobId) {
@@ -113,7 +121,7 @@ export async function enqueueDialLead(
 
   return dialQueue.add(
     "dial-lead",
-    { leadId, tenantId, attempt, reason },
+    { leadId, tenantId, attempt, reason, instantCallId, trainingConcept, trainingWelcome, trainingAgentName },
     {
       jobId,
       delay: delayMs,

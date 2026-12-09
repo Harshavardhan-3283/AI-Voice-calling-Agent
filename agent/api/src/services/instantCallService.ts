@@ -3,8 +3,8 @@ import { query, withTransaction } from "../db/index";
 import { config } from "../config";
 import { evaluateDialGate } from "../dialer/gate";
 import { dispatchOutboundCall, getDialBlockReason, resolveProviderOrNull, DispatchAgent } from "../dialer/dispatch";
+import { enqueueDialLead } from "../dialer/queue";
 import { last4 } from "../utils/phone";
-import { buildDynamicBusinessSystemPrompt, buildDynamicGreetingTemplates } from "../prompts/dynamic_business_prompt";
 
 /**
  * CRM instant calls (POST /service/instant-calls): one call placed now for one CRM lead.
@@ -33,7 +33,9 @@ export const InstantCallSchema = z.object({
   crm_project_id: z.string().trim().max(128).optional().nullable(),
   source: z.string().trim().max(100).optional().nullable(),
   company_name: z.string().trim().max(255).optional().nullable(),
-  concept: z.string().trim().max(8000).optional().nullable(),
+  concept: z.string().trim().max(32000).optional().nullable(),
+  welcome_message: z.string().trim().max(2000).optional().nullable(),
+  agent_name: z.string().trim().max(255).optional().nullable(),
   language_mode: z.string().trim().max(50).optional().nullable(),
   consent: z.object({
     given: z.boolean(),
@@ -116,41 +118,12 @@ export async function placeInstantCall(
     return { httpStatus: 503, body: { error: "NO_AGENT", message: "No voice agent is configured for this organization." } };
   }
 
-  if (input.concept && input.concept.trim()) {
-    const comp = input.company_name?.trim() || agent.company_name;
-    const isGenericOrCity = (name?: string | null) => {
-      if (!name) return true;
-      const clean = name.trim().toLowerCase();
-      return (
-        clean === "enquiry" ||
-        clean === "hyderabad" ||
-        clean === "bengaluru" ||
-        clean === "bangalore" ||
-        clean === "mumbai" ||
-        clean === "delhi" ||
-        clean === "visakhapatnam" ||
-        clean === "vizag" ||
-        clean === "vijayawada"
-      );
-    };
-    const proj = (!isGenericOrCity(input.project_name) ? input.project_name!.trim() : null) || agent.project_name || "ఫ్యామిలీ హెల్త్ చెకప్";
-    const dynamicPrompt = buildDynamicBusinessSystemPrompt({
-      companyName: comp,
-      projectName: proj,
-      agentName: agent.name,
-      concept: input.concept.trim(),
-      languageMode: input.language_mode || undefined,
-    });
-    const dynamicGreetings = buildDynamicGreetingTemplates(comp, proj, input.language_mode || undefined);
-    await query(
-      `UPDATE agents SET project_facts = $1, system_prompt = $2, company_name = $3, project_name = $4,
-              greeting_templates = $5, updated_at = NOW() WHERE id = $6`,
-      [input.concept.trim(), dynamicPrompt, comp, proj, JSON.stringify(dynamicGreetings), agent.id]
-    );
-    agent.company_name = comp;
-    agent.project_name = proj;
-    agent.system_prompt = dynamicPrompt;
-  }
+  const trainingConcept = input.concept?.trim() || null;
+  const trainingWelcome = input.welcome_message?.trim() || null;
+  const trainingAgentName = input.agent_name?.trim() || null;
+  if (input.company_name?.trim()) agent.company_name = input.company_name.trim();
+  if (input.project_name?.trim()) agent.project_name = input.project_name.trim();
+  if (trainingAgentName) agent.name = trainingAgentName;
 
   const consentText =
     `${input.consent.text || "Consent confirmed in the CRM instant call form."}` +
@@ -215,14 +188,25 @@ export async function placeInstantCall(
     const gate = await evaluateDialGate(
       tenantId,
       { id: leadId, tenant_id: tenantId, name: input.name, phone_e164: phone, attempts: 0, status: "pending" },
-      overrideNow
+      overrideNow,
+      { hasTrainingConcept: Boolean(trainingConcept) }
     );
+    if (!gate.allowed && gate.action === "retry_10s") {
+      const callRes = await client.query<{ id: string }>(
+        `INSERT INTO calls (tenant_id, lead_id, agent_id, status, source, crm_call_id, language_mode,
+                            training_concept, training_welcome, training_agent_name)
+         VALUES ($1, $2, $3, 'scheduled', 'crm_instant', $4, $5, $6, $7, $8) RETURNING id`,
+        [tenantId, leadId, agent.id, input.crm_call_id, input.language_mode || null, trainingConcept, trainingWelcome, trainingAgentName]
+      );
+      return { callId: callRes.rows[0].id, leadId, deferred: true };
+    }
     if (!gate.allowed) {
       const reason = GATE_REASON_MAP[gate.reason] || "not_allowlisted";
       const callRes = await client.query<{ id: string }>(
-        `INSERT INTO calls (tenant_id, lead_id, agent_id, status, outcome, source, crm_call_id, language_mode, ended_at)
-         VALUES ($1, $2, $3, 'blocked', $4, 'crm_instant', $5, $6, NOW()) RETURNING id`,
-        [tenantId, leadId, agent.id, `blocked_${reason}`, input.crm_call_id, input.language_mode || null]
+        `INSERT INTO calls (tenant_id, lead_id, agent_id, status, outcome, source, crm_call_id, language_mode, ended_at,
+                            training_concept, training_welcome, training_agent_name)
+         VALUES ($1, $2, $3, 'blocked', $4, 'crm_instant', $5, $6, NOW(), $7, $8, $9) RETURNING id`,
+        [tenantId, leadId, agent.id, `blocked_${reason}`, input.crm_call_id, input.language_mode || null, trainingConcept, trainingWelcome, trainingAgentName]
       );
       await client.query(
         `INSERT INTO call_events (call_id, type, payload_json) VALUES ($1, 'dial_gate_blocked', $2)`,
@@ -233,9 +217,10 @@ export async function placeInstantCall(
 
     await client.query("UPDATE leads SET status = 'calling', attempts = attempts + 1 WHERE id = $1", [leadId]);
     const callRes = await client.query<{ id: string }>(
-      `INSERT INTO calls (tenant_id, lead_id, agent_id, status, started_at, source, crm_call_id, language_mode)
-       VALUES ($1, $2, $3, 'queued', NOW(), 'crm_instant', $4, $5) RETURNING id`,
-      [tenantId, leadId, agent.id, input.crm_call_id, input.language_mode || null]
+      `INSERT INTO calls (tenant_id, lead_id, agent_id, status, started_at, source, crm_call_id, language_mode,
+                          training_concept, training_welcome, training_agent_name)
+       VALUES ($1, $2, $3, 'queued', NOW(), 'crm_instant', $4, $5, $6, $7, $8) RETURNING id`,
+      [tenantId, leadId, agent.id, input.crm_call_id, input.language_mode || null, trainingConcept, trainingWelcome, trainingAgentName]
     );
     const callId = callRes.rows[0].id;
     await client.query(
@@ -246,7 +231,17 @@ export async function placeInstantCall(
   });
 
   if ("result" in outcome && outcome.result) return outcome.result;
-  const { callId, leadId } = outcome as { callId: string; leadId: string };
+  const { callId, leadId, deferred } = outcome as { callId: string; leadId: string; deferred?: boolean };
+
+  if (deferred) {
+    await enqueueDialLead(leadId, tenantId, {
+      delayMs: 10000,
+      reason: "retry_concurrency",
+      customJobId: `instant-${callId}-${Date.now()}`,
+      instantCallId: callId,
+    });
+    return { httpStatus: 202, body: { voice_call_id: callId, status: "queued" } };
+  }
 
   // The provider request runs after the answer so the CRM is never held by the carrier API.
   const dispatch = dispatchOutboundCall({
@@ -258,4 +253,80 @@ export async function placeInstantCall(
     console.error(`[InstantCall] call=${callId} dispatch error to ${last4(phone)}: ${err?.message || err}`);
   });
   return { httpStatus: 202, body: { voice_call_id: callId, status: "queued" }, dispatch };
+}
+
+/** Dial a call that was stored as `scheduled` because MAX_CONCURRENT_CALLS was full. */
+export async function resumeScheduledInstantCall(callId: string, tenantId: string): Promise<void> {
+  const row = await query<{
+    id: string;
+    lead_id: string;
+    agent_id: string;
+    status: string;
+    name: string;
+    phone_e164: string;
+    agent_name: string;
+    voice: string;
+    system_prompt: string;
+    project_name: string;
+    company_name: string;
+  }>(
+    `SELECT c.id, c.lead_id, c.agent_id, c.status, l.name, l.phone_e164,
+            a.name AS agent_name, a.voice, a.system_prompt, a.project_name, a.company_name
+     FROM calls c
+     JOIN leads l ON l.id = c.lead_id
+     JOIN agents a ON a.id = c.agent_id
+     WHERE c.id = $1 AND c.tenant_id = $2`,
+    [callId, tenantId]
+  );
+  const call = row.rows[0];
+  if (!call || call.status !== "scheduled") return;
+
+  const gate = await evaluateDialGate(
+    tenantId,
+    { id: call.lead_id, tenant_id: tenantId, name: call.name, phone_e164: call.phone_e164, attempts: 0, status: "pending" },
+    undefined,
+    { hasTrainingConcept: true }
+  );
+  if (!gate.allowed && gate.action === "retry_10s") {
+    await enqueueDialLead(call.lead_id, tenantId, {
+      delayMs: 10000,
+      reason: "retry_concurrency",
+      customJobId: `instant-${callId}-${Date.now()}`,
+      instantCallId: callId,
+    });
+    return;
+  }
+  if (!gate.allowed) {
+    const reason = GATE_REASON_MAP[gate.reason] || "not_allowlisted";
+    await query(
+      `UPDATE calls SET status = 'blocked', outcome = $2, ended_at = NOW() WHERE id = $1`,
+      [callId, `blocked_${reason}`]
+    );
+    return;
+  }
+  if (await getDialBlockReason() || !resolveProviderOrNull()) {
+    await enqueueDialLead(call.lead_id, tenantId, {
+      delayMs: 10000,
+      reason: "provider_blocked",
+      customJobId: `instant-${callId}-${Date.now()}`,
+      instantCallId: callId,
+    });
+    return;
+  }
+  const provider = resolveProviderOrNull();
+  if (!provider) return;
+  await query(`UPDATE calls SET status = 'queued', started_at = COALESCE(started_at, NOW()) WHERE id = $1`, [callId]);
+  await dispatchOutboundCall({
+    provider,
+    callId,
+    lead: { id: call.lead_id, name: call.name, phone_e164: call.phone_e164, tenant_id: tenantId },
+    agent: {
+      id: call.agent_id,
+      name: call.agent_name,
+      voice: call.voice,
+      system_prompt: call.system_prompt,
+      project_name: call.project_name,
+      company_name: call.company_name,
+    },
+  });
 }

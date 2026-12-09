@@ -160,11 +160,31 @@ export async function startStreamCall(input: StreamStartInput): Promise<StreamSt
   if (existing.rows.length > 0) {
     callId = existing.rows[0].id;
   } else {
+    const trained = await query<{
+      training_concept: string | null;
+      training_welcome: string | null;
+      training_agent_name: string | null;
+    }>(
+      `SELECT training_concept, training_welcome, training_agent_name FROM phone_numbers WHERE id = $1`,
+      [number.id]
+    );
+    const snapshot = trained.rows[0];
     const callRes = await query<{ id: string }>(
-      `INSERT INTO calls (tenant_id, lead_id, agent_id, status, direction, provider_call_id, started_at, answered_at)
-       VALUES ($1, $2, $3, 'answered', 'inbound', $4, NOW(), NOW())
+      `INSERT INTO calls (
+         tenant_id, lead_id, agent_id, status, direction, provider_call_id, started_at, answered_at,
+         training_concept, training_welcome, training_agent_name
+       )
+       VALUES ($1, $2, $3, 'answered', 'inbound', $4, NOW(), NOW(), $5, $6, $7)
        RETURNING id`,
-      [tenantId, leadId, agentId, input.call_sid]
+      [
+        tenantId,
+        leadId,
+        agentId,
+        input.call_sid,
+        snapshot?.training_concept || null,
+        snapshot?.training_welcome || null,
+        snapshot?.training_agent_name || null,
+      ]
     );
     callId = callRes.rows[0].id;
   }

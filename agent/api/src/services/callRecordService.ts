@@ -45,6 +45,37 @@ export async function saveTranscriptTurns(callId: string, turns: TranscriptTurnI
   return inserted;
 }
 
+/** Deletes recording files for CRM calls, then the call rows can cascade their metadata. */
+export async function deleteRecordingsForCrmCalls(tenantId: string, crmCallIds: string[]): Promise<number> {
+  if (!crmCallIds.length) return 0;
+  const res = await query<{ path: string | null }>(
+    `SELECT r.path FROM call_recordings r
+     JOIN calls c ON c.id = r.call_id
+     WHERE c.tenant_id = $1 AND c.crm_call_id = ANY($2::text[])`,
+    [tenantId, crmCallIds]
+  );
+  let removed = 0;
+  for (const row of res.rows) {
+    const full = resolveRecordingPath(row.path);
+    if (!full) continue;
+    try {
+      fs.unlinkSync(full);
+      removed += 1;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") throw err;
+    }
+  }
+  await query(
+    `UPDATE callbacks SET status = 'cancelled', reason = 'project_deleted'
+     WHERE call_id IN (
+       SELECT id FROM calls WHERE tenant_id = $1 AND crm_call_id = ANY($2::text[])
+     ) AND status = 'scheduled'`,
+    [tenantId, crmCallIds]
+  );
+  return removed;
+}
+
 /** Resolves a stored relative path inside RECORDINGS_DIR; null when it would escape the folder. */
 export function resolveRecordingPath(relative: string | null | undefined): string | null {
   if (!relative) return null;

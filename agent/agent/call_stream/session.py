@@ -522,7 +522,7 @@ class CallStreamSession:
                         pcm += bytes(ev.frame.data if hasattr(ev, "frame") else ev.data)
                 elif api_key and not api_key.startswith("fake_"):
                     voice = str(self.context.get("voice") or os.environ.get("TTS_VOICE") or "")
-                    tts_inst = get_tts_provider().create_tts(
+                    tts_inst = get_tts_provider(language=language).create_tts(
                         voice=voice or None,
                         sample_rate=8000,
                         output_audio_codec=os.environ.get("TTS_OUTPUT_AUDIO_CODEC", "linear16"),
@@ -588,7 +588,6 @@ class CallStreamSession:
         )
 
         stt_provider = self._custom_stt_provider or SarvamSTTProvider()
-        tts_provider = self._custom_tts_provider or get_tts_provider()
         llm_provider = self._custom_llm_provider or SarvamLLMProvider()
 
         tts_model = os.environ.get("TTS_MODEL", "bulbul:v4-flash")
@@ -607,9 +606,13 @@ class CallStreamSession:
         # English accent mid-sentence ("Demo Builders" -> "డెమో బిల్డర్స్"); also told to the LLM below
         self._name_spellings = await spoken_name_spellings(self.context)
         bind_call_names(self._name_spellings)
-        # Speech-to-text listens in the call's chosen language (codemix keeps English words); auto-detect
-        # misheard English calls. STT_LANGUAGE overrides it for every call.
-        stt_lang = os.environ.get("STT_LANGUAGE") or normalize_tts_language(language_mode)
+        # STT_LANGUAGE forces one language. Otherwise Sarvam detects the caller before the reply,
+        # unless STT_AUTO_DETECT is turned off.
+        auto_detect = os.environ.get("STT_AUTO_DETECT", "true").strip().lower() not in ("0", "false", "no")
+        stt_lang = os.environ.get("STT_LANGUAGE") or (
+            "unknown" if auto_detect else normalize_tts_language(language_mode)
+        )
+        tts_provider = self._custom_tts_provider or get_tts_provider(language=language_mode)
 
         if hasattr(stt_provider, "create_stt"):
             stt_instance = stt_provider.create_stt(language=stt_lang, sample_rate=8000)

@@ -400,6 +400,7 @@ async def _place_voice_retry(db: Session, job: CallJob, payload: Dict[str, Any],
         city=custom.get("city") or payload.get("city"),
         lead_context=custom.get("inquiry") or (lead.requirement if lead else None) or payload.get("lead_context"),
         target_goal=custom.get("target_goal") or payload.get("target_goal"),
+        project_id=job.project_id or getattr(original, "project_id", None),
         call_source=job.call_source or original.call_source or "INSTANT_MANUAL",
         platform_source="Auto Retry",
         event_id=job.idempotency_key,
@@ -556,6 +557,35 @@ async def process_job(job_id: str) -> None:
 
             if voice_service.is_enabled():
                 await _finish_instant_call_job(db, job, _place_voice_retry(db, job, payload, p_call))
+                return
+
+        # Bulk and other queued dials go through the same voice instant-call path,
+        # so the selected project's training snapshot and the concurrency gate apply.
+        if not payload.get("is_auto_retry"):
+            from app.services import voice_service_client as voice_service
+
+            if voice_service.is_enabled():
+                from app.api.v1.leads import InstantCallPayload, _trigger_voice_service_call
+
+                instant = InstantCallPayload(
+                    name=job.name or "Customer",
+                    phone=job.phone,
+                    project_id=job.project_id or payload.get("project_id"),
+                    email=payload.get("email"),
+                    city=payload.get("city"),
+                    lead_context=payload.get("lead_context") or "Queued outbound call",
+                    target_goal=payload.get("target_goal") or "Book Consultation",
+                    call_source=job.call_source or "INSTANT_MANUAL",
+                    platform_source=payload.get("platform_source") or "Bulk Excel",
+                    event_id=job.idempotency_key,
+                    preferred_language=payload.get("preferred_language") or payload.get("language_mode"),
+                    consent_given=True,
+                    consent_text="Consent confirmed in the CRM bulk calling upload",
+                    consent_captured_by="CRM bulk calling upload",
+                )
+                await _finish_instant_call_job(
+                    db, job, _trigger_voice_service_call(instant, db, job.organization_id)
+                )
                 return
 
         try:

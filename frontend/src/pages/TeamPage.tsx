@@ -48,6 +48,7 @@ const emptyPermissions = (): TeamPermissions => ({
     'manage-users': false,
     dashboard: false,
     'overall-dashboard': false,
+    recordings: false,
     'training-room': false,
     'number-calls': false,
     'instant-call': false,
@@ -183,6 +184,8 @@ interface ProjectModuleConfig {
   'appointments-instant': boolean;
   'api-key': boolean;
   analytics: boolean;
+  'overall-dashboard': boolean;
+  recordings: boolean;
 }
 
 const defaultProjectModuleConfig: ProjectModuleConfig = {
@@ -197,6 +200,8 @@ const defaultProjectModuleConfig: ProjectModuleConfig = {
   'appointments-instant': false,
   'api-key': false,
   analytics: false,
+  'overall-dashboard': false,
+  recordings: false,
 };
 
 function PermissionsCheckboxes({
@@ -333,6 +338,8 @@ function PermissionsCheckboxes({
         'appointments-instant': Boolean(value.pages['appointments-instant']),
         'api-key': Boolean(value.pages['api-key']),
         analytics: Boolean(value.pages['analytics']),
+        'overall-dashboard': Boolean(value.pages['overall-dashboard']),
+        recordings: Boolean(value.pages['recordings']),
       };
     }
     const current = (value.project_permissions && value.project_permissions[projId]) || {};
@@ -348,6 +355,8 @@ function PermissionsCheckboxes({
       'appointments-instant': Boolean(current['appointments-instant']),
       'api-key': Boolean(current['api-key']),
       analytics: Boolean(current['analytics']),
+      'overall-dashboard': Boolean(current['overall-dashboard']),
+      recordings: Boolean(current['recordings']),
     };
   };
 
@@ -1006,6 +1015,36 @@ function PermissionsCheckboxes({
                   <div className="text-xs font-bold text-zinc-900">AI Analytics</div>
                   <div className="text-[11px] text-zinc-500 mt-0.5">
                     Conversion rates, duration metrics, and agent analytics
+                  </div>
+                </div>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 cursor-pointer hover:bg-white hover:border-zinc-300 transition select-none">
+                <input
+                  type="checkbox"
+                  checked={Boolean(activeConfig['recordings'])}
+                  onChange={(e) => toggleProjectModule(activeTabProjId, 'recordings', e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
+                />
+                <div>
+                  <div className="text-xs font-bold text-zinc-900">Call Recordings</div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    Play and download call recordings
+                  </div>
+                </div>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 cursor-pointer hover:bg-white hover:border-zinc-300 transition select-none">
+                <input
+                  type="checkbox"
+                  checked={Boolean(activeConfig['overall-dashboard'])}
+                  onChange={(e) => toggleProjectModule(activeTabProjId, 'overall-dashboard', e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
+                />
+                <div>
+                  <div className="text-xs font-bold text-zinc-900">Overall Dashboard</div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    All-project monthly and yearly call and billing totals
                   </div>
                 </div>
               </label>
