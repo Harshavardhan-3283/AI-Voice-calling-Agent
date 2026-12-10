@@ -1,33 +1,40 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_client_org_id
 from app.models.models import CallSession, Organization, Project, ClientPaymentPeriod, User
+from app.services.duration_utils import call_talk_seconds, format_duration_mmss
+from app.services.project_service import scope_calls_to_projects
 from app.services.team_service import allowed_project_ids, page_allowed_for_project
 
 router = APIRouter()
 
 
-def _scope_calls(query, active_project_id: str, allowed: Optional[List[str]]):
+def _naive_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _call_time():
+    """Same clock as the calls list: started_at, otherwise created_at."""
+    return func.coalesce(CallSession.started_at, CallSession.created_at)
+
+
+def _scope_calls(db: Session, query, org_id: str, active_project_id: str, allowed: Optional[List[str]]):
     if active_project_id != "ALL":
-        return query.filter(CallSession.project_id == active_project_id)
+        return scope_calls_to_projects(query, db, org_id, project_id=active_project_id)
     if allowed is not None:
-        return query.filter(CallSession.project_id.in_(allowed or ["__no_project_access__"]))
+        return scope_calls_to_projects(query, db, org_id, project_ids=allowed)
     return query
 
 
 def format_duration(seconds: int) -> str:
-    if not seconds or seconds <= 0:
-        return "0m 00s"
-    hours = seconds // 3600
-    minutes = (seconds % 3600) // 60
-    secs = seconds % 60
-    if hours > 0:
-        return f"{hours}h {minutes:02d}m"
-    return f"{minutes}m {secs:02d}s"
+    return format_duration_mmss(seconds)
 
 
 def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
@@ -124,7 +131,9 @@ def get_overall_dashboard(
 
     # 2. Base CallSession query scoped to organization and optional project
     call_q = _scope_calls(
+        db,
         db.query(CallSession).filter(CallSession.organization_id == org_id),
+        org_id,
         active_project_id,
         allowed,
     )
@@ -138,7 +147,7 @@ def get_overall_dashboard(
     total_duration_sec = 0
 
     for c in all_calls_list:
-        dur = int(c.duration_seconds or 0)
+        dur = call_talk_seconds(c)
         total_duration_sec += dur
         source = (c.call_source or "").upper()
         if source == "NUMBER_CALL" or (c.direction or "").upper() == "INBOUND":
@@ -169,10 +178,10 @@ def get_overall_dashboard(
     for i, (m_start, m_end, m_key, period_label) in enumerate(month_windows):
         m_calls_q = db.query(CallSession).filter(
             CallSession.organization_id == org_id,
-            CallSession.started_at >= m_start,
-            CallSession.started_at < m_end,
+            _call_time() >= _naive_utc(m_start),
+            _call_time() < _naive_utc(m_end),
         )
-        m_calls_q = _scope_calls(m_calls_q, active_project_id, allowed)
+        m_calls_q = _scope_calls(db, m_calls_q, org_id, active_project_id, allowed)
 
         m_calls = m_calls_q.all()
         m_total_calls = len(m_calls)
@@ -181,7 +190,7 @@ def get_overall_dashboard(
         m_sec = 0
 
         for c in m_calls:
-            dur = int(c.duration_seconds or 0)
+            dur = call_talk_seconds(c)
             m_sec += dur
             source = (c.call_source or "").upper()
             if source == "NUMBER_CALL" or (c.direction or "").upper() == "INBOUND":
@@ -236,10 +245,10 @@ def get_overall_dashboard(
 
         y_calls_q = db.query(CallSession).filter(
             CallSession.organization_id == org_id,
-            CallSession.started_at >= y_start,
-            CallSession.started_at < y_end,
+            _call_time() >= _naive_utc(y_start),
+            _call_time() < _naive_utc(y_end),
         )
-        y_calls_q = _scope_calls(y_calls_q, active_project_id, allowed)
+        y_calls_q = _scope_calls(db, y_calls_q, org_id, active_project_id, allowed)
 
         y_calls = y_calls_q.all()
         y_total_calls = len(y_calls)
@@ -248,7 +257,7 @@ def get_overall_dashboard(
         y_sec = 0
 
         for c in y_calls:
-            dur = int(c.duration_seconds or 0)
+            dur = call_talk_seconds(c)
             y_sec += dur
             source = (c.call_source or "").upper()
             if source == "NUMBER_CALL" or (c.direction or "").upper() == "INBOUND":

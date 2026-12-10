@@ -462,6 +462,7 @@ export const api = {
       skipped_duplicates?: number;
       invalid_count?: number;
       queue_failed_count?: number;
+      invalid_rows?: { row?: number; reason?: string; phone?: string }[];
       message: string;
     }>(`${API_BASE}/leads/bulk-import`, {
       method: 'POST',

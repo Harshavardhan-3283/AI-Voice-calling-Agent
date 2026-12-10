@@ -14,7 +14,7 @@ import {
   CreditCard,
   CalendarDays,
 } from 'lucide-react';
-import { CallSession } from '../types';
+import { CallSession, OverallDashboardResponse } from '../types';
 import { api } from '../services/api';
 import {
   CallOutputBadge,
@@ -99,6 +99,10 @@ function callDay(iso?: string): string {
   return iso.slice(0, 10);
 }
 
+function callInstant(c: CallSession): string {
+  return c.started_at || c.created_at || '';
+}
+
 function isNumberCall(c: CallSession) {
   return c.call_source === 'NUMBER_CALL' || c.direction === 'INBOUND';
 }
@@ -135,6 +139,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
   // Subscription plan clients: no ₹ bill / Paid-Pending-Overdue — only minute quotas
   const hasBilling = clientHasBilling(authUser);
   const [rawCalls, setRawCalls] = useState<CallSession[]>([]);
+  const [official, setOfficial] = useState<OverallDashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -177,19 +182,25 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await api.getCalls({
-        organization_id: orgId,
-        search: searchQuery || undefined,
-        call_source: sourceFilter !== 'ALL' ? sourceFilter : undefined,
-        date_from: fetchRange.from,
-        date_to: fetchRange.to,
-        limit: 200,
-      });
+      const projectId = localStorage.getItem('client_project_id') || 'ALL';
+      const [data, dash] = await Promise.all([
+        api.getCalls({
+          organization_id: orgId,
+          search: searchQuery || undefined,
+          call_source: sourceFilter !== 'ALL' ? sourceFilter : undefined,
+          date_from: fetchRange.from,
+          date_to: fetchRange.to,
+          limit: 200,
+        }),
+        api.getOverallDashboard(projectId).catch(() => null),
+      ]);
       setRawCalls(Array.isArray(data) ? data : []);
+      setOfficial(dash);
     } catch (err: any) {
       console.error(err);
       setError(err?.message || 'Failed to load calls');
       setRawCalls([]);
+      setOfficial(null);
     } finally {
       setLoading(false);
     }
@@ -244,7 +255,18 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     /* Payment status is admin-managed via Revision & Billing — clients read only */
   };
 
-  const hasCallTime = (c: CallSession) => Boolean(c.started_at);
+  const hasCallTime = (c: CallSession) => Boolean(callInstant(c));
+  const unfiltered = statusFilter === 'ALL' && outputFilter === 'ALL' && !searchQuery.trim() && sourceFilter === 'ALL';
+  const officialMonthSeconds = (key: string): number | null => {
+    if (!unfiltered || !official) return null;
+    const row = official.monthly_records?.find((r) => r.period_key === key);
+    return row ? Number(row.duration_seconds) || 0 : null;
+  };
+  const officialYearSeconds = (key: string): number | null => {
+    if (!unfiltered || !official) return null;
+    const row = official.yearly_records?.find((r) => r.period_key === key || r.year === key);
+    return row ? Number(row.duration_seconds) || 0 : null;
+  };
 
   const matchesStatus = (c: CallSession) => {
     if (statusFilter === 'ALL') return true;
@@ -262,10 +284,10 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
   const scopedCalls = useMemo(() => {
     let list: CallSession[] = [];
     if (periodMode === 'daily') {
-      list = rawCalls.filter((c) => callDay(c.started_at) === selectedDay);
+      list = rawCalls.filter((c) => callDay(callInstant(c)) === selectedDay);
     } else if (periodMode === 'monthly') {
       if (selectedMonth == null || !selectedMonthKey) list = [];
-      else list = rawCalls.filter((c) => callDay(c.started_at).startsWith(selectedMonthKey));
+      else list = rawCalls.filter((c) => callDay(callInstant(c)).startsWith(selectedMonthKey));
     } else {
       list = rawCalls;
     }
@@ -283,7 +305,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     const byMonth = new Map<string, CallSession[]>();
     for (let m = 1; m <= 12; m++) byMonth.set(`${selectedYear}-${pad2(m)}`, []);
     for (const c of rawCalls) {
-      if (!c.started_at) continue;
+      if (!callInstant(c)) continue;
       if (
         statusFilter !== 'ALL' &&
         normalizeCallStatus(c.status, c.outcome, c.duration_seconds) !== statusFilter
@@ -296,7 +318,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
       ) {
         continue;
       }
-      const day = callDay(c.started_at);
+      const day = callDay(callInstant(c));
       if (!day.startsWith(String(selectedYear))) continue;
       const key = day.slice(0, 7);
       if (!byMonth.has(key)) byMonth.set(key, []);
@@ -309,7 +331,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
       .map((key) => {
         const list = byMonth.get(key) || [];
         const [y, m] = key.split('-').map(Number);
-        const durationSeconds = list.reduce((a, c) => a + (c.duration_seconds || 0), 0);
+        const durationSeconds = officialMonthSeconds(key) ?? list.reduce((a, c) => a + (c.duration_seconds || 0), 0);
         const bill =
           Math.round(list.reduce((a, c) => a + calculateBillAmount(c.duration_seconds), 0) * 100) / 100;
         return {
@@ -324,12 +346,14 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
           calls: list,
         };
       });
-  }, [rawCalls, periodMode, selectedMonth, selectedYear, orgId, paymentTick, statusFilter, outputFilter]);
+  }, [rawCalls, periodMode, selectedMonth, selectedYear, orgId, paymentTick, statusFilter, outputFilter, official, unfiltered, sourceFilter, searchQuery]);
 
   const monthStats = useMemo(() => {
     void paymentTick;
     const list = scopedCalls;
-    const secs = list.reduce((a, c) => a + (c.duration_seconds || 0), 0);
+    const secs =
+      (periodMode === 'monthly' && selectedMonthKey ? officialMonthSeconds(selectedMonthKey) : null) ??
+      list.reduce((a, c) => a + (c.duration_seconds || 0), 0);
     const bill = Math.round(list.reduce((a, c) => a + calculateBillAmount(c.duration_seconds), 0) * 100) / 100;
     const nowD = new Date();
     const isCurrentMonth =
@@ -369,6 +393,10 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     selectedMonthKey,
     selectedYear,
     selectedMonth,
+    official,
+    unfiltered,
+    sourceFilter,
+    searchQuery,
   ]);
 
   // Yearly summary rows
@@ -378,7 +406,8 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     const byYear = new Map<string, CallSession[]>();
     for (let y = nowY; y >= nowY - 5; y--) byYear.set(String(y), []);
     for (const c of rawCalls) {
-      const y = callDay(c.started_at).slice(0, 4);
+      if (!callInstant(c)) continue;
+      const y = callDay(callInstant(c)).slice(0, 4);
       if (!byYear.has(y)) byYear.set(y, []);
       byYear.get(y)!.push(c);
     }
@@ -387,7 +416,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
       .reverse()
       .map((key) => {
         const list = byYear.get(key) || [];
-        const durationSeconds = list.reduce((a, c) => a + (c.duration_seconds || 0), 0);
+        const durationSeconds = officialYearSeconds(key) ?? list.reduce((a, c) => a + (c.duration_seconds || 0), 0);
         const bill =
           Math.round(list.reduce((a, c) => a + calculateBillAmount(c.duration_seconds), 0) * 100) / 100;
         return {
@@ -402,7 +431,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
           calls: list,
         };
       });
-  }, [rawCalls, orgId, paymentTick]);
+  }, [rawCalls, orgId, paymentTick, official, unfiltered, sourceFilter, searchQuery, statusFilter, outputFilter]);
 
   const renderCallRecords = (list: CallSession[], emptyMsg: string) => (
     <div className="overflow-x-auto">

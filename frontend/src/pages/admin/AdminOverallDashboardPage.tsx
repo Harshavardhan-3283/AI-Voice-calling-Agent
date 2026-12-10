@@ -259,10 +259,8 @@ export const AdminOverallDashboardPage: React.FC = () => {
             </div>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-zinc-950">{stats.total_duration}</span>
-            <span className="text-xs text-zinc-500 font-medium">
-              ({Math.round(stats.total_duration_seconds / 60)} billable mins)
-            </span>
+            <span className="text-2xl font-bold text-zinc-950 font-mono">{stats.total_duration}</span>
+            <span className="text-xs text-zinc-500 font-medium">calling time</span>
           </div>
           <div className="mt-3 pt-3 border-t border-zinc-100 flex items-center justify-between text-xs text-zinc-500">
             <span>Voice calling usage</span>

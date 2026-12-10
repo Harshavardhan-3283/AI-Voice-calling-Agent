@@ -8,6 +8,7 @@ from sqlalchemy import exists, func, or_
 from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_client_org_id
+from app.services.duration_utils import call_talk_seconds, prefer_talk_seconds
 from app.models.models import CallSession, ConversationMessage, CallRecording, CallOutcomeIntelligence, Lead, Application, User, FollowUpMessage, Appointment
 from app.schemas.schemas import (
     CallSessionOut, CallSessionDetailOut, ConversationMessageOut,
@@ -207,28 +208,8 @@ def _names_for_calls(db: Session, calls: list[CallSession]) -> dict[str, str]:
     return names
 
 
-def prefer_talk_seconds(current: int, incoming: int) -> int:
-    """The seconds the line was open. A later bill often rounds that up to the next minute."""
-    cur = max(0, int(current or 0))
-    inc = max(0, int(incoming or 0))
-    if inc <= 0:
-        return cur
-    if cur <= 0:
-        return inc
-    def ceil60(n: int) -> int:
-        return ((n + 59) // 60) * 60
-    if inc % 60 == 0 and inc == ceil60(cur) and inc > cur:
-        return cur
-    if cur % 60 == 0 and cur == ceil60(inc) and cur > inc:
-        return inc
-    return min(cur, inc)
-
-
 def _talk_seconds(call: CallSession) -> int:
-    snap = call.voice_snapshot if isinstance(call.voice_snapshot, dict) else {}
-    raw = snap.get("duration_seconds") if isinstance(snap, dict) else None
-    snap_seconds = int(raw) if isinstance(raw, (int, float)) and raw > 0 else 0
-    return prefer_talk_seconds(int(call.duration_seconds or 0), snap_seconds)
+    return call_talk_seconds(call)
 
 
 def _apply_call_labels(item, call: CallSession, names: Optional[dict[str, str]] = None) -> None:
@@ -426,7 +407,7 @@ def list_calls(
     )
     query = query.filter(CallSession.organization_id == org_id)
 
-    from app.services.project_service import validate_project_id
+    from app.services.project_service import scope_calls_to_projects, validate_project_id
     from app.services.team_service import allowed_when_unscoped
 
     try:
@@ -434,10 +415,11 @@ def list_calls(
     except ValueError:
         raise HTTPException(status_code=404, detail="Project not found for this client")
     allowed = allowed_when_unscoped(db, current_user, pid)
+
     if pid:
-        query = query.filter(CallSession.project_id == pid)
+        query = scope_calls_to_projects(query, db, org_id, project_id=pid)
     elif allowed is not None:
-        query = query.filter(CallSession.project_id.in_(allowed or ["__no_project_access__"]))
+        query = scope_calls_to_projects(query, db, org_id, project_ids=allowed)
 
     if direction and direction != "ALL":
         query = query.filter(CallSession.direction == direction.upper())

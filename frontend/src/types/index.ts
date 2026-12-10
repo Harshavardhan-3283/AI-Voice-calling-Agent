@@ -77,6 +77,8 @@ export interface ProjectItem {
     appointments: number;
     applications: number;
     minutes: number;
+    duration_seconds?: number;
+    duration_label?: string;
   };
   created_at?: string;
   updated_at?: string;

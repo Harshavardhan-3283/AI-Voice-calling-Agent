@@ -692,7 +692,7 @@ async def process_job(job_id: str) -> None:
             job.last_error = None
             if job.lead_id:
                 lead = db.query(Lead).filter(Lead.id == job.lead_id).first()
-                if lead and lead.status in ("PENDING_CALL", "QUEUED_WAIT", "NEW"):
+                if lead and lead.status in ("PENDING_CALL", "QUEUED_WAIT", "NEW", "UPLOADED"):
                     lead.status = "CONTACTED"
                     lead.updated_at = _utcnow()
             db.commit()

@@ -657,7 +657,7 @@ def bulk_import_leads(
                 company=item.get("company") or "Self",
                 requirement=item.get("requirement") or item.get("notes") or "General Inquiry",
                 source=item.get("source") or "CSV_BULK_IMPORT",
-                status="PENDING_CALL" if payload.queue_calls else "NEW",
+                status="PENDING_CALL" if payload.queue_calls else "UPLOADED",
                 preferred_language=lead_lang,
                 custom_fields={
                     "notes": item.get("notes") or item.get("requirement") or "General Inquiry",

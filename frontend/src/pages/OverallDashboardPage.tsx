@@ -269,9 +269,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           </div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-lg font-bold text-[#111113] font-mono">{stats.total_duration}</span>
-            <span className="text-[11px] text-[#716a65] font-medium">
-              ({Math.round(stats.total_duration_seconds / 60)} {hasBilling ? 'billable' : 'calling'} mins)
-            </span>
+            <span className="text-[11px] text-[#716a65] font-medium">calling time</span>
           </div>
           <div className="mt-2.5 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-[#716a65]">
             <span>Voice calling usage</span>

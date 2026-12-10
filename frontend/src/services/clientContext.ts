@@ -78,10 +78,9 @@ export function callSourceLabel(source?: string | null): string {
 }
 
 export function formatCallDuration(seconds?: number): string {
-  if (!seconds || seconds <= 0) return '0s';
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  if (m === 0) return `${s}s`;
+  const secs = Math.max(0, Math.round(Number(seconds) || 0));
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
   return `${m}m ${s.toString().padStart(2, '0')}s`;
 }
 

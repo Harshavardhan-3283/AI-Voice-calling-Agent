@@ -5,6 +5,7 @@ import {
   KeyRound,
   LogOut,
 } from 'lucide-react';
+import { formatCallDuration } from '../../services/clientContext';
 
 interface HeaderProps {
   currentPage?: string;
@@ -35,10 +36,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const secs = Math.max(0, Math.round(Number(globalCallingSeconds) || 0));
-  const m = Math.floor(secs / 60);
-  const s = secs % 60;
-  const compact = `${m}m ${s.toString().padStart(2, '0')}s`;
+  const compact = formatCallDuration(globalCallingSeconds);
 
   // Initials for avatar
   const initials = (() => {

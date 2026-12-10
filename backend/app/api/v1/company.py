@@ -13,7 +13,9 @@ import logging
 from app.core.database import get_db
 from app.core.deps import get_current_admin
 from app.services import voice_service_client
+from app.services.duration_utils import call_talk_seconds
 from app.services.plan_quota_service import total_duration_seconds
+from app.services.project_service import scope_calls_to_projects
 
 logger = logging.getLogger(__name__)
 from app.models.models import (
@@ -1348,8 +1350,10 @@ def get_admin_overall_dashboard(
     call_q = db.query(CallSession)
     if active_company_id != "ALL":
         call_q = call_q.filter(CallSession.organization_id == active_company_id)
-    if active_project_id != "ALL":
-        call_q = call_q.filter(CallSession.project_id == active_project_id)
+    if active_project_id != "ALL" and selected_proj is not None:
+        call_q = scope_calls_to_projects(
+            call_q, db, selected_proj.organization_id, project_id=active_project_id
+        )
 
     all_calls_list = call_q.all()
 
@@ -1360,7 +1364,7 @@ def get_admin_overall_dashboard(
     total_usage_sum = 0.0
 
     for c in all_calls_list:
-        dur = int(c.duration_seconds or 0)
+        dur = call_talk_seconds(c)
         total_duration_sec += dur
         source = (c.call_source or "").upper()
         if source == "NUMBER_CALL" or (c.direction or "").upper() == "INBOUND":
@@ -1383,7 +1387,7 @@ def get_admin_overall_dashboard(
     period_status_map = {f"{p.organization_id}:{p.period_mode}:{p.period_key}": (p.status or "PENDING").upper() for p in payment_periods}
 
     now = datetime.now(timezone.utc)
-    from app.api.v1.overall_dashboard import account_usage_start, iter_months_desc
+    from app.api.v1.overall_dashboard import account_usage_start, iter_months_desc, _call_time, _naive_utc
 
     if selected_org is not None:
         usage_start = account_usage_start(selected_org, now=now)
@@ -1396,13 +1400,15 @@ def get_admin_overall_dashboard(
     monthly_rows: List[Dict[str, Any]] = []
     for i, (m_start, m_end, m_key, period_label) in enumerate(iter_months_desc(now, usage_start)):
         m_call_q = db.query(CallSession).filter(
-            CallSession.started_at >= m_start,
-            CallSession.started_at < m_end,
+            _call_time() >= _naive_utc(m_start),
+            _call_time() < _naive_utc(m_end),
         )
         if active_company_id != "ALL":
             m_call_q = m_call_q.filter(CallSession.organization_id == active_company_id)
         if active_project_id != "ALL":
-            m_call_q = m_call_q.filter(CallSession.project_id == active_project_id)
+            m_call_q = scope_calls_to_projects(
+                m_call_q, db, selected_proj.organization_id, project_id=active_project_id
+            ) if selected_proj is not None else m_call_q.filter(CallSession.project_id == active_project_id)
 
         m_calls = m_call_q.all()
         m_total_calls = len(m_calls)
@@ -1412,7 +1418,7 @@ def get_admin_overall_dashboard(
         m_usage_raw = 0.0
 
         for c in m_calls:
-            dur = int(c.duration_seconds or 0)
+            dur = call_talk_seconds(c)
             m_sec += dur
             source = (c.call_source or "").upper()
             if source == "NUMBER_CALL" or (c.direction or "").upper() == "INBOUND":
@@ -1472,13 +1478,15 @@ def get_admin_overall_dashboard(
         y_key = str(yr)
 
         y_call_q = db.query(CallSession).filter(
-            CallSession.started_at >= y_start,
-            CallSession.started_at < y_end,
+            _call_time() >= _naive_utc(y_start),
+            _call_time() < _naive_utc(y_end),
         )
         if active_company_id != "ALL":
             y_call_q = y_call_q.filter(CallSession.organization_id == active_company_id)
         if active_project_id != "ALL":
-            y_call_q = y_call_q.filter(CallSession.project_id == active_project_id)
+            y_call_q = scope_calls_to_projects(
+                y_call_q, db, selected_proj.organization_id, project_id=active_project_id
+            ) if selected_proj is not None else y_call_q.filter(CallSession.project_id == active_project_id)
 
         y_calls = y_call_q.all()
         y_total_calls = len(y_calls)
@@ -1488,7 +1496,7 @@ def get_admin_overall_dashboard(
         y_usage_raw = 0.0
 
         for c in y_calls:
-            dur = int(c.duration_seconds or 0)
+            dur = call_talk_seconds(c)
             y_sec += dur
             source = (c.call_source or "").upper()
             if source == "NUMBER_CALL" or (c.direction or "").upper() == "INBOUND":

@@ -8,6 +8,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.models import Appointment, CallSession
+from app.services.duration_utils import call_talk_seconds
+from app.services.project_service import scope_calls_to_projects
 from app.schemas.schemas import (
     AIPerformanceOut,
     AIPerformanceTimeSeriesPoint,
@@ -67,7 +69,7 @@ def calculate_dashboard_metrics(
 ) -> DashboardMetricsOut:
     start = _range_start(date_range)
     q = db.query(CallSession).filter(CallSession.organization_id == org_id)
-    q = _limit_projects(q, CallSession.project_id, project_id, project_ids)
+    q = scope_calls_to_projects(q, db, org_id, project_id, project_ids)
     if start is not None:
         q = q.filter(CallSession.started_at >= start)
     calls = q.all()
@@ -88,7 +90,7 @@ def calculate_dashboard_metrics(
     cust_secs = 0
 
     for c in calls:
-        total_secs += int(c.duration_seconds or 0)
+        total_secs += call_talk_seconds(c)
         ai_secs += int(getattr(c, "ai_speaking_seconds", None) or 0)
         cust_secs += int(getattr(c, "customer_speaking_seconds", None) or 0)
         b = _outcome_bucket(c.outcome, c.status)
@@ -174,7 +176,7 @@ def get_ai_performance_analytics(
         CallSession.started_at >= start,
         CallSession.started_at <= end,
     )
-    calls_q = _limit_projects(calls_q, CallSession.project_id, project_id, project_ids)
+    calls_q = scope_calls_to_projects(calls_q, db, org_id, project_id, project_ids)
     calls = calls_q.all()
 
     # Bucket by calendar day
@@ -199,7 +201,7 @@ def get_ai_performance_analytics(
         if key not in by_day:
             by_day[key] = {"total": 0, "handled": 0, "fail": 0, "apt": 0, "secs": 0}
         by_day[key]["total"] += 1
-        by_day[key]["secs"] += int(c.duration_seconds or 0)
+        by_day[key]["secs"] += call_talk_seconds(c)
         b = _outcome_bucket(c.outcome, c.status)
         if b in ("no_answer", "failed", "busy"):
             by_day[key]["fail"] += 1

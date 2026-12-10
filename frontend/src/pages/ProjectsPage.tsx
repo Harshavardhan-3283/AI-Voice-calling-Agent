@@ -478,7 +478,11 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                           { icon: Users, label: 'Leads', v: p.stats?.leads ?? 0 },
                           { icon: PhoneCall, label: 'Calls', v: p.stats?.calls ?? 0 },
                           { icon: CalendarCheck, label: 'Appts', v: p.stats?.appointments ?? 0 },
-                          { icon: Clock, label: 'Minutes', v: p.stats?.minutes ?? 0 },
+                          {
+                            icon: Clock,
+                            label: 'Calling',
+                            v: p.stats?.duration_label || '0m 00s',
+                          },
                         ].map((s) => (
                           <div key={s.label} className="rounded-lg bg-zinc-50 border border-zinc-100 py-2">
                             <s.icon className="w-3.5 h-3.5 mx-auto text-zinc-400" />
