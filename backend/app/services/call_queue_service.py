@@ -567,7 +567,7 @@ async def process_job(job_id: str) -> None:
         # Voice platform path (/service) for instant calls, website leads, and queued bulk jobs
         from app.services import voice_service_client as voice_service
 
-        if voice_service.is_enabled():
+        if voice_service.is_enabled() and not payload.get("is_auto_retry"):
             from app.api.v1.leads import InstantCallPayload, place_instant_call
 
             instant_dict = payload.get("instant_call")
@@ -633,7 +633,7 @@ async def process_job(job_id: str) -> None:
         if not payload.get("is_auto_retry"):
             from app.services import voice_service_client as voice_service
 
-            if voice_service.is_enabled():
+            if voice_service.is_enabled() and not payload.get("is_auto_retry"):
                 from app.api.v1.leads import InstantCallPayload, _trigger_voice_service_call
 
                 instant = InstantCallPayload(

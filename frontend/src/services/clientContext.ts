@@ -84,15 +84,32 @@ export function formatCallDuration(seconds?: number): string {
   return `${m}m ${s.toString().padStart(2, '0')}s`;
 }
 
-/** Standard AI voice rate: ₹1.50 / minute */
-export function calculateBillAmount(durationSeconds?: number): number {
-  if (!durationSeconds || durationSeconds <= 0) return 0;
-  const cost = (durationSeconds * 1.5) / 60;
-  return Math.round(cost * 100) / 100;
+function getActiveRatePerMinute(): number {
+  try {
+    const raw = localStorage.getItem('voice_crm_user');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const r = Number(parsed?.rate_per_minute);
+      if (Number.isFinite(r) && r > 0) return r;
+    }
+  } catch {
+    /* ignore */
+  }
+  return 4.5;
 }
 
-export function formatBillAmount(durationSeconds?: number): string {
-  const amount = calculateBillAmount(durationSeconds);
+/** Bill amount matching Overall Dashboard: rounded minutes * org rate + 18% GST */
+export function calculateBillAmount(durationSeconds?: number, ratePerMinute?: number): number {
+  if (!durationSeconds || durationSeconds <= 0) return 0;
+  const rate = ratePerMinute && ratePerMinute > 0 ? ratePerMinute : getActiveRatePerMinute();
+  const mins = Math.round((durationSeconds / 60) * 10) / 10;
+  const usage = Math.round(mins * rate * 100) / 100;
+  const tax = Math.round(usage * 0.18 * 100) / 100;
+  return Math.round((usage + tax) * 100) / 100;
+}
+
+export function formatBillAmount(durationSeconds?: number, ratePerMinute?: number): string {
+  const amount = calculateBillAmount(durationSeconds, ratePerMinute);
   return `₹${amount.toFixed(2)}`;
 }
 

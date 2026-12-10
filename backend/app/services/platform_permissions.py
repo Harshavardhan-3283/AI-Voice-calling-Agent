@@ -375,8 +375,13 @@ def assert_can_create_user(db: Session, org: Organization) -> None:
 
 
 def assert_bulk_calling_allowed(org: Organization, batch_size: int = 1) -> None:
-    """Excel/CSV bulk calling is available to all client accounts."""
+    """Enforce Admin-configured bulk_calling_enabled and max_bulk_calling limits."""
     perms = get_org_permissions(org)
+    if perms.get("bulk_calling_enabled") is not True:
+        raise HTTPException(
+            status_code=403,
+            detail="Bulk Excel/CSV calling is disabled for your account. Contact your administrator.",
+        )
     limit = int(perms.get("max_bulk_calling") or 0)
     if limit < 1:
         limit = 100

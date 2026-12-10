@@ -121,7 +121,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold tracking-tight text-[#111113]">Overall Dashboard</h2>
             <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-zinc-900 text-white tracking-wider uppercase">
-              Super Admin
+              {getAuthUser()?.client_role_name || (getAuthUser()?.is_super_admin ? 'Super Admin' : 'Team Member')}
             </span>
           </div>
           <p className="text-xs text-[#716a65] mt-0.5">
@@ -273,7 +273,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           </div>
           <div className="mt-2.5 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-[#716a65]">
             <span>Voice calling usage</span>
-            <span className="font-semibold text-[#111113]">100% completed</span>
+            <span className="font-semibold text-[#111113]">{stats.all_calls > 0 ? `${stats.all_calls} calls tracked` : 'No calls yet'}</span>
           </div>
         </div>
 
@@ -564,7 +564,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
                           onClick={() => setViewMode('monthly')}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold text-[#111113] bg-zinc-100 hover:bg-zinc-200 transition cursor-pointer"
                         >
-                          <span>View Monthly</span>
+                          <span>View Monthly ({row.year})</span>
                           <ArrowRight className="w-3 h-3" />
                         </button>
                       </td>

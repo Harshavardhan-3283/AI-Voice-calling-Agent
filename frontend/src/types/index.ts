@@ -434,6 +434,7 @@ export interface AIPerformanceData {
     no_answer: number;
     busy: number;
     failed: number;
+    appointments?: number;
   };
   time_series: TimeSeriesPoint[];
   funnel_metrics: Array<{
@@ -777,16 +778,24 @@ export interface TrainingRoomCompany {
   project_name?: string | null;
   project?: ProjectProfileView;
   id: string;
-  client_id: string;
+  client_id?: string;
   business_name: string;
   client_name?: string;
   business_type?: string;
   status?: string;
   language?: string | null;
+  voice_id?: string | null;
   agent_name?: string | null;
   concept: string;
   has_concept: boolean;
   updated_at?: string | null;
+  allowed_steps?: {
+    step1: boolean;
+    step2: boolean;
+    step3: boolean;
+  };
+  synced_with_voice_platform?: boolean;
+  voice_sync_error?: string | null;
 }
 
 export interface PlatformPermissions {

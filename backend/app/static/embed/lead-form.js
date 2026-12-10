@@ -6,6 +6,7 @@
  */
 (function () {
   "use strict";
+  var OWN_SCRIPT = document.currentScript;
 
   var MESSAGES = {
     en: {
@@ -44,7 +45,7 @@
     if (form.__leadFormInitialized) return;
     form.__leadFormInitialized = true;
 
-    var scriptTag = document.currentScript || document.querySelector("script[data-api-key]");
+    var scriptTag = OWN_SCRIPT || document.querySelector("script[data-api-key]");
     var apiKey =
       form.getAttribute("data-api-key") ||
       (scriptTag ? scriptTag.getAttribute("data-api-key") : null) ||
@@ -159,7 +160,7 @@
         project_id: projectId || null,
         project_name: proj || null,
         preferred_language: lang || null,
-        platform_source: "Embed Widget",
+        platform_source: (form.getAttribute("data-platform-source") || (scriptTag ? scriptTag.getAttribute("data-platform-source") : null) || "Embed Widget"),
         hp: hp,
         consent_given: true,
         consent_text: consentText.substring(0, 600),

@@ -76,7 +76,7 @@ export function isPageAllowed(
       return canManageSubUsers(user) && Boolean(user.is_super_admin || basePages['manage-users']);
 
     case 'api-key':
-      return canUseWebsiteIntegrations(user) && Boolean(currentPages['api-key'] !== false);
+      return canUseWebsiteIntegrations(user) && Boolean(currentPages['api-key']);
 
     case 'projects':
       return Boolean(basePages['projects']);
@@ -541,7 +541,7 @@ export function App() {
           />
 
           <main
-            key={`${projectWorkspaceKey}-${currentPage}-${visitEpoch}`}
+            key={`${projectWorkspaceKey}-${currentPage.startsWith('instant-call') ? 'instant-call' : currentPage}-${visitEpoch}`}
             className="flex-1 p-4 sm:p-6 md:p-8 w-full mx-auto relative max-w-7xl"
           >
             {renderPage()}

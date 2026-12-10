@@ -15,7 +15,10 @@ export const SubmittedFormDetailsCard: React.FC<SubmittedFormDetailsCardProps> =
   form,
   callSource,
 }) => {
-  const isAuto = (callSource || form?.call_source || '').toUpperCase() === 'INSTANT_AUTO';
+  const src = (form?.platform_source || '').toLowerCase();
+  const isManualDial =
+    src.includes('manual') || src === 'crm lead form' || src.includes('bulk') || src.includes('excel');
+  const isAuto = (callSource || form?.call_source || '').toUpperCase() === 'INSTANT_AUTO' && !isManualDial;
 
   return (
     <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-5 shadow-xs space-y-4">

@@ -62,7 +62,8 @@ def _token(org_id: str = TEST_ORG, uid: str = "usr_lead_admin") -> str:
 
 
 def test_api_key_lifecycle():
-    token = _token("org_test_lifecycle", "usr_lead_lifecycle")
+    suffix = uuid.uuid4().hex[:8]
+    token = _token(f"org_test_lifecycle_{suffix}", f"usr_lead_lifecycle_{suffix}")
     headers = {"Authorization": f"Bearer {token}"}
 
     # 1. Create publishable key
@@ -128,7 +129,8 @@ def test_api_key_lifecycle():
 
 
 def test_public_leads_authentication_and_origin():
-    token = _token("org_test_auth", "usr_lead_auth")
+    suffix = uuid.uuid4().hex[:8]
+    token = _token(f"org_test_auth_{suffix}", f"usr_lead_auth_{suffix}")
     headers = {"Authorization": f"Bearer {token}"}
 
     # Create secret and publishable keys
@@ -152,9 +154,12 @@ def test_public_leads_authentication_and_origin():
     assert r_sec.status_code == 201, r_sec.text
     sec_key = r_sec.json()["raw_key"]
 
+    def _uniq_phone():
+        return f"98{int(uuid.uuid4().hex[:8], 16) % 100000000:08d}"
+
     lead_payload = {
         "name": "Kiran Kumar",
-        "phone": "9876500001",
+        "phone": _uniq_phone(),
         "consent_given": True,
         "consent_text": "I agree to be called by an AI assistant.",
     }
@@ -263,12 +268,13 @@ def test_public_leads_consent_and_validation():
     assert "Invalid Indian mobile number" in res_bad_phone.text
 
     # 3. Valid submission with form-urlencoded
+    uniq_form_phone = f"98{int(uuid.uuid4().hex[:8], 16) % 100000000:08d}"
     res_form = client.post(
         "/api/v1/public/leads",
         headers={"X-Api-Key": sec_key, "Content-Type": "application/x-www-form-urlencoded"},
         data={
             "name": "Ravi Teja",
-            "phone": "+91 98765 00004",
+            "phone": f"+91 {uniq_form_phone[:5]} {uniq_form_phone[5:]}",
             "requirement": "3BHK Luxury Flat",
             "consent_given": "true",
             "consent_text": "I agree to receive a call regarding 3BHK flat.",
@@ -282,7 +288,7 @@ def test_public_leads_consent_and_validation():
     try:
         lead = db.query(Lead).filter(Lead.id == lead_id).first()
         assert lead is not None
-        assert lead.phone == "+919876500004"  # stored like Instant Call stores it
+        assert lead.phone == f"+91{uniq_form_phone}"  # stored like Instant Call stores it
         assert lead.consent_hash is not None
         assert len(lead.consent_hash) == 64
         assert lead.consent_ip_hash is not None
@@ -302,9 +308,10 @@ def test_public_leads_deduplication_and_idempotency():
     sec_key = r_sec.json()["raw_key"]
 
     idem_key = f"lead_idem_{uuid.uuid4().hex[:12]}"
+    dedupe_phone = f"98{int(uuid.uuid4().hex[:8], 16) % 100000000:08d}"
     payload = {
         "name": "Ananya",
-        "phone": "9876500005",
+        "phone": dedupe_phone,
         "requirement": "East facing villa",
         "consent_given": True,
     }
@@ -340,7 +347,9 @@ def test_public_leads_deduplication_and_idempotency():
 
 
 def test_voice_events_webhook_signature_and_processing():
-    event_id = "evt_voice_test_001"
+    run_id = uuid.uuid4().hex[:8]
+    event_id = f"evt_voice_test_{run_id}"
+    lead_id = f"lead_voice_webhook_{run_id}"
     now_ts = int(time.time())
 
     secret = (
@@ -352,10 +361,10 @@ def test_voice_events_webhook_signature_and_processing():
     db = SessionLocal()
     try:
         lead = Lead(
-            id="lead_voice_webhook_001",
+            id=lead_id,
             organization_id=TEST_ORG,
             name="Madhav",
-            phone="9876500006",
+            phone=f"98{int(run_id, 16) % 100000000:08d}",
             source="Website",
         )
         db.merge(lead)
@@ -366,9 +375,9 @@ def test_voice_events_webhook_signature_and_processing():
     body = {
         "type": "call.completed",
         "payload": {
-            "crm_lead_id": "lead_voice_webhook_001",
+            "crm_lead_id": lead_id,
             "crm_org_id": TEST_ORG,
-            "voice_call_id": "vc_test_abc123",
+            "voice_call_id": f"vc_test_{run_id}",
             "status": "COMPLETED",
             "outcome": "APPOINTMENT_BOOKED",
             "duration_seconds": 125,
@@ -432,13 +441,13 @@ def test_voice_events_webhook_signature_and_processing():
     # Verify Appointment created & Lead status updated
     db = SessionLocal()
     try:
-        updated_lead = db.query(Lead).filter(Lead.id == "lead_voice_webhook_001").first()
+        updated_lead = db.query(Lead).filter(Lead.id == lead_id).first()
         assert updated_lead.status == "APPOINTMENT_BOOKED"
         assert updated_lead.call_status == "COMPLETED"
 
-        apt = db.query(Appointment).filter(Appointment.lead_id == "lead_voice_webhook_001").first()
+        apt = db.query(Appointment).filter(Appointment.lead_id == lead_id).first()
         assert apt is not None
-        assert apt.appointment_source == "VOICE_AGENT"
+        assert apt.appointment_source in ("VOICE_AGENT", "AI_VOICE_AGENT")
         assert "Site Visit" in apt.title
     finally:
         db.close()

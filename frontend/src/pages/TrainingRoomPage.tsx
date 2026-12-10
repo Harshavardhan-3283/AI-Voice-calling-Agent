@@ -8,6 +8,7 @@ import {
   Clock,
   GraduationCap,
   HelpCircle,
+  Link2,
   Loader2,
   Package,
   PhoneCall,
@@ -30,6 +31,7 @@ import {
   firstAllowedTrainingTab,
 } from '../services/platformAccess';
 import type {
+  KnowledgeDocument,
   ProjectItem,
   TrainingRoomCompany,
 } from '../types';
@@ -168,6 +170,58 @@ const TEST_SCENARIOS = [
   },
 ];
 
+const createDefaultStep1 = (): Step1State => ({
+  business_name: '',
+  industry: INDUSTRIES[0],
+  description: '',
+  address_locations: '',
+  working_hours: {
+    days: 'Monday - Saturday',
+    start_time: '09:30 AM',
+    end_time: '07:00 PM',
+    timezone: 'IST (UTC+5:30)',
+  },
+  offerings_type: 'Both',
+  offerings: [{ id: '1', name: '', description: '', price: '', features: [''] }],
+  benefits: '',
+  terms_conditions: '',
+  faqs: [{ id: '1', question: '', answer: '' }],
+  links: { website: '', brochure: '', service_links: '' },
+});
+
+const createDefaultStep2 = (): Step2State => ({
+  agent_name: 'Tara',
+  agent_role: 'Senior Sales & Customer Engagement Specialist',
+  welcome_message: 'Hello! This is Tara from [Business Name]. I am calling regarding your recent inquiry. How can I help you today?',
+  primary_objective: PRIMARY_OBJECTIVES[0],
+  questions_to_ask: [
+    'What specific configuration or service are you currently looking for?',
+    'What is your expected timeline to make a decision or schedule a visit?',
+    'Do you have a specific budget range in mind?',
+  ],
+  collected_fields: ['Full Name', 'Phone Number', 'Budget Range', 'Timeline to Purchase'],
+  rules: 'Always sound like a friendly human, speak concisely in 1-2 short sentences, and never talk over the caller.\nIf the customer sounds busy, offer to call back at a convenient time.',
+  never_say_or_do: 'Never make up unconfirmed prices, discounts, or false promises.\nNever argue or be pushy with the caller.',
+  unknown_response: 'I do not have that exact detail right now, so I can have our team share it with you shortly.',
+  objection_handling: 'Acknowledge the customer concerns politely. Reiterate key benefits and value proposition, then smoothly propose a zero-obligation consultation or site visit.',
+});
+
+const createDefaultStep3 = (): Step3State => ({
+  opening_instructions: 'Greet warmly, identify yourself and the company immediately, state purpose of the call in under 15 seconds.',
+  stages: [
+    { id: '1', name: 'Stage 1: Greeting & Intent Verification', instruction: 'Confirm customer identity and interest in the inquiry.' },
+    { id: '2', name: 'Stage 2: Discovery & Qualification', instruction: 'Ask key qualification questions regarding requirements and preferences.' },
+    { id: '3', name: 'Stage 3: Offering Presentation & Benefit Pitch', instruction: 'Highlight tailored offerings based on customer answers.' },
+    { id: '4', name: 'Stage 4: Call to Action (Visit/Booking)', instruction: 'Secure commitment for an on-site visit or scheduled callback.' },
+  ],
+  appointment_booking_enabled: true,
+  callback_scheduling_enabled: true,
+  closing_instructions: 'Summarize next steps clearly, confirm date/time if booked, express gratitude and conclude professionally.',
+  selected_scenario: TEST_SCENARIOS[0].id,
+});
+
+const AGENT_LANGUAGES = ['Telugu', 'English', 'Hindi', 'Tamil', 'Kannada'];
+
 export const TrainingRoomPage: React.FC = () => {
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [selectedProjectId, setSelectedProjectIdState] = useState<string | null>(null);
@@ -176,6 +230,11 @@ export const TrainingRoomPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [agentLanguage, setAgentLanguage] = useState<string>('Telugu');
+  const [knowledgeDocs, setKnowledgeDocs] = useState<KnowledgeDocument[]>([]);
+  const [newDocTitle, setNewDocTitle] = useState('');
+  const [newDocContent, setNewDocContent] = useState('');
+  const [addingDoc, setAddingDoc] = useState(false);
 
   const authUser = getAuthUser();
   const allowedSteps = useMemo(() => allowedTrainingSteps(authUser), [authUser]);
@@ -187,75 +246,13 @@ export const TrainingRoomPage: React.FC = () => {
   });
 
   // Step 1 State
-  const [step1, setStep1] = useState<Step1State>({
-    business_name: '',
-    industry: INDUSTRIES[0],
-    description: '',
-    address_locations: '',
-    working_hours: {
-      days: 'Monday - Saturday',
-      start_time: '09:30 AM',
-      end_time: '07:00 PM',
-      timezone: 'IST (UTC+5:30)',
-    },
-    offerings_type: 'Both',
-    offerings: [
-      {
-        id: '1',
-        name: '',
-        description: '',
-        price: '',
-        features: [''],
-      },
-    ],
-    benefits: '',
-    terms_conditions: '',
-    faqs: [
-      {
-        id: '1',
-        question: '',
-        answer: '',
-      },
-    ],
-    links: {
-      website: '',
-      brochure: '',
-      service_links: '',
-    },
-  });
+  const [step1, setStep1] = useState<Step1State>(createDefaultStep1);
 
   // Step 2 State
-  const [step2, setStep2] = useState<Step2State>({
-    agent_name: 'Tara',
-    agent_role: 'Senior Sales & Customer Engagement Specialist',
-    welcome_message: 'Hello! This is Tara from [Business Name]. I am calling regarding your recent inquiry. How can I help you today?',
-    primary_objective: PRIMARY_OBJECTIVES[0],
-    questions_to_ask: [
-      'What specific configuration or service are you currently looking for?',
-      'What is your expected timeline to make a decision or schedule a visit?',
-      'Do you have a specific budget range in mind?',
-    ],
-    collected_fields: ['Full Name', 'Phone Number', 'Budget Range', 'Timeline to Purchase'],
-    rules: 'Always sound like a friendly human, speak concisely in 1-2 short sentences, and never talk over the caller.\nIf the customer sounds busy, offer to call back at a convenient time.',
-    never_say_or_do: 'Never make up unconfirmed prices, discounts, or false promises.\nNever argue or be pushy with the caller.',
-    unknown_response: 'I do not have that exact detail right now, so I can have our team share it with you shortly.',
-    objection_handling: 'Acknowledge the customer concerns politely. Reiterate key benefits and value proposition, then smoothly propose a zero-obligation consultation or site visit.',
-  });
+  const [step2, setStep2] = useState<Step2State>(createDefaultStep2);
 
   // Step 3 State
-  const [step3, setStep3] = useState<Step3State>({
-    opening_instructions: 'Greet warmly, identify yourself and the company immediately, state purpose of the call in under 15 seconds.',
-    stages: [
-      { id: '1', name: 'Stage 1: Greeting & Intent Verification', instruction: 'Confirm customer identity and interest in the inquiry.' },
-      { id: '2', name: 'Stage 2: Discovery & Qualification', instruction: 'Ask key qualification questions regarding requirements and preferences.' },
-      { id: '3', name: 'Stage 3: Offering Presentation & Benefit Pitch', instruction: 'Highlight tailored offerings based on customer answers.' },
-      { id: '4', name: 'Stage 4: Call to Action (Visit/Booking)', instruction: 'Secure commitment for an on-site visit or scheduled callback.' },
-    ],
-    appointment_booking_enabled: true,
-    callback_scheduling_enabled: true,
-    closing_instructions: 'Summarize next steps clearly, confirm date/time if booked, express gratitude and conclude professionally.',
-    selected_scenario: TEST_SCENARIOS[0].id,
-  });
+  const [step3, setStep3] = useState<Step3State>(createDefaultStep3);
 
   // Simulator State
   const [simMessages, setSimMessages] = useState<{ sender: 'ai' | 'user'; text: string; time: string }[]>([]);
@@ -274,7 +271,9 @@ export const TrainingRoomPage: React.FC = () => {
         const found = items.find((p) => p.id === storedId);
         const activeId = found ? found.id : items[0].id;
         setSelectedProjectIdState(activeId);
-        setSelectedProjectId(activeId);
+        if (storedId !== activeId) {
+          setSelectedProjectId(activeId);
+        }
       }
     } catch (err: any) {
       console.error('Failed to load projects in TrainingRoom:', err);
@@ -291,40 +290,55 @@ export const TrainingRoomPage: React.FC = () => {
     return () => window.removeEventListener(PROJECTS_LIST_CHANGED_EVENT, handler);
   }, [loadProjects]);
 
-  // Load training data from /agent/training
-  const loadTrainingData = useCallback(async () => {
+  // Load training data from /agent/training (clean reset per project so state never leaks)
+  const loadTrainingData = useCallback(async (targetProjectId: string) => {
     try {
       setLoadingDetails(true);
       setStatusMessage(null);
 
-      const res: TrainingRoomCompany = await api.getMyTrainingConcept();
+      const [res, docs] = await Promise.all([
+        api.getMyTrainingConcept(targetProjectId),
+        api.getKnowledgeDocs(targetProjectId).catch(() => [] as KnowledgeDocument[]),
+      ]);
+      setKnowledgeDocs(Array.isArray(docs) ? docs : []);
+
+      const next1 = createDefaultStep1();
+      const next2 = createDefaultStep2();
+      const next3 = createDefaultStep3();
+
       if (res) {
+        setAgentLanguage(res.language || 'Telugu');
         const prof = res.project;
         const rawData = (prof?.training_data as Record<string, any>) || {};
 
         if (rawData.step1) {
-          setStep1((prev) => ({ ...prev, ...rawData.step1 }));
+          Object.assign(next1, rawData.step1, {
+            working_hours: { ...next1.working_hours, ...(rawData.step1.working_hours || {}) },
+            links: { ...next1.links, ...(rawData.step1.links || {}) },
+          });
         } else if (prof) {
-          setStep1((prev) => ({
-            ...prev,
-            business_name: prof.name || res.business_name || prev.business_name,
-            address_locations: prof.location || prev.address_locations,
-            description: prof.description || prev.description,
-          }));
+          next1.business_name = prof.name || res.business_name || '';
+          next1.address_locations = prof.location || '';
+          next1.description = prof.description || '';
+          next1.links.website = prof.website_url || '';
         }
 
         if (rawData.step2) {
-          setStep2((prev) => ({ ...prev, ...rawData.step2 }));
+          Object.assign(next2, rawData.step2);
         } else if (res.agent_name) {
-          setStep2((prev) => ({ ...prev, agent_name: res.agent_name || prev.agent_name }));
+          next2.agent_name = res.agent_name;
         }
 
         if (rawData.step3) {
-          setStep3((prev) => ({ ...prev, ...rawData.step3 }));
+          Object.assign(next3, rawData.step3);
         }
       }
+      setStep1(next1);
+      setStep2(next2);
+      setStep3(next3);
     } catch (err: any) {
       console.error('Failed to load training data:', err);
+      setStatusMessage({ type: 'error', text: err?.message || 'Failed to load training configuration.' });
     } finally {
       setLoadingDetails(false);
     }
@@ -332,7 +346,7 @@ export const TrainingRoomPage: React.FC = () => {
 
   useEffect(() => {
     if (selectedProjectId) {
-      loadTrainingData();
+      loadTrainingData(selectedProjectId);
     }
   }, [selectedProjectId, loadTrainingData]);
 
@@ -340,10 +354,14 @@ export const TrainingRoomPage: React.FC = () => {
   useEffect(() => {
     const scenario = TEST_SCENARIOS.find((s) => s.id === step3.selected_scenario) || TEST_SCENARIOS[0];
     const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const formattedWelcome = (step2.welcome_message || '')
+      .replaceAll('[Business Name]', step1.business_name || 'our company')
+      .replaceAll('[Agent Name]', step2.agent_name || 'Tara')
+      .replaceAll('[Customer Name]', 'Ravi');
     setSimMessages([
       {
         sender: 'ai',
-        text: step2.welcome_message.replace('[Business Name]', step1.business_name || 'our company'),
+        text: formattedWelcome,
         time: now,
       },
       {
@@ -352,7 +370,7 @@ export const TrainingRoomPage: React.FC = () => {
         time: now,
       },
     ]);
-  }, [step3.selected_scenario, step2.welcome_message, step1.business_name]);
+  }, [step3.selected_scenario, step2.welcome_message, step2.agent_name, step1.business_name]);
 
   // Synthesize concept text from steps 1, 2, and 3
   const buildConceptText = useCallback((): string => {
@@ -363,6 +381,19 @@ export const TrainingRoomPage: React.FC = () => {
           `Offering ${i + 1}: ${o.name}\n- Description: ${o.description}\n- Price: ${o.price}\n- Features: ${o.features.filter(Boolean).join(', ')}`
       )
       .join('\n\n');
+
+    const linksLines = [
+      step1.links.website.trim() ? `Website: ${step1.links.website.trim()}` : '',
+      step1.links.brochure.trim() ? `Brochure: ${step1.links.brochure.trim()}` : '',
+      step1.links.service_links.trim() ? `Additional Links: ${step1.links.service_links.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const docsSummary = knowledgeDocs
+      .filter((d) => d.content?.trim())
+      .map((d) => `${d.title}: ${d.content.trim()}`)
+      .join('\n');
 
     const faqsSummary = step1.faqs
       .filter((f) => f.question.trim())
@@ -442,13 +473,38 @@ ${stagesSummary}
 
 Closing Protocol:
 ${step3.closing_instructions}
+Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled' : 'Disabled'} | Callback Scheduling ${step3.callback_scheduling_enabled ? 'Enabled' : 'Disabled'}${linksLines ? `\n\nReference Links:\n${linksLines}` : ''}${docsSummary ? `\n\nKnowledge Notes:\n${docsSummary}` : ''}
 `;
-  }, [projects, selectedProjectId, step1, step2, step3]);
+  }, [projects, selectedProjectId, step1, step2, step3, knowledgeDocs]);
 
-  // Handle Save Configuration
-  const handleSave = async () => {
+  const validateTraining = (): string | null => {
+    if (!step1.business_name.trim()) {
+      return 'Business / Brand Name in Step 01 is required before saving.';
+    }
+    if (!step2.agent_name.trim()) {
+      return 'AI Agent Name in Step 02 is required before saving.';
+    }
+    return null;
+  };
+
+  const buildCollectFieldsPayload = () =>
+    step2.collected_fields.map((label) => ({
+      key: label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'field',
+      label,
+      enabled: true,
+      required: false,
+      hint: '',
+    }));
+
+  const saveTraining = async (mode: 'save' | 'publish') => {
+    const validationError = validateTraining();
+    if (validationError) {
+      setStatusMessage({ type: 'error', text: validationError });
+      return;
+    }
     try {
-      setSaving(true);
+      if (mode === 'save') setSaving(true);
+      else setPublishing(true);
       setStatusMessage(null);
 
       const payloadTrainingData = {
@@ -456,57 +512,96 @@ ${step3.closing_instructions}
         step2,
         step3,
       };
-
       const concept = buildConceptText();
+      const firstOff = step1.offerings.find((o) => o.name.trim());
 
-      await api.saveMyTrainingConcept(concept, {
-        agent_name: step2.agent_name,
-        project_description: step1.description,
-        project_location: step1.address_locations,
-        project_website_url: step1.links.website,
-        training_data: payloadTrainingData,
-      });
+      const res = await api.saveMyTrainingConcept(
+        allowedSteps.includes('step3') ? concept : undefined,
+        {
+          agent_name: step2.agent_name.trim(),
+          language: agentLanguage,
+          project_description: step1.description,
+          project_location: step1.address_locations,
+          project_website_url: step1.links.website,
+          details: {
+            category: step1.industry,
+            price_range: firstOff?.price || '',
+            highlights: step1.benefits,
+            site_address: step1.address_locations,
+            brochure_url: step1.links.brochure,
+          },
+          collect_fields: buildCollectFieldsPayload(),
+          training_data: payloadTrainingData,
+        },
+        selectedProjectId || undefined
+      );
 
-      setStatusMessage({ type: 'success', text: 'Training configuration saved successfully.' });
+      if (mode === 'publish') {
+        if (res.voice_sync_error) {
+          setStatusMessage({
+            type: 'error',
+            text: `Saved in CRM, but voice sync reported: ${res.voice_sync_error}`,
+          });
+        } else if (res.synced_with_voice_platform) {
+          setStatusMessage({
+            type: 'success',
+            text: 'Training configuration published and synchronized with the AI voice platform!',
+          });
+        } else {
+          setStatusMessage({
+            type: 'success',
+            text: 'Training configuration saved for this project (voice platform sync skipped or disabled).',
+          });
+        }
+      } else {
+        setStatusMessage({ type: 'success', text: 'Training configuration saved as draft.' });
+      }
     } catch (err: any) {
-      console.error('Failed to save configuration:', err);
-      setStatusMessage({ type: 'error', text: err?.message || 'Failed to save configuration.' });
+      console.error(`Failed to ${mode} configuration:`, err);
+      setStatusMessage({
+        type: 'error',
+        text: err?.message || `Failed to ${mode} configuration.`,
+      });
     } finally {
       setSaving(false);
+      setPublishing(false);
     }
   };
 
+  // Handle Save Configuration
+  const handleSave = () => saveTraining('save');
+
   // Handle Publish Training
-  const handlePublish = async () => {
+  const handlePublish = () => saveTraining('publish');
+
+  const handleAddKnowledgeDoc = async () => {
+    if (!newDocTitle.trim() || !newDocContent.trim() || !selectedProjectId) return;
+    setAddingDoc(true);
+    setStatusMessage(null);
     try {
-      setPublishing(true);
-      setStatusMessage(null);
-
-      const payloadTrainingData = {
-        step1,
-        step2,
-        step3,
-      };
-
-      const concept = buildConceptText();
-
-      await api.saveMyTrainingConcept(concept, {
-        agent_name: step2.agent_name,
-        project_description: step1.description,
-        project_location: step1.address_locations,
-        project_website_url: step1.links.website,
-        training_data: payloadTrainingData,
+      const created = await api.addKnowledgeDoc({
+        title: newDocTitle.trim(),
+        doc_type: 'NOTE',
+        content: newDocContent.trim(),
+        project_id: selectedProjectId,
       });
-
-      setStatusMessage({
-        type: 'success',
-        text: 'Training configuration published and synchronized with the AI voice platform!',
-      });
+      setKnowledgeDocs((prev) => [created, ...prev]);
+      setNewDocTitle('');
+      setNewDocContent('');
     } catch (err: any) {
-      console.error('Failed to publish training:', err);
-      setStatusMessage({ type: 'error', text: err?.message || 'Failed to publish training configuration.' });
+      setStatusMessage({ type: 'error', text: err?.message || 'Failed to add knowledge note.' });
     } finally {
-      setPublishing(false);
+      setAddingDoc(false);
+    }
+  };
+
+  const handleDeleteKnowledgeDoc = async (docId: string) => {
+    setStatusMessage(null);
+    try {
+      await api.deleteKnowledgeDoc(docId);
+      setKnowledgeDocs((prev) => prev.filter((d) => d.id !== docId));
+    } catch (err: any) {
+      setStatusMessage({ type: 'error', text: err?.message || 'Failed to delete knowledge note.' });
     }
   };
 
@@ -1152,6 +1247,86 @@ ${step3.closing_instructions}
                   </button>
                 </div>
 
+                {/* Links & Knowledge Notes */}
+                <div className="space-y-4 pt-4 border-t border-[#eadfd8]">
+                  <div className="flex items-center gap-2 text-[#111113] font-bold text-xs">
+                    <Link2 className="w-4 h-4" />
+                    <span>Reference Links & Extra Knowledge Notes</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <input
+                      type="url"
+                      value={step1.links.website}
+                      onChange={(e) => setStep1({ ...step1, links: { ...step1.links, website: e.target.value } })}
+                      placeholder="Website URL (https://...)"
+                      className="px-3.5 py-2.5 rounded-xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none font-medium"
+                    />
+                    <input
+                      type="url"
+                      value={step1.links.brochure}
+                      onChange={(e) => setStep1({ ...step1, links: { ...step1.links, brochure: e.target.value } })}
+                      placeholder="Brochure PDF URL"
+                      className="px-3.5 py-2.5 rounded-xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none font-medium"
+                    />
+                    <input
+                      type="text"
+                      value={step1.links.service_links}
+                      onChange={(e) => setStep1({ ...step1, links: { ...step1.links, service_links: e.target.value } })}
+                      placeholder="Additional service links"
+                      className="px-3.5 py-2.5 rounded-xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none font-medium"
+                    />
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#f6eee7] border border-[#e6d8ce] space-y-2.5">
+                    <div className="text-xs font-bold text-[#38332f]">Project Knowledge Notes ({knowledgeDocs.length})</div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        value={newDocTitle}
+                        onChange={(e) => setNewDocTitle(e.target.value)}
+                        placeholder="Note title (e.g. Price Sheet Q4)"
+                        className="px-3 py-2 rounded-xl bg-white border border-[#e6d8ce] text-xs text-[#111113]"
+                      />
+                      <input
+                        type="text"
+                        value={newDocContent}
+                        onChange={(e) => setNewDocContent(e.target.value)}
+                        placeholder="Key facts for the voice agent..."
+                        className="md:col-span-2 px-3 py-2 rounded-xl bg-white border border-[#e6d8ce] text-xs text-[#111113]"
+                      />
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleAddKnowledgeDoc}
+                        disabled={addingDoc || !newDocTitle.trim() || !newDocContent.trim()}
+                        className="text-xs font-bold px-3.5 py-1.5 rounded-full bg-[#111113] text-white disabled:opacity-50 cursor-pointer"
+                      >
+                        {addingDoc ? 'Adding...' : 'Add Knowledge Note'}
+                      </button>
+                    </div>
+                    {knowledgeDocs.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        {knowledgeDocs.map((doc) => (
+                          <div key={doc.id} className="flex items-start justify-between gap-2 bg-white rounded-xl px-3 py-2 border border-[#e6d8ce]">
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-[#111113] truncate">{doc.title}</div>
+                              <div className="text-[11px] text-[#716a65] line-clamp-2">{doc.content}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteKnowledgeDoc(doc.id)}
+                              className="text-[#8b827b] hover:text-rose-600 p-1 shrink-0 cursor-pointer"
+                              title="Remove note"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
 
               </div>
             </div>
@@ -1169,7 +1344,7 @@ ${step3.closing_instructions}
                   <span>Agent Identity & Calling Objective</span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-[#38332f] mb-1.5">AI Agent Name</label>
                     <input
@@ -1190,6 +1365,21 @@ ${step3.closing_instructions}
                       placeholder="e.g. Senior Property Advisor / Relationship Manager"
                       className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-sm text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none transition font-medium"
                     />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">Primary Voice Language</label>
+                    <select
+                      value={agentLanguage}
+                      onChange={(e) => setAgentLanguage(e.target.value)}
+                      className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-sm text-[#111113] focus:bg-white focus:border-[#111113] focus:outline-none transition font-medium"
+                    >
+                      {AGENT_LANGUAGES.map((lang) => (
+                        <option key={lang} value={lang}>
+                          {lang}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
@@ -1456,7 +1646,32 @@ ${step3.closing_instructions}
                   </button>
                 </div>
 
-
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+                  <label className="flex items-center justify-between p-3.5 rounded-2xl bg-[#f6eee7] border border-[#e6d8ce] cursor-pointer">
+                    <div>
+                      <div className="text-xs font-bold text-[#111113]">Allow Booking Confirmations</div>
+                      <div className="text-[11px] text-[#716a65]">Let AI confirm site visit or consultation time slots on calls</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={step3.appointment_booking_enabled}
+                      onChange={(e) => setStep3({ ...step3, appointment_booking_enabled: e.target.checked })}
+                      className="w-4 h-4 accent-[#111113]"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between p-3.5 rounded-2xl bg-[#f6eee7] border border-[#e6d8ce] cursor-pointer">
+                    <div>
+                      <div className="text-xs font-bold text-[#111113]">Allow Callback Scheduling</div>
+                      <div className="text-[11px] text-[#716a65]">Let AI book follow-up callbacks when caller requests another time</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={step3.callback_scheduling_enabled}
+                      onChange={(e) => setStep3({ ...step3, callback_scheduling_enabled: e.target.checked })}
+                      className="w-4 h-4 accent-[#111113]"
+                    />
+                  </label>
+                </div>
 
                 <div>
                   <label className="block text-xs font-bold text-[#38332f] mb-1.5">

@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
 from app.core.config import settings
-from app.core.deps import require_client_org_id
+from app.core.deps import require_client_org_id, get_current_user
 from app.models.models import (
-    Application, CallSession, ConversationMessage, CallOutcomeIntelligence, Appointment, Organization
+    Application, CallSession, ConversationMessage, CallOutcomeIntelligence, Appointment, Organization, User
 )
 from app.services.lead_orchestrator import lead_orchestrator
 from app.services.platform_permissions import assert_website_integrations_enabled
@@ -45,6 +45,7 @@ def list_applications(
     offset: int = Query(0),
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ) -> List[Dict[str, Any]]:
     """
     Returns a clean list of incoming website form submissions with AI call status and outcomes.
@@ -56,13 +57,19 @@ def list_applications(
     query = query.filter(Application.organization_id == org_id)
 
     from app.services.project_service import validate_project_id
+    from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
 
     try:
         pid = validate_project_id(db, org_id, project_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="Project not found for this client")
+    allowed = allowed_when_unscoped(db, current_user, pid)
+    if not any(page_allowed_for_project(db, current_user, p, pid) for p in ("instant-call", "instant-call-auto", "api-key")):
+        raise HTTPException(status_code=403, detail="You do not have permission to view form submissions.")
     if pid:
         query = query.filter(Application.project_id == pid)
+    elif allowed is not None:
+        query = query.filter(Application.project_id.in_(allowed or ["__none__"]))
 
     if status and status != "ALL":
         query = query.filter(Application.ai_call_status == status)
@@ -221,7 +228,7 @@ def get_application_details(
                 "ai_speaking_seconds": call.ai_speaking_seconds,
                 "customer_speaking_seconds": call.customer_speaking_seconds,
                 "started_at": call.started_at.isoformat() if call.started_at else None,
-                "recording_url": f"/api/v1/storage/recordings/rec_1024/stream",
+                "recording_url": f"/api/v1/calls/{call.id}/recording" if (call.recording or call.voice_call_id) else None,
                 "messages": [
                     {
                         "id": m.id,
@@ -291,6 +298,14 @@ async def submit_website_form(
         )
 
     matched_org = db.query(Organization).filter(Organization.api_key == effective_api_key).first()
+    if not matched_org:
+        from app.services.api_key_service import verify_api_key
+
+        key_rec, key_err = verify_api_key(db, effective_api_key)
+        if key_rec:
+            matched_org = db.query(Organization).filter(Organization.id == key_rec.organization_id).first()
+        elif key_err:
+            raise HTTPException(status_code=401, detail=key_err)
     if not matched_org:
         raise HTTPException(status_code=401, detail="Invalid or revoked API key")
     if (matched_org.status or "").upper() == "DEACTIVATED":
@@ -365,38 +380,69 @@ async def submit_website_form(
     calling_blocked: Optional[str] = None
     if payload.auto_call:
         from app.services.plan_quota_service import assert_org_can_place_calls
+        from app.services.project_service import assert_project_callable
+        from app.services import voice_service_client as voice_service
 
-        # Persist the form lead always; block only the outbound AI dial when expired/exhausted.
+        # Persist the form lead always; block only the outbound AI dial when expired/exhausted/paused.
         try:
+            assert_project_callable(db, org_id, resolved_project_id)
             assert_org_can_place_calls(db, matched_org)
             lead_notes = f"Submitted {payload.form_name}. " + " ".join(
                 [f"{k}: {v}" for k, v in (payload.form_data or {}).items()]
             )
-            call_res = await lead_orchestrator.execute_instant_lead_call(
-                db_sql=db,
-                name=payload.customer_name,
-                phone=clean_phone,
-                email=payload.email,
-                city=(payload.form_data or {}).get("city", "Hyderabad"),
-                lead_context=lead_notes,
-                target_goal="Book Site Visit",
-                voice_speaker="pavithra",
-                dialect="Telugu (Standard)",
-                organization_id=org_id,
-                project_id=resolved_project_id,
-                source=platform,
-                call_source="INSTANT_AUTO",
-                direction="OUTBOUND",
-                platform_source=platform,
-                form_submission_id=app_id,
-                idempotency_key=f"call_{event_id}",
-                book_appointment=True,
-            )
-            if call_res.get("call_id"):
-                new_app.call_session_id = call_res["call_id"]
-                new_app.call_outcome = call_res.get("outcome", "APPOINTMENT_BOOKED")
-                new_app.ai_call_status = "COMPLETED"
-                db.commit()
+            if voice_service.is_enabled():
+                from app.api.v1.leads import InstantCallPayload, place_instant_call
+
+                instant = InstantCallPayload(
+                    name=payload.customer_name,
+                    phone=clean_phone,
+                    project_id=resolved_project_id,
+                    email=payload.email,
+                    city=(payload.form_data or {}).get("city", "Hyderabad"),
+                    lead_context=lead_notes,
+                    target_goal="Book Site Visit",
+                    organization_id=org_id,
+                    call_source="INSTANT_AUTO",
+                    call_type="form_submission",
+                    platform_source=platform,
+                    event_id=f"call_{event_id}",
+                    consent_given=True,
+                    consent_text="Submitted via website form API integration",
+                    consent_captured_by=platform,
+                    form_fields={str(k): str(v) for k, v in (payload.form_data or {}).items()},
+                )
+                call_res = await place_instant_call(instant, db, org_id)
+                if call_res.get("call_id"):
+                    new_app.call_session_id = call_res["call_id"]
+                    new_app.call_outcome = call_res.get("outcome") or "PENDING"
+                    new_app.ai_call_status = "QUEUED" if str(call_res.get("status", "")).lower() in ("queued", "ringing") else "TRIGGERED"
+                    db.commit()
+            else:
+                call_res = await lead_orchestrator.execute_instant_lead_call(
+                    db_sql=db,
+                    name=payload.customer_name,
+                    phone=clean_phone,
+                    email=payload.email,
+                    city=(payload.form_data or {}).get("city", "Hyderabad"),
+                    lead_context=lead_notes,
+                    target_goal="Book Site Visit",
+                    voice_speaker="pavithra",
+                    dialect="Telugu (Standard)",
+                    organization_id=org_id,
+                    project_id=resolved_project_id,
+                    source=platform,
+                    call_source="INSTANT_AUTO",
+                    direction="OUTBOUND",
+                    platform_source=platform,
+                    form_submission_id=app_id,
+                    idempotency_key=f"call_{event_id}",
+                    book_appointment=True,
+                )
+                if call_res.get("call_id"):
+                    new_app.call_session_id = call_res["call_id"]
+                    new_app.call_outcome = call_res.get("outcome", "APPOINTMENT_BOOKED")
+                    new_app.ai_call_status = "COMPLETED"
+                    db.commit()
         except HTTPException as he:
             calling_blocked = str(he.detail)
             new_app.ai_call_status = "BLOCKED"

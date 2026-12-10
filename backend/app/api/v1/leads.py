@@ -232,9 +232,10 @@ async def _trigger_voice_service_call(
 
     assert_org_can_call(db, org_id)
 
-    from app.services.project_service import resolve_write_project_id
+    from app.services.project_service import assert_project_callable, resolve_write_project_id
 
     project_id = resolve_write_project_id(db, org_id, payload.project_id)
+    assert_project_callable(db, org_id, project_id)
 
     now = datetime.now(timezone.utc)
     lead_q = db.query(Lead).filter(Lead.organization_id == org_id, Lead.phone == phone)
@@ -368,16 +369,33 @@ async def _trigger_voice_service_call(
             detail=f"Could not save instant call: {type(exc).__name__}",
         ) from exc
 
+    from app.models.models import AgentConfig, Organization
     from app.services.training_context import resolve_call_training
 
     org = db.query(Organization).filter(Organization.id == org_id).first()
     training = resolve_call_training(db, org_id, project_id)
     from app.services.training_context import is_platform_brand
+    from app.services.voice_platform_service import LANGUAGE_CODE_MAP
 
     company_name = (training.get("company_name") or "").strip() or None
     if not company_name and org and not is_platform_brand(org.name):
         company_name = org.name
-    resolved_lang = chosen_lang or "te-IN"
+    if chosen_lang:
+        resolved_lang = chosen_lang
+    else:
+        cfg_lang = (
+            db.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id == project_id)
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        ) or (
+            db.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id.is_(None))
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        )
+        raw_cfg_lang = (cfg_lang.language if cfg_lang and cfg_lang.language else "").strip().lower()
+        resolved_lang = LANGUAGE_CODE_MAP.get(raw_cfg_lang, "te-IN")
     short_project = (
         (training.get("project_name") or "").strip()
         or (payload.city or "").strip()
@@ -579,13 +597,15 @@ def bulk_import_leads(
 
         assert_bulk_calling_allowed(org, batch_size=len(payload.leads))
 
-    from app.services.project_service import resolve_write_project_id
+    from app.services.project_service import assert_project_callable, resolve_write_project_id
     from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
 
     try:
         bulk_project_id = resolve_write_project_id(db, org_id, payload.project_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    if payload.queue_calls:
+        assert_project_callable(db, org_id, bulk_project_id)
     allowed_when_unscoped(db, current_user, bulk_project_id)
     if not any(
         page_allowed_for_project(db, current_user, page, bulk_project_id)
@@ -619,14 +639,15 @@ def bulk_import_leads(
             invalid_rows.append({"row": idx + 1, "reason": "missing_phone"})
             continue
         digits = re.sub(r"\D", "", phone)
-        if len(digits) < 10:
+        if digits.startswith("0") and len(digits) == 11:
+            digits = digits[1:]
+        elif digits.startswith("91") and len(digits) == 12:
+            digits = digits[2:]
+        if len(digits) != 10 or digits[0] not in "6789":
             invalid += 1
             invalid_rows.append({"row": idx + 1, "reason": "invalid_phone", "phone": phone})
             continue
-        if not phone.startswith("+") and len(digits) == 10:
-            phone = f"+91{digits}"
-        elif not phone.startswith("+"):
-            phone = f"+{digits}" if digits.startswith("91") else f"+91{digits[-10:]}"
+        phone = f"+91{digits}"
 
         if phone in seen_phones_in_batch:
             skipped_dup += 1
@@ -698,13 +719,14 @@ def bulk_import_leads(
                             "phone": lead_for_queue.phone,
                             "project_id": bulk_project_id,
                             "email": lead_for_queue.email,
-                            "city": item.get("city") or "Hyderabad",
+                            "city": (item.get("city") or item.get("company") or "Hyderabad"),
                             "lead_context": lead_for_queue.requirement,
                             "target_goal": item.get("target_goal") or "Book Site Visit",
                             "organization_id": org_id,
                             "call_source": "INSTANT_MANUAL",
                             "call_type": "bulk_call",
                             "platform_source": "Bulk Excel",
+                            "event_id": f"bulk_{batch_id}_{lead_for_queue.phone}",
                             "preferred_language": effective_lang,
                             "language": effective_lang,
                             "language_mode": effective_lang,
@@ -758,7 +780,13 @@ def get_bulk_batch_status(
 ):
     """Return batch-scoped CallJob + linked CallSession status for live bulk upload tracking."""
     from app.models.models import CallJob, CallSession
-    from app.services.team_service import allowed_project_ids
+    from app.services.team_service import allowed_project_ids, page_allowed_for_project
+
+    if not any(
+        page_allowed_for_project(db, current_user, page, None)
+        for page in ("instant-call", "instant-call-manual")
+    ):
+        raise HTTPException(status_code=403, detail="You do not have permission for Bulk Instant Calls.")
 
     jobs = (
         db.query(CallJob)

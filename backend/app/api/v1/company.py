@@ -877,6 +877,235 @@ def get_client_full_details(org_id: str, db: Session = Depends(get_db)) -> Dict[
 # 3. REVISION & BILLING (COMBINED)
 # ==========================================
 
+@router.get("/billing")
+def get_billing_overview(
+    period: Optional[str] = Query("current_month"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Billing overview from stored calls, rates, and payment periods."""
+    now = datetime.now(timezone.utc)
+    month_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
+    rows = []
+    total_minutes = 0.0
+    total_charges = 0.0
+    paid_amount = 0.0
+    pending_amount = 0.0
+    overdue_amount = 0.0
+    period_key = now.strftime("%Y-%m")
+    for org in db.query(Organization).order_by(Organization.name.asc()).all():
+        call_q = db.query(CallSession).filter(CallSession.organization_id == org.id)
+        if period != "all":
+            call_q = call_q.filter(CallSession.started_at >= month_start)
+        calls = call_q.all()
+        seconds = sum(int(c.duration_seconds or 0) for c in calls)
+        minutes = round(seconds / 60.0, 2)
+        rate = float(org.rate_per_minute or 4.5)
+        usage = round(minutes * rate, 2)
+        payment = (
+            db.query(ClientPaymentPeriod)
+            .filter(
+                ClientPaymentPeriod.organization_id == org.id,
+                ClientPaymentPeriod.period_key == period_key,
+            )
+            .first()
+        )
+        status = (payment.status if payment else "PENDING").upper()
+        label = {"PAID": "Paid", "PENDING": "Pending", "OVERDUE": "Overdue"}.get(status, status.title())
+        if label == "Paid":
+            paid_amount += usage
+        elif label == "Overdue":
+            overdue_amount += usage
+        else:
+            pending_amount += usage
+        total_minutes += minutes
+        total_charges += usage
+        rows.append({
+            "client_id": org.id,
+            "client_name": org.name,
+            "billing_period": period_key,
+            "ai_calls": len(calls),
+            "calling_minutes": minutes,
+            "rate": rate,
+            "usage_charge": usage,
+            "additional_charges": 0.0,
+            "discount": 0.0,
+            "tax": 0.0,
+            "total": usage,
+            "billing_status": label,
+        })
+    return {
+        "kpis": {
+            "total_billable_minutes": round(total_minutes, 2),
+            "total_client_charges": round(total_charges, 2),
+            "paid_amount": round(paid_amount, 2),
+            "pending_amount": round(pending_amount, 2),
+            "overdue_amount": round(overdue_amount, 2),
+        },
+        "client_billing_table": rows,
+    }
+
+
+class InvoiceGeneratePayload(BaseModel):
+    organization_id: str
+    period_start: str
+    period_end: str
+    discount: float = 0.0
+    additional_charges: float = 0.0
+    notes: Optional[str] = None
+
+
+@router.post("/invoices/generate")
+def generate_invoice(payload: InvoiceGeneratePayload, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    org = db.query(Organization).filter(Organization.id == payload.organization_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client not found")
+    try:
+        start = datetime.fromisoformat(payload.period_start).replace(tzinfo=timezone.utc)
+        end = datetime.fromisoformat(payload.period_end).replace(tzinfo=timezone.utc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="period_start and period_end must be dates") from exc
+    calls = (
+        db.query(CallSession)
+        .filter(
+            CallSession.organization_id == org.id,
+            CallSession.started_at >= start,
+            CallSession.started_at < end + timedelta(days=1),
+        )
+        .all()
+    )
+    minutes = round(sum(int(c.duration_seconds or 0) for c in calls) / 60.0, 2)
+    rate = float(org.rate_per_minute or 4.5)
+    usage = round(minutes * rate, 2)
+    discount = float(payload.discount or 0.0)
+    extra = float(payload.additional_charges or 0.0)
+    taxable = max(0.0, usage + extra - discount)
+    tax = round(taxable * 0.18, 2)
+    invoice = Invoice(
+        invoice_number=f"INV-{int(time.time())}-{uuid.uuid4().hex[:4].upper()}",
+        organization_id=org.id,
+        billing_period_start=start,
+        billing_period_end=end,
+        total_calls=len(calls),
+        total_minutes=minutes,
+        rate_applied=rate,
+        usage_charge=usage,
+        additional_charges=extra,
+        discount=discount,
+        tax=tax,
+        final_amount=round(taxable + tax, 2),
+        status="PENDING",
+        notes=payload.notes,
+    )
+    db.add(invoice)
+    db.commit()
+    db.refresh(invoice)
+    return {
+        "success": True,
+        "invoice_number": invoice.invoice_number,
+        "invoice": {
+            "id": invoice.id,
+            "invoice_number": invoice.invoice_number,
+            "client_id": org.id,
+            "final_amount": invoice.final_amount,
+            "status": invoice.status,
+        },
+    }
+
+
+@router.get("/finance/rates")
+def list_finance_rates(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    rates = db.query(FinanceRate).order_by(FinanceRate.created_at.desc()).all()
+    return {
+        "active_rates": [
+            {
+                "id": r.id,
+                "service_name": r.service_name,
+                "billing_unit": r.billing_unit,
+                "client_rate": r.client_rate,
+                "internal_cost": r.internal_cost,
+                "description": r.description,
+                "effective_from": r.effective_from.isoformat() if r.effective_from else None,
+                "effective_until": r.effective_until.isoformat() if r.effective_until else None,
+                "status": r.status,
+                "created_by": r.created_by,
+            }
+            for r in rates
+        ]
+    }
+
+
+@router.get("/finance/margin-analysis")
+def finance_margin_analysis(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    rates = db.query(FinanceRate).filter(FinanceRate.status == "ACTIVE").all()
+    items = []
+    for r in rates:
+        margin = round(float(r.client_rate or 0) - float(r.internal_cost or 0), 2)
+        items.append({
+            "id": r.id,
+            "service_name": r.service_name,
+            "client_rate": r.client_rate,
+            "internal_cost": r.internal_cost,
+            "margin": margin,
+        })
+    return {"items": items, "count": len(items)}
+
+
+@router.get("/integrations")
+def list_integrations(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+    rows = db.query(IntegrationConfig).order_by(IntegrationConfig.category.asc()).all()
+    return [
+        {
+            "id": r.id,
+            "category": r.category,
+            "provider": r.provider,
+            "status": r.status,
+            "is_enabled": r.is_enabled,
+            "config_masked": r.config_masked or {},
+        }
+        for r in rows
+    ]
+
+
+@router.get("/audit-logs")
+def list_audit_logs(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+    rows = db.query(AuditLog).order_by(desc(AuditLog.created_at)).limit(200).all()
+    return [
+        {
+            "id": r.id,
+            "organization_id": r.organization_id,
+            "user_name": r.user_name,
+            "action": r.action,
+            "module": r.module,
+            "client_name": r.client_name,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/settings")
+def get_company_settings(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    admins = db.query(AdminUser).order_by(AdminUser.email.asc()).all()
+    return {
+        "company": {"name": "Voice CRM"},
+        "admin_users": [
+            {"id": a.id, "name": a.name, "email": a.email, "role": a.role, "status": a.status}
+            for a in admins
+        ],
+    }
+
+
+@router.get("/revision")
+def get_revision_data(
+    client_id: Optional[str] = Query("ALL"),
+    date_range: Optional[str] = Query("this_month"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Admin revision view. The combined billing page uses /revision-billing; this path stays available."""
+    view_mode = "yearly" if date_range in ("this_year", "yearly") else "monthly"
+    return get_combined_revision_billing(client_id=client_id, view_mode=view_mode, db=db)
+
+
 @router.get("/revision-billing")
 def get_combined_revision_billing(
     client_id: Optional[str] = Query("ALL"),

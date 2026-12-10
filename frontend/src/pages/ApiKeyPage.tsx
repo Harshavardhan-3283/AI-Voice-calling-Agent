@@ -192,8 +192,10 @@ export const ApiKeyPage: React.FC = () => {
       setKeyName('');
       setOriginsInput('');
       setNewlyCreatedKey({ raw_key: created.raw_key, name: created.name });
-      setTestApiKey(created.raw_key);
-      setInjectSessionKey(true);
+      if (created.key_type === 'publishable') {
+        setTestApiKey(created.raw_key);
+        setInjectSessionKey(true);
+      }
       await loadData();
     } catch (err: any) {
       setError(err?.message || 'Failed to generate API key');
@@ -263,8 +265,10 @@ export const ApiKeyPage: React.FC = () => {
     try {
       const rotated = await api.rotateApiKey(keyId);
       setNewlyCreatedKey({ raw_key: rotated.raw_key, name: `${name} (Rotated)` });
-      setTestApiKey(rotated.raw_key);
-      setInjectSessionKey(true);
+      if (rotated.key_type === 'publishable') {
+        setTestApiKey(rotated.raw_key);
+        setInjectSessionKey(true);
+      }
       await loadData();
     } catch (err: any) {
       setError(err?.message || 'Failed to rotate key');
@@ -599,7 +603,11 @@ export const ApiKeyPage: React.FC = () => {
                       {k.last_used_at ? new Date(k.last_used_at).toLocaleDateString() : 'Never'}
                     </td>
                     <td className="py-3 px-4">
-                      {k.active ? (
+                      {k.active && k.expires_at ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 font-semibold">
+                          Grace (expires {new Date(k.expires_at).toLocaleDateString()})
+                        </span>
+                      ) : k.active ? (
                         <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
                           <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Active
                         </span>
@@ -620,14 +628,16 @@ export const ApiKeyPage: React.FC = () => {
                           >
                             <Pencil className="w-3 h-3" /> Edit
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRotate(k.id, k.name)}
-                            className="px-2.5 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-100 text-[#111113] text-[11px] font-medium transition"
-                            title="Rotate key (24h grace period for previous key)"
-                          >
-                            Rotate
-                          </button>
+                          {!k.expires_at && (
+                            <button
+                              type="button"
+                              onClick={() => handleRotate(k.id, k.name)}
+                              className="px-2.5 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-100 text-[#111113] text-[11px] font-medium transition"
+                              title="Rotate key (24h grace period for previous key)"
+                            >
+                              Rotate
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleRevoke(k.id, k.name)}

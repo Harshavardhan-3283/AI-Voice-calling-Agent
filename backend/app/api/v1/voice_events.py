@@ -172,7 +172,11 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> Optional[str
         call_session = CallSession(
             organization_id=lead.organization_id,
             lead_id=lead.id,
-            call_code=f"VC-{voice_call_id[:8]}" if voice_call_id else f"CALL-{int(time.time())}",
+            call_code=(
+                f"VC-{hashlib.sha1(voice_call_id.encode('utf-8')).hexdigest()[:16]}"
+                if voice_call_id
+                else f"CALL-{uuid.uuid4().hex[:12]}"
+            ),
             voice_call_id=voice_call_id,
             direction="OUTBOUND",
             call_source="INSTANT_AUTO",
@@ -185,6 +189,8 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> Optional[str
         db.flush()
     elif call_session:
         call_session.status = call_status
+        if payload.get("outcome"):
+            call_session.outcome = str(payload.get("outcome")).upper()
         call_session.ended_at = now
         from app.api.v1.calls import prefer_talk_seconds
 
@@ -206,17 +212,34 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> Optional[str
         # second copy of every line on the recording and the player highlights
         # the copy.
 
-        # Store intelligence
+        # Store or update intelligence
         score_val = float(score.get("overall_score", 0.0)) if isinstance(score, dict) else float(score or 0.0)
-        db.add(CallOutcomeIntelligence(
-            call_session_id=call_session.id,
-            summary=payload.get("summary") or "AI completed outbound inquiry call.",
-            customer_intent=str(payload.get("outcome") or "Interested"),
-            lead_quality="High" if score_val >= 7.0 else "Medium",
-            sentiment=score.get("sentiment", "Positive") if isinstance(score, dict) else "Positive",
-            key_topics=payload.get("key_topics") or [],
-            next_action=payload.get("recommended_next_action") or "Follow up with site visit details.",
-        ))
+        existing_intel = db.query(CallOutcomeIntelligence).filter(
+            CallOutcomeIntelligence.call_session_id == call_session.id
+        ).first()
+        intel_summary = payload.get("summary") or "AI completed outbound inquiry call."
+        intel_intent = str(payload.get("outcome") or "Interested")
+        intel_quality = "High" if score_val >= 7.0 else "Medium"
+        intel_sentiment = score.get("sentiment", "Positive") if isinstance(score, dict) else "Positive"
+        intel_topics = payload.get("key_topics") or []
+        intel_next = payload.get("recommended_next_action") or "Follow up with site visit details."
+        if existing_intel:
+            existing_intel.summary = intel_summary
+            existing_intel.customer_intent = intel_intent
+            existing_intel.lead_quality = intel_quality
+            existing_intel.sentiment = intel_sentiment
+            existing_intel.key_topics = intel_topics
+            existing_intel.next_action = intel_next
+        else:
+            db.add(CallOutcomeIntelligence(
+                call_session_id=call_session.id,
+                summary=intel_summary,
+                customer_intent=intel_intent,
+                lead_quality=intel_quality,
+                sentiment=intel_sentiment,
+                key_topics=intel_topics,
+                next_action=intel_next,
+            ))
 
     # 4. Create, update, or cancel the one appointment for this call.
     if booking and lead:
@@ -329,7 +352,10 @@ async def add_phone_to_dnc(
         raise HTTPException(status_code=422, detail="Invalid 10-digit Indian mobile number")
 
     now = datetime.now(timezone.utc)
-    leads = db.query(Lead).filter(Lead.organization_id == org_id, Lead.phone == clean_phone).all()
+    leads = db.query(Lead).filter(
+        Lead.organization_id == org_id,
+        Lead.phone.in_([clean_phone, f"+91{clean_phone}"]),
+    ).all()
     for l in leads:
         l.is_dnc = True
         l.dnc_reason = payload.reason
@@ -367,7 +393,10 @@ async def remove_phone_from_dnc(
         raise HTTPException(status_code=422, detail="Invalid 10-digit Indian mobile number")
 
     now = datetime.now(timezone.utc)
-    leads = db.query(Lead).filter(Lead.organization_id == org_id, Lead.phone == clean_phone).all()
+    leads = db.query(Lead).filter(
+        Lead.organization_id == org_id,
+        Lead.phone.in_([clean_phone, f"+91{clean_phone}"]),
+    ).all()
     for l in leads:
         l.is_dnc = False
         l.dnc_reason = None

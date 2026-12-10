@@ -173,6 +173,7 @@ def get_overall_dashboard(
     now = datetime.now(timezone.utc)
     usage_start = account_usage_start(org, now=now)
     monthly_rows: List[Dict[str, Any]] = []
+    all_monthly_rows: List[Dict[str, Any]] = []
     month_windows = iter_months_desc(now, usage_start)
 
     for i, (m_start, m_end, m_key, period_label) in enumerate(month_windows):
@@ -213,14 +214,7 @@ def get_overall_dashboard(
 
         payment_text = "Paid (Bank Transfer)" if st == "PAID" else ("Invoice Due" if st in ("DUE", "OVERDUE") else "Pending Settlement")
 
-        status_filter = (status or "ALL").upper()
-        if status_filter != "ALL":
-            if status_filter in ("DUE", "OVERDUE", "PENDING") and st not in ("DUE", "OVERDUE", "PENDING"):
-                continue
-            elif status_filter == "PAID" and st != "PAID":
-                continue
-
-        monthly_rows.append({
+        row_obj = {
             "period": period_label,
             "period_key": m_key,
             "all_calls": m_total_calls,
@@ -231,7 +225,17 @@ def get_overall_dashboard(
             "bill": m_bill,
             "status": st,
             "payment": payment_text,
-        })
+        }
+        all_monthly_rows.append(row_obj)
+
+        status_filter = (status or "ALL").upper()
+        if status_filter != "ALL":
+            if status_filter in ("DUE", "OVERDUE", "PENDING") and st not in ("DUE", "OVERDUE", "PENDING"):
+                continue
+            elif status_filter == "PAID" and st != "PAID":
+                continue
+
+        monthly_rows.append(row_obj)
 
     # 6. Yearly records from account start year → current only
     yearly_rows: List[Dict[str, Any]] = []
@@ -301,9 +305,9 @@ def get_overall_dashboard(
             "action": "View Details",
         })
 
-    # Calculate paid vs pending totals from monthly records
-    total_paid_inr = sum(r["bill"] for r in monthly_rows if r["status"] == "PAID")
-    total_pending_inr = sum(r["bill"] for r in monthly_rows if r["status"] != "PAID")
+    # Calculate paid vs pending totals from ALL monthly records (before status filter)
+    total_paid_inr = sum(r["bill"] for r in all_monthly_rows if r["status"] == "PAID")
+    total_pending_inr = sum(r["bill"] for r in all_monthly_rows if r["status"] != "PAID")
 
     selected_project_obj = next((p for p in projects_list if p["id"] == active_project_id), None)
 

@@ -75,13 +75,6 @@ export function buildAllLanguageSnippets(opts: SnippetOptions): LanguageSnippetM
   const payload = buildPayloadObject(opts);
   const prettyJson = JSON.stringify(payload, null, 2);
   const compactJson = JSON.stringify(payload);
-
-  const projectHiddenInput = opts.projectId
-    ? `\n  <input type="hidden" name="project_id" value="${opts.projectId}" />`
-    : '';
-  const langHiddenInput = opts.language
-    ? `\n  <input type="hidden" name="preferred_language" value="${opts.language}" />`
-    : '';
   const projectAttr = opts.projectId ? `\n  data-project-id="${opts.projectId}"` : '';
   const langAttr = opts.language || 'te';
 
@@ -91,12 +84,9 @@ export function buildAllLanguageSnippets(opts: SnippetOptions): LanguageSnippetM
       label: 'HTML Form',
       runtime: 'browser',
       recommendedKey: 'Publishable Key (plk_pub_)',
-      description: 'Plain HTML form that posts directly to the Voice Agent CRM with zero JavaScript.',
+      description: 'Plain HTML form + inline script that submits cleanly via fetch without navigating away.',
       code: `<!-- Direct HTML Lead Form -> AI Voice Agent -->
-<form action="${endpoint}" method="POST">
-  <input type="hidden" name="api_key" value="${pubKey}" />
-  <input type="hidden" name="platform_source" value="${opts.platformSource || 'Website HTML Form'}" />${projectHiddenInput}${langHiddenInput}
-  <!-- Honeypot anti-bot field (keep hidden) -->
+<form id="va-lead-form">
   <input type="text" name="hp" value="" style="display:none !important;" tabindex="-1" autocomplete="off" />
 
   <label>Full Name *</label>
@@ -115,10 +105,34 @@ export function buildAllLanguageSnippets(opts: SnippetOptions): LanguageSnippetM
     <input type="checkbox" name="consent_given" value="true" required checked />
     I agree to receive a call from the AI voice agent regarding property details.
   </label>
-  <input type="hidden" name="consent_text" value="I agree to receive a call from the AI voice agent regarding property details." />
 
   <button type="submit">Request Instant Callback</button>
-</form>`,
+  <div id="va-lead-status" style="margin-top:8px;font-size:13px;"></div>
+</form>
+<script>
+document.getElementById('va-lead-form').addEventListener('submit', async function (e) {
+  e.preventDefault();
+  var fd = new FormData(e.target);
+  var res = await fetch(${JSON.stringify(endpoint)}, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Api-Key': ${JSON.stringify(pubKey)} },
+    body: JSON.stringify({
+      name: fd.get('name'),
+      phone: fd.get('phone'),
+      email: fd.get('email') || undefined,
+      requirement: fd.get('requirement') || undefined,
+      platform_source: ${JSON.stringify(opts.platformSource || 'Website HTML Form')},
+      ${opts.projectId ? `project_id: ${JSON.stringify(opts.projectId)},` : ''}
+      ${opts.language ? `preferred_language: ${JSON.stringify(opts.language)},` : ''}
+      hp: fd.get('hp') || '',
+      consent_given: !!fd.get('consent_given'),
+      consent_text: 'I agree to receive a call from the AI voice agent regarding property details.'
+    })
+  });
+  var data = await res.json();
+  document.getElementById('va-lead-status').textContent = res.ok ? 'Callback scheduled!' : (data.detail || 'Submission failed');
+});
+</script>`,
     },
     {
       id: 'embed',

@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 
 /** Call connection / ring result — not the conversation result. */
-export type PlatformCallStatus = 'Answered' | 'Failed' | 'Not answered' | 'Busy';
+export type PlatformCallStatus = 'Answered' | 'Failed' | 'Not answered' | 'Busy' | 'Calling';
 
 /** Post-call conversation result. Every answered call has one of these. */
 export type PlatformCallOutput = 'Followup' | 'Appointment' | 'Not interested';
@@ -59,6 +59,18 @@ export function normalizeCallStatus(
     o.includes('missed')
   ) {
     return 'Not answered';
+  }
+
+  if (
+    s.includes('queued') ||
+    s.includes('ringing') ||
+    s.includes('in_progress') ||
+    s.includes('calling') ||
+    s.includes('initiated') ||
+    s.includes('scheduled') ||
+    s.includes('retrying')
+  ) {
+    return 'Calling';
   }
 
   // Answered: completed / connected / any conversation outcome / positive duration
@@ -191,6 +203,13 @@ export const CallStatusBadge: React.FC<CallStatusBadgeProps> = ({
         bg: 'bg-[#fde9a8] text-[#855800] border-[#f7d070]',
         icon: <PhoneMissed className="w-3.5 h-3.5 text-[#855800]" />,
         label: 'Busy',
+      };
+      break;
+    case 'Calling':
+      config = {
+        bg: 'bg-sky-50 text-sky-800 border-sky-200',
+        icon: <RefreshCw className="w-3.5 h-3.5 text-sky-700 animate-spin" />,
+        label: 'Calling',
       };
       break;
     case 'Failed':

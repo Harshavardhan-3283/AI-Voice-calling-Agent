@@ -194,6 +194,11 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  softArchiveProject: (projectId: string) =>
+    fetchJson<import('../types').ProjectItem>(`${API_BASE}/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'ARCHIVED' }),
+    }),
   archiveProject: (projectId: string) =>
     fetchJson<{ success: boolean; project_id: string; status: string }>(
       `${API_BASE}/projects/${projectId}`,
@@ -521,8 +526,10 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(config),
     }),
-  getKnowledgeDocs: () =>
-    fetchJson<KnowledgeDocument[]>(withProject(`${API_BASE}/agent/knowledge`)),
+  getKnowledgeDocs: (projectId?: string) =>
+    fetchJson<KnowledgeDocument[]>(
+      projectId ? `${API_BASE}/agent/knowledge?project_id=${encodeURIComponent(projectId)}` : withProject(`${API_BASE}/agent/knowledge`)
+    ),
   addKnowledgeDoc: (doc: { title: string; doc_type: string; content: string; source_url?: string; project_id?: string }) =>
     fetchJson<KnowledgeDocument>(`${API_BASE}/agent/knowledge`, {
       method: 'POST',
@@ -797,16 +804,19 @@ export const api = {
   },
 
   // Training Room — client-owned AI speaking concept (scoped to own org + selected project)
-  getMyTrainingConcept: async () => {
-    return await fetchJson<import('../types').TrainingRoomCompany>(
-      withProject(`${API_BASE}/agent/training`)
-    );
+  getMyTrainingConcept: async (projectId?: string) => {
+    const url = projectId
+      ? `${API_BASE}/agent/training?project_id=${encodeURIComponent(projectId)}`
+      : withProject(`${API_BASE}/agent/training`);
+    return await fetchJson<import('../types').TrainingRoomCompany>(url);
   },
 
   saveMyTrainingConcept: async (
     concept: string | undefined,
     profile?: {
       agent_name?: string;
+      language?: string;
+      voice_id?: string;
       project_name?: string;
       project_description?: string;
       project_location?: string;
@@ -815,48 +825,29 @@ export const api = {
       details?: import('../types').ProjectTrainingDetails;
       collect_fields?: import('../types').LeadCollectField[];
       training_data?: Record<string, any>;
-    }
+    },
+    projectId?: string
   ) => {
     const body: Record<string, unknown> = { ...(profile || {}) };
     // Omit concept entirely when step3 is not granted (undefined).
     if (typeof concept === 'string') {
       body.concept = concept;
     }
+    const url = projectId
+      ? `${API_BASE}/agent/training?project_id=${encodeURIComponent(projectId)}`
+      : withProject(`${API_BASE}/agent/training`);
     return await fetchJson<
       import('../types').TrainingRoomCompany & { success: boolean; message: string }
-    >(withProject(`${API_BASE}/agent/training`), {
+    >(url, {
       method: 'PUT',
       body: JSON.stringify(body),
     });
   },
 
-  getTrainingRoom: async () => {
-    return await fetchJson<import('../types').TrainingRoomCompany[]>(
-      `${API_BASE}/company/training-room`
-    );
-  },
-
-  getTrainingConcept: async (orgId: string) => {
-    return await fetchJson<import('../types').TrainingRoomCompany>(
-      `${API_BASE}/company/training-room/${orgId}`
-    );
-  },
-
-  saveTrainingConcept: async (orgId: string, concept: string) => {
-    return await fetchJson<{
-      success: boolean;
-      id: string;
-      client_id: string;
-      business_name: string;
-      concept: string;
-      has_concept: boolean;
-      updated_at?: string;
-      message: string;
-    }>(`${API_BASE}/company/training-room/${orgId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ concept }),
-    });
-  },
+  deleteKnowledgeDoc: (docId: string) =>
+    fetchJson<{ success: boolean; deleted_id: string }>(`${API_BASE}/agent/knowledge/${docId}`, {
+      method: 'DELETE',
+    }),
 
   getFinanceRates: async () => {
     return fetchJson<import('../types').FinanceRatesResponse>(`${API_BASE}/company/finance/rates`);
@@ -1329,8 +1320,11 @@ export const api = {
     });
   },
 
-  getRecentApiSubmissions: async (limit = 20) => {
-    return fetchJson<RecentApiSubmissionItem[]>(`${API_BASE}/api-keys/recent-submissions?limit=${limit}`);
+  getRecentApiSubmissions: async (limit = 20, projectId?: string) => {
+    const base = `${API_BASE}/api-keys/recent-submissions?limit=${limit}`;
+    return fetchJson<RecentApiSubmissionItem[]>(
+      projectId ? `${base}&project_id=${encodeURIComponent(projectId)}` : withProject(base)
+    );
   },
 
   submitPublicLead: async (

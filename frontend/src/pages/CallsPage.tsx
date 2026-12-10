@@ -251,10 +251,6 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     if (mode === 'monthly' || mode === 'yearly') setSelectedYear(n.getFullYear());
   };
 
-  const setPaymentForKey = (_mode: PeriodMode, _key: string, _status: PaymentStatus) => {
-    /* Payment status is admin-managed via Revision & Billing — clients read only */
-  };
-
   const hasCallTime = (c: CallSession) => Boolean(callInstant(c));
   const unfiltered = statusFilter === 'ALL' && outputFilter === 'ALL' && !searchQuery.trim() && sourceFilter === 'ALL';
   const officialMonthSeconds = (key: string): number | null => {
@@ -642,25 +638,13 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
             )}
 
             {hasBilling && (periodMode === 'daily' || (periodMode === 'monthly' && selectedMonth != null)) && (
-              <label className="flex items-center gap-2 text-xs text-zinc-600">
+              <div className="flex items-center gap-2 text-xs text-zinc-600">
                 <CreditCard className="w-3.5 h-3.5" />
                 <span className="font-medium">Payment</span>
-                <select
-                  value={monthStats.payment}
-                  onChange={(e) =>
-                    setPaymentForKey(
-                      periodMode === 'daily' ? 'daily' : 'monthly',
-                      periodMode === 'daily' ? selectedDay : selectedMonthKey!,
-                      e.target.value as PaymentStatus
-                    )
-                  }
-                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold min-w-[140px] ${paymentBadgeCls(monthStats.payment)}`}
-                >
-                  <option value="PENDING">Mark pending</option>
-                  <option value="PAID">Mark paid</option>
-                  <option value="OVERDUE">Mark overdue</option>
-                </select>
-              </label>
+                <span className={`px-2.5 py-1 rounded-lg border text-xs font-semibold ${paymentBadgeCls(monthStats.payment)}`}>
+                  {monthStats.payment}
+                </span>
+              </div>
             )}
 
             <select
@@ -855,15 +839,9 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                     )}
                     {hasBilling && (
                     <td className="px-4 py-3">
-                      <select
-                        value={row.payment}
-                        onChange={(e) => setPaymentForKey('yearly', row.key, e.target.value as PaymentStatus)}
-                        className={`px-2 py-1 rounded-md border text-[11px] font-semibold ${paymentBadgeCls(row.payment)}`}
-                      >
-                        <option value="PENDING">Mark pending</option>
-                        <option value="PAID">Mark paid</option>
-                        <option value="OVERDUE">Mark overdue</option>
-                      </select>
+                      <span className={`inline-flex px-2 py-0.5 rounded-md border text-[11px] font-semibold ${paymentBadgeCls(row.payment)}`}>
+                        {paymentLabel(row.payment)}
+                      </span>
                     </td>
                     )}
                     <td className="px-4 py-3">
@@ -928,15 +906,9 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                             )}
                             {hasBilling && (
                             <td className="px-4 py-3">
-                              <select
-                                value={row.payment}
-                                onChange={(e) => setPaymentForKey('monthly', row.key, e.target.value as PaymentStatus)}
-                                className={`px-2 py-1 rounded-md border text-[11px] font-semibold ${paymentBadgeCls(row.payment)}`}
-                              >
-                                <option value="PENDING">Mark pending</option>
-                                <option value="PAID">Mark paid</option>
-                                <option value="OVERDUE">Mark overdue</option>
-                              </select>
+                              <span className={`inline-flex px-2 py-0.5 rounded-md border text-[11px] font-semibold ${paymentBadgeCls(row.payment)}`}>
+                                {paymentLabel(row.payment)}
+                              </span>
                             </td>
                             )}
                             <td className="px-4 py-3">

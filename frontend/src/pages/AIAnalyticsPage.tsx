@@ -27,6 +27,7 @@ import { api } from '../services/api';
 
 export const AIAnalyticsPage: React.FC = () => {
   const [data, setData] = useState<AIPerformanceData | null>(null);
+  const [monthlyData, setMonthlyData] = useState<AIPerformanceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState<'last_7_days' | 'last_30_days' | 'monthly'>(
@@ -36,9 +37,14 @@ export const AIAnalyticsPage: React.FC = () => {
   const loadAnalytics = () => {
     setLoading(true);
     setLoadError(null);
-    api
-      .getAIPerformance(timeRange)
-      .then((res) => setData(res))
+    Promise.all([
+      api.getAIPerformance(timeRange),
+      timeRange === 'monthly' ? Promise.resolve(null) : api.getAIPerformance('monthly'),
+    ])
+      .then(([res, monthlyRes]) => {
+        setData(res);
+        setMonthlyData(timeRange === 'monthly' ? res : monthlyRes);
+      })
       .catch((err: any) => {
         console.error('Error fetching analytics:', err);
         setLoadError(err?.message || 'Could not load analytics');
@@ -70,17 +76,21 @@ export const AIAnalyticsPage: React.FC = () => {
     booked: p.appointments,
   }));
 
-  const monthWisePerformance = dayWisePerformance.map((p) => ({
-    month: p.day,
-    calls: p.calls,
-    minutes: Math.round((p.calls > 0 ? (data?.time_series?.find((t) => t.date === p.day)?.conversation_minutes || 0) : 0)),
-    appointments: p.booked,
+  const monthWisePerformance = (monthlyData?.time_series || []).map((p) => ({
+    month: p.date,
+    calls: p.total_calls,
+    minutes: Math.round(p.conversation_minutes || 0),
+    appointments: p.appointments,
   }));
+
+  const unreachedCount = (overview?.no_answer_calls ?? 0) + (overview?.busy_calls ?? 0);
 
   const dist = (data?.status_distribution || {}) as Record<string, number>;
   const outcomes = [
     { label: 'Appointment', value: appointments, pct: `${bookingRate}%` },
     { label: 'Answered / AI handled', value: Number(dist.ai_handled ?? answered), pct: `${connectedPct}%` },
+    { label: 'Callbacks Scheduled', value: overview?.callbacks_scheduled ?? 0, pct: totalCalls ? `${(((overview?.callbacks_scheduled ?? 0) / totalCalls) * 100).toFixed(1)}%` : '0%' },
+    { label: 'Qualified Leads', value: overview?.qualified_leads ?? 0, pct: totalCalls ? `${(((overview?.qualified_leads ?? 0) / totalCalls) * 100).toFixed(1)}%` : '0%' },
     { label: 'Not answered', value: Number(dist.no_answer ?? overview?.no_answer_calls ?? 0), pct: totalCalls ? `${(((dist.no_answer ?? overview?.no_answer_calls ?? 0) / totalCalls) * 100).toFixed(1)}%` : '0%' },
     { label: 'Busy', value: Number(dist.busy ?? overview?.busy_calls ?? 0), pct: totalCalls ? `${(((dist.busy ?? overview?.busy_calls ?? 0) / totalCalls) * 100).toFixed(1)}%` : '0%' },
     { label: 'Failed', value: Number(dist.failed ?? overview?.failed_calls ?? 0), pct: totalCalls ? `${(((dist.failed ?? overview?.failed_calls ?? 0) / totalCalls) * 100).toFixed(1)}%` : '0%' },
@@ -184,11 +194,16 @@ export const AIAnalyticsPage: React.FC = () => {
           />
           <MetricField
             label="Not answered / busy"
-            value={String(148 + 62)}
+            value={String(unreachedCount)}
             hint="Unreached outcomes"
             icon={<PhoneCall className="w-3.5 h-3.5 text-zinc-400" />}
           />
         </div>
+        {!loading && totalCalls === 0 && (
+          <div className="px-5 pb-4 text-xs text-[#716a65]">
+            No calls recorded in the selected period yet. Place calls from Instant Call or connect an external form in API &amp; Forms to populate analytics.
+          </div>
+        )}
       </div>
 
       {/* Outcomes */}
@@ -202,7 +217,7 @@ export const AIAnalyticsPage: React.FC = () => {
             Status: Answered, Failed, Not answered, Busy · Output: Followup, Appointment, Not interested
           </p>
         </div>
-        <div className="p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="p-5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-3">
           {outcomes.map((o) => (
             <div
               key={o.label}

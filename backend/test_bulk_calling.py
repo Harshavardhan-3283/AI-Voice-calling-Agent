@@ -7,6 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from app.models.models import (
     Base,
     Organization,
+    User,
     Lead,
     CallJob,
 )
@@ -26,9 +27,18 @@ def db():
         name="Bulk Test Org",
         slug="bulk-test-org",
         concurrency_limit=5,
-        platform_permissions={"max_bulk_calling": 100},
+        platform_permissions={"bulk_calling_enabled": True, "max_bulk_calling": 100},
+    )
+    user = User(
+        id="usr_bulk_test",
+        organization_id="org_bulk_test",
+        name="Bulk Admin",
+        email="bulk-admin@example.com",
+        role="ADMIN",
+        status="ACTIVE",
     )
     session.add(org)
+    session.add(user)
     session.commit()
 
     yield session
@@ -64,7 +74,8 @@ def test_bulk_import_enqueues_and_processes_via_voice_service(db, monkeypatch):
         language="te-IN",
     )
 
-    res = bulk_import_leads(payload, db=db, org_id="org_bulk_test")
+    user = db.query(User).filter(User.id == "usr_bulk_test").first()
+    res = bulk_import_leads(payload, db=db, org_id="org_bulk_test", current_user=user)
     assert res["imported_count"] == 2
     assert res["queued_for_call"] == 2
 
@@ -83,6 +94,8 @@ def test_bulk_import_enqueues_and_processes_via_voice_service(db, monkeypatch):
         asyncio.run(process_job(job1.id))
 
     assert len(placed_calls) == 1
+    assert jobs[0].payload["instant_call"]["city"] == "Hyderabad"
+    assert jobs[0].payload["instant_call"].get("event_id") == jobs[0].idempotency_key
     assert placed_calls[0]["name"] == "Lead One"
     assert placed_calls[0]["phone"] == "+919876543210"
     assert placed_calls[0]["language_mode"] == "te-IN"

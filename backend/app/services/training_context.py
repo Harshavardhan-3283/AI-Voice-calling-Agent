@@ -137,6 +137,28 @@ def resolve_call_training(db: Session, org_id: str, project_id: Optional[str]) -
         source = org_cfg
 
     concept = (source.system_instructions or "").strip() if source else ""
+
+    from app.models.models import KnowledgeDocument
+
+    docs_q = db.query(KnowledgeDocument).filter(
+        KnowledgeDocument.organization_id == org_id,
+        KnowledgeDocument.status != "FAILED",
+    )
+    if project_id:
+        docs = (
+            docs_q.filter(
+                (KnowledgeDocument.project_id == project_id) | (KnowledgeDocument.project_id.is_(None))
+            )
+            .order_by(KnowledgeDocument.created_at.asc())
+            .all()
+        )
+    else:
+        docs = docs_q.filter(KnowledgeDocument.project_id.is_(None)).order_by(KnowledgeDocument.created_at.asc()).all()
+    extra_docs = [f"{doc.title}:\n{doc.content.strip()}" for doc in docs if doc.content and doc.content.strip()]
+    if extra_docs:
+        joined_docs = "\n\n".join(extra_docs)
+        concept = f"{concept}\n\n{joined_docs}".strip() if concept else joined_docs
+
     name_cfg = project_cfg or source
     agent_name = (name_cfg.name or "").strip() if name_cfg else ""
     if agent_name == STOCK_AGENT_NAME:

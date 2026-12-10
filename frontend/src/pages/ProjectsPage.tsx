@@ -15,6 +15,7 @@ import {
   Check,
   X,
   AlertCircle,
+  Archive,
   RefreshCw,
   ArrowRight,
   Search,
@@ -31,6 +32,7 @@ import {
 import { getAuthUser, canUserManageProjects } from '../services/authContext';
 import {
   canCreateProjects,
+  maxProjectsAllowed,
   DENIED_PROJECT_CREATE,
 } from '../services/platformAccess';
 
@@ -59,7 +61,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
   const [editForm, setEditForm] = useState(emptyForm);
 
   const [pendingConfirm, setPendingConfirm] = useState<{
-    type: 'ARCHIVE' | 'UNARCHIVE' | 'PAUSE' | 'ACTIVATE' | 'DEFAULT';
+    type: 'DELETE' | 'SOFT_ARCHIVE' | 'UNARCHIVE' | 'PAUSE' | 'ACTIVATE' | 'DEFAULT';
     project: ProjectItem;
   } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
@@ -69,7 +71,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
   const authUser = getAuthUser();
   const canManageProjects = canUserManageProjects(authUser);
   const platformAllowsCreate = canCreateProjects(authUser);
-  const canCreate = canManageProjects && platformAllowsCreate;
+  const maxAllowed = maxProjectsAllowed(authUser);
+  const activeOrPausedCount = projects.filter((p) => (p.status || 'ACTIVE').toUpperCase() !== 'ARCHIVED').length;
+  const underProjectQuota = !Number.isFinite(maxAllowed) || activeOrPausedCount < maxAllowed;
+  const canCreate = canManageProjects && platformAllowsCreate && underProjectQuota;
 
   const notifyListChanged = () => window.dispatchEvent(new Event(PROJECTS_LIST_CHANGED_EVENT));
 
@@ -144,14 +149,20 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
   };
 
   const saveEdit = async (id: string) => {
+    const cleanName = editForm.name.trim();
+    if (!cleanName) {
+      setError('Project name cannot be empty.');
+      return;
+    }
     setSaving(true);
+    setError(null);
     try {
       await api.updateProject(id, {
-        name: editForm.name.trim(),
-        description: editForm.description,
-        location: editForm.location,
-        receiving_phone_number: editForm.receiving_phone_number,
-        website_url: editForm.website_url,
+        name: cleanName,
+        description: editForm.description.trim() || undefined,
+        location: editForm.location.trim() || undefined,
+        receiving_phone_number: editForm.receiving_phone_number.trim() || undefined,
+        website_url: editForm.website_url.trim() || undefined,
         color: editForm.color,
       } as any);
       setEditingId(null);
@@ -170,8 +181,11 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
     setActionLoading(true);
     setError(null);
     try {
-      if (type === 'ARCHIVE') {
+      if (type === 'DELETE') {
         await api.archiveProject(p.id);
+        if (selected === p.id) choose(ALL_PROJECTS_ID);
+      } else if (type === 'SOFT_ARCHIVE') {
+        await api.softArchiveProject(p.id);
         if (selected === p.id) choose(ALL_PROJECTS_ID);
       } else if (type === 'UNARCHIVE') {
         await api.unarchiveProject(p.id);
@@ -250,6 +264,11 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
       {canManageProjects && !platformAllowsCreate && (
         <div className="px-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200 text-[#716a65] text-xs flex items-center gap-2">
           <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {DENIED_PROJECT_CREATE}
+        </div>
+      )}
+      {canManageProjects && platformAllowsCreate && !underProjectQuota && (
+        <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center gap-2">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" /> Project limit reached ({activeOrPausedCount}/{maxAllowed} active projects). Archive or remove an unused project, or ask your platform admin to raise the limit.
         </div>
       )}
 
@@ -404,6 +423,11 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                         className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full"
                         placeholder="Description"
                       />
+                      <div className="flex items-center gap-2">
+                        <label className="text-[11px] text-[#716a65] flex items-center gap-2">
+                          Colour <input type="color" value={editForm.color} onChange={(e) => setEditForm({ ...editForm, color: e.target.value })} className="w-7 h-6 rounded border border-zinc-200" />
+                        </label>
+                      </div>
                       <div className="flex gap-2 justify-end">
                         <button
                           type="button"
@@ -542,11 +566,31 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                               </button>
                             ) : null}
                             {!p.is_default && !archived && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingConfirm({ type: 'SOFT_ARCHIVE', project: p })}
+                                  className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-zinc-200 text-[#716a65] hover:bg-zinc-50 transition cursor-pointer"
+                                  title="Archive project (can be restored later)"
+                                >
+                                  <Archive className="w-3 h-3" /> Archive
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingConfirm({ type: 'DELETE', project: p })}
+                                  className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                  title="Permanently delete project"
+                                >
+                                  <Trash2 className="w-3 h-3" /> Delete
+                                </button>
+                              </>
+                            )}
+                            {!p.is_default && archived && (
                               <button
                                 type="button"
-                                onClick={() => setPendingConfirm({ type: 'ARCHIVE', project: p })}
+                                onClick={() => setPendingConfirm({ type: 'DELETE', project: p })}
                                 className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                title="Permanently delete project"
+                                title="Permanently delete archived project"
                               >
                                 <Trash2 className="w-3 h-3" /> Delete
                               </button>
@@ -579,16 +623,17 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
             <div className="flex items-start gap-3.5">
               <div
                 className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                  pendingConfirm.type === 'ARCHIVE'
+                  pendingConfirm.type === 'DELETE'
                     ? 'bg-rose-50 text-rose-600 border border-rose-200'
                     : pendingConfirm.type === 'UNARCHIVE' || pendingConfirm.type === 'ACTIVATE'
                     ? 'bg-emerald-50 text-emerald-600 border border-emerald-200'
-                    : pendingConfirm.type === 'PAUSE'
+                    : pendingConfirm.type === 'PAUSE' || pendingConfirm.type === 'SOFT_ARCHIVE'
                     ? 'bg-amber-50 text-amber-600 border border-amber-200'
                     : 'bg-zinc-100 text-[#111113] border border-zinc-200'
                 }`}
               >
-                {pendingConfirm.type === 'ARCHIVE' && <Trash2 className="w-5 h-5" />}
+                {pendingConfirm.type === 'DELETE' && <Trash2 className="w-5 h-5" />}
+                {pendingConfirm.type === 'SOFT_ARCHIVE' && <Archive className="w-5 h-5" />}
                 {pendingConfirm.type === 'UNARCHIVE' && <ArchiveRestore className="w-5 h-5" />}
                 {pendingConfirm.type === 'PAUSE' && <Pause className="w-5 h-5" />}
                 {pendingConfirm.type === 'ACTIVATE' && <Play className="w-5 h-5" />}
@@ -597,7 +642,8 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
 
               <div className="min-w-0 flex-1">
                 <h3 className="text-base font-bold text-[#111113]">
-                  {pendingConfirm.type === 'ARCHIVE' && 'Delete Project'}
+                  {pendingConfirm.type === 'DELETE' && 'Delete Project'}
+                  {pendingConfirm.type === 'SOFT_ARCHIVE' && 'Archive Project'}
                   {pendingConfirm.type === 'UNARCHIVE' && 'Unarchive Project'}
                   {pendingConfirm.type === 'PAUSE' && 'Pause Project'}
                   {pendingConfirm.type === 'ACTIVATE' && 'Activate Project'}
@@ -606,7 +652,8 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                 <p className="text-xs text-[#716a65] mt-1">
                   Are you sure you want to{' '}
                   <span className="font-semibold text-[#111113]">
-                    {pendingConfirm.type === 'ARCHIVE' && 'permanently delete'}
+                    {pendingConfirm.type === 'DELETE' && 'permanently delete'}
+                    {pendingConfirm.type === 'SOFT_ARCHIVE' && 'archive'}
                     {pendingConfirm.type === 'UNARCHIVE' && 'unarchive'}
                     {pendingConfirm.type === 'PAUSE' && 'pause'}
                     {pendingConfirm.type === 'ACTIVATE' && 'activate'}
@@ -618,9 +665,14 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
             </div>
 
             <div className="bg-zinc-50 rounded-xl p-3 text-xs text-[#716a65] border border-zinc-200/80 leading-relaxed">
-              {pendingConfirm.type === 'ARCHIVE' && (
+              {pendingConfirm.type === 'DELETE' && (
                 <p>
-                  This permanently deletes the project and its calls, appointments, uploads, and Training Room config. This cannot be undone. Already archived projects can still be restored.
+                  This permanently deletes the project and its calls, uploads, and Training Room config. This action cannot be undone.
+                </p>
+              )}
+              {pendingConfirm.type === 'SOFT_ARCHIVE' && (
+                <p>
+                  This hides the project from active calling lists while preserving all its historical calls and training configuration. You can unarchive it later.
                 </p>
               )}
               {pendingConfirm.type === 'UNARCHIVE' && (
@@ -659,11 +711,11 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                 onClick={executeAction}
                 disabled={actionLoading}
                 className={`px-4 py-2 rounded-xl text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shadow-xs ${
-                  pendingConfirm.type === 'ARCHIVE'
+                  pendingConfirm.type === 'DELETE'
                     ? 'bg-rose-600 hover:bg-rose-700'
                     : pendingConfirm.type === 'UNARCHIVE' || pendingConfirm.type === 'ACTIVATE'
                     ? 'bg-emerald-600 hover:bg-emerald-700'
-                    : pendingConfirm.type === 'PAUSE'
+                    : pendingConfirm.type === 'PAUSE' || pendingConfirm.type === 'SOFT_ARCHIVE'
                     ? 'bg-amber-600 hover:bg-amber-700'
                     : 'bg-zinc-900 hover:bg-zinc-800'
                 }`}
@@ -672,8 +724,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                 <span>
                   {actionLoading
                     ? 'Processing…'
-                    : pendingConfirm.type === 'ARCHIVE'
+                    : pendingConfirm.type === 'DELETE'
                     ? 'Yes, Delete'
+                    : pendingConfirm.type === 'SOFT_ARCHIVE'
+                    ? 'Yes, Archive'
                     : pendingConfirm.type === 'UNARCHIVE'
                     ? 'Yes, Unarchive'
                     : pendingConfirm.type === 'PAUSE'

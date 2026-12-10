@@ -7,7 +7,7 @@ from app.core.config import settings
 from app.core.database import Base, engine
 from app.api.v1 import (
     analytics, calls, leads, agent,
-    settings as settings_routes,
+    settings as settings_routes, storage,
     applications, company, auth,
     follow_up, projects, team, overall_dashboard,
     api_keys, public_leads, voice_events,
@@ -75,6 +75,31 @@ app.add_middleware(
     ],
 )
 
+
+@app.middleware("http")
+async def public_lead_cors_middleware(request, call_next):
+    """Allow external client websites to preflight and POST to /api/v1/public/leads; per-key origin checks still run."""
+    if request.url.path.rstrip("/") == "/api/v1/public/leads":
+        from fastapi.responses import Response
+
+        origin = request.headers.get("origin")
+        if request.method == "OPTIONS":
+            headers = {
+                "Access-Control-Allow-Origin": origin or "*",
+                "Access-Control-Allow-Methods": "POST, OPTIONS",
+                "Access-Control-Allow-Headers": "Content-Type, X-API-Key, X-Api-Key, Idempotency-Key, X-Idempotency-Key, Accept",
+                "Access-Control-Allow-Credentials": "true",
+                "Vary": "Origin",
+            }
+            return Response(status_code=204, headers=headers)
+        response = await call_next(request)
+        if origin:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
+            response.headers["Vary"] = "Origin"
+        return response
+    return await call_next(request)
+
 # API Routers (Phase 1 scope only)
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Auth"])
 app.include_router(company.router, prefix="/api/v1/company", tags=["Company Admin"])
@@ -91,6 +116,8 @@ app.include_router(settings_routes.router, prefix="/api/v1/settings", tags=["Set
 app.include_router(projects.router, prefix="/api/v1/projects", tags=["Projects"])
 app.include_router(team.router, prefix="/api/v1/team", tags=["Client Team"])
 app.include_router(follow_up.router, prefix="/api/v1/follow-up", tags=["Post-Call Follow-up"])
+# Signed recording URLs from the calls API are served here. A forged token is rejected with 403.
+app.include_router(storage.router, prefix="/api/v1/storage", tags=["Storage"])
 
 # WebSocket router
 app.include_router(websocket.router, tags=["WebSocket"])

@@ -93,6 +93,9 @@ def _queue_auto_call(db: Session, org: Organization, lead: Lead, consent_text: s
         form_fields=form_fields,
     )
     try:
+        from app.services.project_service import assert_project_callable
+
+        assert_project_callable(db, org.id, lead.project_id)
         assert_org_can_call(db, org.id)
         queued = enqueue_outbound_call(
             db,
@@ -104,7 +107,7 @@ def _queue_auto_call(db: Session, org: Organization, lead: Lead, consent_text: s
             call_source="INSTANT_AUTO",
             idempotency_key=key,
             payload={"instant_call": instant.model_dump(), "source": lead.source or "Website API"},
-            max_attempts=1,
+            max_attempts=3,
             delay_seconds=delay,
         )
     except HTTPException as exc:
@@ -230,6 +233,10 @@ async def submit_public_lead(
     org = db.query(Organization).filter(Organization.id == api_key_record.organization_id).first()
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
+    if (org.status or "").upper() == "DEACTIVATED":
+        raise HTTPException(status_code=403, detail="Client account is deactivated")
+    if not getattr(org, "is_access_approved", True):
+        raise HTTPException(status_code=403, detail="Account access is pending approval")
     assert_website_integrations_enabled(org)
 
     # 2. Honeypot check

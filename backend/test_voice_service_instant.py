@@ -1,6 +1,7 @@
 """Feature-flagged CRM -> voice-platform /service integration tests (no network)."""
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
@@ -56,18 +57,20 @@ def _request(payload: dict) -> Any:
 def test_service_instant_call_creates_one_crm_row_and_passes_consent(monkeypatch):
     received: list[dict] = []
 
+    voice_id = f"voice-abc-{uuid.uuid4().hex[:10]}"
+
     async def fake_create(payload: dict) -> voice.VoiceServiceResult:
         received.append(payload)
-        return voice.VoiceServiceResult(True, 202, {"voice_call_id": "voice-abc", "status": "queued"})
+        return voice.VoiceServiceResult(True, 202, {"voice_call_id": voice_id, "status": "queued"})
 
     monkeypatch.setattr(voice, "create_instant_call", fake_create)
     response = _request({
-        "name": "రవి కుమార్", "phone": "98765 43210", "event_id": "voice-service-success-1",
+        "name": "రవి కుమార్", "phone": "98765 43210", "event_id": f"voice-service-success-{uuid.uuid4().hex[:10]}",
         "consent_given": True, "consent_text": "Confirmed in CRM", "consent_captured_by": "usr_test_voice_service",
     })
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["voice_call_id"] == "voice-abc"
+    assert body["voice_call_id"] == voice_id
     assert received[0]["phone"] == "+919876543210"
     assert received[0]["consent"]["given"] is True
     assert received[0]["crm_call_id"] == body["call_id"]
@@ -84,10 +87,10 @@ def test_service_instant_call_requires_consent_and_valid_indian_mobile():
 
 def test_final_voice_detail_is_snapshotted_and_recording_range_is_proxied(monkeypatch):
     async def fake_create(payload: dict) -> voice.VoiceServiceResult:
-        return voice.VoiceServiceResult(True, 202, {"voice_call_id": "voice-final", "status": "queued"})
+        return voice.VoiceServiceResult(True, 202, {"voice_call_id": f"voice-final-{uuid.uuid4().hex[:10]}", "status": "queued"})
 
     monkeypatch.setattr(voice, "create_instant_call", fake_create)
-    created = _request({"name": "Ravi", "phone": "9876543210", "event_id": "voice-service-final-1", "consent_given": True}).json()
+    created = _request({"name": "Ravi", "phone": "9876543210", "event_id": f"voice-service-final-{uuid.uuid4().hex[:10]}", "consent_given": True}).json()
     payload = {
         "status": "completed", "final": True, "outcome": "INTERESTED", "duration_seconds": 12,
         "summary": "సైట్ విజిట్ గురించి మాట్లాడారు", "lead_score": "High",
@@ -140,10 +143,13 @@ def test_unanswered_voice_call_is_read_back_and_retried_through_the_voice_platfo
     import asyncio
     import uuid
 
+    from app.core import calling_policy
     from app.models.models import CallJob, CallSession
     from app.services import call_queue_service as queue
     from app.services import plan_quota_service
     from app.services.lead_orchestrator import lead_orchestrator
+
+    monkeypatch.setattr(calling_policy, "AUTO_RETRY_FAILED_ATTEMPTS", True)
 
     received: list[dict] = []
     run = uuid.uuid4().hex[:8]  # the SQLite test DB keeps rows between runs
@@ -179,6 +185,7 @@ def test_unanswered_voice_call_is_read_back_and_retried_through_the_voice_platfo
     try:
         original = db.query(CallSession).filter(CallSession.id == first["call_id"]).first()
         assert original.status == "NO-ANSWER"
+        orig_form_id = original.form_submission_id
 
         # 2. The retry policy schedules it, then the worker runs the job.
         queue.schedule_eligible_auto_retries(db, ORG)
@@ -209,8 +216,7 @@ def test_unanswered_voice_call_is_read_back_and_retried_through_the_voice_platfo
         assert retry_call.voice_call_id == f"voice-retry-{run}-2"
         assert retry_call.original_call_id == first["call_id"]
         assert retry_call.retry_attempt == 1 and retry_call.retry_source == "AUTOMATIC"
-        original = db.query(CallSession).filter(CallSession.id == first["call_id"]).first()
-        assert retry_call.form_submission_id == original.form_submission_id
+        assert retry_call.form_submission_id == orig_form_id
     finally:
         db.close()
 
@@ -335,13 +341,15 @@ def test_instant_call_records_whatsapp_consent_on_an_existing_lead(monkeypatch):
     import uuid
 
     from app.models.models import Lead
+    from app.services.project_service import ensure_default_project
 
     run = uuid.uuid4().hex[:8]  # the SQLite test DB keeps rows between runs
     phone = f"+9196{int(run, 16) % 10**8:08d}"
     db = SessionLocal()
     try:
         _token()  # creates the test org
-        db.add(Lead(id=f"lead_old_{run}", organization_id=ORG, name="Old Lead", phone=phone, custom_fields={}))
+        default_proj = ensure_default_project(db, ORG)
+        db.add(Lead(id=f"lead_old_{run}", organization_id=ORG, project_id=default_proj.id, name="Old Lead", phone=phone, custom_fields={}))
         db.commit()
     finally:
         db.close()

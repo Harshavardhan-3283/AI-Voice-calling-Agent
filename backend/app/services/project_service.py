@@ -42,8 +42,14 @@ def _slugify(name: str) -> str:
 
 
 def next_project_code(db: Session, org_id: str) -> str:
-    count = db.query(Project).filter(Project.organization_id == org_id).count()
-    return f"PRJ-{101 + count}"
+    codes = db.query(Project.code).filter(Project.organization_id == org_id).all()
+    max_num = 100
+    for (code,) in codes:
+        if code:
+            m = re.search(r"(\d+)$", str(code).strip())
+            if m:
+                max_num = max(max_num, int(m.group(1)))
+    return f"PRJ-{max_num + 1}"
 
 
 def ensure_default_project(db: Session, org_id: str, *, commit: bool = True) -> Optional[Project]:
@@ -57,10 +63,10 @@ def ensure_default_project(db: Session, org_id: str, *, commit: bool = True) -> 
     )
     if default:
         return default
-    # Reuse earliest project as default if one exists
+    # Reuse earliest non-archived project as default if one exists
     existing = (
         db.query(Project)
-        .filter(Project.organization_id == org_id)
+        .filter(Project.organization_id == org_id, Project.status != "ARCHIVED")
         .order_by(Project.created_at.asc())
         .first()
     )
@@ -138,6 +144,29 @@ def resolve_write_project_id(db: Session, org_id: str, project_id: Optional[str]
     if not default:
         raise ValueError("Organization not found")
     return default.id
+
+
+def assert_project_callable(db: Session, org_id: str, project_id: Optional[str]) -> Optional[Project]:
+    """Raise HTTPException(409) if an explicit or resolved project is PAUSED or ARCHIVED."""
+    from fastapi import HTTPException
+
+    if not project_id:
+        return None
+    proj = get_project_or_none(db, org_id, project_id)
+    if not proj:
+        return None
+    status = (proj.status or "ACTIVE").upper()
+    if status == "PAUSED":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Project '{proj.name}' is paused. Resume the project before placing AI calls.",
+        )
+    if status == "ARCHIVED":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Project '{proj.name}' is archived and cannot place AI calls.",
+        )
+    return proj
 
 
 def project_call_filter(project: Project):

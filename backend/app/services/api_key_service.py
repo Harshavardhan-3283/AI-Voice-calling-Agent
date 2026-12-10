@@ -190,9 +190,20 @@ def rotate_api_key(
     if not old_key.active or old_key.revoked_at is not None:
         raise ValueError("Cannot rotate an inactive or revoked API key")
 
-    # Grace period: 24 hours
+    active_count = (
+        db.query(ApiKey)
+        .filter(
+            ApiKey.organization_id == org_id,
+            ApiKey.active.is_(True),
+            ApiKey.revoked_at.is_(None),
+        )
+        .count()
+    )
+    if active_count >= 10:
+        raise ValueError("Maximum of 10 active API keys per organization. Revoke an unused key before rotating.")
+
+    # Grace period: 24 hours (only applied after capacity check passes)
     old_key.expires_at = _now() + timedelta(hours=24)
-    db.commit()
 
     # Create new key
     new_key, raw_key = create_api_key(

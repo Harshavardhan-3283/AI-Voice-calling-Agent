@@ -17,18 +17,56 @@ from app.schemas.schemas import (
 )
 
 
-def _range_start(date_range: str) -> Optional[datetime]:
+def _shift_month(year: int, month: int, delta_months: int) -> tuple[int, int]:
+    total = year * 12 + (month - 1) + delta_months
+    return total // 12, (total % 12) + 1
+
+
+def _range_bounds(
+    date_range: str,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+) -> tuple[datetime, Optional[datetime]]:
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if date_from:
+        try:
+            start = datetime.strptime(date_from[:10], "%Y-%m-%d").replace(tzinfo=None)
+            end = (
+                datetime.strptime(date_to[:10], "%Y-%m-%d").replace(tzinfo=None) + timedelta(days=1)
+                if date_to
+                else now
+            )
+            return start, end
+        except ValueError:
+            pass
     key = (date_range or "last_30_days").lower()
     if key in ("today",):
-        return now.replace(hour=0, minute=0, second=0, microsecond=0)
+        return now.replace(hour=0, minute=0, second=0, microsecond=0), None
     if key in ("last_7_days", "7d"):
-        return now - timedelta(days=7)
+        return now - timedelta(days=7), None
     if key in ("monthly", "this_month"):
-        return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        # 6-month window for monthly bar aggregation
+        y, m = _shift_month(now.year, now.month, -5)
+        return datetime(y, m, 1, 0, 0, 0), None
     if key in ("last_30_days", "30d", "custom"):
-        return now - timedelta(days=30)
-    return now - timedelta(days=30)
+        return now - timedelta(days=30), None
+    return now - timedelta(days=30), None
+
+
+def _range_start(date_range: str) -> Optional[datetime]:
+    return _range_bounds(date_range)[0]
+
+
+def _call_ts_expr():
+    return func.coalesce(CallSession.started_at, CallSession.created_at)
+
+
+def _naive_ts(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
 
 
 def _outcome_bucket(outcome: Optional[str], status: Optional[str]) -> str:
@@ -66,12 +104,20 @@ def calculate_dashboard_metrics(
     date_range: str = "last_30_days",
     project_id: Optional[str] = None,
     project_ids: Optional[List[str]] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    language: Optional[str] = None,
 ) -> DashboardMetricsOut:
-    start = _range_start(date_range)
+    start, end = _range_bounds(date_range, date_from=date_from, date_to=date_to)
+    call_ts = _call_ts_expr()
     q = db.query(CallSession).filter(CallSession.organization_id == org_id)
     q = scope_calls_to_projects(q, db, org_id, project_id, project_ids)
     if start is not None:
-        q = q.filter(CallSession.started_at >= start)
+        q = q.filter(call_ts >= start)
+    if end is not None:
+        q = q.filter(call_ts < end)
+    if language and language.upper() != "ALL":
+        q = q.filter(CallSession.language.ilike(f"%{language.strip()}%"))
     calls = q.all()
 
     total_calls = len(calls)
@@ -115,11 +161,16 @@ def calculate_dashboard_metrics(
         else:
             buckets["answered"] += 1
 
-    # Prefer appointment table count when available (same org + period)
-    apt_q = db.query(func.count(Appointment.id)).filter(Appointment.organization_id == org_id)
+    # Prefer active non-cancelled appointment table count when available (same org + period)
+    apt_q = db.query(func.count(Appointment.id)).filter(
+        Appointment.organization_id == org_id,
+        func.coalesce(Appointment.status, "UPCOMING") != "CANCELLED",
+    )
     apt_q = _limit_projects(apt_q, Appointment.project_id, project_id, project_ids)
     if start is not None:
         apt_q = apt_q.filter(Appointment.created_at >= start)
+    if end is not None:
+        apt_q = apt_q.filter(Appointment.created_at < end)
     appointments_booked = int(apt_q.scalar() or 0)
     if appointments_booked == 0:
         appointments_booked = buckets["appointments_booked"]
@@ -156,9 +207,19 @@ def get_ai_performance_analytics(
     date_range: str = "last_30_days",
     project_id: Optional[str] = None,
     project_ids: Optional[List[str]] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    language: Optional[str] = None,
 ) -> AIPerformanceOut:
     overview = calculate_dashboard_metrics(
-        db, org_id, date_range, project_id=project_id, project_ids=project_ids
+        db,
+        org_id,
+        date_range,
+        project_id=project_id,
+        project_ids=project_ids,
+        date_from=date_from,
+        date_to=date_to,
+        language=language,
     )
 
     status_distribution = {
@@ -169,49 +230,53 @@ def get_ai_performance_analytics(
         "appointments": overview.appointments_booked,
     }
 
-    start = _range_start(date_range) or (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=14))
-    end = datetime.now(timezone.utc).replace(tzinfo=None)
+    start, explicit_end = _range_bounds(date_range, date_from=date_from, date_to=date_to)
+    end = explicit_end or datetime.now(timezone.utc).replace(tzinfo=None)
+    call_ts = _call_ts_expr()
     calls_q = db.query(CallSession).filter(
         CallSession.organization_id == org_id,
-        CallSession.started_at >= start,
-        CallSession.started_at <= end,
+        call_ts >= start,
+        call_ts <= end,
     )
     calls_q = scope_calls_to_projects(calls_q, db, org_id, project_id, project_ids)
+    if language and language.upper() != "ALL":
+        calls_q = calls_q.filter(CallSession.language.ilike(f"%{language.strip()}%"))
     calls = calls_q.all()
 
-    # Bucket by calendar day
-    by_day: Dict[str, Dict[str, Any]] = {}
-    cursor = start.date()
-    end_day = end.date()
-    while cursor <= end_day:
-        key = cursor.strftime("%b %d")
-        by_day[key] = {
-            "total": 0,
-            "handled": 0,
-            "fail": 0,
-            "apt": 0,
-            "secs": 0,
-        }
-        cursor += timedelta(days=1)
+    is_monthly = (date_range or "").lower() in ("monthly", "this_month")
+    buckets: Dict[str, Dict[str, Any]] = {}
+    if is_monthly:
+        for delta in range(-5, 1):
+            y, m = _shift_month(end.year, end.month, delta)
+            key = datetime(y, m, 1).strftime("%b %Y")
+            buckets[key] = {"total": 0, "handled": 0, "fail": 0, "apt": 0, "secs": 0}
+    else:
+        cursor = start.date()
+        end_day = end.date()
+        while cursor <= end_day:
+            key = cursor.strftime("%b %d")
+            buckets[key] = {"total": 0, "handled": 0, "fail": 0, "apt": 0, "secs": 0}
+            cursor += timedelta(days=1)
 
     for c in calls:
-        if not c.started_at:
+        raw_dt = _naive_ts(c.started_at or c.created_at)
+        if not raw_dt:
             continue
-        key = c.started_at.strftime("%b %d")
-        if key not in by_day:
-            by_day[key] = {"total": 0, "handled": 0, "fail": 0, "apt": 0, "secs": 0}
-        by_day[key]["total"] += 1
-        by_day[key]["secs"] += call_talk_seconds(c)
+        key = raw_dt.strftime("%b %Y") if is_monthly else raw_dt.strftime("%b %d")
+        if key not in buckets:
+            buckets[key] = {"total": 0, "handled": 0, "fail": 0, "apt": 0, "secs": 0}
+        buckets[key]["total"] += 1
+        buckets[key]["secs"] += call_talk_seconds(c)
         b = _outcome_bucket(c.outcome, c.status)
         if b in ("no_answer", "failed", "busy"):
-            by_day[key]["fail"] += 1
+            buckets[key]["fail"] += 1
         else:
-            by_day[key]["handled"] += 1
+            buckets[key]["handled"] += 1
         if b == "appointments_booked":
-            by_day[key]["apt"] += 1
+            buckets[key]["apt"] += 1
 
     time_series: List[AIPerformanceTimeSeriesPoint] = []
-    for key, vals in by_day.items():
+    for key, vals in buckets.items():
         total = vals["total"]
         avg = int(vals["secs"] / total) if total else 0
         time_series.append(

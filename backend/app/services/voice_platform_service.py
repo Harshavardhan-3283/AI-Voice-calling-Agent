@@ -75,6 +75,11 @@ def build_agent_payload(db: Session, org_id: str) -> Dict[str, Any]:
         raise ValueError("organization not found")
     cfg = (
         db.query(AgentConfig)
+        .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id.is_(None))
+        .order_by(AgentConfig.updated_at.desc())
+        .first()
+    ) or (
+        db.query(AgentConfig)
         .filter(AgentConfig.organization_id == org_id)
         .order_by(AgentConfig.updated_at.desc())
         .first()

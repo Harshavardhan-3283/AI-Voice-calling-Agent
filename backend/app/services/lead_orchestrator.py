@@ -109,7 +109,7 @@ class LeadOrchestrator:
         lead_id = f"lead_{int(time.time())}_{uuid.uuid4().hex[:4]}"
         call_id = f"call_{int(time.time())}_{uuid.uuid4().hex[:4]}"
         prefix = "INB" if resolved_direction == "INBOUND" else ("AUTO" if resolved_call_source == "INSTANT_AUTO" else ("MAN" if resolved_call_source == "INSTANT_MANUAL" else "CALL"))
-        call_code = f"{prefix}-{int(time.time()) % 9000 + 1000}"
+        call_code = f"{prefix}-{int(time.time()) % 9000 + 1000}-{uuid.uuid4().hex[:4]}"
         rec_id = f"rec_{int(time.time())}_{uuid.uuid4().hex[:4]}"
         if not organization_id:
             raise ValueError("organization_id is required — no default-org fallback")

@@ -32,7 +32,7 @@ def _filter_pid(db, org_id, project_id):
 def _org_config(db, org_id):
     return (
         db.query(AgentConfig)
-        .filter(AgentConfig.organization_id == org_id)
+        .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id.is_(None))
         .order_by(AgentConfig.updated_at.desc())
         .first()
     )
@@ -154,6 +154,8 @@ def update_agent_config(
 class TrainingConceptPayload(BaseModel):
     concept: str = ""
     agent_name: Optional[str] = None  # display name for this project's AI, e.g. "Priya"
+    language: Optional[str] = None
+    voice_id: Optional[str] = None
     # Structured per-project Training Room profile (all optional for back-compat)
     project_name: Optional[str] = None
     project_description: Optional[str] = None
@@ -250,6 +252,7 @@ def _training_view(db: Session, org_id: str, pid: Optional[str], config: Optiona
         "business_type": (org.industry if org else ""),
         "status": org.status if org else "ACTIVE",
         "language": config.language if config else None,
+        "voice_id": config.voice_id if config else None,
         "agent_name": config.name if config else None,
         "concept": concept,
         "has_concept": bool(concept.strip()),
@@ -427,6 +430,10 @@ async def save_my_training_concept(
             config.system_instructions = concept
             if payload.agent_name is not None and payload.agent_name.strip():
                 config.name = payload.agent_name.strip()[:120]
+            if payload.language is not None and payload.language.strip():
+                config.language = payload.language.strip()[:64]
+            if payload.voice_id is not None and payload.voice_id.strip():
+                config.voice_id = payload.voice_id.strip()[:120]
             config.updated_at = datetime.now(timezone.utc)
             db.flush()
             db.add(AuditLog(
@@ -446,26 +453,29 @@ async def save_my_training_concept(
     if config:
         db.refresh(config)
 
-    # The voice platform keeps one concept per organization, so only the
-    # organization-level concept (All Projects) is pushed to it.
+    # Sync training concept to the voice platform for org-level ("ALL") or default/project saves.
     synced_to_voice = False
-    if s3 and config and pid is None and voice_service_client.is_enabled():
+    voice_sync_error: Optional[str] = None
+    if s3 and config and (pid is None or (profile_project is not None and profile_project.is_default)) and voice_service_client.is_enabled():
         from app.services.training_context import resolve_call_training
 
         spoken = resolve_call_training(db, org_id, profile_project.id if profile_project else pid)
-        sync_res = await voice_service_client.sync_training_concept(
-            {
-                "org_id": org_id,
-                "company_name": spoken.get("company_name") or (org.name if org else ""),
-                "project_name": spoken.get("project_name") or "",
-                "business_type": (org.industry if org else None) or "General Business",
-                "agent_name": config.name or "మాయ",
-                "concept": concept,
-            },
-            org_id=org_id,
-        )
+        sync_payload = {
+            "org_id": org_id,
+            "company_name": spoken.get("company_name") or (org.name if org else ""),
+            "project_name": spoken.get("project_name") or "",
+            "business_type": (org.industry if org else None) or "General Business",
+            "agent_name": config.name or "మాయ",
+            "concept": spoken.get("concept") or concept,
+        }
+        if config.language:
+            sync_payload["language_mode"] = config.language
+        if config.voice_id:
+            sync_payload["voice"] = config.voice_id
+        sync_res = await voice_service_client.sync_training_concept(sync_payload, org_id=org_id)
         synced_to_voice = sync_res.ok
         if not sync_res.ok:
+            voice_sync_error = sync_res.error
             logger.warning("[training] Voice platform sync failed: %s", sync_res.error)
 
     if profile_project is not None and profile_project.receiving_phone_number and voice_service_client.is_enabled():
@@ -480,7 +490,11 @@ async def save_my_training_concept(
             org_id=org_id,
         )
         if not number_sync.ok:
+            voice_sync_error = voice_sync_error or number_sync.error
             logger.warning("[training] Inbound number training sync failed: %s", number_sync.error)
+
+    if voice_platform.is_configured():
+        voice_platform.sync_organization(db, org_id)
 
     view = _training_view(db, org_id, pid, config)
     view.update({
@@ -492,6 +506,7 @@ async def save_my_training_concept(
             "step3": s3,
         },
         "synced_with_voice_platform": synced_to_voice,
+        "voice_sync_error": voice_sync_error,
     })
     return view
 
@@ -546,3 +561,27 @@ def add_knowledge_document(
     if voice_platform.is_configured():
         voice_platform.sync_organization(db, org_id)
     return doc
+
+
+@router.delete("/knowledge/{doc_id}")
+def delete_knowledge_document(
+    doc_id: str,
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
+
+    doc = db.query(KnowledgeDocument).filter(
+        KnowledgeDocument.id == doc_id, KnowledgeDocument.organization_id == org_id
+    ).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Knowledge document not found")
+    allowed_when_unscoped(db, current_user, doc.project_id)
+    if not page_allowed_for_project(db, current_user, "training-room", doc.project_id):
+        raise HTTPException(status_code=403, detail="You do not have permission to delete knowledge documents.")
+    db.delete(doc)
+    db.commit()
+    if voice_platform.is_configured():
+        voice_platform.sync_organization(db, org_id)
+    return {"success": True, "deleted_id": doc_id}

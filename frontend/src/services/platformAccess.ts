@@ -38,11 +38,13 @@ export function maxProjectsAllowed(user: AuthUser | null = getAuthUser()): numbe
   return Math.max(0, Number(p?.max_projects) || 0);
 }
 
-/** Excel / CSV bulk upload on Instant Call — available to all client accounts. */
+/** Excel / CSV bulk upload & calling limit on Instant Call. */
 const DEFAULT_BULK_LIMIT = 100;
 
-export function canBulkCall(_user: AuthUser | null = getAuthUser()): boolean {
-  return true;
+export function canBulkCall(user: AuthUser | null = getAuthUser()): boolean {
+  const p = getPlatformPermissions(user);
+  if (!p) return false;
+  return p.bulk_calling_enabled === true;
 }
 
 export function maxBulkCalling(user: AuthUser | null = getAuthUser()): number {

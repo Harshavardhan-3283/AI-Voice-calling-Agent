@@ -53,9 +53,7 @@ def has_all_permissions(db: Session, user: User) -> bool:
         "manage-users",
         "dashboard",
         "training-room",
-        "number-calls",
         "instant-call",
-        "appointments",
         "api-key",
         "analytics",
     ]

@@ -19,12 +19,17 @@ router = APIRouter(prefix="/api-keys", tags=["API Keys"])
 
 def require_website_org_id(
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> str:
-    """Client org whose plan includes website / API integrations."""
+    """Client org whose plan includes website / API integrations + RBAC access to api-key."""
+    from app.services.team_service import page_allowed_for_project
+
     org = db.query(Organization).filter(Organization.id == org_id).first()
     if org:
         assert_website_integrations_enabled(org)
+    if not page_allowed_for_project(db, current_user, "api-key"):
+        raise HTTPException(status_code=403, detail="You do not have permission to access API & Forms.")
     return org_id
 
 
@@ -110,21 +115,31 @@ def update_auto_call_settings(
 @router.get("/recent-submissions")
 def list_recent_api_submissions(
     limit: int = 20,
+    project_id: Optional[str] = None,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_website_org_id),
+    current_user: User = Depends(get_current_user),
 ) -> List[Dict[str, Any]]:
     """Return recent leads submitted via public API keys / external website forms."""
+    from app.services.project_service import validate_project_id
+    from app.services.team_service import allowed_when_unscoped
+
+    try:
+        pid = validate_project_id(db, org_id, project_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Project not found for this client")
+    allowed = allowed_when_unscoped(db, current_user, pid)
+
     safe_limit = max(1, min(int(limit or 20), 50))
-    leads = (
-        db.query(Lead)
-        .filter(
-            Lead.organization_id == org_id,
-            Lead.consent_hash.isnot(None),
-        )
-        .order_by(Lead.created_at.desc())
-        .limit(safe_limit)
-        .all()
+    q = db.query(Lead).filter(
+        Lead.organization_id == org_id,
+        Lead.consent_hash.isnot(None),
     )
+    if pid:
+        q = q.filter(Lead.project_id == pid)
+    elif allowed is not None:
+        q = q.filter(Lead.project_id.in_(allowed or ["__no_project_access__"]))
+    leads = q.order_by(Lead.created_at.desc()).limit(safe_limit).all()
     items: List[Dict[str, Any]] = []
     for lead in leads:
         custom = lead.custom_fields if isinstance(lead.custom_fields, dict) else {}

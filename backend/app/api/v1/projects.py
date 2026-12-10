@@ -87,12 +87,18 @@ def get_project(
     project_id: str,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
+    from app.services.team_service import allowed_project_ids
+
     project = db.query(Project).filter(
         Project.id == project_id, Project.organization_id == org_id
     ).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    allowed = allowed_project_ids(db, current_user)
+    if allowed is not None and project.id not in allowed:
+        raise HTTPException(status_code=403, detail="You do not have access to this project.")
     return serialize_project(db, project)
 
 
@@ -119,10 +125,35 @@ def update_project(
         raise HTTPException(status_code=404, detail="Project not found")
 
     data = payload.model_dump(exclude_unset=True)
+    if "name" in data:
+        cleaned_name = (data["name"] or "").strip()
+        if not cleaned_name:
+            raise HTTPException(status_code=400, detail="Project name cannot be empty")
+        dup = (
+            db.query(Project)
+            .filter(
+                Project.organization_id == org_id,
+                Project.id != project.id,
+                Project.name.ilike(cleaned_name),
+            )
+            .first()
+        )
+        if dup and (dup.status or "").upper() != "ARCHIVED":
+            raise HTTPException(status_code=409, detail="A project with this name already exists")
+        data["name"] = cleaned_name
     if "status" in data and data["status"]:
         data["status"] = str(data["status"]).upper()
         if data["status"] not in ("ACTIVE", "PAUSED", "ARCHIVED"):
             raise HTTPException(status_code=400, detail="status must be ACTIVE, PAUSED or ARCHIVED")
+        if data["status"] == "ARCHIVED" and project.is_default:
+            raise HTTPException(status_code=400, detail="Cannot archive the default project")
+        if (project.status or "").upper() == "ARCHIVED" and data["status"] in ("ACTIVE", "PAUSED"):
+            from app.models.models import Organization
+            from app.services.platform_permissions import assert_can_create_project
+
+            org = db.query(Organization).filter(Organization.id == org_id).first()
+            if org:
+                assert_can_create_project(db, org)
     if data.get("is_default") is True:
         db.query(Project).filter(
             Project.organization_id == org_id, Project.id != project.id
@@ -313,7 +344,7 @@ def delete_project(
     db.add(AuditLog(
         organization_id=org_id,
         user_id=getattr(current_user, "id", None),
-        user_name=getattr(current_user, "full_name", None) or getattr(current_user, "email", None) or "user",
+        user_name=getattr(current_user, "name", None) or getattr(current_user, "email", None) or "user",
         action="project_deleted",
         module="Projects",
         previous_value=project.name,

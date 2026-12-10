@@ -5,6 +5,7 @@ export const DEFAULT_PLATFORM_PERMISSIONS: PlatformPermissions = {
   max_projects: 0,
   project_creation_enabled: false,
   whatsapp_integration: false,
+  website_integrations: true,
   auto_call_on: { connection_failed: false, busy: false, not_answered: false },
   bulk_calling_enabled: false,
   max_bulk_calling: 0,
@@ -230,6 +231,21 @@ export const PlatformPermissionsEditor: React.FC<PlatformPermissionsEditorProps>
             </div>
           )}
         </div>
+
+        <div className="space-y-2 p-3 rounded-xl border border-zinc-200 bg-zinc-50/50 sm:col-span-2">
+          <label className="flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={perms.website_integrations !== false}
+              onChange={(e) => set('website_integrations', e.target.checked)}
+              className="rounded border-zinc-300"
+            />
+            API &amp; Forms (website lead capture &amp; API keys)
+          </label>
+          <p className="text-[10px] text-zinc-500">
+            Allow this client to generate publishable/secret API keys and embed lead forms for automatic AI calling.
+          </p>
+        </div>
       </div>
 
       <div className="space-y-3 border-t border-zinc-100 pt-4">
@@ -264,6 +280,21 @@ export const PlatformPermissionsEditor: React.FC<PlatformPermissionsEditorProps>
           {rateInvalid && (
             <p className="text-[10px] text-rose-600 mt-1">Rate is required and must be greater than 0.</p>
           )}
+        </div>
+
+        <div className="space-y-2 p-3 rounded-xl border border-zinc-200 bg-zinc-50/50 sm:col-span-2">
+          <label className="flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={perms.website_integrations !== false}
+              onChange={(e) => set('website_integrations', e.target.checked)}
+              className="rounded border-zinc-300"
+            />
+            API &amp; Forms (website lead capture &amp; API keys)
+          </label>
+          <p className="text-[10px] text-zinc-500">
+            Allow this client to generate publishable/secret API keys and embed lead forms for automatic AI calling.
+          </p>
         </div>
       </div>
     </div>

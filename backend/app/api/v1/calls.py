@@ -45,6 +45,8 @@ def _snapshot_needs_recording(call: CallSession) -> bool:
     if not call.voice_call_id or int(call.duration_seconds or 0) <= 0:
         return False
     snap = call.voice_snapshot if isinstance(call.voice_snapshot, dict) else {}
+    if snap.get("final") is True:
+        return False
     recording = snap.get("recording")
     return not (isinstance(recording, dict) and "available" in recording)
 
@@ -408,13 +410,18 @@ def list_calls(
     query = query.filter(CallSession.organization_id == org_id)
 
     from app.services.project_service import scope_calls_to_projects, validate_project_id
-    from app.services.team_service import allowed_when_unscoped
+    from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
 
     try:
         pid = validate_project_id(db, org_id, project_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="Project not found for this client")
     allowed = allowed_when_unscoped(db, current_user, pid)
+    if not any(
+        page_allowed_for_project(db, current_user, p, pid)
+        for p in ("dashboard", "overall-dashboard", "analytics", "instant-call", "instant-call-auto", "instant-call-manual")
+    ):
+        raise HTTPException(status_code=403, detail="You do not have permission to view call records.")
 
     if pid:
         query = scope_calls_to_projects(query, db, org_id, project_id=pid)
@@ -698,6 +705,18 @@ async def retry_call(
 
     next_attempt = (call.retry_attempt or 0) + 1
 
+    src_lower = (call.platform_source or "").lower()
+    inferred_type = (
+        "bulk_call"
+        if any(k in src_lower for k in ("bulk", "excel", "csv"))
+        else (
+            "manual_entry"
+            if "manual" in src_lower or call.call_source == "INSTANT_MANUAL"
+            else "form_submission"
+        )
+    )
+    preserved_source = call.platform_source or "Manual Call"
+
     payload = InstantCallPayload(
         name=lead_name,
         phone=lead_phone,
@@ -708,16 +727,8 @@ async def retry_call(
         target_goal=target_goal,
         organization_id=org_id,
         call_source=call.call_source or "INSTANT_MANUAL",
-        call_type=(
-            "bulk_call"
-            if any(k in (call.platform_source or "").lower() for k in ("bulk", "excel", "csv"))
-            else (
-                "manual_entry"
-                if "manual" in (call.platform_source or "").lower() or call.call_source == "INSTANT_MANUAL"
-                else "form_submission"
-            )
-        ),
-        platform_source="Manual Call",
+        call_type=inferred_type,
+        platform_source=preserved_source,
         preferred_language=call.language or "te-IN",
         consent_given=True,
         consent_text="Consent confirmed by CRM user for direct manual call",
@@ -750,20 +761,24 @@ async def batch_retry_calls(
     body: BatchRetryIn,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Manually place calls for multiple selected records.
     """
-    from app.api.v1.leads import _trigger_voice_service_call, InstantCallPayload
+    from app.api.v1.leads import _trigger_voice_service_call, InstantCallPayload, assert_org_can_call
+
+    assert_org_can_call(db, org_id)
 
     results = []
     succeeded = 0
     failed = 0
 
     for cid in body.call_ids:
-        call = db.query(CallSession).filter(CallSession.id == cid, CallSession.organization_id == org_id).first()
-        if not call:
-            results.append({"call_id": cid, "success": False, "error": "Not found"})
+        try:
+            call = _owned_call(db, cid, org_id, current_user)
+        except HTTPException as he:
+            results.append({"call_id": cid, "success": False, "error": he.detail})
             failed += 1
             continue
 
@@ -789,6 +804,17 @@ async def batch_retry_calls(
         db.commit()
 
         next_attempt = (call.retry_attempt or 0) + 1
+        src_lower = (call.platform_source or "").lower()
+        inferred_type = (
+            "bulk_call"
+            if any(k in src_lower for k in ("bulk", "excel", "csv"))
+            else (
+                "manual_entry"
+                if "manual" in src_lower or call.call_source == "INSTANT_MANUAL"
+                else "form_submission"
+            )
+        )
+        preserved_source = call.platform_source or "Manual Call (Batch)"
         payload = InstantCallPayload(
             name=lead_name,
             phone=lead_phone,
@@ -799,16 +825,8 @@ async def batch_retry_calls(
             target_goal=target_goal,
             organization_id=org_id,
             call_source=call.call_source or "INSTANT_MANUAL",
-            call_type=(
-                "bulk_call"
-                if any(k in (call.platform_source or "").lower() for k in ("bulk", "excel", "csv"))
-                else (
-                    "manual_entry"
-                    if "manual" in (call.platform_source or "").lower() or call.call_source == "INSTANT_MANUAL"
-                    else "form_submission"
-                )
-            ),
-            platform_source="Manual Call (Batch)",
+            call_type=inferred_type,
+            platform_source=preserved_source,
             preferred_language=call.language or "te-IN",
             consent_given=True,
             consent_text="Consent confirmed by CRM user for direct manual call",
