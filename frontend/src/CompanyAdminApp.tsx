@@ -164,6 +164,10 @@ export function CompanyAdminApp() {
       if (hash && VALID_ADMIN_PAGES.includes(hash)) {
         setCurrentPageState(hash);
         localStorage.setItem('admin_current_page', hash);
+      } else if (hash) {
+        setCurrentPageState('dashboard');
+        localStorage.setItem('admin_current_page', 'dashboard');
+        window.location.hash = 'dashboard';
       }
     };
     window.addEventListener('hashchange', handleHashChange);

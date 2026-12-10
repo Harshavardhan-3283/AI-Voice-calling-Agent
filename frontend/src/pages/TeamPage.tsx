@@ -893,23 +893,7 @@ function PermissionsCheckboxes({
                 </div>
               </label>
 
-              {/* 3. Number Calls */}
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 cursor-pointer hover:bg-white hover:border-zinc-300 transition select-none">
-                <input
-                  type="checkbox"
-                  checked={Boolean(activeConfig['number-calls'])}
-                  onChange={(e) => toggleProjectModule(activeTabProjId, 'number-calls', e.target.checked)}
-                  className="mt-0.5 w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
-                />
-                <div>
-                  <div className="text-xs font-bold text-zinc-900">Number Calls</div>
-                  <div className="text-[11px] text-zinc-500 mt-0.5">
-                    Inbound direct DID calls, call logs and audio recordings
-                  </div>
-                </div>
-              </label>
-
-              {/* 4. Instant Calls (AUTO & BULK) */}
+              {/* 3. Instant Calls (AUTO & BULK) */}
               <div className="p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="flex items-center gap-2.5 cursor-pointer select-none">
@@ -949,45 +933,7 @@ function PermissionsCheckboxes({
                 </div>
               </div>
 
-              {/* 5. Appointments (Number Calls & Instant Call) */}
-              <div className="p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(activeConfig['appointments'])}
-                      onChange={(e) => toggleProjectModule(activeTabProjId, 'appointments', e.target.checked)}
-                      className="w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
-                    />
-                    <div className="text-xs font-bold text-zinc-900">Appointments</div>
-                  </label>
-                  <span className="text-[10px] text-zinc-400 font-mono">Bookings</span>
-                </div>
-
-                <div className="ml-5 pl-2.5 border-l-2 border-zinc-200 space-y-1.5 pt-0.5">
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(activeConfig['appointments-number'])}
-                      onChange={(e) => toggleProjectModule(activeTabProjId, 'appointments-number', e.target.checked)}
-                      className="w-3.5 h-3.5 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
-                    />
-                    <span className="text-xs font-medium text-zinc-800">Number Calls Appointments</span>
-                  </label>
-
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(activeConfig['appointments-instant'])}
-                      onChange={(e) => toggleProjectModule(activeTabProjId, 'appointments-instant', e.target.checked)}
-                      className="w-3.5 h-3.5 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
-                    />
-                    <span className="text-xs font-medium text-zinc-800">Instant Call Appointments</span>
-                  </label>
-                </div>
-              </div>
-
-              {/* 6. API Key */}
+              {/* 4. API & Forms */}
               <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 cursor-pointer hover:bg-white hover:border-zinc-300 transition select-none">
                 <input
                   type="checkbox"

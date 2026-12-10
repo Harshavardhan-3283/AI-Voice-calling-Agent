@@ -3,22 +3,17 @@ import { ShieldAlert } from 'lucide-react';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { CallsPage } from './pages/CallsPage';
-import { FormsPage } from './pages/FormsPage';
-import { DirectCallPage } from './pages/DirectCallPage';
 import { InstantDialerPage } from './pages/InstantDialerPage';
-import { AppointmentsPage } from './pages/AppointmentsPage';
 import { ApiKeyPage } from './pages/ApiKeyPage';
 import { AIAnalyticsPage } from './pages/AIAnalyticsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { TrainingRoomPage } from './pages/TrainingRoomPage';
 import { OverallDashboardPage } from './pages/OverallDashboardPage';
 import { TeamPage } from './pages/TeamPage';
-import { SettingsPage } from './pages/SettingsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { LoginPage } from './pages/LoginPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { CallDetailDrawer } from './components/calls/CallDetailDrawer';
-import { LiveCallSimulatorModal } from './components/simulator/LiveCallSimulatorModal';
 import { CallingSettingsProvider } from './context/CallingSettingsContext';
 import { wsClient } from './services/websocket';
 import { CallSession } from './types';
@@ -38,30 +33,16 @@ import { api } from './services/api';
 import { useVisitEpoch } from './hooks/useVisitEpoch';
 
 const VALID_CLIENT_PAGES = [
+  'dashboard',
   'projects',
   'training-room',
-  'dashboard',
   'overall-dashboard',
-  'calls',
-  'calls-forms',
-  'number-calls',
-  'calls-number',
-  'form-calls',
-  'direct-call',
-  'direct-called',
-  'forms',
   'instant-call',
   'instant-call-auto',
   'instant-call-manual',
-  'dialer',
-  'appointments',
-  'appointments-number',
-  'appointments-instant',
   'api-key',
-  'api-keys',
   'analytics',
   'manage-users',
-  'settings',
   'profile',
 ];
 
@@ -70,9 +51,9 @@ export function isPageAllowed(
   user: AuthUser | null,
   projectId: string = 'ALL'
 ): boolean {
-  if (!user) return false;
+  if (!user || !VALID_CLIENT_PAGES.includes(pageId)) return false;
   if (user.is_super_admin) return true;
-  if (pageId === 'settings' || pageId === 'profile') return true;
+  if (pageId === 'profile') return true;
 
   const perms = user.permissions;
   if (!perms) return true;
@@ -94,18 +75,12 @@ export function isPageAllowed(
       return canManageSubUsers(user) && Boolean(user.is_super_admin || basePages['manage-users']);
 
     case 'api-key':
-    case 'api-keys':
       return canUseWebsiteIntegrations(user) && Boolean(currentPages['api-key'] !== false);
 
     case 'projects':
       return Boolean(basePages['projects']);
 
     case 'dashboard':
-    case 'calls':
-    case 'calls-forms':
-    case 'form-calls':
-    case 'forms':
-    case 'applications':
       return Boolean(currentPages['dashboard']);
 
     case 'overall-dashboard':
@@ -115,33 +90,18 @@ export function isPageAllowed(
       // Full Training Room access for every client account
       return Boolean(currentPages['training-room']);
 
-    case 'number-calls':
-    case 'calls-number':
-    case 'direct-call':
-    case 'direct-called':
-      return Boolean(currentPages['number-calls']);
-
     case 'instant-call':
     case 'instant-call-auto':
-    case 'leads':
       return Boolean(currentPages['instant-call'] || currentPages['instant-call-auto']);
 
     case 'instant-call-manual':
-    case 'dialer':
       return Boolean(currentPages['instant-call'] || currentPages['instant-call-manual']);
-
-    case 'appointments':
-    case 'appointments-number':
-      return Boolean(currentPages['appointments'] || currentPages['appointments-number']);
-
-    case 'appointments-instant':
-      return Boolean(currentPages['appointments'] || currentPages['appointments-instant']);
 
     case 'analytics':
       return Boolean(currentPages['analytics']);
 
     default:
-      return true;
+      return false;
   }
 }
 
@@ -152,13 +112,11 @@ export function getFirstAllowedPage(user: AuthUser | null, projectId: string = '
     'dashboard',
     'projects',
     'training-room',
-    'number-calls',
+    'overall-dashboard',
     'instant-call',
-    'appointments',
     'api-key',
     'analytics',
     'manage-users',
-    'settings',
   ];
 
   for (const page of candidatePages) {
@@ -167,7 +125,7 @@ export function getFirstAllowedPage(user: AuthUser | null, projectId: string = '
     }
   }
 
-  return 'settings';
+  return 'profile';
 }
 
 export function App() {
@@ -201,13 +159,7 @@ export function App() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   const [selectedCallData, setSelectedCallData] = useState<CallSession | null>(null);
-  const [isSimulatorOpen, setIsSimulatorOpen] = useState<boolean>(false);
   const [liveCallActive, setLiveCallActive] = useState<boolean>(false);
-  const [headerDuration, setHeaderDuration] = useState<{
-    seconds: number;
-    count?: number;
-    label?: string;
-  } | null>(null);
   // Remount workspace pages when the selected project changes so they refetch scoped data
   const [projectWorkspaceKey, setProjectWorkspaceKey] = useState<string>(() => {
     try {
@@ -391,14 +343,14 @@ export function App() {
   useEffect(() => {
     const handleHashChange = () => {
       const hash = window.location.hash.replace('#', '');
-      if (hash && VALID_CLIENT_PAGES.includes(hash)) {
+      if (hash) {
         const user = sessionUser || getAuthUser();
         const projId = localStorage.getItem('client_project_id') || 'ALL';
-        if (isPageAllowed(hash, user, projId)) {
+        if (VALID_CLIENT_PAGES.includes(hash) && isPageAllowed(hash, user, projId)) {
           setCurrentPageState(hash);
           localStorage.setItem('client_current_page', hash);
-        } else if (user) {
-          const fallback = getFirstAllowedPage(user, projId);
+        } else {
+          const fallback = user ? getFirstAllowedPage(user, projId) : 'dashboard';
           setCurrentPageState(fallback);
           localStorage.setItem('client_current_page', fallback);
           window.location.hash = fallback;
@@ -464,40 +416,13 @@ export function App() {
       case 'overall-dashboard':
         return <OverallDashboardPage />;
       case 'dashboard':
-      case 'calls':
-      case 'calls-forms':
         return (
           <CallsPage
             onSelectCall={handleSelectCall}
-            onOpenSimulator={() => setIsSimulatorOpen(true)}
-            onNavigateTab={(tab) => setCurrentPage(tab === 'number' ? 'number-calls' : 'dashboard')}
-            activeTab="forms"
-          />
-        );
-      case 'number-calls':
-      case 'calls-number':
-      case 'direct-call':
-      case 'direct-called':
-        return (
-          <DirectCallPage
-            onSelectCall={handleSelectCall}
-            onNavigateToCalls={() => setCurrentPage('dashboard')}
-            onNavigateTab={(tab) => setCurrentPage(tab === 'forms' ? 'dashboard' : 'number-calls')}
-            activeTab="number"
-          />
-        );
-      case 'form-calls':
-      case 'forms':
-      case 'applications':
-        return (
-          <FormsPage
-            onSelectCall={handleSelectCall}
-            onNavigateToCalls={() => setCurrentPage('dashboard')}
           />
         );
       case 'instant-call':
       case 'instant-call-auto':
-      case 'leads':
         return (
           <InstantDialerPage
             onSelectCall={handleSelectCall}
@@ -515,31 +440,7 @@ export function App() {
             onOptionChange={(opt) => setCurrentPage(opt === 'auto' ? 'instant-call-auto' : 'instant-call-manual')}
           />
         );
-      case 'appointments':
-      case 'appointments-number':
-      case 'appointments-instant':
-        return (
-          <AppointmentsPage
-            activeTab={currentPage === 'appointments-instant' ? 'instant' : 'number'}
-            onTabChange={(tab) => setCurrentPage(tab === 'instant' ? 'appointments-instant' : 'appointments-number')}
-            onDurationChange={(secs, count) => {
-              setHeaderDuration({
-                seconds: secs,
-                count,
-                label: 'Appointments Duration',
-              });
-            }}
-            onSelectCall={(callOrId: any) => {
-              if (typeof callOrId === 'string') {
-                setSelectedCallId(callOrId);
-              } else if (callOrId && typeof callOrId === 'object') {
-                handleSelectCall(callOrId);
-              }
-            }}
-          />
-        );
       case 'api-key':
-      case 'api-keys':
         return <ApiKeyPage />;
       case 'analytics':
         return <AIAnalyticsPage />;
@@ -547,15 +448,10 @@ export function App() {
         return <TeamPage />;
       case 'profile':
         return <ProfilePage />;
-      case 'settings':
-        return <SettingsPage />;
       default:
         return (
           <CallsPage
             onSelectCall={handleSelectCall}
-            onOpenSimulator={() => setIsSimulatorOpen(true)}
-            onNavigateTab={(tab) => setCurrentPage(tab === 'number' ? 'number-calls' : 'dashboard')}
-            activeTab="forms"
           />
         );
     }
@@ -613,7 +509,6 @@ export function App() {
           onSelectPage={(page) => setCurrentPage(page)}
           isCollapsed={isSidebarCollapsed}
           onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-          onOpenSimulator={() => setIsSimulatorOpen(true)}
           liveCallActive={liveCallActive}
           onLogout={handleLogout}
         />
@@ -626,7 +521,6 @@ export function App() {
           <Header
             currentPage={currentPage}
             onSelectPage={(page) => setCurrentPage(page)}
-            onOpenSimulator={() => setIsSimulatorOpen(true)}
             liveCallActive={liveCallActive}
             userName={authUser?.name}
             userEmail={authUser?.email}
@@ -651,13 +545,6 @@ export function App() {
           onClose={() => {
             setSelectedCallId(null);
             setSelectedCallData(null);
-          }}
-        />
-        <LiveCallSimulatorModal
-          isOpen={isSimulatorOpen}
-          onClose={() => setIsSimulatorOpen(false)}
-          onCallFinished={() => {
-            loadGlobalCallingStats();
           }}
         />
       </div>

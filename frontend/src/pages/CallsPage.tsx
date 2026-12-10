@@ -640,7 +640,6 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
               className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs"
             >
               <option value="ALL">All call types</option>
-              <option value="NUMBER_CALL">Number Calls</option>
               <option value="INSTANT_AUTO">Instant Auto</option>
               <option value="INSTANT_MANUAL">Instant Manual</option>
             </select>

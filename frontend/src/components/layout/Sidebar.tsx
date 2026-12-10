@@ -2,13 +2,10 @@ import React from 'react';
 import {
   LayoutDashboard,
   Zap,
-  CalendarCheck,
   BarChart3,
   Bot,
-  Settings,
   ChevronLeft,
   ChevronRight,
-  PhoneIncoming,
   FileSpreadsheet,
   Key,
   Briefcase,
@@ -26,7 +23,7 @@ interface SidebarProps {
   onSelectPage: (page: string) => void;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
-  onOpenSimulator: () => void;
+  onOpenSimulator?: () => void;
   liveCallActive?: boolean;
   onLogout?: () => void;
 }
@@ -36,18 +33,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectPage,
   isCollapsed,
   onToggleCollapse,
-  onOpenSimulator: _onOpenSimulator,
   liveCallActive: _liveCallActive = false,
   onLogout,
 }) => {
-  // Navigation structure with General and Tools sections (matching the image)
   const generalNavItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'projects', label: 'Projects', icon: Briefcase },
     { id: 'training-room', label: 'Training Room', icon: GraduationCap },
     { id: 'overall-dashboard', label: 'Overall Dashboard', icon: LayoutGrid },
-    { id: 'number-calls', label: 'Number Calls', icon: PhoneIncoming },
-    { id: 'appointments', label: 'Appointments', icon: CalendarCheck },
   ];
 
   const toolsNavItems = [
@@ -55,7 +48,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'api-key', label: 'API & Forms', icon: Key },
     { id: 'analytics', label: 'AI Analytics', icon: BarChart3 },
     { id: 'manage-users', label: 'Manage Users', icon: Users },
-    { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
   const sessionUser = getAuthUser();
@@ -114,35 +106,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const renderNavItem = (item: { id: string; label: string; icon: any; badge?: string }) => {
     const Icon = item.icon;
     const isDashboard = item.id === 'dashboard';
-    const isNumberCalls = item.id === 'number-calls';
     const isInstantCall = item.id === 'instant-call';
-    const isAppointments = item.id === 'appointments';
     const isApiKey = item.id === 'api-key';
     const isInstantCallActive =
       currentPage === 'instant-call' ||
       currentPage === 'instant-call-auto' ||
-      currentPage === 'instant-call-manual' ||
-      currentPage === 'dialer' ||
-      currentPage === 'leads';
-    const isAppointmentsActive =
-      currentPage === 'appointments' ||
-      currentPage === 'appointments-number' ||
-      currentPage === 'appointments-instant';
+      currentPage === 'instant-call-manual';
     const isActive =
-      (isDashboard &&
-        (currentPage === 'dashboard' ||
-          currentPage === 'calls' ||
-          currentPage === 'calls-forms' ||
-          currentPage === 'form-calls')) ||
-      (isNumberCalls &&
-        (currentPage === 'number-calls' ||
-          currentPage === 'direct-call' ||
-          currentPage === 'direct-called' ||
-          currentPage === 'calls-number')) ||
+      (isDashboard && currentPage === 'dashboard') ||
       (isInstantCall && isInstantCallActive) ||
-      (isAppointments && isAppointmentsActive) ||
-      (isApiKey && (currentPage === 'api-key' || currentPage === 'api-keys')) ||
-      (!isDashboard && !isNumberCalls && !isInstantCall && !isAppointments && !isApiKey && currentPage === item.id);
+      (isApiKey && currentPage === 'api-key') ||
+      (!isDashboard && !isInstantCall && !isApiKey && currentPage === item.id);
 
     return (
       <div key={item.id} className="space-y-0.5">
@@ -151,10 +125,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             if (isInstantCall) {
               onSelectPage(
                 currentPage === 'instant-call-manual' ? 'instant-call-manual' : 'instant-call-auto'
-              );
-            } else if (isAppointments) {
-              onSelectPage(
-                currentPage === 'appointments-instant' ? 'appointments-instant' : 'appointments-number'
               );
             } else {
               onSelectPage(item.id);
@@ -222,47 +192,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
               <span className="text-[9px] font-mono px-1 rounded bg-neutral-900 text-neutral-400">
                 Excel
-              </span>
-            </button>
-          </div>
-        )}
-
-        {/* Sub-items for Appointments */}
-        {isAppointments && !isCollapsed && (
-          <div className="ml-5 pl-2.5 my-1 space-y-1 border-l border-neutral-800">
-            <button
-              type="button"
-              onClick={() => onSelectPage('appointments-number')}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
-                currentPage === 'appointments-number' || currentPage === 'appointments'
-                  ? 'bg-neutral-800 text-pink-300 font-semibold'
-                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <PhoneIncoming className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Number Calls</span>
-              </div>
-              <span className="text-[9px] font-mono px-1 rounded bg-neutral-900 text-neutral-400">
-                Inbound
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSelectPage('appointments-instant')}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
-                currentPage === 'appointments-instant'
-                  ? 'bg-neutral-800 text-pink-300 font-semibold'
-                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Zap className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Instant Call</span>
-              </div>
-              <span className="text-[9px] font-mono px-1 rounded bg-neutral-900 text-neutral-400">
-                Outbound
               </span>
             </button>
           </div>
