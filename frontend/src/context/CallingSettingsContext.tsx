@@ -19,7 +19,7 @@ interface CallingSettingsContextType {
 
 const CallingSettingsContext = createContext<CallingSettingsContextType | undefined>(undefined);
 
-export const CALLING_SETTINGS_UPDATED_EVENT = 'devdoes_calling_settings_updated';
+export const CALLING_SETTINGS_UPDATED_EVENT = 'calling_settings_updated';
 
 export const CallingSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<CallingSettings | null>(null);

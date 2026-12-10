@@ -38,7 +38,6 @@ DEMO_ORG_IDS = (
     "org_manepally_jewels",
     "org_sr_infra",
     "org_sv_solar",
-    "org_devdoes",
     "org_test_01",
     "org_test_iso_a",
     "org_test_iso_b",

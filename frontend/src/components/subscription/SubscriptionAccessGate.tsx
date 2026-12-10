@@ -425,7 +425,7 @@ export const SubscriptionAccessGate: React.FC<SubscriptionAccessGateProps> = ({
               Access setup
             </div>
             <h1 className="text-lg font-bold tracking-tight text-zinc-950">
-              Request Access to DevDoes AI Calling
+              Request Access to AI Calling
             </h1>
             <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
               Complete this form so an administrator can review and activate your subscription.

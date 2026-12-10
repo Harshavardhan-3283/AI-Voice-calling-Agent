@@ -89,9 +89,6 @@ REAL_ESTATE_DICTIONARY: List[Tuple[str, str]] = [
     ("booking amount", "బుకింగ్ మొత్తం"),
     ("indoor games", "ఇండోర్ గేమ్స్"),
     # Single words
-    ("devdoes", "డెవ్ డస్"),
-    ("dev does", "డెవ్ డస్"),
-    ("dev-does", "డెవ్ డస్"),
     ("confirm", "కన్ఫర్మ్"),
     ("confirmed", "కన్ఫర్మ్"),
     ("confirmation", "కన్ఫర్మేషన్"),

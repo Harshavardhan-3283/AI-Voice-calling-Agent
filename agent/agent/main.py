@@ -173,21 +173,6 @@ async def handle_transcript_script_check(
 
 _TRANSLITERATION_CACHE: dict[tuple[str, str], str] = {}
 
-# Known brand / tech name overrides for transliteration so phonetic models
-# do not misinterpret compound words as Indian religious terms (e.g. "devdoes" -> "దేవదూత").
-KNOWN_NAME_TRANSLITERATIONS: dict[tuple[str, str], str] = {
-    ("devdoes", "te-IN"): "డెవ్ డస్",
-    ("dev does", "te-IN"): "డెవ్ డస్",
-    ("dev-does", "te-IN"): "డెవ్ డస్",
-    ("dev_does", "te-IN"): "డెవ్ డస్",
-    ("devdoes", "hi-IN"): "डेव डस",
-    ("dev does", "hi-IN"): "डेव डस",
-    ("devdoes", "kn-IN"): "ಡೆವ್ ಡಸ್",
-    ("dev does", "kn-IN"): "ಡೆವ್ ಡಸ್",
-    ("devdoes", "ta-IN"): "டெவ் டஸ்",
-    ("dev does", "ta-IN"): "டெவ் டஸ்",
-}
-
 
 def transliterate_name_to_language(name: str, target_lang: str = "te-IN", keep_on_failure: bool = False) -> str:
     """Transliterates English name to target language script using Sarvam API, fallback to first name
@@ -206,20 +191,9 @@ def transliterate_name_to_language(name: str, target_lang: str = "te-IN", keep_o
     if cache_key in _TRANSLITERATION_CACHE:
         return _TRANSLITERATION_CACHE[cache_key]
 
-    raw_lower = name.strip().lower()
-    if (raw_lower, norm_lang) in KNOWN_NAME_TRANSLITERATIONS:
-        val = KNOWN_NAME_TRANSLITERATIONS[(raw_lower, norm_lang)]
-        _TRANSLITERATION_CACHE[cache_key] = val
-        return val
-
-    # Split camelCase (DevDoes -> Dev Does) and hyphens/underscores so compound tech brand names
-    # don't get misidentified by phonetic models as Sanskrit/Indian religious words (e.g. "devdoes" -> "దేవదూత").
+    # Split camelCase and hyphens/underscores so compound brand names transliterate cleanly
     clean_input = re.sub(r"([a-z])([A-Z])", r"\1 \2", name.strip())
     clean_input = re.sub(r"[-_]+", " ", clean_input).strip()
-    if (clean_input.lower(), norm_lang) in KNOWN_NAME_TRANSLITERATIONS:
-        val = KNOWN_NAME_TRANSLITERATIONS[(clean_input.lower(), norm_lang)]
-        _TRANSLITERATION_CACHE[cache_key] = val
-        return val
 
     api_key = os.environ.get("SARVAM_API_KEY", "")
     if not api_key:

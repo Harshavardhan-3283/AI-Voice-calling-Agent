@@ -1068,7 +1068,7 @@ def get_client_full_details(org_id: str, db: Session = Depends(get_db)) -> Dict[
         ],
         "customization_config": {
             "ai_voice": voice_name,
-            "ai_goal": "Book AI Platform Demo" if "devdoes" in org.slug.lower() else "Book Site Visit & Consultation",
+            "ai_goal": "Book Site Visit & Consultation",
             "ai_greeting_te": greeting_te,
             "whatsapp_brochure_url": f"https://{org.slug}.com/brochures/{org.slug}-overview.pdf",
             "whatsapp_location_url": f"https://maps.google.com/?q={org.name.replace(' ', '+')}",

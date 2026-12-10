@@ -346,7 +346,7 @@ def get_call_details(
             msg_lines.append(f"📅 మీ అపాయింట్‌మెంట్ ఖరారైంది: {apt_str}")
         if req_text and req_text != "General Consultation":
             msg_lines.append(f"📌 రిక్వైర్మెంట్: {req_text}")
-        msg_lines.append("📄 బ్రోచర్ లింక్ & అపాయింట్‌మెంట్ వివరాలు షేర్ చేయబడ్డాయి: https://devdoes.com/brochure.pdf")
+        msg_lines.append("📄 బ్రోచర్ లింక్ & అపాయింట్‌మెంట్ వివరాలు షేర్ చేయబడ్డాయి.")
 
         detail.whatsapp_dispatch = WhatsAppDispatchDetails(
             sent=True,

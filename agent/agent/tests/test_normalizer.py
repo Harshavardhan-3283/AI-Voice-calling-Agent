@@ -424,7 +424,3 @@ def test_telugu_pronoun_mee_not_corrupted_to_kilometers():
     # Kilometers with dots should still normalize properly
     km = normalize_text("మా సైట్ ఇక్కడి నుంచి 5 కి.మీ. దూరంలో ఉంది.")
     assert "ఐదు కిలోమీటర్లు దూరంలో" in km
-
-    # Brand / project name devdoes
-    dd = normalize_text("మీరు మా devdoes గురించి ఎంక్వైరీ చేశారు.")
-    assert "డెవ్ డస్" in dd
