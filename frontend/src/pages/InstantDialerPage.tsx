@@ -35,7 +35,7 @@ import {
   formatBillAmount,
   compareCallsByTime,
 } from '../services/clientContext';
-import { clientHasBilling } from '../services/authContext';
+import { clientHasBilling, getAuthUser } from '../services/authContext';
 import { maxBulkCalling } from '../services/platformAccess';
 import {
   downloadExcel,
