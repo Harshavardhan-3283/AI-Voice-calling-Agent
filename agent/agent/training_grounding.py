@@ -57,19 +57,28 @@ def _lang_prefix(language: Optional[str]) -> str:
     return (language or "").strip().lower().split("-")[0].split("_")[0]
 
 
+_STOCK_STIFF_UNKNOWN_RE = re.compile(
+    r"senior\s+specialist\s+shares\s+the\s+exact\s+verified\s+information",
+    re.IGNORECASE,
+)
+
+
 def unknown_line(concept: str, language: Optional[str] = None) -> str:
     match = _UNKNOWN_RE.search(concept or "")
     line = match.group(1).strip() if match else ""
     prefix = _lang_prefix(language)
+    is_stiff_stock = bool(line and _STOCK_STIFF_UNKNOWN_RE.search(line))
     if prefix and prefix != "en":
         localized = DEFAULT_UNKNOWN_BY_LANG.get(prefix)
-        if not line:
+        if not line or is_stiff_stock:
             return localized or DEFAULT_UNKNOWN
         # If the concept only provided an English fallback line during a non-English call,
         # prefer the localized fallback so the call doesn't switch mid-reply to English.
         if line.isascii() and localized:
             return localized
         return line
+    if is_stiff_stock:
+        return DEFAULT_UNKNOWN
     return line or DEFAULT_UNKNOWN
 
 
@@ -89,7 +98,7 @@ def sections(concept: str) -> list[tuple[str, str]]:
     return found
 
 
-def retrieve(concept: str, question: str, limit: int = 4) -> str:
+def retrieve(concept: str, question: str, limit: int = 4, language: Optional[str] = None) -> str:
     """Sections of this project's concept that share words with the question."""
     parts = sections(concept)
     if not parts:
@@ -106,10 +115,15 @@ def retrieve(concept: str, question: str, limit: int = 4) -> str:
     chosen = [body for score, _title, body in ranked if score > 0][:limit]
     if not chosen:
         chosen = [body for _score, _title, body in ranked[:2]]
-    unknown = unknown_line(concept)
-    if unknown not in "\n".join(chosen):
-        chosen.append(f"Unknown Question Response Strategy:\n{unknown}")
-    return "\n\n".join(chosen)
+    unknown = unknown_line(concept, language=language)
+    cleaned_chosen = []
+    for block in chosen:
+        if _STOCK_STIFF_UNKNOWN_RE.search(block):
+            block = _UNKNOWN_RE.sub(f"Unknown Question Response Strategy: {unknown}", block)
+        cleaned_chosen.append(block)
+    if unknown not in "\n".join(cleaned_chosen):
+        cleaned_chosen.append(f"Unknown Question Response Strategy:\n{unknown}")
+    return "\n\n".join(cleaned_chosen)
 
 
 def _money_numbers(text: str) -> set[str]:

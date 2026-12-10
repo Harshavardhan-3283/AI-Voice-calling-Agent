@@ -581,6 +581,15 @@ class LeadOrchestrator:
             welcome_message=welcome_message,
             agent_name=agent_name,
             crm_project_id=crm_project_id,
+            call_type=(
+                "bulk_call"
+                if any(k in (resolved_platform or "").lower() for k in ("bulk", "excel", "csv"))
+                else (
+                    "manual_entry"
+                    if "manual" in (resolved_platform or "").lower() or resolved_call_source == "INSTANT_MANUAL"
+                    else "form_submission"
+                )
+            ),
         )
         result = await voice_platform.dial_lead(**dial_kwargs)
         if result.status_code == 404 and result.error == "TENANT_NOT_ONBOARDED":

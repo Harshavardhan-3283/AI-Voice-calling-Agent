@@ -641,13 +641,15 @@ class TurnMetricsTracker:
         self,
         outcome: str,
         profile_data: Optional[Dict[str, Any]] = None,
+        duration_seconds: Optional[int] = None,
     ) -> None:
         """Computes final duration, costs, and sends outcome to /api."""
         if self.is_finalized:
             return
         self.is_finalized = True
 
-        duration_seconds = max(1, int(time.time() - self.start_time))
+        if duration_seconds is None:
+            duration_seconds = max(0, int(round(time.time() - self.start_time)))
         costs = self.calculate_costs(call_duration_seconds=duration_seconds)
         uncached_input = max(0, self.llm_input_tokens - self.llm_cached_tokens)
 

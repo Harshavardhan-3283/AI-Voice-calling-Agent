@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { spokenTrainingFacts } from "./spokenTraining.mjs";
+import { identityFromTraining, spokenTrainingFacts } from "./spokenTraining.mjs";
 
 const DEMO = "Vennela Heights demo facts";
 
@@ -18,6 +18,14 @@ test("without a snapshot, a custom shared concept is used", () => {
   const spoken = spokenTrainingFacts("", "Clinic hours are 9 to 5.", DEMO);
   assert.equal(spoken.fromCall, false);
   assert.equal(spoken.facts, "Clinic hours are 9 to 5.");
+});
+
+test("training room company and project replace a DevDoes account label", () => {
+  const identity = identityFromTraining(
+    "Company Name: Arunya Developers\nProject Name: Vennela Heights\nBusiness Name: DevDoes\n"
+  );
+  assert.equal(identity.company, "Arunya Developers");
+  assert.equal(identity.project, "Vennela Heights");
 });
 
 test("the demo concept is not treated as client training", () => {

@@ -27,6 +27,7 @@ import {
   formatCallDuration,
   formatDateTime,
   formatBillAmount,
+  compareCallsByTime,
 } from '../services/clientContext';
 import { clientHasBilling } from '../services/authContext';
 import { SubscriptionExpiredNotice } from '../components/subscription/SubscriptionExpiredNotice';
@@ -162,17 +163,18 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
   };
 
   const filtered = useMemo(() => {
-    return calls.filter((c) => {
-      if (dayFilter !== 'ALL' && callDay(c.started_at) !== dayFilter) return false;
+    const rows = calls.filter((c) => {
+      if (dayFilter !== 'ALL' && callDay(c.started_at || c.created_at) !== dayFilter) return false;
       if (statusFilter !== 'ALL') {
         const norm = normalizeCallStatus(c.status, c.outcome, c.duration_seconds);
         if (norm !== statusFilter) return false;
       }
       if (outputFilter !== 'ALL') {
-        if (normalizeCallOutput(c.outcome, c.status) !== outputFilter) return false;
+        if (normalizeCallOutput(c.outcome, c.status, c.duration_seconds) !== outputFilter) return false;
       }
       return true;
     });
+    return [...rows].sort((a, b) => compareCallsByTime(a, b, 'desc'));
   }, [calls, statusFilter, outputFilter, dayFilter]);
 
   const exportNumberCalls = () => {
@@ -182,7 +184,7 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
         'Call date & time': formatDateTime(call.started_at),
         Duration: formatCallDuration(call.duration_seconds),
         Status: normalizeCallStatus(call.status, call.outcome, call.duration_seconds),
-        Output: normalizeCallOutput(call.outcome, call.status) || '',
+        Output: normalizeCallOutput(call.outcome, call.status, call.duration_seconds) || '',
         DID: call.called_number || companyNumber || '',
       };
       if (hasBilling) base.Bill = formatBillAmount(call.duration_seconds);
@@ -198,7 +200,7 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
   const stats = useMemo(() => {
     const total = filtered.length;
     const booked = filtered.filter(
-      (c) => normalizeCallOutput(c.outcome, c.status) === 'Appointment'
+      (c) => normalizeCallOutput(c.outcome, c.status, c.duration_seconds) === 'Appointment'
     ).length;
     const answered = filtered.filter(
       (c) => normalizeCallStatus(c.status, c.outcome, c.duration_seconds) === 'Answered'
@@ -443,7 +445,12 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
                       />
                     </td>
                     <td className="px-4 py-3">
-                      <CallOutputBadge outcome={call.outcome} status={call.status} size="sm" />
+                      <CallOutputBadge
+                        outcome={call.outcome}
+                        status={call.status}
+                        duration_seconds={call.duration_seconds}
+                        size="sm"
+                      />
                     </td>
                     <td className="px-4 py-3">
                       <button

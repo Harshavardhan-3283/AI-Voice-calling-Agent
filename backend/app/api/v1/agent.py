@@ -450,10 +450,14 @@ async def save_my_training_concept(
     # organization-level concept (All Projects) is pushed to it.
     synced_to_voice = False
     if s3 and config and pid is None and voice_service_client.is_enabled():
+        from app.services.training_context import resolve_call_training
+
+        spoken = resolve_call_training(db, org_id, profile_project.id if profile_project else pid)
         sync_res = await voice_service_client.sync_training_concept(
             {
                 "org_id": org_id,
-                "company_name": org.name if org else "",
+                "company_name": spoken.get("company_name") or (org.name if org else ""),
+                "project_name": spoken.get("project_name") or "",
                 "business_type": (org.industry if org else None) or "General Business",
                 "agent_name": config.name or "మాయ",
                 "concept": concept,

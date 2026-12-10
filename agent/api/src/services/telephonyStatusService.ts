@@ -27,6 +27,18 @@ export function isEarlierNonTerminalStatus(current: string | undefined, next: st
     : false;
 }
 
+/** The seconds the line was open. A later bill often rounds that up to the next minute. */
+export function talkSeconds(current: number, incoming: number): number {
+  const cur = Math.max(0, Math.trunc(Number(current) || 0));
+  const inc = Math.max(0, Math.trunc(Number(incoming) || 0));
+  if (inc <= 0) return cur;
+  if (cur <= 0) return inc;
+  const ceil60 = (n: number) => Math.ceil(n / 60) * 60;
+  if (inc % 60 === 0 && inc === ceil60(cur) && inc > cur) return cur;
+  if (cur % 60 === 0 && cur === ceil60(inc) && cur > inc) return inc;
+  return Math.min(cur, inc);
+}
+
 export function isTerminalStatus(status: string | undefined): boolean {
   return Boolean(status) && TERMINAL_STATUSES.includes(status!);
 }
@@ -176,10 +188,11 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
     cost_stt: string | number;
     cost_llm: string | number;
     cost_tts: string | number;
+    duration_seconds: number | null;
   }>(
     `
     SELECT c.id, c.tenant_id, c.lead_id, c.status, c.direction, c.provider_call_id, c.started_at,
-           c.answered_at, c.cost_stt, c.cost_llm, c.cost_tts, l.attempts, c.source
+           c.answered_at, c.cost_stt, c.cost_llm, c.cost_tts, c.duration_seconds, l.attempts, c.source
     FROM calls c
     JOIN leads l ON c.lead_id = l.id
     WHERE c.provider_call_id = $1 OR ($2::uuid IS NOT NULL AND c.id = $2::uuid)
@@ -333,7 +346,7 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
         ]
       );
     } else if (normalized.status === "completed") {
-      const durationSeconds = normalized.duration_seconds || 0;
+      const durationSeconds = talkSeconds(Number(call.duration_seconds) || 0, normalized.duration_seconds || 0);
       const billing = computeTelephonyCost(durationSeconds);
       costTelephony = billing.costTelephony;
       if (costTelephony === null) {
@@ -344,7 +357,7 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
       const noStreamOutcome = call.direction === "outbound" && !call.answered_at ? "answered_no_stream" : null;
 
       callStatusUpdateSql = `UPDATE calls SET status = 'completed', ended_at = COALESCE(ended_at, NOW()),
-           duration_seconds = CASE WHEN COALESCE(duration_seconds, 0) = 0 THEN $1 ELSE duration_seconds END,
+           duration_seconds = $1,
            recording_url = COALESCE($2, recording_url), cost_telephony = $3,
            outcome = COALESCE(outcome, $4)
          WHERE id = $5`;

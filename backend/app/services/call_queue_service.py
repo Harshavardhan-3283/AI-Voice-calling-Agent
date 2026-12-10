@@ -618,6 +618,7 @@ async def process_job(job_id: str) -> None:
                     lead_context=payload.get("lead_context") or "Queued outbound call",
                     target_goal=payload.get("target_goal") or "Book Consultation",
                     call_source=job.call_source or "INSTANT_MANUAL",
+                    call_type="bulk_call" if (job.call_source or "").upper() == "INSTANT_MANUAL" else None,
                     platform_source=payload.get("platform_source") or "Bulk Excel",
                     event_id=job.idempotency_key,
                     preferred_language=payload.get("preferred_language") or payload.get("language_mode"),

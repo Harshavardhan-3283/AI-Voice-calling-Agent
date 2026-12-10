@@ -69,11 +69,14 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
     let cancelled = false;
     let timer: number | undefined;
     let failures = 0;
+    let recordingTries = 0;
 
     const isFinal = (status?: string) =>
       ['completed', 'failed', 'busy', 'no-answer', 'no_answer', 'blocked', 'cancelled'].includes((status || '').toLowerCase());
     const hasRecording = (data: CallSession) => Boolean(
-      data.recording_id || (data.voice_snapshot?.recording as { available?: boolean } | undefined)?.available
+      data.recording_id
+      || (data.voice_snapshot?.recording as { available?: boolean } | undefined)?.available
+      || (data.voice_call_id && (data.duration_seconds || 0) > 0)
     );
     const loadRecording = async (data: CallSession) => {
       if (!hasRecording(data)) return;
@@ -106,7 +109,11 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
         setReconnecting(false);
         setCall(data);
         await loadRecording(data);
-        if (!isFinal(data.status)) timer = window.setTimeout(() => void refresh(), 2000);
+        const waitingForFile = hasRecording(data) && loadedRecordingCallIdRef.current !== data.id;
+        if (!isFinal(data.status) || (waitingForFile && recordingTries < 4)) {
+          if (isFinal(data.status)) recordingTries += 1;
+          timer = window.setTimeout(() => void refresh(), 2000);
+        }
       } catch {
         if (!cancelled) {
           failures += 1;
@@ -192,7 +199,11 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
               {call?.status && (
                 <div className="flex items-center gap-2">
                   <CallStatusBadge status={call.status} outcome={call.outcome} duration_seconds={call.duration_seconds} />
-                  <CallOutputBadge outcome={call.outcome} status={call.status} />
+                  <CallOutputBadge
+                    outcome={call.outcome}
+                    status={call.status}
+                    duration_seconds={call.duration_seconds}
+                  />
                 </div>
               )}
             </div>

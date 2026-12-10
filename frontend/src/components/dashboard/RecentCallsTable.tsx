@@ -101,7 +101,12 @@ export const RecentCallsTable: React.FC<RecentCallsTableProps> = ({
 
                 {/* Output */}
                 <td className="py-3 px-4 whitespace-nowrap">
-                  <CallOutputBadge outcome={call.outcome} status={call.status} size="sm" />
+                  <CallOutputBadge
+                    outcome={call.outcome}
+                    status={call.status}
+                    duration_seconds={call.duration_seconds}
+                    size="sm"
+                  />
                 </td>
 
                 {/* Action */}

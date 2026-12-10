@@ -78,6 +78,12 @@ DONE_PHRASES = (
     "చాలు",
     "చాలండి",
     "లేదండి చాలు",
+    "కాల్ కట్",
+    "కట్ చేయండి",
+    "ఫోన్ పెట్టండి",
+    "cut the call",
+    "hang up",
+    "end the call",
     # Latin script
     "thank you",
     "thanks",
@@ -547,8 +553,9 @@ def create_call_tools(
             f"బుకింగ్ {date} {time_display}కి విజయవంతంగా బుక్ చేయబడింది. "
             f"మీరు ఇప్పుడు తప్పనిసరిగా కస్టమర్‌కి ఒక్క వాక్యంలో ఈ సమయాన్ని ధృవీకరించాలి: "
             f"'సరే అండి, మీ బుకింగ్ కన్ఫర్మ్ చేశాము. {confirmation_line}' "
-            f"(ఇది డాక్టర్ అపాయింట్‌మెంట్ లేదా శాంపిల్ కలెక్షన్ అయితే 'అపాయింట్‌మెంట్ కన్ఫర్మ్ చేశాము' అని చెప్పండి; "
-            f"రియల్ ఎస్టేట్ కాకపోతే 'సైట్ విజిట్' అని అనవద్దు). వెంటనే కాల్ ముగించవద్దు."
+            f"Say 'appointment confirm చేశాము' for a clinic, hospital, checkup, or sample collection. "
+            f"Say 'site visit' only when FACTS is real estate. Never say site visit for a medical call. "
+            f"వెంటనే కాల్ ముగించవద్దు."
         )
 
     @function_tool
@@ -648,7 +655,10 @@ def create_call_tools(
         )
         if on_end_call_requested:
             on_end_call_requested("not_interested")
-        return "Noted that customer is not interested. Apologize politely for disturbing them and say goodbye."
+        return (
+            "The caller is not interested. In a warm, slow voice, thank them for their time and say you will not "
+            "disturb them again. One sentence only. Do not argue and do not offer another visit. Then say goodbye."
+        )
 
     @function_tool
     async def add_to_dnc() -> str:
@@ -664,7 +674,10 @@ def create_call_tools(
         )
         if on_end_call_requested:
             on_end_call_requested("dnc_requested")
-        return "Customer registered on Do Not Call list. Apologize politely once, state they will not be called again, and conclude."
+        return (
+            "The caller asked not to be called again. Speak gently, thank them, and say they will not be called again. "
+            "One sentence. Do not sound sharp. Then say goodbye."
+        )
 
     @function_tool
     async def end_call(reason: str) -> str:

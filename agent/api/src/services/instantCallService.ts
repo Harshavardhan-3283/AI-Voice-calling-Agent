@@ -32,6 +32,7 @@ export const InstantCallSchema = z.object({
   project_name: z.string().trim().max(255).optional().nullable(),
   crm_project_id: z.string().trim().max(128).optional().nullable(),
   source: z.string().trim().max(100).optional().nullable(),
+  call_type: z.enum(["form_submission", "manual_entry", "bulk_call", "callback", "inbound"]).optional().nullable(),
   company_name: z.string().trim().max(255).optional().nullable(),
   concept: z.string().trim().max(32000).optional().nullable(),
   welcome_message: z.string().trim().max(2000).optional().nullable(),
@@ -66,6 +67,28 @@ export function normalizeInstantCallPhone(raw: string): string | null {
   const cleaned = (raw || "").replace(/[\s-]/g, "");
   const m = /^(?:\+91)?([6-9]\d{9})$/.exec(cleaned);
   return m ? `+91${m[1]}` : null;
+}
+
+export function resolveCallType(
+  explicit?: string | null,
+  source?: string | null
+): "form_submission" | "manual_entry" | "bulk_call" | "callback" | "inbound" {
+  const clean = (explicit || "").trim().toLowerCase();
+  if (
+    clean === "form_submission" ||
+    clean === "manual_entry" ||
+    clean === "bulk_call" ||
+    clean === "callback" ||
+    clean === "inbound"
+  ) {
+    return clean;
+  }
+  const src = (source || "").trim().toLowerCase();
+  if (src.includes("inbound")) return "inbound";
+  if (src.includes("callback")) return "callback";
+  if (src.includes("bulk") || src.includes("excel") || src.includes("csv")) return "bulk_call";
+  if (src.includes("manual") || src.includes("dialer")) return "manual_entry";
+  return "form_submission";
 }
 
 function blocked(reason: InstantCallBlockReason, extra: { voice_call_id?: string; status?: string } = {}): InstantCallResult {
@@ -121,9 +144,21 @@ export async function placeInstantCall(
   const trainingConcept = input.concept?.trim() || null;
   const trainingWelcome = input.welcome_message?.trim() || null;
   const trainingAgentName = input.agent_name?.trim() || null;
+  const resolvedCallType = resolveCallType(input.call_type, input.source);
   if (input.company_name?.trim()) agent.company_name = input.company_name.trim();
   if (input.project_name?.trim()) agent.project_name = input.project_name.trim();
   if (trainingAgentName) agent.name = trainingAgentName;
+  if (input.company_name?.trim() || input.project_name?.trim() || trainingAgentName) {
+    await query(
+      `UPDATE agents
+       SET company_name = COALESCE($1, company_name),
+           project_name = COALESCE($2, project_name),
+           name = COALESCE($3, name),
+           updated_at = NOW()
+       WHERE id = $4`,
+      [input.company_name?.trim() || null, input.project_name?.trim() || null, trainingAgentName, agent.id]
+    );
+  }
 
   const consentText =
     `${input.consent.text || "Consent confirmed in the CRM instant call form."}` +
@@ -193,20 +228,20 @@ export async function placeInstantCall(
     );
     if (!gate.allowed && gate.action === "retry_10s") {
       const callRes = await client.query<{ id: string }>(
-        `INSERT INTO calls (tenant_id, lead_id, agent_id, status, source, crm_call_id, language_mode,
+        `INSERT INTO calls (tenant_id, lead_id, agent_id, status, source, call_type, crm_call_id, language_mode,
                             training_concept, training_welcome, training_agent_name)
-         VALUES ($1, $2, $3, 'scheduled', 'crm_instant', $4, $5, $6, $7, $8) RETURNING id`,
-        [tenantId, leadId, agent.id, input.crm_call_id, input.language_mode || null, trainingConcept, trainingWelcome, trainingAgentName]
+         VALUES ($1, $2, $3, 'scheduled', 'crm_instant', $4, $5, $6, $7, $8, $9) RETURNING id`,
+        [tenantId, leadId, agent.id, resolvedCallType, input.crm_call_id, input.language_mode || null, trainingConcept, trainingWelcome, trainingAgentName]
       );
       return { callId: callRes.rows[0].id, leadId, deferred: true };
     }
     if (!gate.allowed) {
       const reason = GATE_REASON_MAP[gate.reason] || "not_allowlisted";
       const callRes = await client.query<{ id: string }>(
-        `INSERT INTO calls (tenant_id, lead_id, agent_id, status, outcome, source, crm_call_id, language_mode, ended_at,
+        `INSERT INTO calls (tenant_id, lead_id, agent_id, status, outcome, source, call_type, crm_call_id, language_mode, ended_at,
                             training_concept, training_welcome, training_agent_name)
-         VALUES ($1, $2, $3, 'blocked', $4, 'crm_instant', $5, $6, NOW(), $7, $8, $9) RETURNING id`,
-        [tenantId, leadId, agent.id, `blocked_${reason}`, input.crm_call_id, input.language_mode || null, trainingConcept, trainingWelcome, trainingAgentName]
+         VALUES ($1, $2, $3, 'blocked', $4, 'crm_instant', $5, $6, $7, NOW(), $8, $9, $10) RETURNING id`,
+        [tenantId, leadId, agent.id, `blocked_${reason}`, resolvedCallType, input.crm_call_id, input.language_mode || null, trainingConcept, trainingWelcome, trainingAgentName]
       );
       await client.query(
         `INSERT INTO call_events (call_id, type, payload_json) VALUES ($1, 'dial_gate_blocked', $2)`,
@@ -217,10 +252,10 @@ export async function placeInstantCall(
 
     await client.query("UPDATE leads SET status = 'calling', attempts = attempts + 1 WHERE id = $1", [leadId]);
     const callRes = await client.query<{ id: string }>(
-      `INSERT INTO calls (tenant_id, lead_id, agent_id, status, started_at, source, crm_call_id, language_mode,
+      `INSERT INTO calls (tenant_id, lead_id, agent_id, status, started_at, source, call_type, crm_call_id, language_mode,
                           training_concept, training_welcome, training_agent_name)
-       VALUES ($1, $2, $3, 'queued', NOW(), 'crm_instant', $4, $5, $6, $7, $8) RETURNING id`,
-      [tenantId, leadId, agent.id, input.crm_call_id, input.language_mode || null, trainingConcept, trainingWelcome, trainingAgentName]
+       VALUES ($1, $2, $3, 'queued', NOW(), 'crm_instant', $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [tenantId, leadId, agent.id, resolvedCallType, input.crm_call_id, input.language_mode || null, trainingConcept, trainingWelcome, trainingAgentName]
     );
     const callId = callRes.rows[0].id;
     await client.query(

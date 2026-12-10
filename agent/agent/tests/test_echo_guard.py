@@ -1,8 +1,16 @@
 """Tests for EchoGuard, acoustic echo suppression, and barge-in signal validation."""
 
 import pytest
-from agent.echo_guard import EchoGuard, tokenize_words
+from agent.echo_guard import EchoGuard, keep_call_script, tokenize_words
 from agent.metrics_tracker import TurnMetricsTracker
+
+
+def test_telugu_call_drops_another_script():
+    heard = keep_call_script("நீங்க அது hello నమస్తే", "te-IN")
+    assert "ந" not in heard
+    assert "నమస్తే" in heard
+    assert "hello" in heard
+    assert keep_call_script("நீங்க அது அது நீங்க", "te-IN") == ""
 
 
 def test_tokenize_words_preserves_telugu_characters():

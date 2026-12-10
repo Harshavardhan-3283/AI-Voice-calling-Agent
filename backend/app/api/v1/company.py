@@ -745,10 +745,14 @@ async def save_training_concept(
 
     synced_to_voice = False
     if voice_service_client.is_enabled():
+        from app.services.training_context import resolve_call_training
+
+        spoken = resolve_call_training(db, org.id, None)
         sync_res = await voice_service_client.sync_training_concept(
             {
                 "org_id": org.id,
-                "company_name": org.name,
+                "company_name": spoken.get("company_name") or org.name,
+                "project_name": spoken.get("project_name") or "",
                 "business_type": org.industry or "General Business",
                 "agent_name": agent.name or "మాయ",
                 "concept": concept,

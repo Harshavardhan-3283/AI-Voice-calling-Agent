@@ -40,6 +40,7 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({ onSelectCa
     { id: 'Busy', label: 'Busy' },
     { id: 'Followup', label: 'Followup' },
     { id: 'Appointment', label: 'Appointment' },
+    { id: 'Not interested', label: 'Not interested' },
   ];
 
   const loadConversations = () => {
@@ -54,8 +55,8 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({ onSelectCa
             ? callList
             : callList.filter((c) => {
                 const st = normalizeCallStatus(c.status, c.outcome, c.duration_seconds);
-                const out = normalizeCallOutput(c.outcome, c.status);
-                if (filterType === 'Followup' || filterType === 'Appointment') {
+                const out = normalizeCallOutput(c.outcome, c.status, c.duration_seconds);
+                if (filterType === 'Followup' || filterType === 'Appointment' || filterType === 'Not interested') {
                   return out === filterType;
                 }
                 return st === filterType;
@@ -186,7 +187,12 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({ onSelectCa
                         duration_seconds={call.duration_seconds}
                         size="sm"
                       />
-                      <CallOutputBadge outcome={call.outcome} status={call.status} size="sm" />
+                      <CallOutputBadge
+                        outcome={call.outcome}
+                        status={call.status}
+                        duration_seconds={call.duration_seconds}
+                        size="sm"
+                      />
                     </div>
                   </div>
 

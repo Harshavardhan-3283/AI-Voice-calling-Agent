@@ -3,16 +3,89 @@
 The selected project's AgentConfig is the concept. An empty or stock default
 falls back to the organization-level config (project_id IS NULL), never to
 another project's training. The spoken opening is step 2's welcome message.
+
+The name the agent says is the Training Room company and project, not the
+CRM account name (often the product name DevDoes).
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+import re
+from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 STOCK_INSTRUCTIONS = "You are an empathetic, intelligent Telugu-speaking AI sales assistant."
 STOCK_GREETING = "నమస్కారం! నేను Agent నుండి"
 STOCK_AGENT_NAME = "Telugu Sales Agent"
+
+
+def is_platform_brand(name: Optional[str]) -> bool:
+    """CRM account labels that must not be spoken as the client's company or project."""
+    raw = (name or "").strip()
+    if not raw:
+        return True
+    folded = re.sub(r"[\s_\-—–]+", "", raw).lower()
+    if folded in {"devdoes", "enquiry", "default", "mainproject"}:
+        return True
+    if "devdoes" in folded or folded.endswith("mainproject") or folded.endswith("workspace"):
+        return True
+    return folded in {
+        "healthcare",
+        "healthcareclinics",
+        "healthcareandclinics",
+        "realestate",
+        "realestatebuilders",
+    }
+
+
+def _step1(project: Any) -> Dict[str, Any]:
+    if project is None:
+        return {}
+    profile = project.training_profile or {}
+    data = profile.get("training_data") if isinstance(profile, dict) else None
+    step1 = data.get("step1") if isinstance(data, dict) else None
+    return step1 if isinstance(step1, dict) else {}
+
+
+def _fact_line(concept: str, *labels: str) -> str:
+    for label in labels:
+        match = re.search(rf"^{re.escape(label)}:\s*(.+)$", concept or "", re.MULTILINE | re.IGNORECASE)
+        if match:
+            value = match.group(1).strip()
+            if value and not is_platform_brand(value):
+                return value
+    return ""
+
+
+def spoken_identity(project: Any, concept: str = "", org_name: Optional[str] = None) -> Tuple[str, str]:
+    """Company and project the agent should say, taken from the Training Room."""
+    step1 = _step1(project)
+    business = str(step1.get("business_name") or "").strip()
+    offerings = step1.get("offerings") if isinstance(step1.get("offerings"), list) else []
+    offering = ""
+    for item in offerings:
+        if isinstance(item, dict):
+            offering = str(item.get("name") or "").strip()
+            if offering and not is_platform_brand(offering):
+                break
+            offering = ""
+    project_label = ((project.name if project else "") or "").strip()
+
+    company = business if not is_platform_brand(business) else ""
+    if not company:
+        company = _fact_line(concept, "Company Name", "Business Name")
+    if not company and org_name and not is_platform_brand(org_name):
+        company = org_name.strip()
+
+    if project_label and not is_platform_brand(project_label) and project_label.lower() != company.lower():
+        spoken_project = project_label
+    elif offering and offering.lower() != company.lower():
+        spoken_project = offering
+    else:
+        spoken_project = _fact_line(concept, "Project Name") or offering
+    if is_platform_brand(spoken_project):
+        spoken_project = company
+    return company, spoken_project or company
 
 
 def _blank_or_stock(text: Optional[str], stock_prefix: str) -> bool:
@@ -77,9 +150,26 @@ def resolve_call_training(db: Session, org_id: str, project_id: Optional[str]) -
 
     welcome = _welcome_from_profile(project) or greeting
 
+    from app.models.models import Organization, Project as ProjectModel
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    name_project = project
+    if name_project is None:
+        name_project = (
+            db.query(ProjectModel)
+            .filter(ProjectModel.organization_id == org_id, ProjectModel.is_default.is_(True))
+            .first()
+        )
+    company_name, spoken_project = spoken_identity(
+        name_project,
+        concept,
+        org.name if org else None,
+    )
+
     return {
         "concept": concept,
         "welcome_message": welcome or None,
         "agent_name": agent_name or None,
-        "project_name": ((project.name if project else "") or "").strip(),
+        "project_name": spoken_project,
+        "company_name": company_name,
     }

@@ -67,7 +67,7 @@ else:
 
 try:
     from agent.api_client import ApiClient
-    from agent.echo_guard import EchoGuard, detect_non_telugu_indic_scripts
+    from agent.echo_guard import EchoGuard, detect_non_telugu_indic_scripts, keep_call_script
     from agent.known_facts import known_facts_note
     from agent.lead_scoring import build_sales_lead_summary, compute_lead_score
     from agent.metrics_tracker import TurnMetricsTracker, clean_plain_text
@@ -92,7 +92,13 @@ try:
     )
     from agent.safety import CallSafetyManager
     from agent.providers.cartesia import cartesia_speaks
-    from agent.spoken_lines import GOODBYE_INSTRUCTION, greeting_instruction, has_said_goodbye, opening_note
+    from agent.spoken_lines import (
+        GOODBYE_INSTRUCTION,
+        greeting_instruction,
+        has_said_goodbye,
+        language_name,
+        opening_note,
+    )
     from agent.training_grounding import (
         extract_facts,
         extract_prompt_facts,
@@ -104,7 +110,7 @@ try:
     from agent.tools import create_call_tools
 except ImportError:
     from api_client import ApiClient
-    from echo_guard import EchoGuard, detect_non_telugu_indic_scripts
+    from echo_guard import EchoGuard, detect_non_telugu_indic_scripts, keep_call_script
     from known_facts import known_facts_note
     from lead_scoring import build_sales_lead_summary, compute_lead_score
     from metrics_tracker import TurnMetricsTracker, clean_plain_text
@@ -129,7 +135,13 @@ except ImportError:
     )
     from safety import CallSafetyManager
     from providers.cartesia import cartesia_speaks
-    from spoken_lines import GOODBYE_INSTRUCTION, greeting_instruction, has_said_goodbye, opening_note
+    from spoken_lines import (
+        GOODBYE_INSTRUCTION,
+        greeting_instruction,
+        has_said_goodbye,
+        language_name,
+        opening_note,
+    )
     from training_grounding import (
         extract_facts,
         extract_prompt_facts,
@@ -226,6 +238,33 @@ KNOWN_NAME_TRANSLITERATIONS: dict[tuple[str, str], str] = {
 }
 
 
+_TE_LETTER = {
+    "A": "ఏ", "B": "బీ", "C": "సీ", "D": "డీ", "E": "ఈ", "F": "ఎఫ్",
+    "G": "జీ", "H": "హెచ్", "I": "ఐ", "J": "జే", "K": "కే", "L": "ఎల్",
+    "M": "ఎం", "N": "ఎన్", "O": "ఓ", "P": "పీ", "Q": "క్యూ", "R": "ఆర్",
+    "S": "ఎస్", "T": "టీ", "U": "యూ", "V": "వీ", "W": "డబ్ల్యూ", "X": "ఎక్స్",
+    "Y": "వై", "Z": "జెడ్",
+}
+_HI_LETTER = {
+    "A": "ए", "B": "बी", "C": "सी", "D": "डी", "E": "ई", "F": "एफ",
+    "G": "जी", "H": "एच", "I": "आई", "J": "जे", "K": "के", "L": "एल",
+    "M": "एम", "N": "एन", "O": "ओ", "P": "पी", "Q": "क्यू", "R": "आर",
+    "S": "एस", "T": "टी", "U": "यू", "V": "वी", "W": "डब्ल्यू", "X": "एक्स",
+    "Y": "वाई", "Z": "जेड",
+}
+
+
+def _spell_acronym(token: str, norm_lang: str) -> str:
+    """NTR spoken as one word becomes 'nati nati'. Say the letters."""
+    letters = {
+        "te-IN": _TE_LETTER,
+        "hi-IN": _HI_LETTER,
+    }.get(norm_lang)
+    if letters:
+        return " ".join(letters[ch] for ch in token)
+    return " ".join(token)
+
+
 def transliterate_name_to_language(name: str, target_lang: str = "te-IN", keep_on_failure: bool = False) -> str:
     """Transliterates English name to target language script using Sarvam API, fallback to first name
     (or the whole name unchanged with keep_on_failure: a company name must not shrink to its first word)."""
@@ -235,6 +274,16 @@ def transliterate_name_to_language(name: str, target_lang: str = "te-IN", keep_o
     norm_lang = SARVAM_LANG_MAP.get(prefix, "te-IN")
     if norm_lang == "en-IN":
         return name.strip()
+
+    acronyms = []
+    for token in name.strip().split():
+        if re.fullmatch(r"[A-Z]{2,6}", token) and not re.search(r"[AEIOU]", token):
+            acronyms.append(_spell_acronym(token, norm_lang))
+        else:
+            acronyms = []
+            break
+    if acronyms:
+        return " ".join(acronyms)
 
     # If no ASCII letters, already in native script
     if not any(c.isascii() and c.isalpha() for c in name):
@@ -977,6 +1026,12 @@ def split_greeting_text(greeting: str, context: dict) -> tuple[str, Optional[str
     if "inbound" in source or direction == "inbound" or "callback" in source or call_type == "callback":
         return greeting, None
 
+    # Manual-entry and bulk outbound calls introduce the company & services directly on pickup.
+    if call_type in ("manual_entry", "bulk_call") or (
+        not call_type and any(k in source for k in ("manual", "bulk", "excel", "csv"))
+    ):
+        return greeting, None
+
     raw_lead_name = (context.get("lead_name") or "").strip()
     generic_names = ("customer", "కస్టమర్", "ಗ್ರಾಹಕರು", "ग्राहक", "வாடிக்கையாளர்", "unknown", "lead", "none", "")
     if not raw_lead_name or raw_lead_name.lower() in generic_names:
@@ -991,7 +1046,7 @@ def split_greeting_text(greeting: str, context: dict) -> tuple[str, Optional[str
     remainder = greeting[q_idx + 1:].strip()
 
     # The remainder must contain the introduction / AI disclosure keywords
-    disclosure_markers = ("అసిస్టెంట్", "ಅಸಿಸ್ಟೆಂಟ್", "असिस्टेंट", "assistant", "உதவியாளர்", "నేను", "ನಾನು", "मैं", "I am", "நான்")
+    disclosure_markers = ("అసిస్టెంట్", "ಅಸಿಸ್ಟೆಂಟ್", "असिस्टेंट", "assistant", "உதவியாளர்", "నేను", "ನಾನು", "मैं", "I am", "This is", "I'm", "நான்")
     if not remainder or not any(marker in remainder for marker in disclosure_markers):
         return greeting, None
 
@@ -1116,13 +1171,23 @@ class TeluguVoiceAgent(Agent):
         return False
 
     def flush_stt(self) -> None:
-        """Flushes the active STT stream to force immediate transcription finalization upon speech end."""
-        if self._active_stt_stream:
-            try:
-                self._active_stt_stream.flush()
-                logger.debug("[STT] Flushed active STT stream on VAD end of speech")
-            except Exception as e:
-                logger.debug("[STT] STT flush error (non-fatal): %s", e)
+        """Ask Sarvam for the words said so far. stream.flush() ends the socket, and the transcript is then lost."""
+        stream = self._active_stt_stream
+        if not stream:
+            return
+        try:
+            ws = getattr(stream, "_ws", None)
+            if ws is not None and not getattr(ws, "closed", True):
+                payload = json.dumps({"type": "flush"})
+                asyncio.get_running_loop().create_task(ws.send_str(payload))
+                logger.debug("[STT] Asked for the transcript without closing the stream")
+                return
+            if hasattr(stream, "_should_flush"):
+                stream._should_flush = True
+                return
+            stream.flush()
+        except Exception as e:
+            logger.debug("[STT] STT flush error (non-fatal): %s", e)
 
     async def stt_node(
         self, audio: AsyncIterable[rtc.AudioFrame], model_settings: Any
@@ -1467,19 +1532,45 @@ class TeluguVoiceAgent(Agent):
                 target_chat_ctx = target_chat_ctx.copy()
                 target_chat_ctx.add_message(role="system", content=note)
 
+            active_lang = self.current_language()
             facts = extract_facts(getattr(self, "instructions", "") or "")
             question = getattr(last_user, "text_content", "") if last_user else ""
             if facts and question and not system_turn:
-                retrieved = retrieve(facts, question)
+                retrieved = retrieve(facts, question, language=active_lang)
+                localized_unknown = unknown_line(facts, language=active_lang)
                 target_chat_ctx = target_chat_ctx.copy()
                 target_chat_ctx.add_message(
                     role="system",
                     content=(
-                        "RETRIEVED TRAINING ROOM for this turn. "
-                        "State a price, discount, hour, address, or policy only when this text contains it. "
-                        f"If it does not, say: {unknown_line(facts)}\n{retrieved}"
+                        "RETRIEVED TRAINING ROOM for this turn.\n"
+                        "- Answer business facts (prices, discounts, hours, address, services, policies) ONLY when this text contains them.\n"
+                        f"- Only if the caller asks a specific business detail/price/policy NOT in this text, reply naturally: {localized_unknown}\n"
+                        "- If the caller asks an UNRELATED/OFF-TOPIC question (e.g. weather, personal chat, jokes) or says they didn't enquire / asks why you called, DO NOT use the unknown-detail line — answer warmly like a human in 1 short sentence and gently pivot back (or apologize & clarify).\n"
+                        f"{retrieved}"
                     ),
                 )
+
+            if not system_turn:
+                effective_lang = self._caller_language or self.language_mode or active_lang
+                if effective_lang and effective_lang.lower().startswith("en"):
+                    target_chat_ctx = target_chat_ctx.copy()
+                    target_chat_ctx.add_message(
+                        role="system",
+                        content=(
+                            "LANGUAGE OVERRIDE FOR THIS TURN: The caller is speaking English (en-IN). "
+                            "You MUST reply ONLY in natural, warm conversational Indian English (no Telugu or Indic script). "
+                            "Keep it short (1-2 sentences) and human."
+                        ),
+                    )
+                elif getattr(self, "_caller_language", None):
+                    target_chat_ctx = target_chat_ctx.copy()
+                    target_chat_ctx.add_message(
+                        role="system",
+                        content=(
+                            f"LANGUAGE OVERRIDE FOR THIS TURN: The caller switched to {language_name(effective_lang)} ({effective_lang}). "
+                            f"You MUST reply ONLY in natural spoken {language_name(effective_lang)} in its native script."
+                        ),
+                    )
 
             previous_reply = next(
                 (
@@ -1508,7 +1599,9 @@ class TeluguVoiceAgent(Agent):
 
     async def on_user_turn_completed(self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage) -> None:
         raw_text = new_message.text_content or ""
-        clean_text = raw_text.strip()
+        clean_text = keep_call_script(raw_text, self.language_mode or "te-IN").strip()
+        if clean_text != raw_text.strip():
+            new_message.content = [clean_text]
         clean_text = await handle_transcript_script_check(clean_text, self.call_id, self.api_client)
         word_count = len(clean_text.split())
         speech_duration = self.tracker.get_current_user_speech_duration()
@@ -1567,8 +1660,13 @@ class TeluguVoiceAgent(Agent):
             )
             raise StopResponse()
 
+        # A network hold message is not the caller. Ignore it and keep the call open.
+        from agent.safety import is_carrier_hold, is_voicemail_or_machine
+        if is_carrier_hold(clean_text):
+            logger.info("[STT] Ignoring a network hold line: '%s'", clean_text[:80])
+            raise StopResponse()
+
         # Check Voicemail / Answering machine on first caller turn
-        from agent.safety import is_voicemail_or_machine
         if self.tracker.turn_count == 0 and is_voicemail_or_machine(clean_text):
             logger.warning("[Voicemail] Answering machine or voicemail detected in first caller turn: '%s'", clean_text)
             await self.api_client.log_call_event(
@@ -1663,22 +1761,371 @@ def strip_ai_label(text: str) -> str:
     return text
 
 
+_STOCK_WELCOME_RE = re.compile(
+    r"calling\s+regarding\s+your\s+recent\s+inquiry|how\s+can\s+i\s+help\s+you\s+today",
+    re.IGNORECASE,
+)
+
+
+def _infer_call_type(context: dict) -> str:
+    explicit = (context.get("call_type") or "").strip().lower()
+    if explicit in ("form_submission", "manual_entry", "bulk_call", "callback", "inbound"):
+        return explicit
+    source = (context.get("lead_source") or "").lower()
+    direction = (context.get("direction") or "").lower()
+    if "inbound" in source or direction == "inbound":
+        return "inbound"
+    if "callback" in source:
+        return "callback"
+    if any(k in source for k in ("bulk", "excel", "csv")):
+        return "bulk_call"
+    if any(k in source for k in ("manual", "dialer")):
+        return "manual_entry"
+    return "form_submission"
+
+
+_PLATFORM_BRAND_RE = re.compile(
+    r"(?:డెవ్\s*డస్|डेव\s*डस|ಡೆವ್\s*ಡಸ್|டெவ்\s*டஸ்|dev[\s_\-]*does)"
+    r"(?:\s*[—–-]\s*main\s+project)?",
+    re.IGNORECASE,
+)
+
+
+def _is_platform_brand(name: Optional[str]) -> bool:
+    """True for the product account name and other labels that must not be spoken as the client."""
+    raw = (name or "").strip()
+    if not raw:
+        return True
+    folded = re.sub(r"[\s_\-—–]+", "", raw).lower()
+    if folded in {"devdoes", "enquiry", "enquir", "default", "mainproject"}:
+        return True
+    if "devdoes" in folded or folded.endswith("mainproject") or folded.endswith("workspace"):
+        return True
+    if folded in {
+        "healthcare",
+        "healthcareclinics",
+        "healthcareandclinics",
+        "realestate",
+        "realestatebuilders",
+    }:
+        return True
+    if re.fullmatch(r"డెవ్\s*డస్|डेव\s*डस|ಡೆವ್\s*ಡಸ್|டெவ்\s*டஸ்", raw, re.IGNORECASE):
+        return True
+    return False
+
+
+def _tidy_spoken_name(name: str) -> str:
+    """Drop a trailing 's that makes 'Manipal hospital's' sound like a label, not a hospital."""
+    return re.sub(r"['’]s$", "", (name or "").strip()).strip()
+
+
+def _label_from_facts(facts: str, *labels: str) -> str:
+    for label in labels:
+        match = re.search(rf"^{re.escape(label)}:\s*(.+)$", facts or "", re.MULTILINE | re.IGNORECASE)
+        if match:
+            value = match.group(1).strip()
+            if value and not _is_platform_brand(value):
+                return value
+    return ""
+
+
+def _spoken_price(raw: str) -> str:
+    """A price the opening may say. A training note such as 'do not quote a rate' is not a price."""
+    text = re.sub(r"\s+", " ", (raw or "").strip())
+    if not text or len(text) > 48:
+        return ""
+    if re.search(r"\b(do not|don't|never|must not|avoid)\b", text, re.IGNORECASE):
+        return ""
+    if not re.search(r"\d|₹|\brs\b|lakh|crore|లక్ష|కోటి", text, re.IGNORECASE):
+        return ""
+    return text
+
+
+def _first_offer(facts: str) -> str:
+    """First Training Room offering, with a short price when one is written."""
+    lines = (facts or "").splitlines()
+    for index, line in enumerate(lines):
+        match = re.match(r"Offering\s+\d+:\s*(.+)", line.strip(), re.IGNORECASE)
+        if not match:
+            continue
+        name = match.group(1).strip()
+        if not name or _is_platform_brand(name):
+            continue
+        price = ""
+        for extra in lines[index + 1 : index + 6]:
+            price_match = re.match(r"-\s*Price:\s*(.+)", extra.strip(), re.IGNORECASE)
+            if not price_match:
+                continue
+            price = _spoken_price(price_match.group(1))
+            break
+        return f"{name}, {price}" if price else name
+    return ""
+
+
+def _pickup_intro(lang: str, lead: str, agent: str, company: str, project: str, offer: str) -> str:
+    """Short line spoken the moment a manual or bulk call is answered. No model round-trip."""
+    topic = (project or "").strip()
+    detail = (offer or "").strip()
+    if not topic or topic.lower() == (company or "").strip().lower() or _is_platform_brand(topic):
+        topic = ""
+    if detail.lower() == topic.lower() or _is_platform_brand(detail):
+        detail = ""
+    code = (lang or "te").lower()
+    if code.startswith("kn"):
+        if topic:
+            middle = f"ನಮ್ಮ {topic}." + (f" {detail}." if detail else "")
+            ask = "ಇದರ ವಿವರ ಬೇಕೇ?"
+        elif detail:
+            middle = f"ನಮ್ಮ {detail}."
+            ask = "ಇದರ ವಿವರ ಬೇಕೇ?"
+        else:
+            middle = ""
+            ask = "ನಮ್ಮ ಸೇವೆಗಳ ವಿವರ ಬೇಕೇ?"
+        return f"ನಮಸ್ಕಾರ {lead} ಅವರೇ, ನಾನು {agent}, {company} ಇಂದ ಕರೆ ಮಾಡುತ್ತಿದ್ದೇನೆ. {middle} {ask}".strip()
+    if code.startswith("hi"):
+        if topic:
+            middle = f"हमारा {topic}." + (f" {detail}." if detail else "")
+            ask = "क्या आपको ये विवरण चाहिए?"
+        elif detail:
+            middle = f"हमारी {detail}."
+            ask = "क्या आपको ये विवरण चाहिए?"
+        else:
+            middle = ""
+            ask = "क्या आपको हमारी सेवाओं का विवरण चाहिए?"
+        return f"नमस्ते {lead} जी, मैं {agent}, {company} से कॉल कर रही हूँ। {middle} {ask}".strip()
+    if code.startswith("ta"):
+        if topic:
+            middle = f"எங்கள் {topic}." + (f" {detail}." if detail else "")
+            ask = "இந்த விவரங்கள் வேண்டுமா?"
+        elif detail:
+            middle = f"எங்கள் {detail}."
+            ask = "இந்த விவரங்கள் வேண்டுமா?"
+        else:
+            middle = ""
+            ask = "எங்கள் சேவைகளின் விவரங்கள் வேண்டுமா?"
+        return f"வணக்கம் {lead}, நான் {agent}, {company}-லிருந்து பேசுகிறேன். {middle} {ask}".strip()
+    if code.startswith("en") or not code.startswith("te"):
+        if topic:
+            middle = f"This call is about {topic}." + (f" {detail}." if detail else "")
+            ask = "Would you like these details?"
+        elif detail:
+            middle = f"This call is about {detail}."
+            ask = "Would you like these details?"
+        else:
+            middle = ""
+            ask = "Would you like the details of our services?"
+        return f"Hello {lead}, I am {agent} from {company}. {middle} {ask}".strip()
+    if topic:
+        middle = f"మా {topic}." + (f" {detail}." if detail else "")
+        ask = "మీకు ఈ వివరాలు కావాలా?"
+    elif detail:
+        middle = f"మా {detail}."
+        ask = "మీకు ఈ వివరాలు కావాలా?"
+    else:
+        middle = ""
+        ask = "మీకు మా సేవల వివరాలు కావాలా?"
+    return (
+        f"నమస్తే {lead} గారు, నేను {agent}, {company} నుంచి కాల్ చేస్తున్నాను. {middle} {ask}"
+    ).strip()
+
+
+def caller_intent(text: str) -> str:
+    """What the caller asked for, from their own words. Empty when the call did not decide a next step."""
+    raw = (text or "").lower()
+    if not raw.strip():
+        return ""
+    later = any(
+        phrase in raw
+        for phrase in (
+            "ఇప్పుడు వద్దు",
+            "ఇప్పుడు కాదు",
+            "తర్వాత కాల్",
+            "మళ్ళీ కాల్",
+            "మళ్లీ కాల్",
+            "కాల్ బ్యాక్",
+            "call back",
+            "callback",
+            "call me later",
+            "బిజీ",
+            "i am busy",
+            "i'm busy",
+            "not now",
+        )
+    )
+    rejected = any(
+        phrase in raw
+        for phrase in (
+            "not interested",
+            "don't call",
+            "do not call",
+            "stop calling",
+            "never call",
+            "remove my number",
+            "అవసరం లేదు",
+            "ఇష్టం లేదు",
+            "కాల్ చేయకండి",
+            "ఫోన్ చేయకండి",
+            "వద్దండి",
+            "మాట్లాడకండి",
+        )
+    )
+    if rejected and not later:
+        return "not_interested"
+    agreed = any(
+        phrase in raw
+        for phrase in (
+            "వస్తాను",
+            "వస్తాం",
+            "book చేయండి",
+            "బుక్ చేయండి",
+            "appointment",
+            "అపాయింట్",
+            "రేపు వస్త",
+            "checkup book",
+            "confirm చేయండి",
+            "కన్ఫర్మ్ చేయండి",
+            "book the appointment",
+            "book an appointment",
+            "site visit",
+            "సైట్ విజిట్",
+            "నేను వస్తా",
+        )
+    )
+    booked_slot = bool(
+        re.search(r"(రేపు|ఎల్లుండి|tomorrow|day after tomorrow)", raw)
+        and re.search(
+            r"(\d{1,2}\s*[:.]\s*\d{2}|\d{1,2}\s*(గంట|am|pm)|ఉదయం|సాయంత్రం|మధ్యాహ్నం|morning|evening|afternoon)",
+            raw,
+        )
+    )
+    if (agreed or booked_slot) and not rejected:
+        return "appointment_booked"
+    if later or any(
+        phrase in raw
+        for phrase in (
+            "interested",
+            "ఆసక్తి ఉంది",
+            "వివరాలు పంప",
+            "send the details",
+            "send details",
+            "whatsapp",
+            "ఆలోచిస్త",
+            "too costly",
+            "too expensive",
+            "price is high",
+            "ధర ఎక్కువ",
+            "బడ్జెట్",
+            "రావడం కుదరదు",
+            "రాలేను",
+            "can't come",
+            "cannot come",
+            "not coming",
+        )
+    ):
+        return "callback_requested"
+    return ""
+
+
+_CALLER_REACTIONS = """
+
+CALLER REACTIONS (live on every call — calm voice, one or two warm sentences, never sharp, never angry, never a one-word cutoff):
+
+1. NOT INTERESTED — they say not interested, don't call again, stop calling, or they sound upset.
+   Speak softly and stop. Telugu: "సరే గారు, మీ సమయానికి ధన్యవాదాలు. మిమ్మల్ని మళ్ళీ disturb చేయను."
+   English: "Of course. Thank you for your time. I won't call again."
+   Then call mark_not_interested. If they said do not call again, also call add_to_dnc.
+   Do not argue, do not offer a visit, and do not sound cold.
+
+2. FOLLOW UP — busy, not now, call me later, the price feels high, or they cannot visit, and they never name a day and a time.
+   Agree gently. Telugu: "పర్లేదు గారు. మీకు వీలైనప్పుడు మా టీమ్ కాల్ చేస్తుంది. ఉదయం కాల్ చేయమంటారా, సాయంత్రమా?"
+   Then call request_callback. Do not repeat the same offer.
+
+3. APPOINTMENT — they agree to come, or they lock a day and a time. Tomorrow at 10, tomorrow morning, the day after, a site visit, a clinic visit, or a checkup are all appointments.
+   Repeat that day and time once, call book_site_visit, and say it is confirmed.
+   A time booked for tomorrow is an appointment. Do not call request_callback after they name the day and the time.
+   Healthcare says "appointment". A property project may say "site visit".
+
+4. SOMETHING ELSE — they talk about another topic, or the words are unclear.
+   One calm sentence, then bring them back to the company. Telugu: "సరే గారు, అర్థమైంది. మనం మా సేవ గురించి కొనసాగిద్దాం."
+   Do not mark them not interested unless they refused. Do not book a time they did not ask for.
+
+5. TELL ME THE SERVICES — they answer the opening with చెప్పండి, tell me, yes, or go ahead.
+   Say the services. Two short sentences from the written facts. No question in that turn.
+   Only use a department or a product if it is written in the facts.
+
+6. STOP — they say cut the call, hang up, కాల్ కట్, don't send WhatsApp, or why are you calling.
+   If they ask why you called, one sentence: you called to tell them about the company's services.
+   If they say do not send WhatsApp, agree and do not offer it again.
+   If they say cut the call, one goodbye and call end_call. Do not ask morning or evening. Do not ask if the voice is clear.
+"""
+
+
+def is_clinical_business(facts: str) -> bool:
+    """Healthcare, clinics and diagnostics. These calls book an appointment, not a site visit."""
+    industry = ""
+    match = re.search(r"^Industry:\s*(.+)$", facts or "", re.MULTILINE | re.IGNORECASE)
+    if match:
+        industry = match.group(1).strip().lower()
+    head = industry or "\n".join((facts or "").splitlines()[:30]).lower()
+    markers = (
+        "health", "clinic", "hospital", "medical", "diagnostic", "pharma", "doctor",
+        "వైద్య", "హాస్పిటల్", "క్లినిక్", "హెల్త్", "డాక్టర్",
+    )
+    return any(marker in head for marker in markers)
+
+
+def prefer_training_names(company: str, project: str, facts: str) -> tuple[str, str]:
+    """Training Room company and project win over the CRM account name (DevDoes)."""
+    fact_company = _label_from_facts(facts, "Company Name", "Business Name")
+    fact_project = _label_from_facts(facts, "Project Name")
+    if not fact_project:
+        offering = re.search(r"^Offering\s+\d+:\s*(.+)$", facts or "", re.MULTILINE | re.IGNORECASE)
+        if offering and not _is_platform_brand(offering.group(1)):
+            fact_project = offering.group(1).strip()
+    spoken_company = fact_company or company
+    if fact_project:
+        spoken_project = fact_project
+    elif _is_platform_brand(project) and fact_company:
+        spoken_project = fact_company
+    else:
+        spoken_project = project
+    return spoken_company, spoken_project or spoken_company
+
+
+def _swap_platform_brand(text: str, company: str, project: str) -> str:
+    """Replaces a baked-in DevDoes with the Training Room names."""
+    if not text or not company or _is_platform_brand(company):
+        return text
+    project_name = project if project and not _is_platform_brand(project) else company
+
+    def _pick(match: re.Match) -> str:
+        token = match.group(0)
+        if re.search(r"main\s+project", token, re.IGNORECASE):
+            return project_name
+        return company
+
+    return _PLATFORM_BRAND_RE.sub(_pick, text)
+
+
 def get_greeting_text(context: dict) -> str:
-    """Picks greeting template from call context based on lead source, language and interpolates variables.
+    """Picks greeting template from call context based on call_type, lead source, language and interpolates variables.
 
     Templates are stored in the agents table in the database so they can be cached.
     """
     templates = context.get("greeting_templates") or {}
     source = (context.get("lead_source") or "").lower()
     direction = (context.get("direction") or "").lower()
+    call_type = _infer_call_type(context)
     lang = (context.get("language_mode") or context.get("language") or "te-IN").lower()
 
-    # Determine template key from lead source (inbound, website form, social ad, property portal, callback, or neutral default)
+    # Determine template key from call_type + lead source
     template_key = "default"
-    if "inbound" in source or direction == "inbound":
+    if call_type == "inbound" or "inbound" in source or direction == "inbound":
         template_key = "inbound"
-    elif "callback" in source or context.get("call_type") == "callback":
+    elif call_type == "callback" or "callback" in source:
         template_key = "callback"
+    elif call_type in ("manual_entry", "bulk_call"):
+        template_key = call_type
     elif any(k in source for k in ("web", "site", "form")):
         template_key = "website"
     elif any(k in source for k in ("fb", "face", "insta", "meta", "social", "ad")):
@@ -1686,11 +2133,22 @@ def get_greeting_text(context: dict) -> str:
     elif any(k in source for k in ("portal", "99acres", "magic", "housing")):
         template_key = "property_portal"
 
-    template = templates.get(template_key) or templates.get("default")
+    template = templates.get(template_key) or (
+        templates.get("manual_entry") if template_key == "bulk_call" else None
+    ) or templates.get("default")
     training_welcome = (templates.get("training_welcome") or "").strip()
-    if training_welcome:
-        # Step 2 welcome is the opening, in whatever script it was saved. The caller language
-        # is already in the instruction that asks the model to say this line.
+    is_stock_form_welcome = bool(training_welcome and _STOCK_WELCOME_RE.search(training_welcome))
+    # Only use training_welcome verbatim when:
+    # 1. It's NOT a direct manual/bulk call using a form-enquiry welcome, AND
+    # 2. For the stock English template, the call itself is actually in English.
+    welcome_mentions_enquiry = bool(
+        training_welcome and re.search(r"enquir|inquir|submitted|form|ఎంక్వయిరీ|ఎంక్వైరీ", training_welcome, re.IGNORECASE)
+    )
+    allow_training_welcome = bool(training_welcome) and not (
+        call_type in ("manual_entry", "bulk_call") and (is_stock_form_welcome or welcome_mentions_enquiry)
+    ) and not (is_stock_form_welcome and not lang.startswith("en"))
+    if allow_training_welcome:
+        # Step 2 welcome is the opening, in whatever script it was saved.
         template = training_welcome
     else:
         # If template is missing or mismatched with selected language (e.g. legacy Telugu template for Kannada/Hindi/English call):
@@ -1703,6 +2161,8 @@ def get_greeting_text(context: dict) -> str:
                     template = "ನಮಸ್ಕಾರ, ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು {project_name} ಬಗ್ಗೆ ಮಾಹಿತಿ ತಿಳಿಯಲು ಕರೆ ಮಾಡಿದ್ದೀರಾ?"
                 elif template_key == "callback":
                     template = "ನಮಸ್ಕಾರ, ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು ಕರೆ ಮಾಡಲು ತಿಳಿಸಿದ್ದೀರಿ, ಈಗ ಮಾತನಾಡಬಹುದೇ?"
+                elif template_key in ("manual_entry", "bulk_call"):
+                    template = "ನಮಸ್ಕಾರ {lead_name} ಅವರೇ, ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನಾವು {project_name} ಸೇವೆಗಳನ್ನು ನೀಡುತ್ತಿದ್ದೇವೆ, ನಿಮಗೆ ಇದರ ಬಗ್ಗೆ ಮಾಹಿತಿ ಬೇಕಾ ಅಥವಾ ಏನಾದರೂ ಸಂದೇಹಗಳಿವೆಯಾ?"
                 elif template_key == "social_ad":
                     template = "ನಮಸ್ಕಾರ, {lead_name} ಅವರೇ? ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು {project_name} ಜಾಹೀರಾತು ನೋಡಿ ಆಸಕ್ತಿ ತೋರಿಸಿದ್ದೀರಲ್ಲ, ಎರಡು ನಿಮಿಷ ಮಾತನಾಡಬಹುದೇ?"
                 else:
@@ -1712,6 +2172,8 @@ def get_greeting_text(context: dict) -> str:
                     template = "नमस्ते, मैं {company_name} से {agent_name} बोल रही हूँ। क्या आपने {project_name} की जानकारी के लिए कॉल किया है?"
                 elif template_key == "callback":
                     template = "नमस्ते, मैं {company_name} से {agent_name} बोल रही हूँ। आपने कॉल करने का अनुरोध किया था, क्या अभी बात हो सकती है?"
+                elif template_key in ("manual_entry", "bulk_call"):
+                    template = "नमस्ते {lead_name} जी, मैं {company_name} से {agent_name} बोल रही हूँ। हम {project_name} की सेवाएं देते हैं — क्या आपको इस बारे में कोई जानकारी चाहिए या कोई सवाल है?"
                 elif template_key == "social_ad":
                     template = "नमस्ते, क्या मैं {lead_name} जी से बात कर रही हूँ? मैं {company_name} से {agent_name} बोल रही हूँ। आपने {project_name} का विज्ञापन देखा था, क्या दो मिनट बात हो सकती है?"
                 else:
@@ -1721,6 +2183,8 @@ def get_greeting_text(context: dict) -> str:
                     template = "வணக்கம், நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் {project_name} பற்றி தெரிந்துகொள்ள அழைத்தீர்களா?"
                 elif template_key == "callback":
                     template = "வணக்கம், நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் திரும்ப அழைக்கக் கோரியிருந்தீர்கள், இப்போது பேசலாமா?"
+                elif template_key in ("manual_entry", "bulk_call"):
+                    template = "வணக்கம் {lead_name}, நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நாங்கள் {project_name} சேவைகளை வழங்குகிறோம் — உங்களுக்கு இதுபற்றி விவரங்கள் வேண்டுமா அல்லது ஏதேனும் சந்தேகங்கள் உள்ளதா?"
                 elif template_key == "social_ad":
                     template = "வணக்கம், {lead_name} அவர்களா? நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன். நீங்கள் {project_name} விளம்பரத்தைப் பார்த்திருந்தீர்கள், இரண்டு நிமிடம் பேசலாமா?"
                 else:
@@ -1731,6 +2195,8 @@ def get_greeting_text(context: dict) -> str:
                     template = "Hello, I am {agent_name} from {company_name}. Are you calling to know more about {project_name}?"
                 elif template_key == "callback":
                     template = "Hello, I am {agent_name} from {company_name}. You requested a callback, can we talk now?"
+                elif template_key in ("manual_entry", "bulk_call"):
+                    template = "Hello {lead_name}, I am {agent_name} calling from {company_name}. We provide {project_name} services — are you looking for any details, or do you have any questions for me?"
                 elif template_key == "social_ad":
                     template = "Hello, is this {lead_name}? I am {agent_name} from {company_name}. You showed interest in our {project_name} ad, could we speak for two minutes?"
                 else:
@@ -1746,6 +2212,11 @@ def get_greeting_text(context: dict) -> str:
                         "నమస్కారం అండి, నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
                         "మీరు ఈ సమయానికి కాల్ చేయమని అడిగారు, ఇప్పుడు మాట్లాడొచ్చా అండి?"
                     )
+                elif template_key in ("manual_entry", "bulk_call"):
+                    template = (
+                        "నమస్తే {lead_name} గారు, నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
+                        "మేము {project_name} సేవలు అందిస్తున్నాము, మీకు దీని గురించి ఏమైనా వివరాలు కావాలా లేక ఏమైనా doubts ఉన్నాయా?"
+                    )
                 else:
                     template = (
                         "నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. "
@@ -1755,11 +2226,19 @@ def get_greeting_text(context: dict) -> str:
     default_lead_name = "Customer" if lang.startswith("en") else "కస్టమర్" if lang.startswith("te") else "ಗ್ರಾಹಕರು" if lang.startswith("kn") else "ग्राहक"
     raw_lead_name = context.get("lead_name") or default_lead_name
     lead_name = transliterate_name_to_language(raw_lead_name, lang)
-    company_name = context.get("company_name") or ("Arunya Developers" if lang.startswith("en") else "ಆರುಣ್ಯ ಡೆವಲಪರ್ಸ್" if lang.startswith("kn") else "ఆరుణ్య డెవలపర్స్")
+    fallback_company = context.get("company_name") or ("Arunya Developers" if lang.startswith("en") else "ಆರುಣ್ಯ ಡೆವಲಪರ್ಸ್" if lang.startswith("kn") else "ఆరుణ్య డెవలపర్స్")
+    fallback_project = context.get("project") or ("Vennela Heights" if lang.startswith("en") else "ವೆನ್ನೆಲ ಹೈಟ್ಸ್" if lang.startswith("kn") else "వెన్నెల హైట్స్")
+    company_name, project_name = prefer_training_names(
+        fallback_company,
+        fallback_project,
+        context.get("project_facts") or "",
+    )
+    company_name = _tidy_spoken_name(company_name)
+    project_name = _tidy_spoken_name(project_name)
+    spoken_project = "" if _is_platform_brand(project_name) or project_name.lower() == company_name.lower() else project_name
     agent_name = context.get("agent_name") or ("Maya" if lang.startswith("en") else "ಮಾಯಾ" if lang.startswith("kn") else "మాయ")
     if "(" in agent_name:
         agent_name = agent_name.split("(")[0].strip()
-    project_name = context.get("project") or ("Vennela Heights" if lang.startswith("en") else "ವೆನ್ನೆಲ ಹೈಟ್ಸ್" if lang.startswith("kn") else "వెన్నెల హైట్స్")
 
     template = strip_ai_label(template)
     # Training Room UI uses square-bracket placeholders alongside Python {var} placeholders.
@@ -1774,12 +2253,22 @@ def get_greeting_text(context: dict) -> str:
     for pattern, value in bracket_replacements:
         template = re.sub(pattern, lambda _m, v=value: v, template, flags=re.IGNORECASE)
     try:
-        return template.format(
+        spoken = template.format(
             lead_name=lead_name,
             company_name=company_name,
             agent_name=agent_name,
             project_name=project_name,
         )
+        if call_type in ("manual_entry", "bulk_call"):
+            spoken = _pickup_intro(
+                lang,
+                lead_name,
+                agent_name,
+                company_name,
+                spoken_project,
+                _first_offer(context.get("project_facts") or ""),
+            )
+        return _swap_platform_brand(spoken, company_name, project_name)
     except Exception as err:
         logger.warning("[Greeting] Error formatting template: %s. Using default fallback.", err)
         if lang.startswith("kn"):
@@ -1834,17 +2323,32 @@ def format_system_prompt(context: dict, now: Optional[datetime] = None) -> str:
     # In the call's script: an English or Hindi call must not address "రాజేష్ గారు"
     lead_name = transliterate_name_to_language(raw_lead_name, context.get("language_mode") or "te-IN")
     lead_source = context.get("lead_source", "website")
-    project_name = context.get("project", "వెన్నెల హైట్స్")
-    company_name = context.get("company_name", "ఆరుణ్య డెవలపర్స్")
+    company_name, project_name = prefer_training_names(
+        context.get("company_name") or "ఆరుణ్య డెవలపర్స్",
+        context.get("project") or "వెన్నెల హైట్స్",
+        context.get("project_facts") or "",
+    )
+    raw_company = company_name
+    company_name = _tidy_spoken_name(company_name)
+    project_name = _tidy_spoken_name(project_name)
+    if _is_platform_brand(project_name) or project_name.lower() == company_name.lower():
+        project_name = company_name
     agent_name = context.get("agent_name", "మాయ")
     if "(" in agent_name:
-        agent_name = "మాయ"
+        agent_name = agent_name.split("(")[0].strip()
 
     system_prompt_template = context.get("system_prompt")
     if not system_prompt_template:
         logger.error("[Worker] Call has no system_prompt in context!")
         raise ValueError("system_prompt not found in database context")
-    project_facts = context.get("project_facts", "")
+    project_facts = context.get("project_facts", "") or ""
+    if raw_company and raw_company != company_name:
+        project_facts = project_facts.replace(raw_company, company_name)
+    project_facts = re.sub(
+        r"(?im)^(Project Name:\s*)(.+)$",
+        lambda match: match.group(1) + (company_name if _is_platform_brand(match.group(2)) else match.group(2).strip()),
+        project_facts,
+    )
 
     # Real dates: current date, weekday and current time in Asia/Kolkata
     tz = ZoneInfo("Asia/Kolkata")
@@ -1879,17 +2383,21 @@ def format_system_prompt(context: dict, now: Optional[datetime] = None) -> str:
     # Dynamic values are placed at the END so the static rules & project facts
     # prefix remains byte-identical across calls for LLM prompt caching.
     try:
-        formatted_prompt = system_prompt_template.format(
-            lead_name=lead_name,
-            lead_source=lead_source,
-            project_name=project_name,
-            company_name=company_name,
-            agent_name=agent_name,
-            project_facts=project_facts,
-            current_datetime_header=current_datetime_header,
-            current_date=today_str,
-            current_weekday=f"{weekday_en} ({weekday_te})",
-            current_time=current_time_str,
+        formatted_prompt = _swap_platform_brand(
+            system_prompt_template.format(
+                lead_name=lead_name,
+                lead_source=lead_source,
+                project_name=project_name,
+                company_name=company_name,
+                agent_name=agent_name,
+                project_facts=project_facts,
+                current_datetime_header=current_datetime_header,
+                current_date=today_str,
+                current_weekday=f"{weekday_en} ({weekday_te})",
+                current_time=current_time_str,
+            ),
+            company_name,
+            project_name,
         )
     except Exception as e:
         logger.warning("[Worker] Prompt template format error: %s. Using raw template.", e)
@@ -1902,6 +2410,37 @@ def format_system_prompt(context: dict, now: Optional[datetime] = None) -> str:
         formatted_prompt = f"{formatted_prompt}\n- Lead Name: {lead_name}"
     if "Lead Source:" not in formatted_prompt and lead_source:
         formatted_prompt = f"{formatted_prompt}\n- Lead Source: {lead_source}"
+    call_type = _infer_call_type(context)
+    if "Call Type:" not in formatted_prompt:
+        formatted_prompt = f"{formatted_prompt}\n- Call Type: {call_type}"
+    if call_type in ("manual_entry", "bulk_call") and "CALL MODE:" not in formatted_prompt:
+        formatted_prompt = (
+            f"{formatted_prompt}\n\n"
+            "CALL MODE: DIRECT OUTBOUND INTRODUCTION — CUSTOMER DID NOT SUBMIT A FORM.\n"
+            "- The opening line already said your name and the company, and it offered to explain the services. Do not repeat that introduction.\n"
+            "- If they say tell me, చెప్పండి, yes, అవును, or go ahead, explain those services in two short sentences taken only from the written facts. Do not ask what they want in that turn.\n"
+            "- Do not invent departments, treatments, or products that are not written.\n"
+            "- Use their exact words. If they say life insurance, say life insurance. Do not change it to a different product.\n"
+            "- After the services have been said, one short answer, then one question. Do not ask for a budget they did not mention, and do not offer WhatsApp until they ask for something to be sent.\n"
+            "- If they say do not send WhatsApp, or cut the call, stop. One goodbye. Do not ask another question.\n"
+            "- NEVER say 'you enquired' or 'regarding your recent inquiry'."
+        )
+    if is_clinical_business(project_facts) and "VISIT WORDING" not in formatted_prompt:
+        formatted_prompt = (
+            f"{formatted_prompt}\n\n"
+            "VISIT WORDING (this business is healthcare, not real estate):\n"
+            "- NEVER say site visit, సైట్ విజిట్, experience center, flat, BHK, or plot.\n"
+            "- Invite the caller to book an appointment, a checkup, or a clinic visit.\n"
+            "- When a time is confirmed, say the appointment is confirmed."
+        )
+    if "SPOKEN NAME" not in formatted_prompt:
+        formatted_prompt += (
+            "\n\nSPOKEN NAME: Say the company name. Never say Main Project, Workspace, or the industry "
+            "(Healthcare, Healthcare & Clinics) as the thing you are calling about. "
+            "If no service name is written, talk about the company's services."
+        )
+    if "CALLER REACTIONS" not in formatted_prompt:
+        formatted_prompt += _CALLER_REACTIONS
 
     preferred_language = context.get("language_mode", "te-IN")
     multilingual_instruction = (

@@ -1,9 +1,10 @@
+import re
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
-from sqlalchemy import func
+from sqlalchemy import exists, func, or_
 from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_client_org_id
@@ -19,9 +20,232 @@ router = APIRouter()
 _FINAL_VOICE_STATUSES = {"completed", "failed", "busy", "no-answer", "no_answer", "blocked", "cancelled"}
 
 
+def _snapshot_needs_transcript(call: CallSession) -> bool:
+    """A completion event used to save every line again at 0s, 3s, 6s.
+
+    Those copies have no voice turn id. Keep reading the voice service until
+    the call's lines are the timed ones.
+    """
+    if not call.voice_call_id or int(call.duration_seconds or 0) <= 0:
+        return False
+    prefix = f"voice_{call.id}_"
+    messages = list(call.messages or [])
+    if not messages:
+        return True
+    return any(not str(message.id).startswith(prefix) for message in messages)
+
+
+def _snapshot_needs_recording(call: CallSession) -> bool:
+    """The completion webhook stores recording_url, not recording.available.
+
+    Keep reading the voice service until that flag is present, so a file that
+    was saved a moment later still shows up on the call.
+    """
+    if not call.voice_call_id or int(call.duration_seconds or 0) <= 0:
+        return False
+    snap = call.voice_snapshot if isinstance(call.voice_snapshot, dict) else {}
+    recording = snap.get("recording")
+    return not (isinstance(recording, dict) and "available" in recording)
+
+
 def _voice_turns(payload: dict) -> list[dict]:
     transcript = payload.get("transcript") or {}
     return transcript.get("turns") if isinstance(transcript, dict) and isinstance(transcript.get("turns"), list) else []
+
+
+def _outcome_from_payload(payload: dict, fallback: Optional[str]) -> str:
+    """Appointment and callback are stored beside the raw hangup reason. The table reads those."""
+    booking = payload.get("booking")
+    callback = payload.get("callback")
+    if isinstance(booking, dict) and booking:
+        return "APPOINTMENT_BOOKED"
+    if isinstance(callback, dict) and callback:
+        if _caller_intent(_customer_words(payload)) == "appointment_booked":
+            return "APPOINTMENT_BOOKED"
+        return "CALLBACK_REQUESTED"
+    if payload.get("dnc_requested"):
+        return "DNC"
+    raw = str(payload.get("outcome") or fallback or "PENDING")
+    low = raw.lower().replace(" ", "_")
+    if "not_interested" in low:
+        return "NOT_INTERESTED"
+    return raw.upper()
+
+
+def _customer_words(snap: dict) -> str:
+    transcript = snap.get("transcript") or {}
+    turns = transcript.get("turns") if isinstance(transcript, dict) else []
+    if not isinstance(turns, list):
+        return ""
+    parts: list[str] = []
+    for turn in turns:
+        if not isinstance(turn, dict):
+            continue
+        speaker = str(turn.get("speaker") or turn.get("role") or "").lower()
+        if speaker in {"agent", "assistant", "ai"}:
+            continue
+        parts.append(str(turn.get("text") or ""))
+    return " ".join(parts)
+
+
+def _caller_intent(text: str) -> str:
+    raw = (text or "").lower()
+    if not raw.strip():
+        return ""
+    later = any(
+        phrase in raw
+        for phrase in (
+            "ఇప్పుడు వద్దు", "ఇప్పుడు కాదు", "తర్వాత కాల్", "మళ్ళీ కాల్", "మళ్లీ కాల్",
+            "కాల్ బ్యాక్", "call back", "callback", "call me later", "బిజీ",
+            "i am busy", "i'm busy", "not now",
+        )
+    )
+    rejected = any(
+        phrase in raw
+        for phrase in (
+            "not interested", "don't call", "do not call", "stop calling", "never call",
+            "remove my number", "అవసరం లేదు", "ఇష్టం లేదు", "కాల్ చేయకండి",
+            "ఫోన్ చేయకండి", "వద్దండి", "మాట్లాడకండి",
+        )
+    )
+    if rejected and not later:
+        return "not_interested"
+    agreed = any(
+        phrase in raw
+        for phrase in (
+            "వస్తాను", "వస్తాం", "book చేయండి", "బుక్ చేయండి", "appointment",
+            "అపాయింట్", "రేపు వస్త", "checkup book", "confirm చేయండి",
+            "కన్ఫర్మ్ చేయండి", "book the appointment", "book an appointment",
+            "site visit", "సైట్ విజిట్", "నేను వస్తా",
+        )
+    )
+    booked_slot = bool(
+        re.search(r"(రేపు|ఎల్లుండి|tomorrow|day after tomorrow)", raw)
+        and re.search(
+            r"(\d{1,2}\s*[:.]\s*\d{2}|\d{1,2}\s*(గంట|am|pm)|ఉదయం|సాయంత్రం|మధ్యాహ్నం|morning|evening|afternoon)",
+            raw,
+        )
+    )
+    if (agreed or booked_slot) and not rejected:
+        return "appointment_booked"
+    if later or any(
+        phrase in raw
+        for phrase in (
+            "interested", "ఆసక్తి ఉంది", "వివరాలు పంప", "send the details",
+            "send details", "whatsapp", "ఆలోచిస్త", "too costly", "too expensive",
+            "price is high", "ధర ఎక్కువ", "బడ్జెట్", "రావడం కుదరదు", "రాలేను",
+            "can't come", "cannot come", "not coming",
+        )
+    ):
+        return "callback_requested"
+    return ""
+
+
+def _displayed_outcome(call: CallSession) -> Optional[str]:
+    snap = call.voice_snapshot if isinstance(call.voice_snapshot, dict) else {}
+    if isinstance(snap, dict):
+        booking = snap.get("booking")
+        callback = snap.get("callback")
+        if isinstance(booking, dict) and booking:
+            return "APPOINTMENT_BOOKED"
+        heard = _caller_intent(_customer_words(snap))
+        if isinstance(callback, dict) and callback:
+            if heard == "not_interested":
+                return "NOT_INTERESTED"
+            if heard == "appointment_booked":
+                return "APPOINTMENT_BOOKED"
+            return "CALLBACK_REQUESTED"
+        if heard == "appointment_booked":
+            return "APPOINTMENT_BOOKED"
+        if heard == "callback_requested":
+            return "CALLBACK_REQUESTED"
+        if heard == "not_interested":
+            return "NOT_INTERESTED"
+    stored = (call.outcome or "").upper()
+    if stored in {"NOT_INTERESTED", "DNC", "DNC_REQUESTED"}:
+        return "NOT_INTERESTED"
+    if stored in {"APPOINTMENT_BOOKED", "SITE_VISIT_BOOKED"}:
+        return "APPOINTMENT_BOOKED"
+    if stored in {"CALLBACK_REQUESTED", "FOLLOWUP", "FOLLOW_UP"}:
+        return "CALLBACK_REQUESTED"
+    status = (call.status or "").upper()
+    missed = status in {"FAILED", "BLOCKED", "NO_ANSWER", "NO-ANSWER", "BUSY", "CANCELLED"}
+    if stored in {"OTHER", "OFF_TOPIC", "UNRELATED"}:
+        return "CALLBACK_REQUESTED"
+    if not missed and ((call.duration_seconds or 0) > 0 or status in {"COMPLETED", "ANSWERED", "AI_HANDLED"}):
+        return "CALLBACK_REQUESTED"
+    return call.outcome
+
+
+def _names_for_calls(db: Session, calls: list[CallSession]) -> dict[str, str]:
+    """Name typed for that call. The lead row is one person per phone, so its name is the latest dial only."""
+    if not calls:
+        return {}
+    ids = [c.id for c in calls]
+    form_ids = [c.form_submission_id for c in calls if c.form_submission_id]
+    names: dict[str, str] = {}
+    rows = (
+        db.query(Application.call_session_id, Application.customer_name)
+        .filter(Application.call_session_id.in_(ids))
+        .order_by(Application.created_at.asc())
+        .all()
+    )
+    for call_id, name in rows:
+        cleaned = (name or "").strip()
+        if call_id and cleaned and call_id not in names:
+            names[call_id] = cleaned
+    if form_ids:
+        forms = (
+            db.query(Application.id, Application.customer_name)
+            .filter(Application.id.in_(form_ids))
+            .all()
+        )
+        by_form = {app_id: (name or "").strip() for app_id, name in forms if (name or "").strip()}
+        for call in calls:
+            if call.id not in names and call.form_submission_id and by_form.get(call.form_submission_id):
+                names[call.id] = by_form[call.form_submission_id]
+    return names
+
+
+def prefer_talk_seconds(current: int, incoming: int) -> int:
+    """The seconds the line was open. A later bill often rounds that up to the next minute."""
+    cur = max(0, int(current or 0))
+    inc = max(0, int(incoming or 0))
+    if inc <= 0:
+        return cur
+    if cur <= 0:
+        return inc
+    def ceil60(n: int) -> int:
+        return ((n + 59) // 60) * 60
+    if inc % 60 == 0 and inc == ceil60(cur) and inc > cur:
+        return cur
+    if cur % 60 == 0 and cur == ceil60(inc) and cur > inc:
+        return inc
+    return min(cur, inc)
+
+
+def _talk_seconds(call: CallSession) -> int:
+    snap = call.voice_snapshot if isinstance(call.voice_snapshot, dict) else {}
+    raw = snap.get("duration_seconds") if isinstance(snap, dict) else None
+    snap_seconds = int(raw) if isinstance(raw, (int, float)) and raw > 0 else 0
+    return prefer_talk_seconds(int(call.duration_seconds or 0), snap_seconds)
+
+
+def _apply_call_labels(item, call: CallSession, names: Optional[dict[str, str]] = None) -> None:
+    snapshot_name = (names or {}).get(call.id)
+    if call.lead:
+        item.lead_name = snapshot_name or call.lead.name
+        item.lead_phone = call.lead.phone
+        item.lead_company = call.lead.company
+        item.lead_requirement = call.lead.requirement
+    elif snapshot_name:
+        item.lead_name = snapshot_name
+    shown = _displayed_outcome(call)
+    if shown:
+        item.outcome = shown
+    item.duration_seconds = _talk_seconds(call)
+    if getattr(call, "project", None):
+        item.project_name = call.project.name
 
 
 def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
@@ -29,22 +253,24 @@ def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
     first_final = not call.voice_snapshot
     status = str(payload.get("status") or call.status).upper()
     call.status = status
-    call.outcome = str(payload.get("outcome") or call.outcome or "PENDING").upper()
+    call.outcome = _outcome_from_payload(payload, call.outcome)
     duration = payload.get("duration_seconds", payload.get("duration"))
     if isinstance(duration, (int, float)):
-        call.duration_seconds = max(0, int(duration))
+        call.duration_seconds = prefer_talk_seconds(int(call.duration_seconds or 0), int(duration))
     if payload.get("final") or str(payload.get("status", "")).lower() in _FINAL_VOICE_STATUSES:
         call.voice_snapshot = payload
         call.voice_snapshot_at = datetime.now(timezone.utc)
         call.ended_at = call.ended_at or datetime.now(timezone.utc)
         if call.retry_status == "CALLING":
             call.retry_status = "COMPLETED" if status == "COMPLETED" else "FAILED"
+        synced_ids: set[str] = set()
         for turn in _voice_turns(payload):
             try:
                 seq = int(turn.get("seq"))
             except (TypeError, ValueError):
                 continue
             message_id = f"voice_{call.id}_{seq}"
+            synced_ids.add(message_id)
             message = db.query(ConversationMessage).filter(ConversationMessage.id == message_id).first()
             if not message:
                 message = ConversationMessage(id=message_id, call_session_id=call.id)
@@ -55,6 +281,12 @@ def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
             message.start_time = float(turn.get("started_ms") or 0) / 1000
             message.end_time = float(turn.get("ended_ms") or turn.get("started_ms") or 0) / 1000
             message.language = "te-IN"
+        if synced_ids:
+            db.query(ConversationMessage).filter(
+                ConversationMessage.call_session_id == call.id,
+                ~ConversationMessage.id.in_(synced_ids),
+            ).delete(synchronize_session=False)
+            db.expire(call, ["messages"])
         summary = payload.get("summary")
         if summary:
             intelligence = call.intelligence or CallOutcomeIntelligence(
@@ -133,15 +365,9 @@ def _owned_call(db: Session, call_id: str, org_id: str, current_user: Optional[U
     return call
 
 
-def _serialize_call(c: CallSession) -> CallSessionOut:
+def _serialize_call(c: CallSession, names: Optional[dict[str, str]] = None) -> CallSessionOut:
     item = CallSessionOut.model_validate(c)
-    if c.lead:
-        item.lead_name = c.lead.name
-        item.lead_phone = c.lead.phone
-        item.lead_company = c.lead.company
-        item.lead_requirement = c.lead.requirement
-    if getattr(c, "project", None):
-        item.project_name = c.project.name
+    _apply_call_labels(item, c, names)
     return item
 
 
@@ -163,7 +389,11 @@ def list_calls(
     current_user: User = Depends(get_current_user),
 ):
     call_time = func.coalesce(CallSession.started_at, CallSession.created_at)
-    query = db.query(CallSession).options(joinedload(CallSession.lead), joinedload(CallSession.project)).order_by(call_time.desc())
+    query = (
+        db.query(CallSession)
+        .options(joinedload(CallSession.lead), joinedload(CallSession.project))
+        .order_by(call_time.desc(), CallSession.created_at.desc(), CallSession.id.desc())
+    )
     query = query.filter(CallSession.organization_id == org_id)
 
     from app.services.project_service import validate_project_id
@@ -217,16 +447,29 @@ def list_calls(
 
     if search:
         search_pattern = f"%{search}%"
+        name_on_call = exists().where(
+            (Application.call_session_id == CallSession.id)
+            & Application.customer_name.ilike(search_pattern)
+        )
+        name_on_form = exists().where(
+            (Application.id == CallSession.form_submission_id)
+            & Application.customer_name.ilike(search_pattern)
+        )
         query = query.outerjoin(CallSession.lead).filter(
-            (CallSession.call_code.ilike(search_pattern)) |
-            (Lead.name.ilike(search_pattern)) |
-            (Lead.phone.ilike(search_pattern)) |
-            (CallSession.called_number.ilike(search_pattern)) |
-            (CallSession.platform_source.ilike(search_pattern))
+            or_(
+                CallSession.call_code.ilike(search_pattern),
+                Lead.name.ilike(search_pattern),
+                Lead.phone.ilike(search_pattern),
+                CallSession.called_number.ilike(search_pattern),
+                CallSession.platform_source.ilike(search_pattern),
+                name_on_call,
+                name_on_form,
+            )
         )
 
     calls = query.offset(offset).limit(limit).all()
-    return [_serialize_call(c) for c in calls]
+    names = _names_for_calls(db, calls)
+    return [_serialize_call(c, names) for c in calls]
 
 
 @router.get("/{call_id}", response_model=CallSessionDetailOut)
@@ -238,11 +481,17 @@ def get_call_details(
 ):
     call = _owned_call(db, call_id, org_id, current_user)
 
-    # The voice platform is authoritative while a feature-flagged call runs.
-    # Once final, a CRM snapshot is the source of later reads and remains
-    # available when the platform is temporarily offline.
+    # The voice platform is authoritative while a call runs. A finished call
+    # keeps its snapshot, except when that snapshot never recorded whether
+    # the audio file exists. The completion event arrives before the file is
+    # registered, and it only carries recording_url.
     live_turns = None
-    final_snapshot = bool(call.voice_snapshot) and str(call.status or "").lower() in _FINAL_VOICE_STATUSES
+    final_snapshot = (
+        bool(call.voice_snapshot)
+        and str(call.status or "").lower() in _FINAL_VOICE_STATUSES
+        and not _snapshot_needs_recording(call)
+        and not _snapshot_needs_transcript(call)
+    )
     if call.voice_call_id and not final_snapshot:
         from app.services import voice_service_client as voice_service
 
@@ -263,11 +512,7 @@ def get_call_details(
     detail = CallSessionDetailOut.model_validate(call)
     if live_turns is not None:
         detail.messages = [_voice_message_out(call, turn, index) for index, turn in enumerate(live_turns)]
-    if call.lead:
-        detail.lead_name = call.lead.name
-        detail.lead_phone = call.lead.phone
-        detail.lead_company = call.lead.company
-        detail.lead_requirement = call.lead.requirement
+    _apply_call_labels(detail, call, _names_for_calls(db, [call]))
 
     # Instant Auto / Manual → attach submitted form details (replaces AI Summary in UI)
     if (call.call_source or "").upper() in ("INSTANT_AUTO", "INSTANT_MANUAL"):
@@ -522,6 +767,15 @@ async def retry_call(
         target_goal=target_goal,
         organization_id=org_id,
         call_source=call.call_source or "INSTANT_MANUAL",
+        call_type=(
+            "bulk_call"
+            if any(k in (call.platform_source or "").lower() for k in ("bulk", "excel", "csv"))
+            else (
+                "manual_entry"
+                if "manual" in (call.platform_source or "").lower() or call.call_source == "INSTANT_MANUAL"
+                else "form_submission"
+            )
+        ),
         platform_source="Manual Call",
         preferred_language=call.language or "te-IN",
         consent_given=True,
@@ -602,6 +856,15 @@ async def batch_retry_calls(
             target_goal=target_goal,
             organization_id=org_id,
             call_source=call.call_source or "INSTANT_MANUAL",
+            call_type=(
+                "bulk_call"
+                if any(k in (call.platform_source or "").lower() for k in ("bulk", "excel", "csv"))
+                else (
+                    "manual_entry"
+                    if "manual" in (call.platform_source or "").lower() or call.call_source == "INSTANT_MANUAL"
+                    else "form_submission"
+                )
+            ),
             platform_source="Manual Call (Batch)",
             preferred_language=call.language or "te-IN",
             consent_given=True,

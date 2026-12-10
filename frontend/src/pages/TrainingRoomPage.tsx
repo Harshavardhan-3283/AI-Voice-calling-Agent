@@ -131,6 +131,16 @@ const PRIMARY_OBJECTIVES = [
   'General customer inquiry screening & routing',
 ];
 
+function isPlatformBrand(name: string): boolean {
+  const folded = name.toLowerCase().replace(/[\s_\-—–]+/g, '');
+  if (!folded) return true;
+  if (folded.endsWith('mainproject') || folded.endsWith('workspace')) return true;
+  if (['healthcare', 'healthcareclinics', 'healthcareandclinics', 'realestate', 'realestatebuilders'].includes(folded)) {
+    return true;
+  }
+  return folded === 'devdoes' || folded === 'enquiry' || folded === 'default' || folded.includes('devdoes');
+}
+
 const TEST_SCENARIOS = [
   {
     id: 'first_time_buyer',
@@ -226,9 +236,9 @@ export const TrainingRoomPage: React.FC = () => {
       'Do you have a specific budget range in mind?',
     ],
     collected_fields: ['Full Name', 'Phone Number', 'Budget Range', 'Timeline to Purchase'],
-    rules: 'Always be polite, confident, concise, and helpful.\nNever speak over the customer.\nIf the customer sounds busy, offer to call back at a convenient time.',
-    never_say_or_do: 'Never fabricate unconfirmed prices or discounts.\nNever make false legal promises or guarantees.\nNever argue or be pushy with the caller.',
-    unknown_response: 'I will make a quick note of this specific detail and ensure our senior specialist shares the exact verified information during our follow-up.',
+    rules: 'Always sound like a friendly human, speak concisely in 1-2 short sentences, and never talk over the caller.\nIf the customer sounds busy, offer to call back at a convenient time.',
+    never_say_or_do: 'Never make up unconfirmed prices, discounts, or false promises.\nNever argue or be pushy with the caller.',
+    unknown_response: 'I do not have that exact detail right now, so I can have our team share it with you shortly.',
     objection_handling: 'Acknowledge the customer concerns politely. Reiterate key benefits and value proposition, then smoothly propose a zero-obligation consultation or site visit.',
   });
 
@@ -363,7 +373,17 @@ export const TrainingRoomPage: React.FC = () => {
       .map((s, i) => `Stage ${i + 1} (${s.name}): ${s.instruction}`)
       .join('\n');
 
+    const selectedProject = projects.find((item) => item.id === selectedProjectId);
+    const selectedName = (selectedProject?.name || '').trim();
+    const offeringName = step1.offerings.find((item) => item.name.trim())?.name.trim() || '';
+    const projectLabel =
+      selectedName && !isPlatformBrand(selectedName) && selectedName !== step1.business_name.trim()
+        ? selectedName
+        : offeringName || (selectedName && !isPlatformBrand(selectedName) ? selectedName : step1.business_name);
+
     return `### BUSINESS KNOWLEDGE & IDENTITY
+Company Name: ${step1.business_name}
+Project Name: ${projectLabel}
 Business Name: ${step1.business_name}
 Industry: ${step1.industry}
 About: ${step1.description}
@@ -423,7 +443,7 @@ ${stagesSummary}
 Closing Protocol:
 ${step3.closing_instructions}
 `;
-  }, [step1, step2, step3]);
+  }, [projects, selectedProjectId, step1, step2, step3]);
 
   // Handle Save Configuration
   const handleSave = async () => {
@@ -441,7 +461,6 @@ ${step3.closing_instructions}
 
       await api.saveMyTrainingConcept(concept, {
         agent_name: step2.agent_name,
-        project_name: step1.business_name,
         project_description: step1.description,
         project_location: step1.address_locations,
         project_website_url: step1.links.website,
@@ -473,7 +492,6 @@ ${step3.closing_instructions}
 
       await api.saveMyTrainingConcept(concept, {
         agent_name: step2.agent_name,
-        project_name: step1.business_name,
         project_description: step1.description,
         project_location: step1.address_locations,
         project_website_url: step1.links.website,

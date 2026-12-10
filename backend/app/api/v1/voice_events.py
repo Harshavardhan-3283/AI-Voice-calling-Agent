@@ -17,7 +17,6 @@ from app.models.models import (
     CallOutcomeIntelligence,
     CallRecording,
     CallSession,
-    ConversationMessage,
     DncAuditLog,
     Lead,
     Organization,
@@ -189,7 +188,9 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> Optional[str
     elif call_session:
         call_session.status = call_status
         call_session.ended_at = now
-        call_session.duration_seconds = duration
+        from app.api.v1.calls import prefer_talk_seconds
+
+        call_session.duration_seconds = prefer_talk_seconds(int(call_session.duration_seconds or 0), duration)
 
     # 3. Store Recording & Transcript if provided
     if call_session:
@@ -202,19 +203,10 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> Optional[str
                 duration_seconds=duration,
             ))
 
-        transcript = payload.get("transcript")
-        if transcript and isinstance(transcript, list):
-            for i, turn in enumerate(transcript):
-                role = "AI" if turn.get("role") in ("agent", "assistant") else "LEAD"
-                text = turn.get("text") or turn.get("content") or ""
-                if text:
-                    db.add(ConversationMessage(
-                        call_session_id=call_session.id,
-                        speaker=role,
-                        text=text,
-                        start_time=float(i * 3.0),
-                        end_time=float((i + 1) * 3.0),
-                    ))
+        # Timed transcript lines come from the voice call turns. This event's
+        # transcript has no audio times; saving it as a 3-second grid puts a
+        # second copy of every line on the recording and the player highlights
+        # the copy.
 
         # Store intelligence
         score_val = float(score.get("overall_score", 0.0)) if isinstance(score, dict) else float(score or 0.0)

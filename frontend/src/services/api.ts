@@ -565,6 +565,7 @@ export const api = {
     language_mode?: string;
     organization_id?: string;
     call_source?: 'INSTANT_MANUAL' | 'INSTANT_AUTO';
+    call_type?: 'form_submission' | 'manual_entry' | 'bulk_call';
     platform_source?: string;
     event_id?: string;
     consent_given?: boolean;

@@ -324,6 +324,10 @@ export const DEFAULT_GREETING_TEMPLATES: Record<string, string> = {
     "నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. మీరు {project_name} ప్రకటన చూసి ఆసక్తి చూపించారు కదా, రెండు నిమిషాలు మాట్లాడొచ్చా అండి?",
   property_portal:
     "నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. మీరు ప్రాపర్టీ పోర్టల్లో {project_name} గురించి ఎంక్వైరీ చేశారు కదా, రెండు నిమిషాలు మాట్లాడొచ్చా అండి?",
+  manual_entry:
+    "నమస్తే {lead_name} గారు, నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. మేము {project_name} సేవలు అందిస్తున్నాము, మీకు మా services గురించి ఏమైనా వివరాలు కావాలా లేక ఏమైనా doubts ఉన్నాయా?",
+  bulk_call:
+    "నమస్తే {lead_name} గారు, నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. మేము {project_name} సేవలు అందిస్తున్నాము, మీకు మా services గురించి ఏమైనా వివరాలు కావాలా లేక ఏమైనా doubts ఉన్నాయా?",
   default:
     "నమస్తే అండి, {lead_name} గారేనా? నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను. మీరు {project_name} ప్రాజెక్ట్ వివరాల కోసం ఎంక్వైరీ చేశారు కదా, రెండు నిమిషాలు మాట్లాడొచ్చా అండి?",
   callback:

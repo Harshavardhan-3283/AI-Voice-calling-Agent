@@ -232,6 +232,7 @@ class InstantCallPayload(BaseModel):
     dialect: Optional[str] = "Telugu (Standard)"
     organization_id: Optional[str] = None
     call_source: Optional[str] = "INSTANT_MANUAL"  # INSTANT_MANUAL | INSTANT_AUTO
+    call_type: Optional[str] = None  # form_submission | manual_entry | bulk_call
     platform_source: Optional[str] = "Manual Dialer"
     event_id: Optional[str] = None  # Client-side idempotency for double-submit
     preferred_language: Optional[str] = None
@@ -257,6 +258,20 @@ def assert_org_can_call(db: Session, org_id: str) -> None:
             detail="Subscription access pending administrator approval. Operational calling is locked until approved.",
         )
     assert_org_can_place_calls(db, org)
+
+
+def _resolve_call_type(payload: InstantCallPayload, call_source: str) -> str:
+    explicit = (payload.call_type or "").strip().lower()
+    if explicit in ("form_submission", "manual_entry", "bulk_call"):
+        return explicit
+    src = (payload.platform_source or "").strip().lower()
+    if any(k in src for k in ("bulk", "excel", "csv")):
+        return "bulk_call"
+    if any(k in src for k in ("manual", "dialer", "retry")):
+        return "manual_entry"
+    if any(k in src for k in ("website", "form", "api", "meta", "facebook", "google", "zoho", "hubspot")):
+        return "form_submission"
+    return "bulk_call" if call_source == "INSTANT_MANUAL" else "form_submission"
 
 
 def _normalise_indian_mobile(phone: str) -> Optional[str]:
@@ -442,7 +457,11 @@ async def _trigger_voice_service_call(
 
     org = db.query(Organization).filter(Organization.id == org_id).first()
     training = resolve_call_training(db, org_id, project_id)
-    company_name = org.name if org else None
+    from app.services.training_context import is_platform_brand
+
+    company_name = (training.get("company_name") or "").strip() or None
+    if not company_name and org and not is_platform_brand(org.name):
+        company_name = org.name
     resolved_lang = chosen_lang or "te-IN"
     short_project = (
         (training.get("project_name") or "").strip()
@@ -451,13 +470,22 @@ async def _trigger_voice_service_call(
         or "Enquiry"
     )[:255]
     concept = (training.get("concept") or "").strip()
+    call_type = _resolve_call_type(payload, call_source)
     enquiry = (payload.lead_context or "").strip()
     if enquiry:
+        note_label = "Submitted form enquiry" if call_type == "form_submission" else "Operator call notes"
         concept = (
-            f"{concept}\n\nLead enquiry context:\n{enquiry}".strip()
+            f"{concept}\n\n{note_label}:\n{enquiry}".strip()
             if concept
-            else f"Lead enquiry context:\n{enquiry}"
+            else f"{note_label}:\n{enquiry}"
         )
+    identity_header = ""
+    if company_name and "Company Name:" not in concept:
+        identity_header += f"Company Name: {company_name}\n"
+    if short_project and not is_platform_brand(short_project) and "Project Name:" not in concept:
+        identity_header += f"Project Name: {short_project}\n"
+    if identity_header:
+        concept = f"{identity_header}{concept}".strip()
     concept = concept[:32000]
     welcome = (training.get("welcome_message") or "")[:2000] or None
     agent_name = (training.get("agent_name") or "")[:255] or None
@@ -476,6 +504,7 @@ async def _trigger_voice_service_call(
         "agent_name": agent_name,
         "language_mode": resolved_lang,
         "source": payload.platform_source or "Manual Dialer",
+        "call_type": call_type,
         "consent": {
             "given": True,
             "text": (payload.consent_text or "I confirm this person agreed to receive a call, including from an AI voice agent, and post-call WhatsApp messages if requested.")[:2000],

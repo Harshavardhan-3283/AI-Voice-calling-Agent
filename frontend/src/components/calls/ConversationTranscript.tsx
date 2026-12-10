@@ -44,12 +44,17 @@ export const ConversationTranscript: React.FC<ConversationTranscriptProps> = ({
 
       {/* Messages List */}
       <div className="space-y-3.5 max-h-[420px] overflow-y-auto pr-1">
-        {messages.map((msg, index) => {
+        {(() => {
+          const activeIndex = messages.reduce((best, candidate, candidateIndex) => {
+            const start = candidate.start_time || 0;
+            const end = candidate.end_time && candidate.end_time > start ? candidate.end_time : start + 4;
+            if (currentAudioTime < start || currentAudioTime > end) return best;
+            if (best < 0 || start >= (messages[best].start_time || 0)) return candidateIndex;
+            return best;
+          }, -1);
+          return messages.map((msg, index) => {
           const isAI = msg.speaker === 'AI';
-
-          const isActive =
-            currentAudioTime >= msg.start_time &&
-            currentAudioTime <= (msg.end_time || msg.start_time + 4);
+          const isActive = index === activeIndex;
 
           return (
             <div
@@ -106,7 +111,8 @@ export const ConversationTranscript: React.FC<ConversationTranscriptProps> = ({
               </div>
             </div>
           );
-        })}
+        });
+        })()}
       </div>
     </div>
   );

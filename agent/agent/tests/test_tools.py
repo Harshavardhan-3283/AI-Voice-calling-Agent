@@ -231,7 +231,7 @@ async def test_tool_mark_not_interested_allows_end_call():
     not_interested_tool = next(t for t in tools if t.info.name == "mark_not_interested")
 
     res = await not_interested_tool()
-    assert "Noted that customer is not interested" in res
+    assert "not interested" in res.lower()
 
     mock_api.record_call_action.assert_called_once_with(
         "call_abc123",
@@ -257,7 +257,7 @@ async def test_tool_add_to_dnc_allows_end_call():
     dnc_tool = next(t for t in tools if t.info.name == "add_to_dnc")
 
     res = await dnc_tool()
-    assert "Do Not Call list" in res
+    assert "will not be called again" in res
 
     mock_api.record_call_action.assert_called_once_with(
         "call_abc123",
@@ -287,6 +287,8 @@ async def test_tool_add_to_dnc_allows_end_call():
         "thank you",
         "thanks",
         "bye",
+        "కాల్ కట్ చేస్తారా",
+        "please cut the call",
         "ఓకే, థాంక్యూ!",
         "సరే అండి... ఇంకేం లేదు.",
     ],

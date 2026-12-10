@@ -1,7 +1,8 @@
-import { spokenTrainingFacts } from "./spokenTraining.mjs";
+import { identityFromTraining, isPlatformBrand, spokenTrainingFacts } from "./spokenTraining.mjs";
 import { query, withTransaction } from "../db/index";
 import { AppError } from "../middleware/errorHandler";
 import { addDncNumber } from "./dncService";
+import { talkSeconds } from "./telephonyStatusService";
 import { transliterateToTelugu } from "./transliterationService";
 import { config } from "../config";
 import { enqueueCallback, removeCallbackJob } from "../dialer/queue";
@@ -208,8 +209,8 @@ export async function updateCallOutcome(
     cost_telephony?: number | null;
   }
 ): Promise<CallDetail> {
-  const callRes = await query<{ id: string; tenant_id: string; lead_id: string }>(
-    "SELECT id, tenant_id, lead_id FROM calls WHERE id = $1",
+  const callRes = await query<{ id: string; tenant_id: string; lead_id: string; duration_seconds: number | null }>(
+    "SELECT id, tenant_id, lead_id, duration_seconds FROM calls WHERE id = $1",
     [callId]
   );
 
@@ -245,7 +246,7 @@ export async function updateCallOutcome(
       [
         data.status || "completed",
         data.outcome,
-        data.duration_seconds || 0,
+        talkSeconds(Number(currentCall.duration_seconds) || 0, data.duration_seconds || 0),
         data.transcript ? JSON.stringify(data.transcript) : null,
         data.recording_url || null,
         data.cost_stt || 0,
@@ -467,6 +468,7 @@ export interface CallContext {
   lead_name: string;
   phone: string;
   lead_source: string;
+  call_type?: string;
   direction?: string;
   project: string;
   company_name: string;
@@ -508,6 +510,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       c.tenant_id,
       c.status,
       c.direction,
+      c.call_type,
       c.provider_call_id,
       c.profile_version_id,
       c.profile_project_id,
@@ -575,10 +578,30 @@ export async function getCallContext(callId: string): Promise<CallContext | null
   );
   const hasCustomTrainingConcept = Boolean(spoken);
 
+  // Determine effective call_type (form_submission vs manual_entry vs bulk_call vs callback vs inbound)
+  const rawSource = String(row.lead_source || "").toLowerCase();
+  const rawDirection = String(row.direction || "outbound").toLowerCase();
+  const callType: string =
+    (row.call_type || "").trim().toLowerCase() ||
+    (rawDirection === "inbound" || rawSource === "inbound"
+      ? "inbound"
+      : rawSource.includes("callback")
+        ? "callback"
+        : rawSource.includes("bulk") || rawSource.includes("excel") || rawSource.includes("csv")
+          ? "bulk_call"
+          : rawSource.includes("manual") || rawSource.includes("dialer")
+            ? "manual_entry"
+            : "form_submission");
+
   if (hasCustomTrainingConcept) {
     const facts = spoken?.facts || row.project_facts;
-    const companyName = row.agent_company_name || "మా సంస్థ";
-    const projectName = (row.project_interest || "").trim() || row.agent_project_name || "మా సేవలు";
+    const fromTraining = identityFromTraining(facts);
+    const storedCompany = isPlatformBrand(row.agent_company_name) ? "" : String(row.agent_company_name || "").trim();
+    const storedProject = [row.project_interest, row.agent_project_name]
+      .map((value) => String(value || "").trim())
+      .find((value) => value && !isPlatformBrand(value)) || "";
+    const companyName = fromTraining.company || storedCompany || "మా సంస్థ";
+    const projectName = fromTraining.project || storedProject || companyName;
     const agentName = (row.training_agent_name || "").trim() || row.agent_name || "మాయ";
     // Built for this call's language from the current rules. The copies saved in the agents table were
     // generated from the same facts, but in the language of the moment they were saved (often Telugu,
@@ -589,6 +612,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       agentName,
       concept: facts,
       languageMode: row.language_mode,
+      callType,
     });
 
     const rawTemplates = buildDynamicGreetingTemplates(companyName, projectName, row.language_mode);
@@ -603,6 +627,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       lead_name: isTeluguCall ? (leadNameTelugu || row.lead_name) : row.lead_name,
       phone: row.phone,
       lead_source: row.lead_source,
+      call_type: callType,
       direction: row.direction || "outbound",
       project: projectName,
       company_name: companyName,
@@ -765,6 +790,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
     lead_name: isTeluguCall ? (leadNameTelugu || row.lead_name) : row.lead_name,
     phone: row.phone,
     lead_source: row.lead_source,
+    call_type: callType,
     direction: row.direction || "outbound",
     project: projectNameTe,
     company_name: companyNameTe,

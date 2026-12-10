@@ -18,7 +18,20 @@ def _clean_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def test_default_is_sarvam_vad_endpointing():
+def test_default_is_saaras_v4():
+    with patch("livekit.plugins.sarvam.STT") as mock_stt:
+        SarvamSTTProvider(api_key="fake").create_stt(language="te-IN", sample_rate=8000)
+    kwargs = mock_stt.call_args.kwargs
+    assert kwargs["model"] == "saaras:v4"
+    assert kwargs["language"] == "te-IN"
+    assert kwargs["mode"] == "transcribe"
+    assert kwargs["flush_signal"] is True
+    assert kwargs["high_vad_sensitivity"] is True
+    assert kwargs["sample_rate"] == 8000
+
+
+def test_realtime_engine_keeps_vad_endpointing(monkeypatch):
+    monkeypatch.setenv("STT_ENGINE", "realtime")
     with patch("livekit.plugins.sarvam.STTRealtime") as mock_stt:
         SarvamSTTProvider(api_key="fake").create_stt(language="te-IN", sample_rate=8000)
     kwargs = mock_stt.call_args.kwargs
@@ -28,6 +41,7 @@ def test_default_is_sarvam_vad_endpointing():
 
 
 def test_manual_endpointing_drops_sarvam_vad_settings(monkeypatch):
+    monkeypatch.setenv("STT_ENGINE", "realtime")
     monkeypatch.setenv("STT_ENDPOINTING", "manual")
     with patch("livekit.plugins.sarvam.STTRealtime") as mock_stt:
         SarvamSTTProvider(api_key="fake").create_stt(language="te-IN", sample_rate=8000)
@@ -37,6 +51,7 @@ def test_manual_endpointing_drops_sarvam_vad_settings(monkeypatch):
 
 
 def test_bad_endpointing_value_fails_at_startup(monkeypatch):
+    monkeypatch.setenv("STT_ENGINE", "realtime")
     monkeypatch.setenv("STT_ENDPOINTING", "server")
     with pytest.raises(ValueError, match="STT_ENDPOINTING"):
         SarvamSTTProvider(api_key="fake").create_stt(language="te-IN", sample_rate=8000)
@@ -50,7 +65,7 @@ def test_v4_engine_uses_saaras_v4_with_flush(monkeypatch):
     assert kwargs["model"] == "saaras:v4"
     assert kwargs["flush_signal"] is True
     assert kwargs["high_vad_sensitivity"] is True
-    assert kwargs["mode"] == "codemix"
+    assert kwargs["mode"] == "transcribe"
 
 
 class _FakeWS:
@@ -105,7 +120,8 @@ async def test_flush_sends_speech_end_only_in_manual_mode(endpointing, expect_sp
         assert events.index("speech_start") < events.index("speech_end")
 
 
-def test_realtime_auto_detect_maps_unknown_to_auto():
+def test_realtime_auto_detect_maps_unknown_to_auto(monkeypatch):
+    monkeypatch.setenv("STT_ENGINE", "realtime")
     stt_inst = SarvamSTTProvider(api_key="fake").create_stt(language="unknown", sample_rate=8000)
     assert stt_inst._opts.language == "auto"
 

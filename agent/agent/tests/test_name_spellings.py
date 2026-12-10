@@ -73,6 +73,7 @@ def test_leftover_english_words_are_logged(caplog):
 
 def test_devdoes_transliterates_to_dev_does_not_devadootha():
     # Bug fix: "devdoes" was getting transliterated by Sarvam to "దేవదూత" (Devadootha)
+    assert main_mod.transliterate_name_to_language("NTR", "te-IN") == "ఎన్ టీ ఆర్"
     assert main_mod.transliterate_name_to_language("devdoes", "te-IN") == "డెవ్ డస్"
     assert main_mod.transliterate_name_to_language("DevDoes", "te-IN") == "డెవ్ డస్"
     assert main_mod.transliterate_name_to_language("dev does", "te-IN") == "డెవ్ డస్"
