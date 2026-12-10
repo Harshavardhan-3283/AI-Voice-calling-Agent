@@ -121,21 +121,11 @@ def included_minutes_for_plan(plan_tier: Optional[str], override: Optional[int] 
 
 
 def apply_subscription_plan(org: Organization, plan_tier: str) -> None:
-    """Stamp org as subscription (quota minutes, no per-minute billing)."""
-    tier = normalize_plan_tier(plan_tier) or "GROWTH"
-    if tier not in PLAN_INCLUDED_MINUTES:
-        # Map loose names
-        if "STARTER" in tier or "BASIC" in tier or "1999" in tier:
-            tier = "STARTER"
-        elif "BUSINESS" in tier or "ENTERPRISE" in tier or "19999" in tier:
-            tier = "BUSINESS"
-        else:
-            tier = "GROWTH"
-    org.plan_tier = tier
-    org.billing_mode = "SUBSCRIPTION"
-    org.included_minutes = included_minutes_for_plan(tier)
-    # Subscription accounts are not billed per minute — keep rate 0 for clarity
-    org.rate_per_minute = 0.0
+    """Subscription tiers are disabled in Phase 1."""
+    raise HTTPException(
+        status_code=400,
+        detail="Subscription plans are disabled in Phase 1. Only Pay as you go accounts created by admin are supported.",
+    )
 
 
 def apply_payg_plan(org: Organization, rate_per_minute: float = 4.50) -> None:

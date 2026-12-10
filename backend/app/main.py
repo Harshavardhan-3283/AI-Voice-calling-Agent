@@ -9,8 +9,8 @@ from app.api.v1 import (
     analytics, calls, leads, appointments, agent,
     settings as settings_routes, webhooks, storage,
     integrations, campaigns, applications, company, auth,
-    follow_up, projects, team, overall_dashboard, calling_settings, enquiries,
-    business_enquiries, business_profile, api_keys, public_leads, voice_events,
+    follow_up, projects, team, overall_dashboard, calling_settings,
+    business_profile, api_keys, public_leads, voice_events,
 )
 from app.api import websocket
 
@@ -98,12 +98,6 @@ app.include_router(team.router, prefix="/api/v1/team", tags=["Client Team"])
 app.include_router(follow_up.router, prefix="/api/v1/follow-up", tags=["Post-Call Follow-up"])
 app.include_router(webhooks.router, prefix="/api/v1/webhooks", tags=["Webhooks"])
 app.include_router(storage.router, prefix="/api/v1/storage", tags=["Storage"])
-app.include_router(enquiries.router, prefix="/api/v1/enquiries", tags=["Enquiries"])
-app.include_router(
-    business_enquiries.router,
-    prefix="/api/v1/business-enquiries",
-    tags=["Business Enquiries"],
-)
 
 # WebSocket router
 app.include_router(websocket.router, tags=["WebSocket"])

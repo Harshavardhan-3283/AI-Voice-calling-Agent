@@ -90,15 +90,10 @@ def normalize_platform_permissions(raw: Optional[Dict[str, Any]]) -> Dict[str, A
         base["max_users"] = max(1, cap)
         base["max_roles"] = base["max_users"]
 
-    base["whatsapp_integration"] = bool(raw.get("whatsapp_integration", False))
-    # Only stamp website_integrations when explicitly set (subscription plans / admin override).
-    # Omitting the key preserves legacy PAYG API-key access.
+    base["whatsapp_integration"] = False
+    # Only stamp website_integrations when explicitly set; PAYG defaults to enabled in helper.
     if "website_integrations" in raw:
         base["website_integrations"] = bool(raw.get("website_integrations"))
-    if raw.get("subscription_plan_id"):
-        base["subscription_plan_id"] = str(raw.get("subscription_plan_id"))
-    if raw.get("subscription_plan_name"):
-        base["subscription_plan_name"] = str(raw.get("subscription_plan_name"))
 
     auto = raw.get("auto_call_on") if isinstance(raw.get("auto_call_on"), dict) else {}
     base["auto_call_on"] = {
@@ -114,18 +109,35 @@ def normalize_platform_permissions(raw: Optional[Dict[str, Any]]) -> Dict[str, A
         "step3": True,
     }
 
-    billing = str(raw.get("billing_type") or "PAYG").strip().upper()
-    if billing not in ("PAYG", "RESTRICTED"):
-        billing = "PAYG"
-    base["billing_type"] = billing
-    if billing == "RESTRICTED":
-        base["minutes_restriction_enabled"] = True
-        base["calling_minutes_limit"] = _as_int(raw.get("calling_minutes_limit"), 0)
-    else:
-        base["minutes_restriction_enabled"] = False
-        base["calling_minutes_limit"] = 0
+    # Phase 1: Pay as you go only; force normalized PAYG billing metadata
+    base["billing_type"] = "PAYG"
+    base["minutes_restriction_enabled"] = False
+    base["calling_minutes_limit"] = 0
 
     return base
+
+
+def assert_phase1_raw_permissions(raw: Optional[Dict[str, Any]]) -> None:
+    """Actively reject non-PAYG plans and WhatsApp activation payloads in Phase 1."""
+    if not raw or not isinstance(raw, dict):
+        return
+    if raw.get("whatsapp_integration") is True:
+        raise HTTPException(
+            status_code=400,
+            detail="WhatsApp integration is excluded in Phase 1.",
+        )
+    billing = str(raw.get("billing_type") or "PAYG").strip().upper()
+    if billing and billing != "PAYG":
+        raise HTTPException(
+            status_code=400,
+            detail="Only 'Pay as you go' (PAYG) billing is supported in Phase 1.",
+        )
+    plan_id = str(raw.get("subscription_plan_id") or "").strip().lower()
+    if plan_id and plan_id not in ("pay_as_you_go", "payg", "pay-as-you-go"):
+        raise HTTPException(
+            status_code=400,
+            detail="Subscription plans are disabled in Phase 1. Only Pay as you go is allowed.",
+        )
 
 
 def validate_platform_permissions(
@@ -188,14 +200,9 @@ def apply_permissions_to_org(
     org.platform_permissions = perms
     if rate_per_minute is not None and rate_per_minute > 0:
         org.rate_per_minute = float(rate_per_minute)
-    if perms.get("billing_type") == "RESTRICTED":
-        org.billing_mode = "RESTRICTED"
-        org.plan_tier = "RESTRICTED"
-        org.included_minutes = int(perms.get("calling_minutes_limit") or 0) or None
-    else:
-        org.billing_mode = "PAYG"
-        org.plan_tier = "PAY_AS_YOU_GO"
-        org.included_minutes = None
+    org.billing_mode = "PAYG"
+    org.plan_tier = "PAY_AS_YOU_GO"
+    org.included_minutes = None
     if perms.get("bulk_calling_enabled"):
         org.concurrency_limit = int(perms.get("max_bulk_calling") or 0) or None
     else:
@@ -307,11 +314,10 @@ def assert_website_integrations_enabled(org: Organization) -> None:
 
 
 def whatsapp_assert_enabled(org: Organization) -> None:
-    if not whatsapp_enabled(org):
-        raise HTTPException(
-            status_code=403,
-            detail="WhatsApp follow-up automation is not included in your subscription plan.",
-        )
+    raise HTTPException(
+        status_code=403,
+        detail="WhatsApp integration is disabled in Phase 1.",
+    )
 
 
 def assert_sub_users_enabled(org: Organization) -> None:
@@ -392,4 +398,4 @@ def assert_training_step(org: Organization, step: str) -> None:
 
 
 def whatsapp_enabled(org: Organization) -> bool:
-    return bool(get_org_permissions(org).get("whatsapp_integration") is True)
+    return False

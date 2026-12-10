@@ -10,13 +10,11 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 import logging
-import time
-import uuid
 
 from app.core.database import get_db
 from app.core.deps import get_current_admin, get_current_user
-from app.core.validation import normalize_email, require_non_empty
-from app.models.models import AdminUser, AgentConfig, Organization, Project, User
+from app.core.validation import normalize_email
+from app.models.models import AdminUser, Organization, User
 from app.services.auth_service import (
     create_access_token,
     create_admin_access_token,
@@ -37,41 +35,6 @@ class LoginRequest(BaseModel):
     @classmethod
     def validate_email(cls, v: str) -> str:
         return normalize_email(v, required=True) or ""
-
-
-def _normalize_account_type(v: Optional[str]) -> str:
-    """Signup UI: Business | Individual → COMPANY | INDIVIDUAL (matches enquiry API)."""
-    raw = (v or "COMPANY").strip().upper()
-    if raw in ("INDIVIDUAL", "PERSONAL", "INDIV"):
-        return "INDIVIDUAL"
-    return "COMPANY"
-
-
-class SignupRequest(BaseModel):
-    email: str = Field(min_length=5, max_length=255)
-    password: str = Field(min_length=8, max_length=128)
-    name: Optional[str] = None  # optional — derived from email when omitted
-    business_name: Optional[str] = None
-    account_type: Optional[str] = "COMPANY"
-    plan: Optional[str] = "growth"  # starter | growth | business
-    price: Optional[str] = None
-
-    @field_validator("email")
-    @classmethod
-    def validate_email(cls, v: str) -> str:
-        return normalize_email(v, required=True) or ""
-
-    @field_validator("name")
-    @classmethod
-    def validate_name(cls, v: Optional[str]) -> Optional[str]:
-        if v is None or not str(v).strip():
-            return None
-        return require_non_empty(v, "Name")
-
-    @field_validator("account_type")
-    @classmethod
-    def validate_account_type(cls, v: Optional[str]) -> str:
-        return _normalize_account_type(v)
 
 
 class GoogleExchangeRequest(BaseModel):
@@ -111,7 +74,7 @@ def _user_payload(user: User, org: Optional[Organization] = None, db: Optional[S
         "google_linked": bool((getattr(user, "google_sub", None) or "").strip()),
         "is_access_approved": _org_access_approved(org),
         "subscription_status": getattr(org, "subscription_status", "ACTIVE") if org else "ACTIVE",
-        "plan_tier": getattr(org, "plan_tier", "GROWTH") if org else "GROWTH",
+        "plan_tier": getattr(org, "plan_tier", "PAY_AS_YOU_GO") if org else "PAY_AS_YOU_GO",
         "billing_mode": getattr(org, "billing_mode", "PAYG") if org else "PAYG",
         "included_minutes": getattr(org, "included_minutes", None) if org else None,
         "rate_per_minute": float(getattr(org, "rate_per_minute", 0) or 0) if org else 0,
@@ -128,36 +91,8 @@ def _user_payload(user: User, org: Optional[Organization] = None, db: Optional[S
         "subscription_validity_days": 30,
     }
     if db is not None and org is not None:
-        from app.services.plan_quota_service import (
-            ensure_subscription_calling_window,
-            is_subscription_org,
-            quota_snapshot,
-        )
+        from app.services.plan_quota_service import quota_snapshot
         from app.services.platform_permissions import normalize_platform_permissions
-        from app.services.subscription_plans import apply_plan_entitlements, get_plan, resolve_plan_key
-
-        # Landing-page subscription orgs: keep platform_permissions aligned to plan catalog
-        if is_subscription_org(org) and _org_access_approved(org):
-            plan_key = resolve_plan_key(org.plan_tier)
-            plan = get_plan(plan_key)
-            current = getattr(org, "platform_permissions", None) or {}
-            needs_sync = (
-                not isinstance(current, dict)
-                or current.get("subscription_plan_id") != plan["id"]
-                or bool(current.get("sub_users_enabled")) != bool(plan.get("sub_users_enabled"))
-                or bool(current.get("whatsapp_integration")) != bool(plan.get("whatsapp_integration"))
-                or bool(current.get("website_integrations")) != bool(plan.get("website_integrations"))
-            )
-            if needs_sync:
-                apply_plan_entitlements(org, plan_key)
-                try:
-                    db.add(org)
-                    db.commit()
-                    db.refresh(org)
-                except Exception:
-                    db.rollback()
-            # Ensure 30-day calling window exists for approved subscription tenants
-            ensure_subscription_calling_window(db, org)
 
         snap = quota_snapshot(db, org)
         payload.update({
@@ -218,7 +153,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any
                 detail=(
                     "This email is a Company Admin account. "
                     "Sign in at the Admin portal (http://localhost:3001), not the Client Portal. "
-                    "Client Portal needs a client user created via Master Creations or signup."
+                    "Client Portal needs a Pay as you go client user created via Master Creations."
                 ),
             )
         raise HTTPException(
@@ -245,8 +180,12 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any
         )
 
     org = db.query(Organization).filter(Organization.id == user.organization_id).first()
-    # Deactivated clients may still sign in to view historical records;
-    # new outbound calls are blocked elsewhere.
+    from app.services.plan_quota_service import is_subscription_org
+    if org is not None and is_subscription_org(org):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Subscription plans are disabled in Phase 1. Only admin-created Pay as you go accounts can sign in.",
+        )
 
     user.last_login = datetime.now(timezone.utc)
     db.commit()
@@ -352,9 +291,12 @@ def _complete_google_identity(
             ),
         )
 
-    mode_n = (mode or "signup").strip().lower()
-    if mode_n not in ("signup", "login", "link"):
-        mode_n = "signup"
+    mode_n = (mode or "login").strip().lower()
+    if mode_n not in ("login", "link"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Self-signup is disabled in Phase 1. Accounts are created by admin only.",
+        )
 
     by_sub = (
         db.query(User)
@@ -416,6 +358,13 @@ def _complete_google_identity(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Your account is deactivated. Contact your client Super Admin.",
             )
+        sub_org = db.query(Organization).filter(Organization.id == by_sub.organization_id).first()
+        from app.services.plan_quota_service import is_subscription_org
+        if sub_org is not None and is_subscription_org(sub_org):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Subscription plans are disabled in Phase 1. Only Pay as you go accounts can sign in.",
+            )
         if picture and not by_sub.avatar_url:
             by_sub.avatar_url = picture
         by_sub.last_login = datetime.now(timezone.utc)
@@ -441,199 +390,31 @@ def _complete_google_identity(
             ),
         )
 
-    if mode_n == "login":
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No account found for this Google email. Create an account first.",
-        )
-
-    from app.services.account_guards import assert_unique_client_email
-
-    assert_unique_client_email(db, email)
-
-    # New client signup — role is always client org ADMIN (not platform AdminUser)
-    result = _provision_subscription_account(
-        db,
-        name=name,
-        email=email,
-        password_hash=None,
-        business_name=None,
-        account_type="COMPANY",
-        plan=plan,
-        avatar_url=picture,
-        google_sub=sub,
-        google_issuer=issuer,
-    )
-    result["created"] = True
-    result["message"] = (
-        "Account created with Google. Submit your subscription access request to continue."
-    )
-    return result
-
-
-def _provision_subscription_account(
-    db: Session,
-    *,
-    name: str,
-    email: str,
-    password_hash: Optional[str],
-    business_name: Optional[str],
-    account_type: str,
-    plan: Optional[str],
-    avatar_url: Optional[str] = None,
-    google_sub: Optional[str] = None,
-    google_issuer: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Create org + admin user + default project for a landing-page signup."""
-    from app.services.plan_quota_service import apply_subscription_plan
-    from app.services.subscription_plans import (
-        get_plan,
-        resolve_plan_key,
-        trusted_price_label,
-    )
-    from app.services.platform_permissions import normalize_platform_permissions
-
-    now = datetime.now(timezone.utc)
-    org_count = db.query(Organization).count()
-    client_id = f"CLI-{100 + org_count + 1}"
-    acc = _normalize_account_type(account_type)
-    contact = (name or "").strip() or "Account Owner"
-    if acc == "INDIVIDUAL":
-        display_name = contact
-    else:
-        display_name = (business_name or contact or "My Business").strip()
-    slug_base = display_name.lower().replace(" ", "-").replace(".", "")
-    slug = f"{slug_base[:30]}-{uuid.uuid4().hex[:4]}"
-
-    plan_tier = resolve_plan_key(plan or "growth")
-    plan_meta = get_plan(plan_tier)
-    trusted_amount = trusted_price_label(plan_tier)
-    included = int(plan_meta["included_minutes"])
-    concurrency = int(plan_meta.get("max_bulk_calling") or 0) or None
-
-    new_org = Organization(
-        id=client_id,
-        name=display_name,
-        slug=slug,
-        api_key=f"kn_live_{uuid.uuid4().hex}",
-        industry="Individual" if acc == "INDIVIDUAL" else "General Business",
-        plan_tier=plan_tier,
-        monthly_budget_inr=0.0,
-        daily_call_quota=included,
-        concurrency_limit=concurrency,
-        billing_status="ACTIVE",
-        status="ACTIVE",
-        is_access_approved=False,
-        subscription_status="PENDING_APPROVAL",
-        contact_name=contact,
-        contact_email=email,
-        platform_permissions=normalize_platform_permissions(None),
-        created_at=now,
-    )
-    apply_subscription_plan(new_org, plan_tier)
-    db.add(new_org)
-
-    new_user = User(
-        id=f"usr_{int(time.time())}_{uuid.uuid4().hex[:4]}",
-        organization_id=client_id,
-        name=contact,
-        email=email,
-        role="ADMIN",  # client Super Admin of *this* org only — never platform AdminUser
-        password_hash=password_hash,
-        must_change_password=False,
-        avatar_url=avatar_url,
-        google_sub=(google_sub or None),
-        google_issuer=(google_issuer or None) if google_sub else None,
-        created_at=now,
-    )
-    db.add(new_user)
-
-    default_project = Project(
-        id=f"prj_{int(time.time())}_{uuid.uuid4().hex[:4]}",
-        organization_id=client_id,
-        name=f"{display_name} Workspace",
-        code=f"PRJ-{org_count + 1}",
-        description="Main AI calling workspace",
-        is_default=True,
-        status="ACTIVE",
-        color="#059669",
-        training_profile={"collect_fields": []},
-        created_at=now,
-    )
-    db.add(default_project)
-
-    default_agent = AgentConfig(
-        id=f"agt_{int(time.time())}_{uuid.uuid4().hex[:4]}",
-        organization_id=client_id,
-        project_id=default_project.id,
-        name="AI Calling Assistant",
-        language="English",
-        system_instructions=f"You are the AI Calling Assistant for {display_name}.",
-    )
-    db.add(default_agent)
-
-    db.commit()
-    db.refresh(new_org)
-    db.refresh(new_user)
-
-    token = create_access_token(
-        user_id=new_user.id,
-        email=new_user.email,
-        organization_id=new_org.id,
-        role="ADMIN",
-        must_change_password=False,
-    )
-
-    return {
-        "success": True,
-        "message": "Account created successfully. Submit your subscription access request to continue.",
-        "access_token": token,
-        "token_type": "bearer",
-        "must_change_password": False,
-        "user": _user_payload(new_user, new_org, db),
-        "selected_plan": plan_tier,
-        "subscription_amount": trusted_amount,
-        "account_type": acc,
-    }
-
-
-@router.post("/signup")
-def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    from app.services.account_guards import assert_unique_client_email
-
-    email = assert_unique_client_email(db, payload.email.strip().lower())
-
-    derived_name = (payload.name or "").strip() or email.split("@")[0].replace(".", " ").replace("_", " ").strip()
-    if not derived_name:
-        derived_name = "Account Owner"
-    return _provision_subscription_account(
-        db,
-        name=derived_name,
-        email=email,
-        password_hash=hash_password(payload.password),
-        business_name=(payload.business_name or "").strip() or None,
-        account_type=payload.account_type or "COMPANY",
-        plan=payload.plan,
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="No account found for this Google email. Client accounts are created by admin only.",
     )
 
 
 @router.get("/google/start")
 def google_oauth_start(
-    mode: str = Query("signup"),
+    mode: str = Query("login"),
     plan: Optional[str] = Query(None),
     return_to: Optional[str] = Query(None),
 ) -> RedirectResponse:
-    """Begin Google OAuth 2.0 authorization-code flow (CSRF-protected state)."""
+    """Begin Google OAuth 2.0 authorization-code flow (login only in Phase 1)."""
     from app.services import google_oauth_service as goog
 
-    mode_n = (mode or "signup").strip().lower()
-    if mode_n not in ("signup", "login"):
-        # Linking must use authenticated /google/link/start
-        mode_n = "signup"
+    mode_n = (mode or "login").strip().lower()
+    if mode_n != "login":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Self-signup is disabled in Phase 1. Accounts are created by admin only.",
+        )
     dest = (return_to or "").strip() or goog.default_return_to(mode_n)
     if not goog.is_safe_client_return_url(dest):
         dest = goog.default_return_to(mode_n)
-    state = goog.create_oauth_state(mode=mode_n, plan=plan, return_to=dest)
+    state = goog.create_oauth_state(mode=mode_n, plan=None, return_to=dest)
     return RedirectResponse(url=goog.build_google_authorize_url(state), status_code=302)
 
 
@@ -684,7 +465,7 @@ def google_oauth_callback(
         return_to = state_data.get("return_to") or fallback
         if not goog.is_safe_client_return_url(return_to):
             return_to = fallback
-        mode = state_data.get("mode") or "signup"
+        mode = state_data.get("mode") or "login"
         plan = state_data.get("plan")
         expected_nonce = state_data.get("nonce")
         link_user_id = state_data.get("link_user_id")
@@ -782,16 +563,18 @@ def google_oauth_exchange(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Your account is deactivated. Contact your client Super Admin.",
         )
-    created = bool(entry.get("created"))
+    org = db.query(Organization).filter(Organization.id == user.organization_id).first()
+    from app.services.plan_quota_service import is_subscription_org
+    if org is not None and is_subscription_org(org):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Subscription plans are disabled in Phase 1. Only admin-created Pay as you go accounts can sign in.",
+        )
     return _session_payload_for_user(
         db,
         user,
-        created=created,
-        message=(
-            "Account created with Google. Submit your subscription access request to continue."
-            if created
-            else "Signed in with Google."
-        ),
+        created=False,
+        message="Signed in with Google.",
     )
 
 
