@@ -1,12 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { ZodError } from "zod";
 
-export interface ApiErrorResponse {
-  error: string;
-  message: string;
-  details?: any;
-}
-
 export class AppError extends Error {
   statusCode: number;
   errorCode: string;

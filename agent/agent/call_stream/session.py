@@ -5,7 +5,6 @@ and barge-in for a single call. The carrier's message format is the protocol's j
 """
 
 import asyncio
-import base64
 import logging
 import os
 import re
@@ -15,20 +14,8 @@ from typing import Any, Optional
 from urllib.parse import parse_qsl
 
 from aiohttp import web
-from livekit.agents import (
-    AgentSession,
-    PreemptiveGenerationOptions,
-    TurnHandlingOptions,
-    llm,
-)
+from livekit.agents import AgentSession, llm
 from livekit.agents.llm import FallbackAdapter
-from livekit.agents.metrics import (
-    EOUMetrics,
-    InterruptionMetrics,
-    LLMMetrics,
-    TTSMetrics,
-)
-from livekit.agents.voice.turn import EndpointingOptions, InterruptionOptions
 from livekit.plugins import silero
 
 try:
@@ -37,6 +24,7 @@ try:
         BYTES_PER_SECOND,
         StreamAudioInput,
         StreamAudioOutput,
+        strip_wav_header,
     )
     from agent.call_stream.protocols import StreamProtocol, VobizProtocol
     from agent.call_stream.recorder import AGENT, CUSTOMER, CallRecorder, recording_enabled
@@ -45,24 +33,24 @@ try:
     from agent.lead_scoring import build_sales_lead_summary, compute_lead_score
     from agent.main import (
         TeluguVoiceAgent,
+        attach_session_event_handlers,
+        build_turn_handling_options,
         format_system_prompt,
         get_greeting_text,
         name_spelling_note,
         split_greeting_text,
         spoken_name_spellings,
     )
-    from agent.metrics_tracker import TurnMetricsTracker, clean_plain_text
+    from agent.metrics_tracker import TurnMetricsTracker
     from agent.normalizer import (
         bind_call_names,
         bind_speech_language,
-        normalize_telugu_speech,
         normalizer_transform,
     )
     from agent.providers import get_tts_provider
     from agent.providers.sarvam import (
         SarvamLLMProvider,
         SarvamSTTProvider,
-        SarvamTTSProvider,
         normalize_tts_language,
     )
     from agent.safety import CallSafetyManager
@@ -81,6 +69,7 @@ except ImportError:
         BYTES_PER_SECOND,
         StreamAudioInput,
         StreamAudioOutput,
+        strip_wav_header,
     )
     from call_stream.protocols import StreamProtocol, VobizProtocol
     from call_stream.recorder import AGENT, CUSTOMER, CallRecorder, recording_enabled
@@ -89,24 +78,24 @@ except ImportError:
     from lead_scoring import build_sales_lead_summary, compute_lead_score
     from main import (
         TeluguVoiceAgent,
+        attach_session_event_handlers,
+        build_turn_handling_options,
         format_system_prompt,
         get_greeting_text,
         name_spelling_note,
         split_greeting_text,
         spoken_name_spellings,
     )
-    from metrics_tracker import TurnMetricsTracker, clean_plain_text
+    from metrics_tracker import TurnMetricsTracker
     from normalizer import (
         bind_call_names,
         bind_speech_language,
-        normalize_telugu_speech,
         normalizer_transform,
     )
     from providers import get_tts_provider
     from providers.sarvam import (
         SarvamLLMProvider,
         SarvamSTTProvider,
-        SarvamTTSProvider,
         normalize_tts_language,
     )
     from safety import CallSafetyManager
@@ -133,21 +122,6 @@ def prewarm_call_context(call_sid: str, payload: dict[str, Any]) -> None:
 
 
 # Telugu + English goodbye detector so _end_call_from_tool never double-fires
-_GOODBYE_PATTERN = re.compile(
-    r"(have a great day|goodbye|bye\b|take care|"
-    r"థాంక్యూ|ధన్యవాదాలు|ఉంటానండి|ఉంటాను|కలుద్దాం|జాగ్రత్త|శుభదినం)",
-    re.IGNORECASE,
-)
-
-
-def has_said_goodbye_multilingual(text: str | None) -> bool:
-    if not text:
-        return False
-    return bool(_GOODBYE_PATTERN.search(text)) or has_said_goodbye(text)
-
-
-
-
 def mask_phone(phone: Optional[str]) -> str:
     """Last 4 digits only, for logs."""
     digits = re.sub(r"\D", "", phone or "")
@@ -204,7 +178,6 @@ class CallStreamSession:
         from_phone: Optional[str] = None,
         to_phone: Optional[str] = None,
         direction: str = "inbound",
-        custom_field: Optional[str] = None,
         api_client: Optional[ApiClient] = None,
         stt_provider: Optional[Any] = None,
         llm_provider: Optional[Any] = None,
@@ -220,7 +193,6 @@ class CallStreamSession:
         self.raw_from_phone = from_phone or ""
         self.to_phone = to_phone or ""
         self.direction = direction
-        self.custom_field = custom_field
         self.url_params = dict(url_params or {})
         self.custom_parameters: dict[str, str] = {}
         self.capacity_rejected = capacity_rejected
@@ -272,15 +244,7 @@ class CallStreamSession:
         """Sends an 8 kHz 16-bit mono PCM chunk to the carrier (encoded by the protocol)."""
         if not self._running or self.ws.closed:
             return
-        # Strip any 44-byte RIFF/WAV header from TTS linear16 chunks
-        if pcm_bytes.startswith(b"RIFF") and len(pcm_bytes) >= 44:
-            data_idx = pcm_bytes[:100].find(b"data")
-            if data_idx != -1 and len(pcm_bytes) >= data_idx + 8:
-                pcm_bytes = pcm_bytes[data_idx + 8 :]
-            else:
-                pcm_bytes = pcm_bytes[44:]
-        if len(pcm_bytes) % 2 != 0:
-            pcm_bytes = pcm_bytes[: len(pcm_bytes) - 1]
+        pcm_bytes = strip_wav_header(pcm_bytes)
         if not pcm_bytes:
             return
 
@@ -348,10 +312,6 @@ class CallStreamSession:
         params = dict(self.url_params)
         params.update(parse_custom_parameters(start_data.get("custom_parameters")))
         self.custom_parameters = params
-        if "custom_field" in start_data and start_data.get("custom_field") is not None:
-            self.custom_field = start_data.get("custom_field")
-        else:
-            self.custom_field = params.get("CustomField") or params.get("custom_field") or self.custom_field
 
         media_format = start_data.get("media_format") or {}
         sample_rate = str(media_format.get("sample_rate", "8000"))
@@ -567,12 +527,6 @@ class CallStreamSession:
             if not self.ws.closed:
                 await self._close_stream(code=1000, message=b"Call rejected: " + reason.encode("ascii"))
 
-    async def _handle_dnc_and_close(self) -> None:
-        """Plays the DNC apology and closes with 1000 (kept for callers of the old API)."""
-        self._start_rejection("dnc", "dnc")
-        if self._reject_task:
-            await self._reject_task
-
     async def _init_agent_session(self) -> None:
         """Sets up AgentSession, audio input/output, providers, tools, and greeting."""
         self.audio_input = StreamAudioInput(sample_rate=8000)
@@ -591,7 +545,6 @@ class CallStreamSession:
         tts_provider = self._custom_tts_provider or get_tts_provider()
         llm_provider = self._custom_llm_provider or SarvamLLMProvider()
 
-        tts_model = os.environ.get("TTS_MODEL", "bulbul:v4-flash")
         default_voice = os.environ.get("TTS_VOICE") or "kavitha_te_conversation"
         raw_voice = self.context.get("voice") or default_voice
         if raw_voice in ("bulbul-v3", "bulbul:v3", "bulbul:v4", "bulbul:v4-flash", "default", "", None):
@@ -682,37 +635,7 @@ class CallStreamSession:
             end_call_fnc=_safety_end,
         )
 
-        # Silence before the agent answers: VAD 0.3 s + 0.3 s (people answer within about half a second; a caller
-        # who continues after the pause interrupts the agent, which then stops at once)
-        min_endpointing = float(os.environ.get("MIN_ENDPOINTING_DELAY", "0.3"))
-        max_endpointing = float(os.environ.get("MAX_ENDPOINTING_DELAY", "1.2"))
-        # While the agent is speaking it pauses as soon as the caller talks for MIN_INTERRUPTION_DURATION
-        # seconds (default 0.4; set to 0.6 in .env). MIN_INTERRUPTION_WORDS above 0 makes it wait for transcribed words.
-        min_interruption_words = int(os.environ.get("MIN_INTERRUPTION_WORDS", "0"))
-        min_interruption_dur = float(os.environ.get("MIN_INTERRUPTION_DURATION", "0.4"))
-        false_interruption_timeout = float(os.environ.get("FALSE_INTERRUPTION_TIMEOUT", "0.8"))
-
-        # Without an explicit value LiveKit uses its cloud TurnDetector, which does not support Telugu and
-        # holds every turn for max_delay. "vad" ends the turn min_delay after the caller stops speaking.
-        turn_detection = os.environ.get("TURN_DETECTION", "vad")
-        turn_handling = TurnHandlingOptions(
-            turn_detection=turn_detection,
-            endpointing=EndpointingOptions(
-                min_delay=min_endpointing,
-                max_delay=max_endpointing,
-            ),
-            interruption=InterruptionOptions(
-                enabled=True,
-                mode="vad",
-                min_duration=min_interruption_dur,
-                min_words=min_interruption_words,
-                resume_false_interruption=True,
-                false_interruption_timeout=false_interruption_timeout,
-            ),
-            preemptive_generation=PreemptiveGenerationOptions(
-                enabled=True,
-            ),
-        )
+        turn_handling, min_interruption_words, min_interruption_dur = build_turn_handling_options()
         self.turn_handling = turn_handling
 
         self.echo_guard = EchoGuard(
@@ -767,94 +690,23 @@ class CallStreamSession:
         session.output.audio = self.audio_output
         self.agent_session = session
 
-        # Event Listeners matching main.py
-        @session.on("metrics_collected")
-        def _on_metrics_collected(ev: Any) -> None:
-            m = getattr(ev, "metrics", ev)
-            if isinstance(m, EOUMetrics):
-                self.metrics_tracker.on_eou_metrics(m)
-            elif isinstance(m, LLMMetrics):
-                self.metrics_tracker.on_llm_metrics(m)
-            elif isinstance(m, TTSMetrics):
-                self.metrics_tracker.on_tts_metrics(m)
-            elif isinstance(m, InterruptionMetrics):
-                asyncio.create_task(self.metrics_tracker.on_interruption_stopped())
+        def _mark_user_turn_ended() -> None:
+            self._caller_turn_ended_at = time.monotonic()
 
-        @session.on("user_input_transcribed")
-        def _on_transcribed(ev: Any) -> None:
-            if self._is_greeting_playing:
-                return
-            transcript = getattr(ev, "transcript", "")
-            is_final = getattr(ev, "is_final", True)
-            if transcript and is_final:
-                self.safety_manager.on_transcript_received()
-                self.safety_manager.on_turn_processing_started()
-                self.metrics_tracker.on_stt_final_transcript(transcript)
-                if self.tools:
-                    self.tools.reset_turn(transcript)
-
-        @session.on("conversation_item_added")
-        def _on_conversation_item(ev: Any) -> None:
-            item = getattr(ev, "item", None)
-            if not item:
-                return
-            role = getattr(item, "role", "")
-            content = getattr(item, "content", "")
-            if role == "user":
-                if not self._is_greeting_playing:
-                    self.safety_manager.on_transcript_received()
-                    self.safety_manager.on_turn_processing_started()
-                    if content:
-                        clean_caller = clean_plain_text(content)
-                        if self.tools:
-                            self.tools.reset_turn(clean_caller)
-                        self.metrics_tracker.on_stt_final_transcript(clean_caller)
-                if content:
-                    self._add_transcript_turn(CUSTOMER, clean_plain_text(content), item)
-            elif role == "assistant" and content:
-                raw_str = clean_plain_text(content)
-                normalized_str = normalize_telugu_speech(raw_str)
-                self.metrics_tracker.on_tts_text(normalized_str)
-                self.echo_guard.record_agent_speech(normalized_str)
-                self.metrics_tracker.spawn_complete_turn()
-                # Telugu text as sent to the voice; an interrupted reply is marked
-                self._add_transcript_turn(AGENT, normalized_str, item)
-
-        @session.on("agent_state_changed")
-        def _on_agent_state(ev: Any) -> None:
-            new_state = getattr(ev, "new_state", None) or getattr(ev, "state", None) or str(ev)
-            state_str = str(new_state).lower()
-            if state_str == "speaking":
-                self.safety_manager.on_turn_processing_finished()
-                self.safety_manager.on_agent_speech_started()
-                self.echo_guard.on_agent_speech_started()
-                self.metrics_tracker.on_agent_speaking_started()
-            elif state_str in ("listening", "idle", "thinking"):
-                self._confirm_recording_notice()
-                self.safety_manager.on_agent_speech_finished()
-                self.safety_manager.on_turn_processing_finished()
-                self.echo_guard.on_agent_speech_stopped()
-
-        @session.on("user_state_changed")
-        def _on_user_state(ev: Any) -> None:
-            new_state = getattr(ev, "new_state", None) or getattr(ev, "state", None) or str(ev)
-            state_str = str(new_state).lower()
-            if state_str == "speaking":
-                if not self._is_greeting_playing:
-                    self.safety_manager.on_caller_speech_started()
-                    agent_speaking_now = bool(session and str(session.agent_state).lower() == "speaking")
-                    if self.agent:
-                        self.agent.caller_started_while_agent_speaking = agent_speaking_now
-                    self.metrics_tracker.on_user_speech_started(agent_speaking=agent_speaking_now)
-                    if agent_speaking_now:
-                        self.metrics_tracker.on_interruption_started()
-            elif state_str in ("listening", "idle"):
-                if not self._is_greeting_playing:
-                    self._caller_turn_ended_at = time.monotonic()
-                self.safety_manager.on_caller_speech_ended()
-                self.metrics_tracker.on_user_speech_ended()
-                if self.agent:
-                    self.agent.flush_stt()
+        attach_session_event_handlers(
+            session,
+            safety_manager=self.safety_manager,
+            tracker=self.metrics_tracker,
+            echo_guard=self.echo_guard,
+            get_tools=lambda: self.tools,
+            get_agent=lambda: self.agent,
+            is_greeting_playing=lambda: self._is_greeting_playing,
+            on_transcript_turn=lambda speaker, text, item: self._add_transcript_turn(
+                CUSTOMER if speaker == "customer" else AGENT, text, item
+            ),
+            on_agent_listening=self._confirm_recording_notice,
+            on_user_turn_ended=_mark_user_turn_ended,
+        )
 
         # Start agent session (Design A: no LiveKit room)
         await session.start(agent=self.agent)
@@ -934,11 +786,11 @@ class CallStreamSession:
             for msg in reversed(self.agent_session.chat_ctx.messages):
                 if getattr(msg, "role", None) == "assistant" and getattr(msg, "content", None):
                     content = str(msg.content)
-                    if has_said_goodbye_multilingual(content):
+                    if has_said_goodbye(content):
                         already_said_goodbye = True
                         break
         if not already_said_goodbye and self.metrics_tracker:
-            already_said_goodbye = has_said_goodbye_multilingual(self.metrics_tracker.get_last_agent_text() or "")
+            already_said_goodbye = has_said_goodbye(self.metrics_tracker.get_last_agent_text() or "")
 
         # 3. Only generate a closing line if the agent hasn't already said goodbye in Telugu/English
         if not already_said_goodbye and self.agent_session:
@@ -964,20 +816,6 @@ class CallStreamSession:
         """Called when StreamAudioOutput triggers barge-in clear."""
         if self.metrics_tracker:
             self.metrics_tracker.on_interruption_started()
-
-    async def handle_media(self, media_data: dict[str, Any]) -> None:
-        """Processes incoming caller audio chunk."""
-        payload_b64 = media_data.get("payload", "")
-        if not payload_b64:
-            return
-
-        try:
-            pcm_bytes = base64.b64decode(payload_b64)
-        except Exception as e:
-            logger.warning("[CallStreamSession] Failed to b64decode audio: %s", e)
-            return
-
-        self.handle_media_pcm(pcm_bytes)
 
     def handle_media_pcm(self, pcm_bytes: bytes) -> None:
         """Caller audio already decoded to 8 kHz PCM16 by the protocol."""
@@ -1084,11 +922,9 @@ class CallStreamSession:
             except Exception as e:
                 logger.error("[CallStreamSession] Error saving lead profile: %s", e)
 
-        metrics_finalized = False
         if self.metrics_tracker and not self.metrics_tracker.is_finalized:
             try:
                 await self.metrics_tracker.finalize_call(outcome, profile_data=profile_payload)
-                metrics_finalized = True
             except Exception as e:
                 logger.error("[CallStreamSession] metrics_tracker.finalize_call failed: %s", e)
 

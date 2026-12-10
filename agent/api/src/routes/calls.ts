@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { listCalls, getCallById } from "../services/callService";
 import { requireApiKey, resolveRequestTenant } from "../middleware/auth";
+import { paramString } from "../utils/http";
 
 const router = Router();
 
@@ -43,7 +44,7 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
 router.get("/:id", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const tenantId = resolveRequestTenant(req, res);
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramString(req);
     const call = await getCallById(tenantId, id);
 
     res.json({

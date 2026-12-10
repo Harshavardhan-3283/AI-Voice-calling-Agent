@@ -17,7 +17,8 @@ DEFAULT_CHUNK_BYTES = 3200  # 200ms at 8kHz 16-bit mono
 # that 200 ms did not (choppy phone audio); barge-in is unaffected because pause and clear_buffer send the
 # carrier a clear, which drops everything it has buffered.
 DEFAULT_SEND_LEAD_MS = 600
-BYTES_PER_SECOND = 16000  # 8000 Hz * 2 bytes * 1 ch
+SAMPLE_RATE = 8000
+BYTES_PER_SECOND = SAMPLE_RATE * 2  # 8000 Hz * 2 bytes * 1 ch
 CHUNK_MULTIPLE = 320  # 20ms at 8kHz 16-bit mono
 # Defaults when a protocol sets no chunking of its own (Vobiz sends 20 ms frames, protocols.py):
 # minimum chunk 3.2k, maximum 100k, always a multiple of 320 bytes.
@@ -40,14 +41,33 @@ def fade_in(pcm: bytes, fade_bytes: int = RESUME_FADE_BYTES) -> bytes:
     return bytes(head) + pcm[fade_bytes:]
 
 
+def strip_wav_header(pcm: bytes) -> bytes:
+    """Strips any RIFF/WAV header from PCM16 audio and drops an odd trailing byte."""
+    if pcm.startswith(b"RIFF") and len(pcm) >= 44:
+        data_idx = pcm[:100].find(b"data")
+        pcm = pcm[data_idx + 8 :] if data_idx != -1 and len(pcm) >= data_idx + 8 else pcm[44:]
+    if len(pcm) % 2 != 0:
+        pcm = pcm[: len(pcm) - 1]
+    return pcm
+
+
+def pad_pcm_chunk(
+    chunk: bytes,
+    chunk_multiple: int = CHUNK_MULTIPLE,
+    min_chunk_bytes: int = MIN_CHUNK_BYTES,
+) -> bytes:
+    """Pads an outgoing PCM chunk with silence to a frame multiple and minimum size."""
+    rem = len(chunk) % chunk_multiple
+    if rem:
+        chunk += b"\x00" * (chunk_multiple - rem)
+    if len(chunk) < min_chunk_bytes:
+        chunk += b"\x00" * (min_chunk_bytes - len(chunk))
+    return chunk
+
+
 def pad_outgoing_chunk(chunk: bytes) -> bytes:
     """Pads an outgoing chunk with silence to a multiple of 320 bytes and at least 3,200 bytes."""
-    rem = len(chunk) % CHUNK_MULTIPLE
-    if rem:
-        chunk += b"\x00" * (CHUNK_MULTIPLE - rem)
-    if len(chunk) < MIN_CHUNK_BYTES:
-        chunk += b"\x00" * (MIN_CHUNK_BYTES - len(chunk))
-    return chunk
+    return pad_pcm_chunk(chunk)
 
 
 class StreamAudioInput(io.AudioInput):
@@ -294,15 +314,7 @@ class StreamAudioOutput(io.AudioOutput):
             self.on_playback_started(created_at=time.time())
 
         # Frame data as bytes; strip any 44-byte RIFF/WAV header from TTS linear16 chunks
-        data = bytes(frame.data)
-        if data.startswith(b"RIFF") and len(data) >= 44:
-            data_idx = data[:100].find(b"data")
-            if data_idx != -1 and len(data) >= data_idx + 8:
-                data = data[data_idx + 8 :]
-            else:
-                data = data[44:]
-        if len(data) % 2 != 0:
-            data = data[: len(data) - 1]
+        data = strip_wav_header(bytes(frame.data))
         if not data:
             return
 

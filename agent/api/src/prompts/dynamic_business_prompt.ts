@@ -1,8 +1,8 @@
+import { LANGUAGE_LABELS } from "../utils/language";
+
 export interface DynamicBusinessPromptParams {
   companyName?: string;
-  projectName?: string;
   agentName?: string;
-  businessType?: string;
   concept: string;
   languageMode?: string;
 }
@@ -11,20 +11,7 @@ export function buildDynamicBusinessSystemPrompt(params: DynamicBusinessPromptPa
   const company = params.companyName || "{company_name}";
   const agent = params.agentName || "{agent_name}";
   const langMode = params.languageMode || "te-IN";
-  const langMap: Record<string, string> = {
-    "te-IN": "Telugu (తెలుగు)",
-    "hi-IN": "Hindi (हिन्दी)",
-    "kn-IN": "Kannada (ಕನ್ನಡ)",
-    "ta-IN": "Tamil (தமிழ்)",
-    "en-IN": "English",
-    "mr-IN": "Marathi (मराठी)",
-    "bn-IN": "Bengali (বাংলা)",
-    "ml-IN": "Malayalam (മലയാളം)",
-    "gu-IN": "Gujarati (ગુજરાતી)",
-    "pa-IN": "Punjabi (ਪੰਜਾਬੀ)",
-    "or-IN": "Odia (ଓଡ଼ିଆ)",
-  };
-  const primaryLangLabel = langMap[langMode] || "Telugu (తెలుగు)";
+  const primaryLangLabel = LANGUAGE_LABELS[langMode] || "Telugu (తెలుగు)";
 
   return `
 మీరు ${company} సంస్థ తరఫున మాట్లాడే సేల్స్ కన్సల్టెంట్. మీ పేరు ${agent}.
@@ -204,8 +191,6 @@ CURRENT CALL CONTEXT (DYNAMIC - AT END FOR PROMPT CACHING):
 }
 
 export function buildDynamicGreetingTemplates(
-  companyName: string,
-  projectName: string,
   languageMode: string = "te-IN"
 ): Record<string, string> {
   // Templates keep {company_name} / {project_name} / {agent_name} placeholders, filled in per call.

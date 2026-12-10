@@ -1,12 +1,9 @@
 """Unit tests for Cartesia Sonic TTS Provider integration."""
 
-import os
 from unittest.mock import MagicMock, patch
-import pytest
 
 from agent.providers import CartesiaTTSProvider, SarvamTTSProvider, get_tts_provider
 from agent.providers.cartesia import (
-    DEFAULT_CARTESIA_VOICE,
     DEFAULT_CARTESIA_VOICES,
     LANGUAGE_MAP,
     is_valid_uuid,
@@ -67,7 +64,7 @@ def test_cartesia_tts_creation(mock_tts, monkeypatch):
     monkeypatch.setenv("TTS_SAMPLE_RATE", "8000")
 
     provider = CartesiaTTSProvider(api_key="test_cartesia_key")
-    inst = provider.create_tts(
+    provider.create_tts(
         voice="292708e4-1200-4214-a3b7-f522a88c7284",
         language="te-IN",
         sample_rate=8000,

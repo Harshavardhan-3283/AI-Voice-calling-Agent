@@ -81,10 +81,8 @@ if (!isProduction && !isTest) {
 export const config = {
   nodeEnv,
   isProduction,
-  isTest,
   port: parseInt(process.env.PORT || "3000", 10),
   databaseUrl: isTest ? testDatabaseUrl : devDatabaseUrl,
-  testDatabaseUrl,
   redisUrl: process.env.REDIS_URL || "redis://localhost:6379",
   webhookApiKey: process.env.API_KEY_FOR_WEBHOOKS || "your_webhook_api_key_secret",
   internalApiToken: process.env.INTERNAL_API_TOKEN || "your_internal_worker_secret_token",
@@ -108,8 +106,6 @@ export const config = {
   livekitUrl: process.env.LIVEKIT_URL || "",
   livekitApiKey: process.env.LIVEKIT_API_KEY || "",
   livekitApiSecret: process.env.LIVEKIT_API_SECRET || "",
-  livekitSipTrunkId: process.env.LIVEKIT_SIP_TRUNK_ID || "",
-  apiBaseUrl: process.env.API_BASE_URL || "http://localhost:3000",
   telephonyRatePerMinute,
   telephonyBillingPulseSeconds,
 };

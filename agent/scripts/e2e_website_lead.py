@@ -26,7 +26,6 @@ import os
 import sys
 import time
 import uuid
-from datetime import datetime, timezone
 
 # Ensure backend path is on sys.path
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -107,7 +106,7 @@ def main():
         db.commit()
 
         # Create publishable and secret keys
-        pub_record, pub_raw_key = create_api_key(
+        _, pub_raw_key = create_api_key(
             db=db,
             org_id=org_id,
             name="E2E Publishable Form Key",
@@ -115,7 +114,7 @@ def main():
             allowed_origins=[allowed_origin, "http://localhost:3000"],
             created_by=admin_user.id,
         )
-        sec_record, sec_raw_key = create_api_key(
+        _, sec_raw_key = create_api_key(
             db=db,
             org_id=org_id,
             name="E2E Secret Server Key",

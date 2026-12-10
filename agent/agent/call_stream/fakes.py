@@ -254,11 +254,5 @@ class FakeApiClient:
     async def save_call_recording(self, *args: Any, **kwargs: Any) -> bool:
         return True
 
-    async def update_call_summary(self, *args: Any, **kwargs: Any) -> None:
-        pass
-
-    async def update_call_metrics(self, *args: Any, **kwargs: Any) -> None:
-        pass
-
     async def close(self) -> None:
         pass

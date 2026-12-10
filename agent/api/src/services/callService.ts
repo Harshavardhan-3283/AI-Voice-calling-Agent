@@ -7,7 +7,6 @@ import { enqueueCallback, removeCallbackJob } from "../dialer/queue";
 import { checkCallingWindow } from "../utils/callingWindow";
 import { normalizeLanguageCode } from "../utils/language";
 import {
-  DEMO_AGENT,
   DEMO_TENANT,
   DEFAULT_GREETING_TEMPLATES,
   REAL_ESTATE_SYSTEM_PROMPT,
@@ -97,18 +96,78 @@ export async function listCalls(params: {
   );
   const total = parseInt(countRes.rows[0]?.count || "0", 10);
 
+const CALL_DETAIL_SELECT = `
+  SELECT
+    c.*,
+    l.name AS lead_name,
+    l.phone_e164 AS lead_phone,
+    a.name AS agent_name
+  FROM calls c
+  LEFT JOIN leads l ON c.lead_id = l.id
+  LEFT JOIN agents a ON c.agent_id = a.id
+`;
+
+async function requireCallSummary(callId: string): Promise<{ id: string; tenant_id: string; lead_id: string }> {
+  const callRes = await query<{ id: string; tenant_id: string; lead_id: string }>(
+    "SELECT id, tenant_id, lead_id FROM calls WHERE id = $1",
+    [callId]
+  );
+  if (callRes.rows.length === 0) {
+    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
+  }
+  return callRes.rows[0];
+}
+
+async function cancelScheduledCallbacks(
+  runQuery: <T = any>(text: string, params?: any[]) => Promise<{ rows: T[] }>,
+  leadId: string,
+  reason: string
+): Promise<void> {
+  const scheduledCbs = await runQuery<{ id: string }>(
+    "SELECT id FROM callbacks WHERE lead_id = $1 AND status = 'scheduled'",
+    [leadId]
+  );
+  for (const sc of scheduledCbs.rows) {
+    await runQuery(
+      "UPDATE callbacks SET status = 'cancelled', reason = $1 WHERE id = $2",
+      [reason, sc.id]
+    );
+    await removeCallbackJob(sc.id);
+  }
+}
+
+function buildCallContextPayload(
+  row: any,
+  leadName: string,
+  fields: Pick<
+    CallContext,
+    "project" | "company_name" | "agent_name" | "system_prompt" | "project_facts" | "greeting_templates"
+  > &
+    Partial<Pick<CallContext, "profile_version_id" | "profile_project_id" | "facts_hash">>
+): CallContext {
+  return {
+    call_id: row.call_id,
+    lead_id: row.lead_id,
+    lead_name: leadName,
+    phone: row.phone,
+    lead_source: row.lead_source,
+    direction: row.direction || "outbound",
+    voice: row.voice || "kavitha_te_conversation",
+    language_mode: row.language_mode || "te-IN",
+    visit_hours: {
+      start: process.env.SITE_VISIT_START_HOUR || "06:00",
+      end: process.env.SITE_VISIT_END_HOUR || "21:00",
+    },
+    channel: row.provider_call_id?.startsWith("browser_test_") ? "browser" : "telephony",
+    ...fields,
+  };
+}
+
   // Fetch paginated calls with lead and agent info
   values.push(limit, offset);
   const callsRes = await query<CallDetail>(
     `
-    SELECT
-      c.*,
-      l.name AS lead_name,
-      l.phone_e164 AS lead_phone,
-      a.name AS agent_name
-    FROM calls c
-    LEFT JOIN leads l ON c.lead_id = l.id
-    LEFT JOIN agents a ON c.agent_id = a.id
+    ${CALL_DETAIL_SELECT}
     WHERE ${whereClause}
     ORDER BY c.created_at DESC
     LIMIT $${values.length - 1} OFFSET $${values.length}
@@ -130,14 +189,7 @@ export async function listCalls(params: {
 export async function getCallById(tenantId: string, callId: string): Promise<CallDetail> {
   const callRes = await query<CallDetail>(
     `
-    SELECT
-      c.*,
-      l.name AS lead_name,
-      l.phone_e164 AS lead_phone,
-      a.name AS agent_name
-    FROM calls c
-    LEFT JOIN leads l ON c.lead_id = l.id
-    LEFT JOIN agents a ON c.agent_id = a.id
+    ${CALL_DETAIL_SELECT}
     WHERE c.id = $1 AND c.tenant_id = $2
     `,
     [callId, tenantId]
@@ -312,17 +364,11 @@ export async function updateCallOutcome(
     // R8: Cancel scheduled callbacks when lead is added to DNC or marked not interested
     const outcomeLower = data.outcome.toLowerCase();
     if (outcomeLower.includes("dnc") || outcomeLower.includes("not_interested") || outcomeLower.includes("lost")) {
-      const scheduledCbs = await client.query<{ id: string }>(
-        "SELECT id FROM callbacks WHERE lead_id = $1 AND status = 'scheduled'",
-        [currentCall.lead_id]
+      await cancelScheduledCallbacks(
+        (sql, params) => client.query(sql, params),
+        currentCall.lead_id,
+        outcomeLower.includes("dnc") ? "lead_added_to_dnc" : "lead_not_interested"
       );
-      for (const sc of scheduledCbs.rows) {
-        await client.query(
-          "UPDATE callbacks SET status = 'cancelled', reason = $1 WHERE id = $2",
-          [outcomeLower.includes("dnc") ? "lead_added_to_dnc" : "lead_not_interested", sc.id]
-        );
-        await removeCallbackJob(sc.id);
-      }
     }
 
     // If this call was a callback call and outcome is completed, mark callback as 'done'
@@ -352,14 +398,8 @@ export async function updateCallLeadProfile(
     summary?: string;
   }
 ): Promise<any> {
-  const callRes = await query<{ id: string; lead_id: string }>(
-    "SELECT id, lead_id FROM calls WHERE id = $1",
-    [callId]
-  );
-  if (callRes.rows.length === 0) {
-    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
-  }
-  return updateLeadProfile(callRes.rows[0].lead_id, data);
+  const call = await requireCallSummary(callId);
+  return updateLeadProfile(call.lead_id, data);
 }
 
 /**
@@ -426,14 +466,8 @@ export async function getLeadProfile(leadId: string): Promise<any> {
  * Retrieves lead profile, score, and summary by call id.
  */
 export async function getLeadProfileByCallId(callId: string): Promise<any> {
-  const callRes = await query<{ id: string; lead_id: string }>(
-    "SELECT id, lead_id FROM calls WHERE id = $1",
-    [callId]
-  );
-  if (callRes.rows.length === 0) {
-    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
-  }
-  return getLeadProfile(callRes.rows[0].lead_id);
+  const call = await requireCallSummary(callId);
+  return getLeadProfile(call.lead_id);
 }
 
 /**
@@ -480,17 +514,6 @@ export interface CallContext {
   profile_version_id?: string;
   profile_project_id?: string;
   facts_hash?: string;
-}
-
-/**
- * Per-client project facts from agents.project_facts. The demo agent falls back to the
- * Vennela Heights sheet; any other agent without facts gets none (never another client's facts).
- */
-export function resolveProjectFacts(agentId: string | null, facts: string | null, callId: string): string {
-  if (facts && facts.trim()) return facts;
-  if (!agentId || agentId === DEMO_AGENT.id) return VENNELA_HEIGHTS_PROJECT_FACTS;
-  console.warn(`[CallContext] call=${callId} agent has no project_facts configured`);
-  return "";
 }
 
 /**
@@ -578,37 +601,23 @@ export async function getCallContext(callId: string): Promise<CallContext | null
     // even for an English call) and with older rules.
     const systemPrompt = buildDynamicBusinessSystemPrompt({
       companyName,
-      projectName,
       agentName,
       concept: facts,
       languageMode: row.language_mode,
     });
 
-    const rawTemplates = buildDynamicGreetingTemplates(companyName, projectName, row.language_mode);
+    const rawTemplates = buildDynamicGreetingTemplates(row.language_mode);
 
     const greetingTemplates = formatGreetingTemplates(rawTemplates, companyName, projectName, agentName);
 
-    return {
-      call_id: row.call_id,
-      lead_id: row.lead_id,
-      lead_name: isTeluguCall ? (leadNameTelugu || row.lead_name) : row.lead_name,
-      phone: row.phone,
-      lead_source: row.lead_source,
-      direction: row.direction || "outbound",
+    return buildCallContextPayload(row, isTeluguCall ? (leadNameTelugu || row.lead_name) : row.lead_name, {
       project: projectName,
       company_name: companyName,
       agent_name: agentName,
-      voice: row.voice || "kavitha_te_conversation",
-      language_mode: row.language_mode || "te-IN",
       system_prompt: systemPrompt,
       project_facts: facts,
       greeting_templates: greetingTemplates,
-      visit_hours: {
-        start: process.env.SITE_VISIT_START_HOUR || "06:00",
-        end: process.env.SITE_VISIT_END_HOUR || "21:00",
-      },
-      channel: row.provider_call_id?.startsWith("browser_test_") ? "browser" : "telephony",
-    };
+    });
   }
 
   // 1. Business Profile Resolution & Snapshot Freezing
@@ -697,28 +706,14 @@ export async function getCallContext(callId: string): Promise<CallContext | null
   if (!version || !selectedProject) {
     // If agent has explicit project_facts (legacy test fallback), resolve
     if (row.project_facts && row.project_facts.trim()) {
-      const facts = row.project_facts;
-      return {
-        call_id: row.call_id,
-        lead_id: row.lead_id,
-        lead_name: leadNameTelugu || row.lead_name,
-        phone: row.phone,
-        lead_source: row.lead_source,
-        direction: row.direction || "outbound",
+      return buildCallContextPayload(row, leadNameTelugu || row.lead_name, {
         project: row.agent_project_name || "వెన్నెల హైట్స్",
         company_name: row.agent_company_name || "ఆరుణ్య డెవలపర్స్",
         agent_name: row.agent_name || "మాయ",
-        voice: row.voice || "kavitha_te_conversation",
-        language_mode: row.language_mode || "te-IN",
         system_prompt: row.system_prompt || REAL_ESTATE_SYSTEM_PROMPT,
-        project_facts: facts,
+        project_facts: row.project_facts,
         greeting_templates: row.greeting_templates || DEFAULT_GREETING_TEMPLATES,
-        visit_hours: {
-        start: process.env.SITE_VISIT_START_HOUR || "06:00",
-        end: process.env.SITE_VISIT_END_HOUR || "21:00",
-      },
-        channel: row.provider_call_id?.startsWith("browser_test_") ? "browser" : "telephony",
-      };
+      });
     }
     // Organization has no active profile version
     return null;
@@ -750,30 +745,17 @@ export async function getCallContext(callId: string): Promise<CallContext | null
     greetingTemplates = { ...greetingTemplates, callback: DEFAULT_GREETING_TEMPLATES.callback };
   }
 
-  return {
-    call_id: row.call_id,
-    lead_id: row.lead_id,
-    lead_name: isTeluguCall ? (leadNameTelugu || row.lead_name) : row.lead_name,
-    phone: row.phone,
-    lead_source: row.lead_source,
-    direction: row.direction || "outbound",
+  return buildCallContextPayload(row, isTeluguCall ? (leadNameTelugu || row.lead_name) : row.lead_name, {
     project: projectNameTe,
     company_name: companyNameTe,
     agent_name: agentName,
-    voice: row.voice || "kavitha_te_conversation",
-    language_mode: row.language_mode || "te-IN",
     system_prompt: systemPrompt,
     project_facts: factsTe,
     greeting_templates: greetingTemplates,
-    visit_hours: {
-      start: process.env.SITE_VISIT_START_HOUR || "06:00",
-      end: process.env.SITE_VISIT_END_HOUR || "21:00",
-    },
-    channel: row.provider_call_id?.startsWith("browser_test_") ? "browser" : "telephony",
     profile_version_id: version.id,
     profile_project_id: selectedProject.id,
     facts_hash: factsHash,
-  };
+  });
 }
 
 /**
@@ -786,16 +768,7 @@ export async function recordCallAction(
   action: string,
   payload: Record<string, any>
 ): Promise<{ success: boolean; action: string; event: CallEvent }> {
-  const callRes = await query<{ id: string; tenant_id: string; lead_id: string }>(
-    "SELECT id, tenant_id, lead_id FROM calls WHERE id = $1",
-    [callId]
-  );
-
-  if (callRes.rows.length === 0) {
-    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
-  }
-
-  const { tenant_id, lead_id } = callRes.rows[0];
+  const { tenant_id, lead_id } = await requireCallSummary(callId);
 
   // 1. Log the call event
   const event = await logCallEvent(callId, action, payload);
@@ -868,31 +841,11 @@ export async function recordCallAction(
   } else if (action === "not_interested") {
     leadStatus = "lost";
     // R8: Cancel scheduled callbacks when lead is marked not interested
-    const scheduledCbs = await query<{ id: string }>(
-      "SELECT id FROM callbacks WHERE lead_id = $1 AND status = 'scheduled'",
-      [lead_id]
-    );
-    for (const sc of scheduledCbs.rows) {
-      await query(
-        "UPDATE callbacks SET status = 'cancelled', reason = 'lead_not_interested' WHERE id = $1",
-        [sc.id]
-      );
-      await removeCallbackJob(sc.id);
-    }
+    await cancelScheduledCallbacks(query, lead_id, "lead_not_interested");
   } else if (action === "dnc_requested") {
     leadStatus = "dnc";
     // R8: Cancel scheduled callbacks when lead is added to DNC
-    const scheduledCbs = await query<{ id: string }>(
-      "SELECT id FROM callbacks WHERE lead_id = $1 AND status = 'scheduled'",
-      [lead_id]
-    );
-    for (const sc of scheduledCbs.rows) {
-      await query(
-        "UPDATE callbacks SET status = 'cancelled', reason = 'lead_added_to_dnc' WHERE id = $1",
-        [sc.id]
-      );
-      await removeCallbackJob(sc.id);
-    }
+    await cancelScheduledCallbacks(query, lead_id, "lead_added_to_dnc");
   } else if (action === "whatsapp_requested") {
     leadStatus = null;
   }
@@ -1066,47 +1019,4 @@ export async function listCallbacks(filter: {
   );
 
   return res.rows;
-}
-
-/**
- * In buildGreetingMessage, if the lead source is "inbound" or call direction is "inbound", use the inbound template.
- */
-export function buildGreetingMessage(params: {
-  leadSource?: string;
-  direction?: string;
-  leadName?: string;
-  companyName?: string;
-  agentName?: string;
-  projectName?: string;
-  greetingTemplates?: Record<string, string>;
-}): string {
-  const templates = params.greetingTemplates || DEFAULT_GREETING_TEMPLATES;
-  const source = (params.leadSource || "").toLowerCase();
-  const direction = (params.direction || "").toLowerCase();
-
-  let template: string | undefined;
-  if (source === "inbound" || direction === "inbound") {
-    template = templates.inbound || DEFAULT_GREETING_TEMPLATES.inbound;
-  } else if (source.includes("callback")) {
-    template = templates.callback || DEFAULT_GREETING_TEMPLATES.callback;
-  } else if (source.includes("web") || source.includes("site") || source.includes("form")) {
-    template = templates.website || DEFAULT_GREETING_TEMPLATES.website;
-  } else if (source.includes("fb") || source.includes("social") || source.includes("ad")) {
-    template = templates.social_ad || DEFAULT_GREETING_TEMPLATES.social_ad;
-  } else if (source.includes("portal") || source.includes("99acres") || source.includes("housing")) {
-    template = templates.property_portal || DEFAULT_GREETING_TEMPLATES.property_portal;
-  } else {
-    template = templates.default || DEFAULT_GREETING_TEMPLATES.default;
-  }
-
-  const companyName = params.companyName || "ఆరుణ్య డెవలపర్స్";
-  const agentName = params.agentName || "మాయ";
-  const projectName = params.projectName || "వెన్నెల హైట్స్";
-  const leadName = params.leadName || "కస్టమర్";
-
-  return template
-    .replace(/{company_name}/g, companyName)
-    .replace(/{agent_name}/g, agentName)
-    .replace(/{project_name}/g, projectName)
-    .replace(/{lead_name}/g, leadName);
 }

@@ -21,7 +21,7 @@ if (origValidateOptions) {
 
 export const DIAL_QUEUE_NAME = "dial-lead";
 
-function getRedisConnectionOptions() {
+export function getRedisConnectionOptions() {
   const url = new URL(config.redisUrl);
   return {
     host: url.hostname || "localhost",
@@ -58,7 +58,6 @@ export interface EnqueueOptions {
   delayMs?: number;
   attempt?: number;
   reason?: EnqueueReason;
-  customJobId?: string;
 }
 
 /**
@@ -75,29 +74,12 @@ export interface EnqueueOptions {
 export async function enqueueDialLead(
   leadId: string,
   tenantId: string,
-  optionsOrDelay: number | EnqueueOptions = {},
-  attemptLegacy = 1
+  options: EnqueueOptions = {}
 ): Promise<Job<DialJobData>> {
-  let options: EnqueueOptions;
-  if (typeof optionsOrDelay === "number") {
-    options = {
-      delayMs: optionsOrDelay,
-      attempt: attemptLegacy,
-      reason: attemptLegacy > 1 ? "retry_attempt" : "initial",
-    };
-  } else {
-    options = optionsOrDelay;
-  }
-
-  const { delayMs = 0, attempt = 1, reason = "initial", customJobId } = options;
+  const { delayMs = 0, attempt = 1, reason = "initial" } = options;
 
   let jobId: string;
-  if (customJobId) {
-    jobId =
-      customJobId.includes(":") && customJobId.split(":").length === 2
-        ? `${customJobId}:${Date.now()}`
-        : customJobId;
-  } else if (reason === "initial" && attempt <= 1) {
+  if (reason === "initial" && attempt <= 1) {
     jobId = leadId; // EXACT lead.id for first dial only
   } else if (reason === "retry_attempt") {
     jobId = `${leadId}:attempt-${attempt}:${Date.now()}`;

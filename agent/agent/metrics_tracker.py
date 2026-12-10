@@ -257,18 +257,6 @@ class TurnMetricsTracker:
         if clean:
             self.chars_saved_by_cache += len(clean)
 
-    def record_initial_greeting(self, greeting_text: str) -> None:
-        """Records initial greeting utterance in transcript."""
-        clean = clean_plain_text(greeting_text)
-        if clean:
-            self.current_agent_text = clean
-            if (
-                not self.transcript
-                or self.transcript[-1].get("text") != clean
-                or self.transcript[-1].get("role") != "agent"
-            ):
-                self.transcript.append({"role": "agent", "text": clean})
-
     def get_last_agent_text(self) -> str:
         """Returns the most recent agent text spoken in the conversation."""
         for item in reversed(self.transcript):
@@ -337,10 +325,6 @@ class TurnMetricsTracker:
         speech_id = self.active_speech_id or "default"
         timing = self.turn_timings.setdefault(speech_id, TurnTiming(speech_id=speech_id))
         timing.had_tool_call = True
-
-    def on_llm_first_token(self) -> None:
-        """LLM emitted its first completion token (fallback hook)."""
-        self.t_llm_first = time.time()
 
     def on_llm_tokens(self, prompt_tokens: int, completion_tokens: int, prompt_cached_tokens: int = 0) -> None:
         """Accumulate token counts from LLM."""

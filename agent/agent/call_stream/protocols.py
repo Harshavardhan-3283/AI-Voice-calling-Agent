@@ -20,10 +20,10 @@ from typing import Any, Mapping, Optional
 from urllib.parse import urlsplit, urlunsplit
 
 try:
-    from agent.call_stream.audio_io import CHUNK_MULTIPLE, DEFAULT_CHUNK_BYTES, MIN_CHUNK_BYTES
+    from agent.call_stream.audio_io import CHUNK_MULTIPLE, DEFAULT_CHUNK_BYTES, MIN_CHUNK_BYTES, pad_pcm_chunk
     from agent.call_stream.g711 import pcm16_to_ulaw, ulaw_to_pcm16
 except ImportError:
-    from call_stream.audio_io import CHUNK_MULTIPLE, DEFAULT_CHUNK_BYTES, MIN_CHUNK_BYTES
+    from call_stream.audio_io import CHUNK_MULTIPLE, DEFAULT_CHUNK_BYTES, MIN_CHUNK_BYTES, pad_pcm_chunk
     from call_stream.g711 import pcm16_to_ulaw, ulaw_to_pcm16
 
 logger = logging.getLogger("voice_agent.call_stream.protocols")
@@ -70,12 +70,7 @@ class StreamProtocol:
         raise NotImplementedError
 
     def pad_chunk(self, chunk: bytes) -> bytes:
-        rem = len(chunk) % self.chunk_multiple
-        if rem:
-            chunk += b"\x00" * (self.chunk_multiple - rem)
-        if len(chunk) < self.min_chunk_bytes:
-            chunk += b"\x00" * (self.min_chunk_bytes - len(chunk))
-        return chunk
+        return pad_pcm_chunk(chunk, self.chunk_multiple, self.min_chunk_bytes)
 
     @property
     def apology_chunk_bytes(self) -> int:

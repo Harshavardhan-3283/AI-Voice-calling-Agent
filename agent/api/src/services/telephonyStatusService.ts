@@ -4,7 +4,18 @@ import { enqueueDialLead, enqueueCallback } from "../dialer/queue";
 import { config } from "../config";
 import { CALL_STATUSES } from "../types/call";
 import { last4 } from "../utils/phone";
+import { isUuid } from "../utils/http";
 import { enqueueCrmEvent, deliverPendingCrmEvents } from "./crmOutboxService";
+
+function scheduleTwoHourRetry(): { nextAttemptAt: Date; delayMs: number } {
+  const twoHoursLater = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  const windowCheck = checkCallingWindow(twoHoursLater, config.callWindowStart, config.callWindowEnd);
+  const nextAttemptAt = windowCheck.isInside ? twoHoursLater : windowCheck.nextWindowStart;
+  return {
+    nextAttemptAt,
+    delayMs: Math.max(0, nextAttemptAt.getTime() - Date.now()),
+  };
+}
 
 export interface NormalizedTelephonyStatus {
   provider_call_id: string;
@@ -16,7 +27,6 @@ export interface NormalizedTelephonyStatus {
   raw: any;
 }
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TERMINAL_STATUSES = ["completed", "failed", "busy", "no-answer"];
 const NON_TERMINAL_RANK: Record<string, number> = { queued: 0, unknown: 0, ringing: 1, answered: 2 };
 
@@ -30,7 +40,7 @@ export function isEarlierNonTerminalStatus(current: string | undefined, next: st
 export function isTerminalStatus(status: string | undefined): boolean {
   return Boolean(status) && TERMINAL_STATUSES.includes(status!);
 }
-const PHONE_FIELDS = ["From", "To", "CallFrom", "CallTo", "DialWhomNumber", "from", "to"];
+const PHONE_FIELDS = ["From", "To", "from", "to"];
 
 /** Copy of a provider payload with phone numbers reduced to their last 4 digits. */
 export function redactPhoneFields(body: any): any {
@@ -47,8 +57,8 @@ export function redactPhoneFields(body: any): any {
 
 /**
  * Normalizes provider status callbacks and internal webhook payloads into one structure.
-
- * Field names: CallSid, Status, RecordingUrl, EventType, Duration and similar (MockProvider and the
+ *
+ * Field names: CallSid, Status, RecordingUrl, Duration and similar (MockProvider and the
  * sweeper post these; Vobiz callbacks are mapped in routes/vobiz.ts).
  */
 export function normalizeTelephonyPayload(body: any): NormalizedTelephonyStatus {
@@ -57,54 +67,49 @@ export function normalizeTelephonyPayload(body: any): NormalizedTelephonyStatus 
   const providerCallId =
     body?.provider_call_id || body?.CallSid || body?.call_sid || body?.CallUUID || customField || "";
 
-  const rawEventType = (body?.EventType || body?.event_type || "").toString().toLowerCase().trim();
   const rawStatus = (body?.status || body?.Status || body?.CallStatus || "").toString().toLowerCase().trim();
   let status: (typeof CALL_STATUSES)[number] | "unknown";
 
-  if (rawEventType === "answered") {
-    status = "answered";
-  } else {
-    switch (rawStatus) {
-      // in-progress is an active answered call, NOT ringing.
-      case "in-progress":
-      case "in_progress":
-      case "answered":
-        status = "answered";
-        break;
-      case "ringing":
-        status = "ringing";
-        break;
-      case "completed":
-        status = "completed";
-        break;
-      case "busy":
-        status = "busy";
-        break;
-      case "no-answer":
-      case "no_answer":
-      case "noanswer":
-      case "timeout":
-        status = "no-answer";
-        break;
-      case "failed":
-      case "canceled":
-      case "cancelled":
-        status = "failed";
-        break;
-      case "queued":
-        status = "queued";
-        break;
-      default:
-        if (CALL_STATUSES.includes(rawStatus as any)) {
-          status = rawStatus as any;
-        } else {
-          status = "unknown";
-        }
-    }
+  switch (rawStatus) {
+    // in-progress is an active answered call, NOT ringing.
+    case "in-progress":
+    case "in_progress":
+    case "answered":
+      status = "answered";
+      break;
+    case "ringing":
+      status = "ringing";
+      break;
+    case "completed":
+      status = "completed";
+      break;
+    case "busy":
+      status = "busy";
+      break;
+    case "no-answer":
+    case "no_answer":
+    case "noanswer":
+    case "timeout":
+      status = "no-answer";
+      break;
+    case "failed":
+    case "canceled":
+    case "cancelled":
+      status = "failed";
+      break;
+    case "queued":
+      status = "queued";
+      break;
+    default:
+      if (CALL_STATUSES.includes(rawStatus as any)) {
+        status = rawStatus as any;
+      } else {
+        status = "unknown";
+      }
   }
 
   const pick = (...vals: any[]) => vals.find((v) => v !== undefined && v !== null && v !== "");
-  const rawDuration = pick(body?.duration_seconds, body?.ConversationDuration, body?.DialCallDuration, body?.Duration);
+  const rawDuration = pick(body?.duration_seconds, body?.ConversationDuration, body?.Duration);
   const durationSec = rawDuration !== undefined ? Number(rawDuration) : undefined;
   const recordingUrl = body?.recording_url || body?.RecordingUrl || undefined;
 
@@ -112,7 +117,7 @@ export function normalizeTelephonyPayload(body: any): NormalizedTelephonyStatus 
     provider_call_id: String(providerCallId),
     custom_field: customField,
     status,
-    raw_status: rawStatus || rawEventType || "unknown",
+    raw_status: rawStatus || "unknown",
     duration_seconds: durationSec !== undefined && !isNaN(durationSec) ? durationSec : undefined,
     recording_url: recordingUrl ? String(recordingUrl) : undefined,
     raw: body,
@@ -160,7 +165,7 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
   // Match on CallSid, or on our call id (CustomField / internal callers) so a callback that
   // arrives before the API response (or after an API timeout) still finds the row created first.
   const idCandidate = [normalized.custom_field, normalized.provider_call_id].find(
-    (v) => v && UUID_PATTERN.test(v)
+    (v) => v && isUuid(v)
   );
   const callRes = await query<{
     id: string;
@@ -403,10 +408,7 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
       if (cbRes.rows.length > 0) {
         const cb = cbRes.rows[0];
         if (cb.attempts < 2) {
-          const twoHoursLater = new Date(Date.now() + 2 * 60 * 60 * 1000);
-          const windowCheck = checkCallingWindow(twoHoursLater, config.callWindowStart, config.callWindowEnd);
-          const nextAttemptAt = windowCheck.isInside ? twoHoursLater : windowCheck.nextWindowStart;
-          const delayMs = Math.max(0, nextAttemptAt.getTime() - Date.now());
+          const { nextAttemptAt, delayMs } = scheduleTwoHourRetry();
 
           await client.query(
             "UPDATE callbacks SET status = 'scheduled', requested_for = $1, reason = 'retry_unanswered' WHERE id = $2",
@@ -427,10 +429,7 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
         await client.query("UPDATE leads SET status = 'completed' WHERE id = $1", [call.lead_id]);
       } else if (call.attempts < 3) {
         // First-dial lead retry logic (DO NOT CHANGE)
-        const twoHoursLater = new Date(Date.now() + 2 * 60 * 60 * 1000);
-        const windowCheck = checkCallingWindow(twoHoursLater, config.callWindowStart, config.callWindowEnd);
-        const nextAttemptAt = windowCheck.isInside ? twoHoursLater : windowCheck.nextWindowStart;
-        const delayMs = Math.max(0, nextAttemptAt.getTime() - Date.now());
+        const { nextAttemptAt, delayMs } = scheduleTwoHourRetry();
 
         await client.query("UPDATE leads SET status = 'pending', next_attempt_at = $1 WHERE id = $2", [
           nextAttemptAt.toISOString(),

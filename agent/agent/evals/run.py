@@ -921,7 +921,7 @@ async def run_scenario_once(
 
     expected_score = scenario.get("expected", {}).get("lead_score")
     if expected_score:
-        score, reasons = compute_lead_score(
+        score, _ = compute_lead_score(
             profile=tools_ctx.lead_profile,
             has_booked=tools_ctx.booking_state.get("has_booked", False),
             marked_not_interested=tools_ctx.marked_not_interested,
@@ -939,38 +939,21 @@ async def run_scenario_once(
             callback_state=tools_ctx.callback_state,
             duration_seconds=30,
         )
-        for field, val in tools_ctx.lead_profile.items():
-            if field == "history":
-                continue
-            if field == "bhk" and f"{val} BHK" not in summary:
-                failed_checks_in_run.add("summary_missing_stored_field")
-            elif field == "budget_max_lakhs" and f"{val} Lakhs" not in summary:
-                failed_checks_in_run.add("summary_missing_stored_field")
-            elif field == "loan_needed" and "Home loan needed" not in summary:
-                failed_checks_in_run.add("summary_missing_stored_field")
-            elif field == "timeline_months" and f"{val} months" not in summary:
-                failed_checks_in_run.add("summary_missing_stored_field")
-            elif field == "objection" and f"{val}" not in summary:
-                failed_checks_in_run.add("summary_missing_stored_field")
-            elif field == "visit_intent" and "Visit intent" not in summary:
-                failed_checks_in_run.add("summary_missing_stored_field")
-            elif field == "decision_maker" and "Decision maker" not in summary:
-                failed_checks_in_run.add("summary_missing_stored_field")
-
-        if "bhk" not in tools_ctx.lead_profile and "BHK" in summary:
-            failed_checks_in_run.add("summary_contains_unstored_field")
-        if "budget_max_lakhs" not in tools_ctx.lead_profile and "Lakhs" in summary:
-            failed_checks_in_run.add("summary_contains_unstored_field")
-        if "timeline_months" not in tools_ctx.lead_profile and "Timeline is" in summary:
-            failed_checks_in_run.add("summary_contains_unstored_field")
-        if "loan_needed" not in tools_ctx.lead_profile and "Home loan needed" in summary:
-            failed_checks_in_run.add("summary_contains_unstored_field")
-        if "objection" not in tools_ctx.lead_profile and "Objection noted" in summary:
-            failed_checks_in_run.add("summary_contains_unstored_field")
-        if "visit_intent" not in tools_ctx.lead_profile and "Visit intent" in summary:
-            failed_checks_in_run.add("summary_contains_unstored_field")
-        if "decision_maker" not in tools_ctx.lead_profile and "Decision maker" in summary:
-            failed_checks_in_run.add("summary_contains_unstored_field")
+        field_checks = (
+            ("bhk", lambda v: f"{v} BHK", "BHK"),
+            ("budget_max_lakhs", lambda v: f"{v} Lakhs", "Lakhs"),
+            ("loan_needed", lambda _v: "Home loan needed", "Home loan needed"),
+            ("timeline_months", lambda v: f"{v} months", "Timeline is"),
+            ("objection", lambda v: f"{v}", "Objection noted"),
+            ("visit_intent", lambda _v: "Visit intent", "Visit intent"),
+            ("decision_maker", lambda _v: "Decision maker", "Decision maker"),
+        )
+        for field, expected_fmt, absent_marker in field_checks:
+            if field in tools_ctx.lead_profile:
+                if expected_fmt(tools_ctx.lead_profile[field]) not in summary:
+                    failed_checks_in_run.add("summary_missing_stored_field")
+            elif absent_marker in summary:
+                failed_checks_in_run.add("summary_contains_unstored_field")
 
     passed_all = (len(failed_checks_in_run) == 0) and not scenario_had_error
     return turn_records, tools_ctx.booking_state, passed_all, sorted(list(failed_checks_in_run))
@@ -1282,7 +1265,7 @@ async def main() -> None:
         booked_before_confirmation = False
 
         for r_num in range(1, args.runs + 1):
-            turn_recs, final_b_state, passed, failed_checks = await run_scenario_once(
+            turn_recs, _, passed, failed_checks = await run_scenario_once(
                 scenario=s,
                 run_num=r_num,
                 model_runner=model_runner,

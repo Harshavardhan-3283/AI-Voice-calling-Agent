@@ -21,7 +21,3 @@ export const ACTIVE_CALL_STATUSES: readonly CallStatus[] = [
   "ringing",
   "answered",
 ] as const;
-
-export function isActiveCallStatus(status: string): boolean {
-  return (ACTIVE_CALL_STATUSES as readonly string[]).includes(status);
-}

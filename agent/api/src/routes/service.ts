@@ -4,7 +4,10 @@ import { requireServiceKey } from "../middleware/auth";
 import { InstantCallSchema, placeInstantCall } from "../services/instantCallService";
 import { getPlayableRecording, getServiceCallDetail, parseRange } from "../services/callRecordService";
 import { query } from "../db/index";
+import { config } from "../config";
 import { normalizeIndianPhone } from "../utils/phone";
+import { checkCallingWindow } from "../utils/callingWindow";
+import { isUuid, paramString } from "../utils/http";
 import { isNumberDnc, addDncNumber, removeDncNumber } from "../services/dncService";
 import {
   generateProfileDraft,
@@ -31,13 +34,6 @@ import { saveTrainingConcept } from "../services/trainingConceptService";
 const router = Router();
 router.use(requireServiceKey);
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function idParam(req: Request): string {
-  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  return String(id || "");
-}
-
 router.post("/instant-calls", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const body = InstantCallSchema.parse(req.body);
@@ -61,9 +57,9 @@ router.post("/training-concept", async (req: Request, res: Response, next: NextF
 
 router.get("/calls/:id", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = idParam(req);
+    const id = paramString(req);
     const afterSeq = Math.max(0, parseInt(String(req.query.after_seq ?? "0"), 10) || 0);
-    const detail = UUID_PATTERN.test(id)
+    const detail = isUuid(id)
       ? await getServiceCallDetail(res.locals.serviceTenantId as string, id, afterSeq)
       : null;
     if (!detail) {
@@ -78,8 +74,8 @@ router.get("/calls/:id", async (req: Request, res: Response, next: NextFunction)
 
 router.get("/calls/:id/recording", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = idParam(req);
-    const rec = UUID_PATTERN.test(id) ? await getPlayableRecording(res.locals.serviceTenantId as string, id) : null;
+    const id = paramString(req);
+    const rec = isUuid(id) ? await getPlayableRecording(res.locals.serviceTenantId as string, id) : null;
     if (!rec) {
       res.status(404).json({ error: "RECORDING_NOT_FOUND", message: "No recording for this call." });
       return;
@@ -262,45 +258,23 @@ router.post("/leads", async (req: Request, res: Response, next: NextFunction) =>
     }
 
     // 4. Non-production allowlist check
-    const isProd = process.env.NODE_ENV === "production";
-    const allowlistRaw = (process.env.DIAL_ALLOWLIST || "").trim();
-    if (!isProd && allowlistRaw.length > 0) {
-      const allowedNumbers = allowlistRaw
-        .split(",")
-        .map((n) => normalizeIndianPhone(n.trim()))
-        .filter(Boolean);
-      if (!allowedNumbers.includes(normalizedPhone)) {
-        res.status(200).json({
-          voice_lead_id: null,
-          status: "skipped",
-          reason: "not_allowlisted",
-        });
-        return;
-      }
+    if (!config.isProduction && config.dialAllowlist.length > 0 && !config.dialAllowlist.includes(normalizedPhone)) {
+      res.status(200).json({
+        voice_lead_id: null,
+        status: "skipped",
+        reason: "not_allowlisted",
+      });
+      return;
     }
 
-    // 5. Calling window check (09:00 to 21:00 IST = UTC+5:30)
-    const nowUtc = new Date();
-    const istMs = nowUtc.getTime() + 5.5 * 3600 * 1000;
-    const istDate = new Date(istMs);
-    const istHour = istDate.getUTCHours();
-    const istMin = istDate.getUTCMinutes();
-    const currentMin = istHour * 60 + istMin;
-    const startMin = 9 * 60; // 09:00
-    const endMin = 21 * 60;  // 21:00
-
-    if (currentMin < startMin || currentMin >= endMin) {
-      const nextMorningIst = new Date(istDate);
-      if (currentMin >= endMin) {
-        nextMorningIst.setUTCDate(nextMorningIst.getUTCDate() + 1);
-      }
-      nextMorningIst.setUTCHours(9, 0, 0, 0);
-      const nextMorningUtc = new Date(nextMorningIst.getTime() - 5.5 * 3600 * 1000);
+    // 5. Calling window check
+    const windowCheck = checkCallingWindow(new Date(), config.callWindowStart, config.callWindowEnd);
+    if (!windowCheck.isInside) {
       res.status(200).json({
         voice_lead_id: null,
         status: "scheduled",
         reason: "outside_calling_window",
-        scheduled_for: nextMorningUtc.toISOString(),
+        scheduled_for: windowCheck.nextWindowStart.toISOString(),
       });
       return;
     }

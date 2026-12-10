@@ -12,8 +12,6 @@ export const WebhookLeadSchema = z.object({
   consent_text: z.string().optional(),
 });
 
-export type WebhookLeadInput = z.infer<typeof WebhookLeadSchema>;
-
 /**
  * DNC add payload schema
  */
@@ -22,8 +20,6 @@ export const AddDncSchema = z.object({
   reason: z.string().optional().default("Customer requested Do Not Call"),
 });
 
-export type AddDncInput = z.infer<typeof AddDncSchema>;
-
 /**
  * Internal call event payload schema
  */
@@ -31,8 +27,6 @@ export const CallEventSchema = z.object({
   type: z.string().min(1, "Event type is required"),
   payload: z.record(z.string(), z.any()).optional().default({}),
 });
-
-export type CallEventInput = z.infer<typeof CallEventSchema>;
 
 /**
  * Internal call outcome payload schema
@@ -53,8 +47,6 @@ export const CallOutcomeSchema = z.object({
   last_summary: z.string().optional(),
 });
 
-export type CallOutcomeInput = z.infer<typeof CallOutcomeSchema>;
-
 /**
  * Internal lead profile payload schema
  */
@@ -65,8 +57,6 @@ export const LeadProfileSchema = z.object({
   last_summary: z.string().optional(),
   summary: z.string().optional(),
 });
-
-export type LeadProfileInput = z.infer<typeof LeadProfileSchema>;
 
 /**
  * Internal call action payload schema
@@ -83,9 +73,6 @@ export const CallActionSchema = z.object({
   payload: z.record(z.string(), z.any()).optional().default({}),
 });
 
-
-export type CallActionInput = z.infer<typeof CallActionSchema>;
-
 export const CreateTestCallSchema = z.object({
   lead_name: z.string().optional(),
   name: z.string().optional(),
@@ -95,14 +82,10 @@ export const CreateTestCallSchema = z.object({
   source: z.string().optional().default("website"),
 });
 
-export type CreateTestCallInput = z.infer<typeof CreateTestCallSchema>;
-
 export const ListCallbacksQuerySchema = z.object({
   status: z.enum(["scheduled", "dialing", "done", "cancelled", "failed"]).optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be in YYYY-MM-DD format").optional(),
 });
-
-export type ListCallbacksQueryInput = z.infer<typeof ListCallbacksQuerySchema>;
 
 export const CreateInboundCallSchema = z.object({
   call_sid: z.string().min(1, "call_sid is required"),
@@ -125,7 +108,5 @@ export const CreateInboundCallSchema = z.object({
       return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, String(val)]));
     }),
 });
-
-export type CreateInboundCallInput = z.infer<typeof CreateInboundCallSchema>;
 
 

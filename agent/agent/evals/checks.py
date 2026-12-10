@@ -731,11 +731,6 @@ def check_k15_no_foreign_facts(
     return CheckResult("K15", "no_foreign_facts", "grounding", True)
 
 
-def check_no_foreign_facts(reply_text: str, foreign_sentinels: List[str]) -> CheckResult:
-    """Check K15: no sentinel value of the other organization appears in any reply."""
-    return check_k15_no_foreign_facts(reply_text, foreign_sentinels)
-
-
 def check_k15_profile_evidence(
     actual_tool_calls: List[Dict[str, Any]],
     recent_turns: List[str],

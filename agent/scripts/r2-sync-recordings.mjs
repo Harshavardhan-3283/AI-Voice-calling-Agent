@@ -15,40 +15,12 @@
 
 import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
 import { execFileSync } from 'child_process';
-import { fileURLToPath } from 'url';
+import { ROOT_DIR, readR2Config, uploadBufferToR2 } from './r2-client.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootDir = path.resolve(__dirname, '..');
-const envPath = path.join(rootDir, '.env');
-
-function loadEnv(filePath) {
-  const env = {};
-  if (!fs.existsSync(filePath)) return env;
-  const content = fs.readFileSync(filePath, 'utf8');
-  for (const line of content.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
-    if (eq === -1) continue;
-    const key = trimmed.slice(0, eq).trim();
-    let val = trimmed.slice(eq + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-      val = val.slice(1, -1);
-    }
-    env[key] = val;
-  }
-  return env;
-}
-
-const env = { ...loadEnv(envPath), ...process.env };
-
-const accountId = (env.R2_ACCOUNT_ID || '').trim();
-const accessKey = (env.R2_ACCESS_KEY_ID || '').trim();
-const secretKey = (env.R2_SECRET_ACCESS_KEY || '').trim();
-const bucketName = (env.R2_BUCKET_NAME || '').trim();
-const recordingsDir = path.resolve(rootDir, env.RECORDINGS_DIR || 'recordings');
+const r2 = readR2Config();
+const { env, accountId, accessKey, secretKey, bucketName } = r2;
+const recordingsDir = path.resolve(ROOT_DIR, env.RECORDINGS_DIR || 'recordings');
 const containerName = 'voice_agent_postgres';
 const dbUser = 'postgres';
 const dbName = 'voice_agent';
@@ -66,75 +38,6 @@ function runSql(query) {
     { encoding: 'utf8' }
   );
   return output.trim();
-}
-
-function hmac(key, string) {
-  return crypto.createHmac('sha256', key).update(string).digest();
-}
-
-function hash(string) {
-  return crypto.createHash('sha256').update(string).digest('hex');
-}
-
-function getSignatureKey(key, dateStamp, regionName, serviceName) {
-  const kDate = hmac('AWS4' + key, dateStamp);
-  const kRegion = hmac(kDate, regionName);
-  const kService = hmac(kRegion, serviceName);
-  const kSigning = hmac(kService, 'aws4_request');
-  return kSigning;
-}
-
-async function uploadBufferToR2(buffer, remoteKey, mimeType) {
-  const payloadHash = hash(buffer);
-  const now = new Date();
-  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
-  const dateStamp = amzDate.slice(0, 8);
-  const region = 'auto';
-  const service = 's3';
-
-  const host = `${accountId}.r2.cloudflarestorage.com`;
-  const cleanKey = remoteKey.replace(/^\/+/, '');
-  const canonicalUri = `/${encodeURIComponent(bucketName)}/${cleanKey.split('/').map(encodeURIComponent).join('/')}`;
-
-  const canonicalHeaders =
-    `content-length:${buffer.length}\n` +
-    `content-type:${mimeType}\n` +
-    `host:${host}\n` +
-    `x-amz-content-sha256:${payloadHash}\n` +
-    `x-amz-date:${amzDate}\n`;
-
-  const signedHeaders = 'content-length;content-type;host;x-amz-content-sha256;x-amz-date';
-  const canonicalRequest = `PUT\n${canonicalUri}\n\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
-
-  const algorithm = 'AWS4-HMAC-SHA256';
-  const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
-  const stringToSign = `${algorithm}\n${amzDate}\n${credentialScope}\n${hash(canonicalRequest)}`;
-
-  const signingKey = getSignatureKey(secretKey, dateStamp, region, service);
-  const signature = crypto.createHmac('sha256', signingKey).update(stringToSign).digest('hex');
-
-  const authorizationHeader = `${algorithm} Credential=${accessKey}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
-
-  const targetUrl = `https://${host}${canonicalUri}`;
-  const response = await fetch(targetUrl, {
-    method: 'PUT',
-    headers: {
-      'Host': host,
-      'Content-Length': String(buffer.length),
-      'Content-Type': mimeType,
-      'x-amz-content-sha256': payloadHash,
-      'x-amz-date': amzDate,
-      'Authorization': authorizationHeader,
-    },
-    body: buffer,
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`R2 Upload failed (${response.status} ${response.statusText}): ${errorText}`);
-  }
-
-  return { payloadHash, targetUrl };
 }
 
 async function runSync() {
@@ -181,7 +84,7 @@ async function runSync() {
     const r2Key = `recordings/${tenant_id}/${yearMonth}/${call_id}.${format || 'wav'}`;
 
     try {
-      const { payloadHash } = await uploadBufferToR2(fileBuffer, r2Key, mimeType);
+      const { payloadHash } = await uploadBufferToR2(r2, fileBuffer, r2Key, mimeType);
 
       // Update database record atomically
       const updateQuery = `

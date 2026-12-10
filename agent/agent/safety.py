@@ -165,12 +165,6 @@ class CallSafetyManager:
         self.is_turn_processing = False
         self._check_silence_state()
 
-    def reset_silence_timer(self) -> None:
-        """Restarts the silence watchdog countdown."""
-        self._check_silence_state()
-        if self._is_active and (self._silence_task is None or self._silence_task.done()):
-            self._silence_task = asyncio.create_task(self._silence_watchdog())
-
     async def _silence_watchdog(self) -> None:
         """Watches for true silence: starts counting only when agent is not speaking,
         no turn is being processed, and caller is silent. Checks at most every 100 ms."""

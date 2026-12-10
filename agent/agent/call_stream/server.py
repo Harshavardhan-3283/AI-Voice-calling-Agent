@@ -52,10 +52,6 @@ except ImportError:
     )
     from call_stream.session import CallStreamSession
 
-# Backwards-compatible names for the fake providers
-FakeSTT = ScriptedFakeSTT
-FakeLLM = ScriptedFakeLLM
-
 logger = logging.getLogger("voice_agent.call_stream.server")
 
 MAX_MESSAGE_SIZE = 256 * 1024  # 256 KB
@@ -121,7 +117,6 @@ class CallStreamServer:
         self.app.router.add_post("/internal/prewarm", self.handle_internal_prewarm)
         if self.fake_providers:
             self.app.router.add_post("/_fake/stt-script", self.handle_fake_stt_script)
-        self._warm_task: Optional[asyncio.Task[bool]] = None
         self._runner: Optional[web.AppRunner] = None
         self._site: Optional[web.TCPSite] = None
         self._http_ctx: Optional[Any] = None
@@ -426,12 +421,6 @@ class CallStreamServer:
 
     async def stop(self) -> None:
         """Stops the server and cleans up active sessions."""
-        if self._warm_task is not None and not self._warm_task.done():
-            self._warm_task.cancel()
-            try:
-                await self._warm_task
-            except (asyncio.CancelledError, Exception):
-                pass
         for session in list(self.active_sessions.values()):
             session.close()
         self.active_sessions.clear()

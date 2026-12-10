@@ -202,47 +202,6 @@ class ApiClient:
         )
         return res is not None
 
-    async def create_test_call(
-        self,
-        name: str = "Browser Test User",
-        phone: str = "+919999999999",
-        project_interest: str = "Vennela Heights",
-    ) -> Dict[str, Any]:
-        """Create a test call for browser/playground testing."""
-        res = await self._request(
-            "POST",
-            "/internal/test-calls",
-            json_data={"name": name, "phone": phone, "project_interest": project_interest},
-            is_critical=True,
-        )
-        return res or {}
-
-    async def create_inbound_call(
-        self,
-        call_sid: str,
-        from_phone: str,
-        to_phone: str,
-        direction: str = "inbound",
-        custom_field: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Create or locate lead and call record for an inbound phone call."""
-        payload: Dict[str, Any] = {
-            "call_sid": call_sid,
-            "from": from_phone,
-            "to": to_phone,
-            "direction": direction,
-        }
-        if custom_field is not None:
-            payload["custom_field"] = custom_field
-
-        res = await self._request(
-            "POST",
-            "/internal/calls/inbound",
-            json_data=payload,
-            is_critical=True,
-        )
-        return res or {}
-
     async def stream_start(
         self,
         call_sid: str,
@@ -335,7 +294,3 @@ class ApiClient:
             )
 
         return False
-
-    async def get_lead_profile(self, lead_id: str) -> Optional[Dict[str, Any]]:
-        """Fetch lead profile by lead ID."""
-        return await self._request("GET", f"/internal/leads/{lead_id}/profile", is_critical=False)

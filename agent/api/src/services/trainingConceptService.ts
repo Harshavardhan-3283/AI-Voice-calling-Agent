@@ -29,13 +29,12 @@ export async function saveTrainingConcept(
   // 1. Build dynamic system prompt and greetings
   const systemPrompt = buildDynamicBusinessSystemPrompt({
     companyName,
-    projectName,
     agentName,
-    businessType: data.business_type,
     concept,
+    languageMode,
   });
 
-  const greetingTemplates = buildDynamicGreetingTemplates(companyName, projectName);
+  const greetingTemplates = buildDynamicGreetingTemplates(languageMode);
 
   // 2. Update tenant name
   await query("UPDATE tenants SET name = $1 WHERE id = $2", [companyName, tenantId]);

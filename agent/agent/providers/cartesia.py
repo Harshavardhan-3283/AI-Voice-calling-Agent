@@ -8,7 +8,6 @@ import asyncio
 import logging
 import os
 import re
-import uuid
 from typing import Optional
 
 import aiohttp

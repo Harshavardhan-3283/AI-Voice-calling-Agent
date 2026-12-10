@@ -1,18 +1,15 @@
 import { z } from "zod";
 import { query, withTransaction } from "../db/index";
-import { config } from "../config";
 import { evaluateDialGate } from "../dialer/gate";
-import { dispatchOutboundCall, getDialBlockReason, resolveProviderOrNull, DispatchAgent } from "../dialer/dispatch";
+import { dispatchOutboundCall, findPrimaryAgent, getDialBlockReason, resolveProviderOrNull } from "../dialer/dispatch";
 import { last4 } from "../utils/phone";
 import { buildDynamicBusinessSystemPrompt, buildDynamicGreetingTemplates } from "../prompts/dynamic_business_prompt";
 
 /**
  * CRM instant calls (POST /service/instant-calls): one call placed now for one CRM lead.
  * The full gate (allowlist outside production, DNC, calling window, concurrency) runs before
- * any provider request. Idempotent on crm_call_id; a second request for the same phone within
- * DUPLICATE_WINDOW_SECONDS returns the existing call with reason 'duplicate'.
+ * any provider request. Idempotent on crm_call_id.
  */
-export const DUPLICATE_WINDOW_SECONDS = 120;
 
 export type InstantCallBlockReason =
   | "dnc"
@@ -107,11 +104,7 @@ export async function placeInstantCall(
     return { httpStatus: 503, body: { error: "PROVIDER_NOT_CONFIGURED", message: "Telephony provider is not configured." } };
   }
 
-  const agentRes = await query<DispatchAgent>(
-    "SELECT id, name, voice, system_prompt, project_name, company_name FROM agents WHERE tenant_id = $1 ORDER BY created_at ASC LIMIT 1",
-    [tenantId]
-  );
-  const agent = agentRes.rows[0];
+  const agent = await findPrimaryAgent(tenantId);
   if (!agent) {
     return { httpStatus: 503, body: { error: "NO_AGENT", message: "No voice agent is configured for this organization." } };
   }
@@ -136,12 +129,11 @@ export async function placeInstantCall(
     const proj = (!isGenericOrCity(input.project_name) ? input.project_name!.trim() : null) || agent.project_name || "ఫ్యామిలీ హెల్త్ చెకప్";
     const dynamicPrompt = buildDynamicBusinessSystemPrompt({
       companyName: comp,
-      projectName: proj,
       agentName: agent.name,
       concept: input.concept.trim(),
       languageMode: input.language_mode || undefined,
     });
-    const dynamicGreetings = buildDynamicGreetingTemplates(comp, proj, input.language_mode || undefined);
+    const dynamicGreetings = buildDynamicGreetingTemplates(input.language_mode || undefined);
     await query(
       `UPDATE agents SET project_facts = $1, system_prompt = $2, company_name = $3, project_name = $4,
               greeting_templates = $5, updated_at = NOW() WHERE id = $6`,

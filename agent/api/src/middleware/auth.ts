@@ -4,10 +4,22 @@ import { config } from "../config";
 import { resolveApiKeyTenant } from "../services/apiKeyService";
 import { query } from "../db/index";
 
-function safeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a, "utf8");
-  const bb = Buffer.from(b, "utf8");
-  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
+/** Constant-time comparison that does not leak the length of the expected value. */
+function digestEqual(a: string, b: string): boolean {
+  const da = crypto.createHash("sha256").update(a, "utf8").digest();
+  const db = crypto.createHash("sha256").update(b, "utf8").digest();
+  return crypto.timingSafeEqual(da, db);
+}
+
+/** Extracts a credential from a dedicated header or `Authorization: Bearer <token>`. */
+function extractHeaderOrBearer(req: Request, headerName: string): string | undefined {
+  const direct = req.header(headerName);
+  if (direct) return direct.trim();
+  const authHeader = req.header("authorization");
+  if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
+    return authHeader.slice(7).trim();
+  }
+  return undefined;
 }
 
 /**
@@ -20,15 +32,7 @@ function safeEqual(a: string, b: string): boolean {
  *   else DEFAULT_TENANT_ID.
  */
 export async function requireApiKey(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const apiKeyHeader = req.header("x-api-key");
-  const authHeader = req.header("authorization");
-
-  let providedKey: string | undefined;
-  if (apiKeyHeader) {
-    providedKey = apiKeyHeader.trim();
-  } else if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
-    providedKey = authHeader.slice(7).trim();
-  }
+  const providedKey = extractHeaderOrBearer(req, "x-api-key");
 
   try {
     if (providedKey && providedKey.startsWith("vak_")) {
@@ -43,7 +47,7 @@ export async function requireApiKey(req: Request, res: Response, next: NextFunct
         next();
         return;
       }
-    } else if (providedKey && safeEqual(providedKey, config.webhookApiKey)) {
+    } else if (providedKey && digestEqual(providedKey, config.webhookApiKey)) {
       res.locals.apiKeyTenantId = null;
       next();
       return;
@@ -71,18 +75,9 @@ export function resolveRequestTenant(req: Request, res: Response): string {
  * Accepts 'x-internal-token' or 'Authorization: Bearer <token>'.
  */
 export function requireInternalToken(req: Request, res: Response, next: NextFunction): void {
-  const tokenHeader = req.header("x-internal-token");
-  const authHeader = req.header("authorization");
+  const providedToken = extractHeaderOrBearer(req, "x-internal-token");
 
-  let providedToken: string | undefined;
-
-  if (tokenHeader) {
-    providedToken = tokenHeader.trim();
-  } else if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
-    providedToken = authHeader.slice(7).trim();
-  }
-
-  if (!providedToken || providedToken !== config.internalApiToken) {
+  if (!providedToken || !digestEqual(providedToken, config.internalApiToken)) {
     res.status(401).json({
       error: "UNAUTHORIZED",
       message: "Invalid or missing internal token. Provide valid 'x-internal-token' header.",
@@ -125,18 +120,11 @@ export function requireCrmToken(req: Request, res: Response, next: NextFunction)
   }
   const authHeader = req.header("authorization") || "";
   const provided = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
-  if (!provided || !safeEqual(provided, config.crmApiToken)) {
+  if (!provided || !digestEqual(provided, config.crmApiToken)) {
     res.status(401).json({ error: "UNAUTHORIZED", message: "Invalid or missing CRM service token." });
     return;
   }
   next();
-}
-
-/** Constant-time comparison that does not leak the length of the expected value. */
-function digestEqual(a: string, b: string): boolean {
-  const da = crypto.createHash("sha256").update(a, "utf8").digest();
-  const db = crypto.createHash("sha256").update(b, "utf8").digest();
-  return crypto.timingSafeEqual(da, db);
 }
 
 /**
@@ -168,7 +156,7 @@ export async function requireServiceKey(req: Request, res: Response, next: NextF
   try {
     const link = await query<{ tenant_id: string }>("SELECT tenant_id FROM crm_links WHERE crm_org_id = $1", [orgId]);
     if (link.rows.length === 0) {
-      if (req.path === "/training-concept" || req.path === "/organizations/sync") {
+      if (req.path === "/training-concept") {
         const tenantRes = await query<{ id: string }>(
           "INSERT INTO tenants (name, external_ref) VALUES ($1, $2) RETURNING id",
           [`CRM Org ${orgId}`, orgId]

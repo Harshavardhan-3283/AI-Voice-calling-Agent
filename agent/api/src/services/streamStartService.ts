@@ -5,6 +5,7 @@ import { isNumberDnc } from "./dncService";
 import { findInboundNumber } from "./phoneNumberService";
 import { CallContext, getCallContext } from "./callService";
 import { normalizeE164, last4 } from "../utils/phone";
+import { isUuid } from "../utils/http";
 
 export type StreamStartAction =
   | "accept"
@@ -32,7 +33,6 @@ export interface StreamStartResult {
 }
 
 const TERMINAL_STATUSES = ["completed", "failed", "busy", "no-answer"];
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACTIVE_STATUSES = ["queued", "ringing", "answered", "unknown"];
 
 async function logEvent(callId: string, type: string, payload: Record<string, any>): Promise<void> {
@@ -62,7 +62,7 @@ export async function startStreamCall(input: StreamStartInput): Promise<StreamSt
   // Our call id arrives as a stream parameter (the stream server forwards parameters only after the
   // per-call token matched); otherwise link by the provider call id stored when the call was placed.
   const paramCallId = (params.call_id || "").trim();
-  if (paramCallId && UUID_PATTERN.test(paramCallId) && (params.direction || "").toLowerCase() === "outbound") {
+  if (paramCallId && isUuid(paramCallId) && (params.direction || "").toLowerCase() === "outbound") {
     await query(
       `UPDATE calls SET provider_call_id = COALESCE(provider_call_id, $2)
        WHERE id = $1 AND direction = 'outbound' AND $2 <> ''`,
@@ -75,7 +75,7 @@ export async function startStreamCall(input: StreamStartInput): Promise<StreamSt
        WHERE direction = 'outbound'
          AND ((provider_call_id = $1 AND $1 <> '') OR ($2::text <> '' AND id::text = $2))
        ORDER BY created_at DESC LIMIT 1`,
-      [input.call_sid || "", paramCallId && UUID_PATTERN.test(paramCallId) ? paramCallId : ""]
+      [input.call_sid || "", paramCallId && isUuid(paramCallId) ? paramCallId : ""]
     );
     if (linked.rows.length > 0) {
       const call = linked.rows[0];

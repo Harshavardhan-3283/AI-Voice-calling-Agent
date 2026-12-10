@@ -24,14 +24,6 @@ export class MockProvider implements TelephonyProvider {
     this.fastForTesting = options.fastForTesting ?? true;
   }
 
-  public setWebhookUrl(url: string): void {
-    this.webhookUrl = url;
-  }
-
-  public setDefaultOutcome(outcome: MockOutcomeSimulation): void {
-    this.defaultOutcome = outcome;
-  }
-
   public async startOutboundCall(params: StartOutboundCallParams): Promise<{ providerCallId: string }> {
     const providerCallId = `mock_call_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
     if (process.env.DEBUG_TELEPHONY === "true") {

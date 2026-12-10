@@ -5,6 +5,7 @@ import { query } from "../db/index";
 import { AppError } from "../middleware/errorHandler";
 import { createLeadAndEnqueueDial } from "../services/leadService";
 import { getTenantConfig, getTenantIdByRef, upsertTenantByRef } from "../services/tenantService";
+import { paramString } from "../utils/http";
 
 /**
  * CRM integration API (I1 + onboarding). Service-to-service, 'Authorization: Bearer <CRM_API_TOKEN>'.
@@ -40,15 +41,10 @@ const DialSchema = z.object({
   language_mode: z.string().max(50).optional(),
 });
 
-function refParam(req: Request): string {
-  const ref = Array.isArray(req.params.ref) ? req.params.ref[0] : req.params.ref;
-  return String(ref || "").trim();
-}
-
 router.put("/tenants/:ref", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const body = TenantSchema.parse(req.body);
-    const cfg = await upsertTenantByRef(refParam(req), body.name, body.agent);
+    const cfg = await upsertTenantByRef(paramString(req, "ref"), body.name, body.agent);
     res.status(200).json(cfg);
   } catch (err) {
     next(err);
@@ -57,7 +53,7 @@ router.put("/tenants/:ref", async (req: Request, res: Response, next: NextFuncti
 
 router.get("/tenants/:ref", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const cfg = await getTenantConfig(refParam(req));
+    const cfg = await getTenantConfig(paramString(req, "ref"));
     if (!cfg) {
       res.status(404).json({ error: "TENANT_NOT_ONBOARDED", message: "No tenant for this organization ref." });
       return;

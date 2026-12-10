@@ -33,6 +33,15 @@ export interface DispatchAgent {
   company_name: string;
 }
 
+/** Returns the primary (oldest) voice agent configured for a tenant, or null. */
+export async function findPrimaryAgent(tenantId: string): Promise<DispatchAgent | null> {
+  const res = await query<DispatchAgent>(
+    "SELECT id, name, voice, system_prompt, project_name, company_name FROM agents WHERE tenant_id = $1 ORDER BY created_at ASC LIMIT 1",
+    [tenantId]
+  );
+  return res.rows[0] || null;
+}
+
 /**
  * Returns a reason string when the dialer must not start a new call right now
  * (provider credit block or provider misconfiguration), else null.

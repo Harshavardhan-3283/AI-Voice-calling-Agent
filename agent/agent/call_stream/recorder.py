@@ -19,10 +19,13 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 
+try:
+    from agent.call_stream.audio_io import BYTES_PER_SECOND, SAMPLE_RATE, strip_wav_header
+except ImportError:
+    from call_stream.audio_io import BYTES_PER_SECOND, SAMPLE_RATE, strip_wav_header
+
 logger = logging.getLogger("voice_agent.call_stream.recorder")
 
-SAMPLE_RATE = 8000
-BYTES_PER_SECOND = SAMPLE_RATE * 2
 CUSTOMER = "customer"
 AGENT = "agent"
 # Frames that arrive up to this much behind their wall-clock position are written as they are
@@ -82,15 +85,7 @@ class CallRecorder:
         if self.failed or self.closed or not pcm:
             return
         try:
-            # Strip WAV / RIFF header if present
-            if pcm.startswith(b"RIFF") and len(pcm) >= 44:
-                data_idx = pcm[:100].find(b"data")
-                if data_idx != -1 and len(pcm) >= data_idx + 8:
-                    pcm = pcm[data_idx + 8 :]
-                else:
-                    pcm = pcm[44:]
-            if len(pcm) % 2 != 0:
-                pcm = pcm[: len(pcm) - 1]
+            pcm = strip_wav_header(pcm)
             if not pcm:
                 return
 

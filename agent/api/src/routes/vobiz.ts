@@ -20,6 +20,7 @@ import {
   vobizStreamXml,
 } from "../telephony/vobizAuth";
 import { last4 } from "../utils/phone";
+import { isUuid } from "../utils/http";
 
 /**
  * Vobiz webhooks (docs/telephony/vobiz-stream.md). Authentication, in order:
@@ -35,7 +36,6 @@ import { last4 } from "../utils/phone";
 const router = Router();
 const nonces = new NonceCache();
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const UNKNOWN_NUMBER_MESSAGE = "Sorry, this number is not in service. Goodbye.";
 
 /** Hangup cause codes (docs: Hangup Causes) that are not a call outcome but an account or routing refusal. */
@@ -75,7 +75,7 @@ function authenticate(req: Request): AuthResult {
   const signature = base ? checkVobizSignature(url, req.headers, token) : false;
   const requireSig = ["1", "true", "yes"].includes((process.env.VOBIZ_REQUIRE_SIGNATURE || "0").toLowerCase());
   const callIdParam = typeof req.query.call_id === "string" ? req.query.call_id : "";
-  const callId = UUID_PATTERN.test(callIdParam) ? callIdParam.toLowerCase() : "";
+  const callId = isUuid(callIdParam) ? callIdParam.toLowerCase() : "";
   const provided = typeof req.query.token === "string" ? req.query.token : "";
   const key = typeof req.query.key === "string" ? req.query.key : "";
   const secret = (process.env.VOBIZ_WEBHOOK_SECRET || "").trim();

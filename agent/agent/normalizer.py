@@ -484,107 +484,13 @@ def normalize_times(text: str) -> str:
         12: "పన్నెండు",
     }
 
-    def _replace_time_ampm(m: re.Match) -> str:
-        preceding_period = m.group(1)
-        hour = int(m.group(2))
-        minute_str = m.group(3)
-        minute = int(minute_str) if minute_str else 0
-        ampm = m.group(4).upper().replace(".", "")
-        has_ki = bool(m.group(5))
-        connector = m.group(6)
-
-        # Period of day
-        if ampm == "AM":
-            if hour == 12 or hour < 5:
-                period = "రాత్రి"
-            else:
-                period = "ఉదయం"
-        else:  # PM
-            if hour == 12 or hour <= 3:
-                period = "మధ్యాహ్నం"
-            elif 4 <= hour <= 7:
-                period = "సాయంత్రం"
-            else:
-                period = "రాత్రి"
-
-        period_prefix = f"{preceding_period} " if preceding_period else f"{period} "
-        h_word = time_word_map.get(hour, number_to_telugu(hour))
-        suffix = "గంటల" if connector else "గంటలకు"
-
-        if minute == 0:
-            res = f"{h_word} {suffix}"
-        elif minute == 30:
-            res = f"ఒకటిన్నర {suffix}" if hour == 1 else f"{h_word}న్నర {suffix}"
-        elif minute == 15:
-            res = f"{h_word} పావు {suffix}"
-        elif minute == 45:
-            next_h = 1 if hour == 12 else hour + 1
-            next_h_word = time_word_map.get(next_h, number_to_telugu(next_h))
-            res = f"పావు తక్కువ {next_h_word} {suffix}"
-        else:
-            m_word = number_to_telugu(minute)
-            res = f"{h_word} గంటల {m_word} నిమిషాలకు"
-
-        out = f"{period_prefix}{res}".strip()
-        if connector:
-            out = f"{out} {connector}"
-        return out
-
-    pattern_ampm = re.compile(
-        r"(?:(ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+)?\b(\d{1,2})(?::(\d{2}))?\s*(AM|PM|am|pm|A\.M\.|P\.M\.)(?:\s*(కి|కు))?(?:\s*(నుంచి|నుండి|వరకు|మధ్య))?",
-        re.UNICODE,
-    )
-    text = pattern_ampm.sub(_replace_time_ampm, text)
-
-    # 1b. Normalize spoken Telugu time ranges like "ఉదయం 10 నుంచి సాయంత్రం 6 వరకు"
-    def _replace_period_hour(m: re.Match) -> str:
-        period = m.group(1)
-        hour = int(m.group(2))
-        has_ki = bool(m.group(3))
-        connector = m.group(4)
-        h_word = time_word_map.get(hour, number_to_telugu(hour))
-        suffix = "గంటల" if connector else "గంటలకు"
-        out = f"{period} {h_word} {suffix}".strip()
-        if connector:
-            out = f"{out} {connector}"
-        return out
-
-    pattern_period_hour = re.compile(
-        r"\b(ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+(\d{1,2})(?:\s*(కి|కు))?(?:\s*(నుంచి|నుండి|వరకు|మధ్య))(?![A-Za-z0-9\u0C00-\u0C7F])",
-        re.UNICODE,
-    )
-    text = pattern_period_hour.sub(_replace_period_hour, text)
-
-    # 2. Normalize 24-hr or standalone time expressions like "10:00", "18:00", "10:30"
-    def _replace_time_24h(m: re.Match) -> str:
-        preceding_period = m.group(1)
-        hour = int(m.group(2))
-        minute = int(m.group(3))
-        has_ki = bool(m.group(4))
-        connector = m.group(5)
-
-        if hour == 0:
-            period = "రాత్రి"
-            hour_12 = 12
-        elif hour < 5:
-            period = "రాత్రి"
-            hour_12 = hour
-        elif 5 <= hour < 12:
-            period = "ఉదయం"
-            hour_12 = hour
-        elif hour == 12:
-            period = "మధ్యాహ్నం"
-            hour_12 = 12
-        elif 13 <= hour <= 15:
-            period = "మధ్యాహ్నం"
-            hour_12 = hour - 12
-        elif 16 <= hour <= 19:
-            period = "సాయంత్రం"
-            hour_12 = hour - 12
-        else:
-            period = "రాత్రి"
-            hour_12 = hour - 12
-
+    def _format_telugu_time(
+        preceding_period: Optional[str],
+        period: str,
+        hour_12: int,
+        minute: int,
+        connector: Optional[str],
+    ) -> str:
         period_prefix = f"{preceding_period} " if preceding_period else f"{period} "
         h_word = time_word_map.get(hour_12, number_to_telugu(hour_12))
         suffix = "గంటల" if connector else "గంటలకు"
@@ -604,9 +510,68 @@ def normalize_times(text: str) -> str:
             res = f"{h_word} గంటల {m_word} నిమిషాలకు"
 
         out = f"{period_prefix}{res}".strip()
-        if connector:
-            out = f"{out} {connector}"
-        return out
+        return f"{out} {connector}" if connector else out
+
+    def _replace_time_ampm(m: re.Match) -> str:
+        preceding_period = m.group(1)
+        hour = int(m.group(2))
+        minute_str = m.group(3)
+        minute = int(minute_str) if minute_str else 0
+        ampm = m.group(4).upper().replace(".", "")
+        connector = m.group(6)
+
+        # Period of day
+        if ampm == "AM":
+            period = "రాత్రి" if (hour == 12 or hour < 5) else "ఉదయం"
+        else:  # PM
+            if hour == 12 or hour <= 3:
+                period = "మధ్యాహ్నం"
+            elif 4 <= hour <= 7:
+                period = "సాయంత్రం"
+            else:
+                period = "రాత్రి"
+
+        return _format_telugu_time(preceding_period, period, hour, minute, connector)
+
+    pattern_ampm = re.compile(
+        r"(?:(ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+)?\b(\d{1,2})(?::(\d{2}))?\s*(AM|PM|am|pm|A\.M\.|P\.M\.)(?:\s*(కి|కు))?(?:\s*(నుంచి|నుండి|వరకు|మధ్య))?",
+        re.UNICODE,
+    )
+    text = pattern_ampm.sub(_replace_time_ampm, text)
+
+    # 1b. Normalize spoken Telugu time ranges like "ఉదయం 10 నుంచి సాయంత్రం 6 వరకు"
+    def _replace_period_hour(m: re.Match) -> str:
+        return _format_telugu_time(None, m.group(1), int(m.group(2)), 0, m.group(4))
+
+    pattern_period_hour = re.compile(
+        r"\b(ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+(\d{1,2})(?:\s*(కి|కు))?(?:\s*(నుంచి|నుండి|వరకు|మధ్య))(?![A-Za-z0-9\u0C00-\u0C7F])",
+        re.UNICODE,
+    )
+    text = pattern_period_hour.sub(_replace_period_hour, text)
+
+    # 2. Normalize 24-hr or standalone time expressions like "10:00", "18:00", "10:30"
+    def _replace_time_24h(m: re.Match) -> str:
+        preceding_period = m.group(1)
+        hour = int(m.group(2))
+        minute = int(m.group(3))
+        connector = m.group(5)
+
+        if hour == 0:
+            period, hour_12 = "రాత్రి", 12
+        elif hour < 5:
+            period, hour_12 = "రాత్రి", hour
+        elif 5 <= hour < 12:
+            period, hour_12 = "ఉదయం", hour
+        elif hour == 12:
+            period, hour_12 = "మధ్యాహ్నం", 12
+        elif 13 <= hour <= 15:
+            period, hour_12 = "మధ్యాహ్నం", hour - 12
+        elif 16 <= hour <= 19:
+            period, hour_12 = "సాయంత్రం", hour - 12
+        else:
+            period, hour_12 = "రాత్రి", hour - 12
+
+        return _format_telugu_time(preceding_period, period, hour_12, minute, connector)
 
     pattern_24h = re.compile(
         r"(?:(ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+)?\b([01]?\d|2[0-3]):([0-5]\d)\b(?:\s*(కి|కు))?(?:\s*(నుంచి|నుండి|వరకు|మధ్య))?",
@@ -917,21 +882,20 @@ def normalize_measurements_and_percentages(text: str) -> str:
     text = re.sub(r"\b(\d+(?:\.\d+)?)\s*(?:%|percent\b)", _replace_percent, text, flags=re.IGNORECASE)
 
     # Kilometers: 10 km -> పది కిలోమీటర్లు, 4.5 km -> నాలుగున్నర కిలోమీటర్లు, కి.మీ.కి -> కిలోమీటర్లకి
+    def _format_decimal_unit(raw_val: str, unit_phrase: str, half_words: dict[str, str]) -> str:
+        if raw_val in half_words:
+            return f"{half_words[raw_val]} {unit_phrase}"
+        if "." in raw_val:
+            whole, frac = raw_val.split(".", 1)
+            return f"{number_to_telugu(int(whole))} పాయింట్ {number_to_telugu(int(frac))} {unit_phrase}"
+        return f"{number_to_telugu(int(raw_val))} {unit_phrase}"
+
+    _km_halves = {"4.5": "నాలుగున్నర", "2.5": "రెండున్నర", "1.5": "ఒకటిన్నర"}
+
     def _replace_km(m: re.Match) -> str:
-        raw_val = m.group(1)
         suffix = m.group(2) or ""
         suffix_str = "కిలోమీటర్లకి" if suffix in ("కి", "కు") else "కిలోమీటర్లు"
-        if raw_val == "4.5":
-            return f"నాలుగున్నర {suffix_str}"
-        if raw_val == "2.5":
-            return f"రెండున్నర {suffix_str}"
-        if raw_val == "1.5":
-            return f"ఒకటిన్నర {suffix_str}"
-        if "." in raw_val:
-            parts = raw_val.split(".")
-            return f"{number_to_telugu(int(parts[0]))} పాయింట్ {number_to_telugu(int(parts[1]))} {suffix_str}"
-        val = int(raw_val)
-        return f"{number_to_telugu(val)} {suffix_str}"
+        return _format_decimal_unit(m.group(1), suffix_str, _km_halves)
 
     text = re.sub(r"\b(\d+(?:\.\d+)?)\s*(?:km|kms|kilometers?|కి\.మీ\.)(?:\s*(కి|కు))?(?!\w)", _replace_km, text, flags=re.IGNORECASE)
     # Standalone కి.మీ.కి -> కిలోమీటర్లకి, కి.మీ. -> కిలోమీటర్లు (require dots to avoid corrupting Telugu words ending in కి followed by pronoun మీ)
@@ -974,21 +938,11 @@ def normalize_measurements_and_percentages(text: str) -> str:
 
     text = re.sub(r"\b(\d+)(?:st|nd|rd|th)\s*floor\b", _replace_ordinal_floor, text, flags=re.IGNORECASE)
 
+    _acre_halves = {**_km_halves, "3.5": "మూడున్నర"}
+
     # Acres: 4.5 acres -> నాలుగున్నర ఎకరాలు
     def _replace_acres(m: re.Match) -> str:
-        raw_val = m.group(1)
-        if raw_val == "4.5":
-            return "నాలుగున్నర ఎకరాలు"
-        if raw_val == "2.5":
-            return "రెండున్నర ఎకరాలు"
-        if raw_val == "1.5":
-            return "ఒకటిన్నర ఎకరాలు"
-        if raw_val == "3.5":
-            return "మూడున్నర ఎకరాలు"
-        if "." in raw_val:
-            parts = raw_val.split(".")
-            return f"{number_to_telugu(int(parts[0]))} పాయింట్ {number_to_telugu(int(parts[1]))} ఎకరాలు"
-        return f"{number_to_telugu(int(raw_val))} ఎకరాలు"
+        return _format_decimal_unit(m.group(1), "ఎకరాలు", _acre_halves)
 
     text = re.sub(r"\b(\d+(?:\.\d+)?)\s*(?:acres?)\b", _replace_acres, text, flags=re.IGNORECASE)
 

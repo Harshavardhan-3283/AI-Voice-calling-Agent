@@ -271,21 +271,6 @@ class EchoGuard:
         # After agent finished speaking, single filler is a valid answer
         return False, ""
 
-    def get_recent_agent_words(self, current_time: Optional[float] = None) -> Set[str]:
-        """Returns set of all words spoken by the agent in the recent window."""
-        ts = current_time if current_time is not None else time.time()
-        self._prune(ts)
-        words: Set[str] = set()
-        for r in self._history:
-            words.update(r.words)
-        return words
-
-    def get_recent_agent_text(self, current_time: Optional[float] = None) -> str:
-        """Returns concatenated text spoken by the agent in the recent window."""
-        ts = current_time if current_time is not None else time.time()
-        self._prune(ts)
-        return " ".join(r.text for r in self._history)
-
     def should_check_echo(
         self,
         caller_words: List[str],

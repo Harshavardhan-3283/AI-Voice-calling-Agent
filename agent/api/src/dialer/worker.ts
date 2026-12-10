@@ -1,24 +1,14 @@
 import { Worker, Job } from "bullmq";
-import { config } from "../config";
 import { query, withTransaction } from "../db/index";
-import { DIAL_QUEUE_NAME, DialJobData, enqueueDialLead, dialQueue, enqueueCallback } from "./queue";
+import { DIAL_QUEUE_NAME, DialJobData, enqueueDialLead, dialQueue, enqueueCallback, getRedisConnectionOptions } from "./queue";
 import { evaluateDialGate } from "./gate";
 import { getTelephonyProvider } from "../telephony/index";
 import { sweepStuckCalls, reconcileOutboundCalls } from "./sweeper";
-import { dispatchOutboundCall, getDialBlockReason, resolveProviderOrNull } from "./dispatch";
+import { dispatchOutboundCall, findPrimaryAgent, getDialBlockReason, resolveProviderOrNull } from "./dispatch";
 import { CREDIT_BLOCK_RECHECK_MS } from "./providerHealth";
 import { ProviderConfigError } from "../telephony/errors";
 import { last4 } from "../utils/phone";
 import { checkCallingWindow } from "../utils/callingWindow";
-
-function getRedisConnectionOptions() {
-  const url = new URL(config.redisUrl);
-  return {
-    host: url.hostname || "localhost",
-    port: parseInt(url.port || "6379", 10),
-    maxRetriesPerRequest: null,
-  };
-}
 
 export async function processCallbackJob(
   job: Job<DialJobData>,
@@ -181,19 +171,7 @@ export async function processCallbackJob(
   const driftSeconds = (dialTimeMs - requestedForMs) / 1000;
 
   // Fetch active agent config
-  const agentRes = await query<{
-    id: string;
-    name: string;
-    voice: string;
-    system_prompt: string;
-    project_name: string;
-    company_name: string;
-  }>(
-    "SELECT id, name, voice, system_prompt, project_name, company_name FROM agents WHERE tenant_id = $1 ORDER BY created_at ASC LIMIT 1",
-    [tenantId]
-  );
-
-  const agent = agentRes.rows[0];
+  const agent = await findPrimaryAgent(tenantId);
   if (!agent) {
     throw new Error(`[Dialer Worker] No active voice agent found for tenant ${tenantId}`);
   }
@@ -382,19 +360,7 @@ export async function processDialJob(job: Job<DialJobData>, overrideNow?: Date):
   const speedToLeadMs = Math.max(0, nowMs - leadCreatedMs);
 
   // Fetch active agent config
-  const agentRes = await query<{
-    id: string;
-    name: string;
-    voice: string;
-    system_prompt: string;
-    project_name: string;
-    company_name: string;
-  }>(
-    "SELECT id, name, voice, system_prompt, project_name, company_name FROM agents WHERE tenant_id = $1 ORDER BY created_at ASC LIMIT 1",
-    [tenantId]
-  );
-
-  const agent = agentRes.rows[0];
+  const agent = await findPrimaryAgent(tenantId);
   if (!agent) {
     throw new Error(`[Dialer Worker] No active voice agent found for tenant ${tenantId}`);
   }

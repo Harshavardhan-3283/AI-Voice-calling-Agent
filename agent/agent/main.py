@@ -19,7 +19,7 @@ import time
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any, AsyncGenerator, AsyncIterable, Optional
+from typing import Any, AsyncGenerator, AsyncIterable, Callable, Optional
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -83,7 +83,6 @@ try:
     from agent.providers.sarvam import (
         SarvamLLMProvider,
         SarvamSTTProvider,
-        SarvamTTSProvider,
         normalize_tts_language,
         switch_tts_language,
         validate_model_configuration,
@@ -110,7 +109,6 @@ except ImportError:
     from providers.sarvam import (
         SarvamLLMProvider,
         SarvamSTTProvider,
-        SarvamTTSProvider,
         normalize_tts_language,
         switch_tts_language,
         validate_model_configuration,
@@ -174,21 +172,6 @@ async def handle_transcript_script_check(
 
 
 _TRANSLITERATION_CACHE: dict[tuple[str, str], str] = {}
-SARVAM_LANG_MAP = {
-    "te": "te-IN",
-    "kn": "kn-IN",
-    "hi": "hi-IN",
-    "ta": "ta-IN",
-    "mr": "mr-IN",
-    "bn": "bn-IN",
-    "ml": "ml-IN",
-    "gu": "gu-IN",
-    "pa": "pa-IN",
-    "or": "od-IN",
-    "od": "od-IN",
-    "en": "en-IN",
-}
-
 
 # Known brand / tech name overrides for transliteration so phonetic models
 # do not misinterpret compound words as Indian religious terms (e.g. "devdoes" -> "దేవదూత").
@@ -211,8 +194,7 @@ def transliterate_name_to_language(name: str, target_lang: str = "te-IN", keep_o
     (or the whole name unchanged with keep_on_failure: a company name must not shrink to its first word)."""
     if not name:
         return ""
-    prefix = (target_lang or "te-IN").strip()[:2].lower()
-    norm_lang = SARVAM_LANG_MAP.get(prefix, "te-IN")
+    norm_lang = normalize_tts_language(target_lang)
     if norm_lang == "en-IN":
         return name.strip()
 
@@ -265,10 +247,6 @@ def transliterate_name_to_language(name: str, target_lang: str = "te-IN", keep_o
         logger.warning("[Worker] Transliteration fallback: %s", e)
 
     return name.strip() if keep_on_failure else name.split()[0]
-
-
-def transliterate_name_to_telugu(name: str) -> str:
-    return transliterate_name_to_language(name, "te-IN")
 
 
 async def spoken_name_spellings(context: dict, timeout: float = 1.5) -> dict[str, str]:
@@ -334,6 +312,24 @@ def is_forbidden_closing(sentence: str) -> bool:
     return is_closing_question(sentence)
 
 
+def _split_sentences_with_delims(text: str, include_tail: bool = True) -> tuple[list[tuple[str, str]], str]:
+    """Splits text on SENTENCE_END_SPLIT into (sentence, delimiter) pairs plus any trailing fragment."""
+    parts = re.split(SENTENCE_END_SPLIT, text)
+    pairs: list[tuple[str, str]] = []
+    i = 0
+    while i < len(parts) - 1:
+        s = parts[i].strip()
+        if s:
+            pairs.append((s, parts[i + 1]))
+        i += 2
+    tail = parts[-1]
+    if include_tail:
+        if tail.strip():
+            pairs.append((tail.strip(), ""))
+        return pairs, ""
+    return pairs, tail
+
+
 def filter_closing_questions(
     reply: str,
     allow_exception: bool = False,
@@ -352,17 +348,7 @@ def filter_closing_questions(
     if not reply or not reply.strip():
         return reply, 0
 
-    parts = re.split(SENTENCE_END_SPLIT, reply)
-    sentences_with_delims: list[tuple[str, str]] = []
-    i = 0
-    while i < len(parts) - 1:
-        s = parts[i].strip()
-        d = parts[i + 1]
-        if s:
-            sentences_with_delims.append((s, d))
-        i += 2
-    if parts[-1].strip():
-        sentences_with_delims.append((parts[-1].strip(), ""))
+    sentences_with_delims, _ = _split_sentences_with_delims(reply, include_tail=True)
 
     kept_sentences: list[str] = []
     stripped_count = 0
@@ -547,46 +533,37 @@ def build_conversation_summary(items: list[Any], tools_context: Optional[Any] = 
         if cb_state is None and isinstance(tools_context, dict):
             cb_state = tools_context.get("callback_state")
 
+def _find_tool_call_args(items: list[Any], tool_name: str) -> Optional[dict[str, Any]]:
+    """Returns parsed JSON arguments for the first matching function_call item, or None."""
+    for it in items:
+        if getattr(it, "type", None) == "function_call" and getattr(it, "name", None) == tool_name:
+            args = getattr(it, "arguments", {})
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except Exception:
+                    args = {}
+            if isinstance(args, dict):
+                return args
+    return None
+
+
     # Fallback to function calls in items if tools_context does not have them yet
     if not b_state or not b_state.get("has_booked"):
-        for it in items:
-            if getattr(it, "type", None) == "function_call" and getattr(it, "name", None) == "book_site_visit":
-                args = getattr(it, "arguments", {})
-                if isinstance(args, str):
-                    try:
-                        args = json.loads(args)
-                    except Exception:
-                        args = {}
-                if isinstance(args, dict):
-                    b_date = args.get("date")
-                    b_time = args.get("time_slot") or args.get("time")
-                    if b_date or b_time:
-                        b_state = {
-                            "has_booked": True,
-                            "date": b_date,
-                            "time_slot": b_time,
-                        }
-                        break
+        args = _find_tool_call_args(items, "book_site_visit")
+        if args:
+            b_date = args.get("date")
+            b_time = args.get("time_slot") or args.get("time")
+            if b_date or b_time:
+                b_state = {"has_booked": True, "date": b_date, "time_slot": b_time}
 
     if not cb_state or not cb_state.get("has_callback"):
-        for it in items:
-            if getattr(it, "type", None) == "function_call" and getattr(it, "name", None) == "request_callback":
-                args = getattr(it, "arguments", {})
-                if isinstance(args, str):
-                    try:
-                        args = json.loads(args)
-                    except Exception:
-                        args = {}
-                if isinstance(args, dict):
-                    cb_time = args.get("time")
-                    cb_date = args.get("date")
-                    if cb_time or cb_date:
-                        cb_state = {
-                            "has_callback": True,
-                            "time": cb_time,
-                            "date": cb_date,
-                        }
-                        break
+        args = _find_tool_call_args(items, "request_callback")
+        if args:
+            cb_time = args.get("time")
+            cb_date = args.get("date")
+            if cb_time or cb_date:
+                cb_state = {"has_callback": True, "time": cb_time, "date": cb_date}
 
     if b_state and b_state.get("has_booked"):
         date_val = b_state.get("date") or ""
@@ -726,16 +703,8 @@ def enforce_max_two_sentences(text: str) -> str:
     """Enforces at most 2 sentences on text.
     If the text has a third sentence, drops it unless it is the only question in the reply.
     """
-    parts = re.split(SENTENCE_END_SPLIT, text)
-    sentences = []
-    i = 0
-    while i < len(parts) - 1:
-        s = (parts[i] + parts[i+1]).strip()
-        if s:
-            sentences.append(s)
-        i += 2
-    if parts[-1].strip():
-        sentences.append(parts[-1].strip())
+    pairs, _ = _split_sentences_with_delims(text, include_tail=True)
+    sentences = [f"{s}{d}".strip() for s, d in pairs]
 
     if len(sentences) <= 2:
         return text
@@ -812,16 +781,13 @@ async def drop_repeated_opener(
 async def filter_tts_chunks(
     initial_chunk: str,
     text_iter: AsyncIterable[str],
-    prior_sentences: list[str] | None = None,
     allow_exception: bool = False,
 ) -> AsyncGenerator[str, None]:
-    """Streams text chunks to TTS while enforcing closing question filtering and at most 2 sentences.
+    """Streams text chunks to TTS while enforcing closing question filtering.
     - Strips repetitive closing questions unless allowed by 1-time booking exception.
     - If removal leaves an empty reply, the LLM's own first stripped sentence is spoken (never a fixed line).
-    - Drops 3rd+ sentences unless 3rd is the only question in the reply.
     """
     global _closing_questions_stripped_count
-    sentences = list(prior_sentences or [])
     buffer = initial_chunk
     exception_available = allow_exception
     yielded_count = 0
@@ -834,19 +800,9 @@ async def filter_tts_chunks(
             m = re.search(r"\d+\.$", buf)
             if m:
                 buf, hold = buf[: m.start()], buf[m.start():]
-        parts = re.split(SENTENCE_END_SPLIT, buf)
-        sents = []
-        i = 0
-        while i < len(parts) - 1:
-            s = (parts[i] + parts[i+1]).strip()
-            if s:
-                sents.append(s)
-            i += 2
-        rem = (parts[-1] + hold) if not drain else ""
-        if drain and parts[-1].strip():
-            sents.append(parts[-1].strip())
-            rem = ""
-        return sents, rem
+        pairs, rem = _split_sentences_with_delims(buf, include_tail=drain)
+        sents = [f"{s}{d}".strip() for s, d in pairs]
+        return sents, (rem + hold) if not drain else ""
 
     def should_process_sentence(s: str) -> bool:
         nonlocal exception_available
@@ -867,13 +823,12 @@ async def filter_tts_chunks(
     for s in new_sents:
         if not should_process_sentence(s):
             continue
-        sentences.append(s)
         yielded_count += 1
         yield s + " "
 
     # The reply opens with a phrase ending at a comma ("సరే అండి, ..."): pass it on now, so the agent starts
     # speaking while the rest of the sentence is still being written
-    if not prior_sentences and not new_sents and len(buffer.strip()) >= 8 and re.search(r"[,;:—]\s*$", buffer):
+    if not new_sents and len(buffer.strip()) >= 8 and re.search(r"[,;:—]\s*$", buffer):
         yielded_count += 1
         yield buffer.strip() + " "
         buffer = ""
@@ -884,7 +839,6 @@ async def filter_tts_chunks(
         for s in new_sents:
             if not should_process_sentence(s):
                 continue
-            sentences.append(s)
             yielded_count += 1
             yield s + " "
 
@@ -893,11 +847,10 @@ async def filter_tts_chunks(
     for s in new_sents:
         if not should_process_sentence(s):
             continue
-        sentences.append(s)
         yielded_count += 1
         yield s
 
-    if yielded_count == 0 and not prior_sentences and stripped:
+    if yielded_count == 0 and stripped:
         yield stripped[0]
 
 
@@ -978,7 +931,7 @@ def split_greeting_text(greeting: str, context: dict) -> tuple[str, Optional[str
     return opener, remainder
 
 
-def is_wrong_number_phrase(text: str, lang: str = "te-IN") -> bool:
+def is_wrong_number_phrase(text: str) -> bool:
     """Checks if caller indicated a wrong number or wrong person."""
     t = text.lower()
     wrong_patterns = [
@@ -993,7 +946,7 @@ def is_wrong_number_phrase(text: str, lang: str = "te-IN") -> bool:
     return any(p in t for p in wrong_patterns)
 
 
-def is_asking_identity_phrase(text: str, lang: str = "te-IN") -> bool:
+def is_asking_identity_phrase(text: str) -> bool:
     """Checks if caller asked who is calling before confirming their identity."""
     t = text.lower()
     who_patterns = [
@@ -1005,39 +958,6 @@ def is_asking_identity_phrase(text: str, lang: str = "te-IN") -> bool:
         "யார் பேசுறது", "நீங்க யார்", "யார்"
     ]
     return any(p in t for p in who_patterns)
-
-
-def get_wrong_number_response(lang: str = "te-IN") -> str:
-    """Polite apology and farewell when a wrong number is reached."""
-    l = (lang or "te-IN").lower()
-    if l.startswith("kn"):
-        return "ಕ್ಷಮಿಸಿ, ತಪ್ಪಾಗಿ ಕರೆ ಬಂದಿದೆ ಅನ್ನಿಸುತ್ತೆ. ಧನ್ಯವಾದಗಳು."
-    elif l.startswith("hi"):
-        return "माफ़ कीजिए, शायद गलत नंबर लग गया। धन्यवाद।"
-    elif l.startswith("ta"):
-        return "மன்னிக்கவும், தவறான எண் என்று நினைக்கிறேன். நன்றி."
-    elif l.startswith("en"):
-        return "Sorry, it seems like a wrong number. Thank you."
-    return "క్షమించండి అండి, తప్పు నంబర్ వచ్చినట్లుంది. ధన్యవాదాలు."
-
-
-def get_identity_response(lang: str, company_name: str, agent_name: str, lead_name: str, has_recording: bool = True) -> str:
-    """Agent introduces itself and clarifies who it wishes to speak with when caller asks 'who is this?'."""
-    l = (lang or "te-IN").lower()
-    if l.startswith("kn"):
-        rec = " ಈ ಕರೆ ಗುಣಮಟ್ಟ ಪರಿಶೀಲನೆಗಾಗಿ ರೆಕಾರ್ಡ್ ಆಗುತ್ತಿದೆ." if has_recording else ""
-        return f"ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ.{rec} {lead_name} ಅವರ ಜೊತೆ ಮಾತನಾಡಬಹುದೇ?"
-    elif l.startswith("hi"):
-        rec = " यह कॉल गुणवत्ता के लिए रिकॉर्ड की जा रही है।" if has_recording else ""
-        return f"मैं {company_name} से {agent_name} बोल रही हूँ।{rec} क्या मैं {lead_name} जी से बात कर सकती हूँ?"
-    elif l.startswith("ta"):
-        rec = " இந்த அழைப்பு தரத்திற்காக பதிவு செய்யப்படுகிறது." if has_recording else ""
-        return f"நான் {company_name}-லிருந்து {agent_name} பேசுகிறேன்.{rec} {lead_name} அவர்களுடன் பேசலாமா?"
-    elif l.startswith("en"):
-        rec = " This call is being recorded for quality purposes." if has_recording else ""
-        return f"I am {agent_name} from {company_name}.{rec} May I speak with {lead_name}?"
-    rec = " ఈ కాల్ నాణ్యత కోసం రికార్డ్ చేయబడుతుంది అండి." if has_recording else ""
-    return f"నేను {company_name} నుంచి {agent_name} మాట్లాడుతున్నాను.{rec} {lead_name} గారితో మాట్లాడొచ్చా అండి?"
 
 
 class TeluguVoiceAgent(Agent):
@@ -1267,7 +1187,6 @@ class TeluguVoiceAgent(Agent):
                         chunk_gen = filter_tts_chunks(
                             first_chunk,
                             text_iter,
-                            prior_sentences=[],
                             allow_exception=allow_exception,
                         )
                         async for chunk in merge_tts_chunks(chunk_gen, min_length=40, is_first_chunk_already_sent=False):
@@ -1782,6 +1701,150 @@ def format_system_prompt(context: dict, now: Optional[datetime] = None) -> str:
     return formatted_prompt
 
 
+def build_turn_handling_options() -> tuple[TurnHandlingOptions, int, float]:
+    """Builds LiveKit turn-handling options from environment settings (shared by browser and stream paths)."""
+    min_endpointing = float(os.environ.get("MIN_ENDPOINTING_DELAY", "0.3"))
+    max_endpointing = float(os.environ.get("MAX_ENDPOINTING_DELAY", "1.2"))
+    # While the agent is speaking it pauses as soon as the caller talks for MIN_INTERRUPTION_DURATION
+    # seconds (default 0.4; set to 0.6 in .env). MIN_INTERRUPTION_WORDS above 0 makes it wait for transcribed words.
+    min_interruption_words = int(os.environ.get("MIN_INTERRUPTION_WORDS", "0"))
+    min_interruption_dur = float(os.environ.get("MIN_INTERRUPTION_DURATION", "0.4"))
+    false_interruption_timeout = float(os.environ.get("FALSE_INTERRUPTION_TIMEOUT", "0.8"))
+
+    # Without an explicit value LiveKit uses its cloud TurnDetector, which does not support Telugu and
+    # holds every turn for max_delay. "vad" ends the turn min_delay after the caller stops speaking.
+    turn_handling = TurnHandlingOptions(
+        turn_detection=os.environ.get("TURN_DETECTION", "vad"),
+        endpointing=EndpointingOptions(
+            min_delay=min_endpointing,
+            max_delay=max_endpointing,
+        ),
+        interruption=InterruptionOptions(
+            enabled=True,
+            mode="vad",
+            min_duration=min_interruption_dur,
+            min_words=min_interruption_words,
+            resume_false_interruption=True,
+            false_interruption_timeout=false_interruption_timeout,
+        ),
+        preemptive_generation=PreemptiveGenerationOptions(
+            enabled=True,
+        ),
+    )
+    return turn_handling, min_interruption_words, min_interruption_dur
+
+
+def attach_session_event_handlers(
+    session: AgentSession,
+    *,
+    safety_manager: CallSafetyManager,
+    tracker: TurnMetricsTracker,
+    echo_guard: EchoGuard,
+    get_tools: Callable[[], Any],
+    get_agent: Callable[[], Optional[TeluguVoiceAgent]],
+    is_greeting_playing: Callable[[], bool],
+    on_transcript_turn: Optional[Callable[[str, str, Any], None]] = None,
+    on_agent_listening: Optional[Callable[[], None]] = None,
+    on_user_turn_ended: Optional[Callable[[], None]] = None,
+) -> None:
+    """Attaches standard LiveKit AgentSession listeners for metrics, transcripts, safety, and echo guard."""
+
+    @session.on("metrics_collected")
+    def _on_metrics_collected(ev: Any) -> None:
+        m = getattr(ev, "metrics", ev)
+        if isinstance(m, EOUMetrics):
+            tracker.on_eou_metrics(m)
+        elif isinstance(m, LLMMetrics):
+            tracker.on_llm_metrics(m)
+        elif isinstance(m, TTSMetrics):
+            tracker.on_tts_metrics(m)
+        elif isinstance(m, InterruptionMetrics):
+            asyncio.create_task(tracker.on_interruption_stopped())
+
+    @session.on("user_input_transcribed")
+    def _on_user_transcribed(ev: Any) -> None:
+        if is_greeting_playing():
+            return
+        transcript = getattr(ev, "transcript", "")
+        is_final = getattr(ev, "is_final", True)
+        if transcript and is_final:
+            safety_manager.on_transcript_received()
+            safety_manager.on_turn_processing_started()
+            tracker.on_stt_final_transcript(transcript)
+            tools_obj = get_tools()
+            if tools_obj:
+                tools_obj.reset_turn(transcript)
+
+    @session.on("conversation_item_added")
+    def _on_conversation_item(ev: Any) -> None:
+        item = getattr(ev, "item", None)
+        if not item:
+            return
+        role = getattr(item, "role", "")
+        content = getattr(item, "content", "")
+        if role == "user":
+            if not is_greeting_playing():
+                safety_manager.on_transcript_received()
+                safety_manager.on_turn_processing_started()
+                if content:
+                    clean_caller = clean_plain_text(content)
+                    tools_obj = get_tools()
+                    if tools_obj:
+                        tools_obj.reset_turn(clean_caller)
+                    tracker.on_stt_final_transcript(clean_caller)
+            if content and on_transcript_turn:
+                on_transcript_turn("customer", clean_plain_text(content), item)
+        elif role == "assistant" and content:
+            raw_str = clean_plain_text(content)
+            normalized_str = normalize_telugu_speech(raw_str)
+            tracker.on_tts_text(normalized_str)
+            echo_guard.record_agent_speech(normalized_str)
+            tracker.spawn_complete_turn()
+            if on_transcript_turn:
+                on_transcript_turn("agent", normalized_str, item)
+
+    @session.on("agent_state_changed")
+    def _on_agent_state(ev: Any) -> None:
+        new_state = getattr(ev, "new_state", None) or getattr(ev, "state", None) or str(ev)
+        state_str = str(new_state).lower()
+        logger.debug("[Agent State Changed] new_state=%s", state_str)
+        if state_str == "speaking":
+            safety_manager.on_turn_processing_finished()
+            safety_manager.on_agent_speech_started()
+            echo_guard.on_agent_speech_started()
+            tracker.on_agent_speaking_started()
+        elif state_str in ("listening", "idle", "thinking"):
+            if on_agent_listening:
+                on_agent_listening()
+            safety_manager.on_agent_speech_finished()
+            safety_manager.on_turn_processing_finished()
+            echo_guard.on_agent_speech_stopped()
+
+    @session.on("user_state_changed")
+    def _on_user_state(ev: Any) -> None:
+        new_state = getattr(ev, "new_state", None) or getattr(ev, "state", None) or str(ev)
+        state_str = str(new_state).lower()
+        logger.debug("[User State Changed] new_state=%s", state_str)
+        if state_str == "speaking":
+            if not is_greeting_playing():
+                safety_manager.on_caller_speech_started()
+                agent_speaking_now = bool(session and str(session.agent_state).lower() == "speaking")
+                agent_obj = get_agent()
+                if agent_obj:
+                    agent_obj.caller_started_while_agent_speaking = agent_speaking_now
+                tracker.on_user_speech_started(agent_speaking=agent_speaking_now)
+                if agent_speaking_now:
+                    tracker.on_interruption_started()
+        elif state_str in ("listening", "idle"):
+            if not is_greeting_playing() and on_user_turn_ended:
+                on_user_turn_ended()
+            safety_manager.on_caller_speech_ended()
+            tracker.on_user_speech_ended()
+            agent_obj = get_agent()
+            if agent_obj:
+                agent_obj.flush_stt()
+
+
 async def entrypoint(ctx: JobContext) -> None:
     """LiveKit agent worker entrypoint invoked when a room is dispatched."""
     # Suppress room session transport closed teardown noise after call finishes
@@ -2011,31 +2074,7 @@ async def entrypoint(ctx: JobContext) -> None:
     )
 
     # 7. Create AgentSession with LiveKit 1.x pipeline, preemptive generation & echo guard
-    min_endpointing = float(os.environ.get("MIN_ENDPOINTING_DELAY", "0.3"))
-    max_endpointing = float(os.environ.get("MAX_ENDPOINTING_DELAY", "1.2"))
-    # Same turn-taking as phone calls (call_stream/session.py): pauses immediately on caller speech
-    min_interruption_words = int(os.environ.get("MIN_INTERRUPTION_WORDS", "0"))
-    min_interruption_dur = float(os.environ.get("MIN_INTERRUPTION_DURATION", "0.4"))
-    false_interruption_timeout = float(os.environ.get("FALSE_INTERRUPTION_TIMEOUT", "0.8"))
-
-    turn_handling = TurnHandlingOptions(
-        turn_detection=os.environ.get("TURN_DETECTION", "vad"),
-        endpointing=EndpointingOptions(
-            min_delay=min_endpointing,
-            max_delay=max_endpointing,
-        ),
-        interruption=InterruptionOptions(
-            enabled=True,
-            mode="vad",
-            min_duration=min_interruption_dur,
-            min_words=min_interruption_words,
-            resume_false_interruption=True,
-            false_interruption_timeout=false_interruption_timeout,
-        ),
-        preemptive_generation=PreemptiveGenerationOptions(
-            enabled=True,
-        ),
-    )
+    turn_handling, min_interruption_words, min_interruption_dur = build_turn_handling_options()
 
     echo_guard = EchoGuard(
         min_interruption_words=min_interruption_words,
@@ -2065,89 +2104,18 @@ async def entrypoint(ctx: JobContext) -> None:
 
     # State tracking to protect non-interruptible greeting
     is_greeting_playing = True
+    agent: Optional[TeluguVoiceAgent] = None
 
     # 9. Register event listeners for metrics, transcripts, and barge-in
-    @session.on("metrics_collected")
-    def _on_metrics_collected(ev: Any) -> None:
-        m = getattr(ev, "metrics", ev)
-        if isinstance(m, EOUMetrics):
-            tracker.on_eou_metrics(m)
-        elif isinstance(m, LLMMetrics):
-            tracker.on_llm_metrics(m)
-        elif isinstance(m, TTSMetrics):
-            tracker.on_tts_metrics(m)
-        elif isinstance(m, InterruptionMetrics):
-            asyncio.create_task(tracker.on_interruption_stopped())
-
-    @session.on("user_input_transcribed")
-    def _on_user_transcribed(ev: Any) -> None:
-        if is_greeting_playing:
-            # Caller speech during greeting is ignored
-            return
-        transcript = getattr(ev, "transcript", "")
-        is_final = getattr(ev, "is_final", True)
-        if transcript and is_final:
-            safety_manager.on_transcript_received()
-            safety_manager.on_turn_processing_started()
-            tracker.on_stt_final_transcript(transcript)
-            tools.reset_turn(transcript)
-
-    @session.on("conversation_item_added")
-    def _on_conversation_item(ev: Any) -> None:
-        item = getattr(ev, "item", None)
-        if not item:
-            return
-        role = getattr(item, "role", "")
-        content = getattr(item, "content", "")
-        if role == "user":
-            if not is_greeting_playing:
-                safety_manager.on_transcript_received()
-                safety_manager.on_turn_processing_started()
-                if content:
-                    clean_caller = clean_plain_text(content)
-                    tools.reset_turn(clean_caller)
-                    tracker.on_stt_final_transcript(clean_caller)
-        elif role == "assistant" and content:
-            raw_str = clean_plain_text(content)
-            # Save clean normalized LLM reply, not audio-synchronized transcript
-            normalized_str = normalize_telugu_speech(raw_str)
-            tracker.on_tts_text(normalized_str)
-            echo_guard.record_agent_speech(normalized_str)
-            tracker.spawn_complete_turn()
-
-    @session.on("agent_state_changed")
-    def _on_agent_state(ev: Any) -> None:
-        new_state = getattr(ev, "new_state", None) or getattr(ev, "state", None) or str(ev)
-        state_str = str(new_state).lower()
-        logger.debug("[Agent State Changed] new_state=%s", state_str)
-        if state_str == "speaking":
-            safety_manager.on_turn_processing_finished()
-            tracker.on_agent_speaking_started()
-            safety_manager.on_agent_speech_started()
-            echo_guard.on_agent_speech_started()
-        elif state_str in ("listening", "idle", "thinking"):
-            safety_manager.on_agent_speech_finished()
-            safety_manager.on_turn_processing_finished()
-            echo_guard.on_agent_speech_stopped()
-
-    @session.on("user_state_changed")
-    def _on_user_state(ev: Any) -> None:
-        new_state = getattr(ev, "new_state", None) or getattr(ev, "state", None) or str(ev)
-        state_str = str(new_state).lower()
-        logger.debug("[User State Changed] new_state=%s", state_str)
-        if state_str == "speaking":
-            if not is_greeting_playing:
-                safety_manager.on_caller_speech_started()
-                agent_speaking_now = bool(session and str(session.agent_state).lower() == "speaking")
-                agent.caller_started_while_agent_speaking = agent_speaking_now
-                tracker.on_user_speech_started(agent_speaking=agent_speaking_now)
-                if agent_speaking_now:
-                    tracker.on_interruption_started()
-        elif state_str in ("listening", "idle"):
-            safety_manager.on_caller_speech_ended()
-            tracker.on_user_speech_ended()
-            # Local VAD detected caller speech ended -> flush STT stream immediately
-            agent.flush_stt()
+    attach_session_event_handlers(
+        session,
+        safety_manager=safety_manager,
+        tracker=tracker,
+        echo_guard=echo_guard,
+        get_tools=lambda: tools,
+        get_agent=lambda: agent,
+        is_greeting_playing=lambda: is_greeting_playing,
+    )
 
     # Room disconnection listeners to guarantee transcript and outcome are always saved
     @ctx.room.on("disconnected")

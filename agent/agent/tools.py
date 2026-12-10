@@ -375,14 +375,6 @@ class CallToolsContext:
         except Exception:  # noqa: BLE001
             return True
 
-    def get_tool_summary_state(self) -> Dict[str, Any]:
-        """Returns the real state of booked visit, callback, and lead profile."""
-        return {
-            "booking_state": dict(self.booking_state),
-            "callback_state": dict(self.callback_state),
-            "lead_profile": dict(self.lead_profile),
-        }
-
     def on_new_caller_utterance(self, text: str = "") -> None:
         """Called when a new caller turn arrives."""
         self.tools_called_in_turn.clear()

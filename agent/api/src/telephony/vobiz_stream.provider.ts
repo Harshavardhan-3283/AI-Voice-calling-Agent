@@ -15,7 +15,6 @@ import { last4 } from "../utils/phone";
  *   (= CallUUID). The answer webhook returns the bidirectional <Stream> XML.
  */
 export const DEFAULT_VOBIZ_API_TIMEOUT_MS = 10000;
-export const VOBIZ_HANGUP_ON_RING_SECONDS = 45; // ring at most 45 s (default ring timeout is 120 s)
 export const VOBIZ_TIME_LIMIT_SECONDS = 1800; // carrier-side cap; the agent's own limits end calls earlier
 
 // 401 bad credentials, 402 insufficient balance, 403 account inactive / suspended (docs: Errors, Make Call)

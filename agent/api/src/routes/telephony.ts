@@ -2,9 +2,6 @@ import { Router, Request, Response, NextFunction } from "express";
 import { requireTelephonySecret } from "../middleware/auth";
 import { processTelephonyStatus } from "../services/telephonyStatusService";
 
-export { normalizeTelephonyPayload } from "../services/telephonyStatusService";
-export type { NormalizedTelephonyStatus } from "../services/telephonyStatusService";
-
 const router = Router();
 
 /**

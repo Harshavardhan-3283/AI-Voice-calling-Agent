@@ -241,15 +241,6 @@ def voice_for_language(language: Optional[str], telugu_voice: Optional[str] = No
     return LANGUAGE_VOICES[lang]
 
 
-def get_language_appropriate_speaker(
-    language: str,
-    current_speaker: Optional[str] = None,
-    model: str = "bulbul:v3",
-) -> str:
-    """Speaker for the language (kept for callers that only switch the speaker)."""
-    return voice_for_language(language)[1]
-
-
 def switch_tts_language(tts_instance: Any, language: str, telugu_voice: Optional[str] = None) -> bool:
     """In-call language switch: language, model and speaker of live Sarvam or Cartesia TTS. Returns True when
     something changed. A model change drops the pooled WebSocket (its URL carries the model)."""

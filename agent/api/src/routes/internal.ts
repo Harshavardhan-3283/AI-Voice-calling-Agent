@@ -6,7 +6,6 @@ import {
   CallActionSchema,
   CreateTestCallSchema,
   LeadProfileSchema,
-  ListCallbacksQuerySchema,
   CreateInboundCallSchema,
 } from "../schemas/index";
 import {
@@ -20,7 +19,6 @@ import {
   updateLeadProfile,
   getLeadProfile,
   getLeadProfileByCallId,
-  listCallbacks,
 } from "../services/callService";
 import { startStreamCall } from "../services/streamStartService";
 import { clearProviderCreditBlock, isProviderCreditBlocked } from "../dialer/providerHealth";
@@ -31,6 +29,7 @@ import { missingVobizConfig } from "../telephony/vobiz_stream.provider";
 import { hangupAfterAgentEnd } from "./vobiz";
 import { requireInternalToken } from "../middleware/auth";
 import { saveCallRecording, saveTranscriptTurns } from "../services/callRecordService";
+import { paramString } from "../utils/http";
 
 const router = Router();
 
@@ -43,7 +42,7 @@ router.use(requireInternalToken);
  */
 router.post("/calls/:id/status", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramString(req);
     const { status } = req.body;
     const updatedCall = await updateCallStatus(id, status || "answered");
     res.status(200).json({
@@ -64,7 +63,7 @@ router.post("/calls/:id/status", async (req: Request, res: Response, next: NextF
  */
 router.get("/calls/:id/context", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramString(req);
     const context = await getCallContext(id);
     if (!context) {
       res.status(404).json({ error: "NO_BUSINESS_PROFILE", message: "Call has no active business profile." });
@@ -84,7 +83,7 @@ router.get("/calls/:id/context", async (req: Request, res: Response, next: NextF
  */
 router.post("/calls/:id/actions", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramString(req);
     const validated = CallActionSchema.parse(req.body);
     const result = await recordCallAction(id, validated.action, validated.payload);
     res.status(200).json(result);
@@ -185,7 +184,7 @@ router.post("/telephony/credit-block/clear", async (_req: Request, res: Response
  */
 router.post("/calls/:id/events", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramString(req);
     const validated = CallEventSchema.parse(req.body);
     const event = await logCallEvent(id, validated.type, validated.payload);
 
@@ -205,7 +204,7 @@ router.post("/calls/:id/events", async (req: Request, res: Response, next: NextF
  */
 router.post("/calls/:id/outcome", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramString(req);
     const validated = CallOutcomeSchema.parse(req.body);
     const updatedCall = await updateCallOutcome(id, validated);
     void hangupAfterAgentEnd(id, validated.outcome);
@@ -226,7 +225,7 @@ router.post("/calls/:id/outcome", async (req: Request, res: Response, next: Next
  */
 router.post("/calls/:id/profile", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramString(req);
     const validated = LeadProfileSchema.parse(req.body);
     const updatedLead = await updateCallLeadProfile(id, validated);
     res.status(200).json({
@@ -245,7 +244,7 @@ router.post("/calls/:id/profile", async (req: Request, res: Response, next: Next
  */
 router.post("/leads/:id/profile", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramString(req);
     const validated = LeadProfileSchema.parse(req.body);
     const updatedLead = await updateLeadProfile(id, validated);
     res.status(200).json({
@@ -264,7 +263,7 @@ router.post("/leads/:id/profile", async (req: Request, res: Response, next: Next
  */
 router.get("/leads/:id/profile", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramString(req);
     const lead = await getLeadProfile(id);
     res.status(200).json({
       success: true,
@@ -281,7 +280,7 @@ router.get("/leads/:id/profile", async (req: Request, res: Response, next: NextF
  */
 router.get("/calls/:id/profile", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramString(req);
     const lead = await getLeadProfileByCallId(id);
     res.status(200).json({
       success: true,
@@ -323,7 +322,7 @@ const CallRecordingSchema = z.object({
  */
 router.post("/calls/:id/turns", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramString(req);
     const validated = TranscriptTurnsSchema.parse(req.body);
     const inserted = await saveTranscriptTurns(id, validated.turns);
     res.status(201).json({ success: true, inserted });
@@ -338,31 +337,10 @@ router.post("/calls/:id/turns", async (req: Request, res: Response, next: NextFu
  */
 router.post("/calls/:id/recording", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramString(req);
     const validated = CallRecordingSchema.parse(req.body);
     await saveCallRecording(id, validated);
     res.status(201).json({ success: true });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/**
- * GET /internal/callbacks
- * R10: Add GET /callbacks (list, filter by status and date) behind the existing internal token.
- */
-router.get("/callbacks", async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const validated = ListCallbacksQuerySchema.parse(req.query);
-    const callbacks = await listCallbacks({
-      status: validated.status,
-      date: validated.date,
-    });
-    res.status(200).json({
-      success: true,
-      callbacks,
-      count: callbacks.length,
-    });
   } catch (err) {
     next(err);
   }

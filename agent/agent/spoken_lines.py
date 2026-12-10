@@ -44,8 +44,8 @@ def rejection_prompt(reason: str, language: str) -> str:
 
 # Words that show the agent already said goodbye (then no closing goodbye is asked for)
 FAREWELL_WORDS: tuple[str, ...] = (
-    "ధన్యవాదాలు", "మంచి రోజు", "థాంక్యూ", "బై", "ఉంటానండి", "నమస్కారం", "కలుద్దాం", "నమస్తే", "జాగ్రత్త", "శుభదినం",
-    "thank you", "thanks", "bye", "good day", "take care",
+    "ధన్యవాదాలు", "మంచి రోజు", "థాంక్యూ", "బై", "ఉంటానండి", "ఉంటాను", "నమస్కారం", "కలుద్దాం", "నమస్తే", "జాగ్రత్త", "శుభదినం",
+    "thank you", "thanks", "bye", "good day", "take care", "have a great day",
     "धन्यवाद", "शुक्रिया", "ಧನ್ಯವಾದ", "நன்றி", "നന്ദി", "ধন্যবাদ", "આભાર", "ਧੰਨਵਾਦ", "ଧନ୍ୟବାଦ",
 )
 

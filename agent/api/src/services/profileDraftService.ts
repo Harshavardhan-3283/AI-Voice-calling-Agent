@@ -99,45 +99,64 @@ export async function checkAndIncrementDraftLimit(crmOrgId: string): Promise<boo
   }
 }
 
-/**
- * Converts English project source fields into structured numbered English facts lines.
- */
-export function buildEnglishProjectLines(proj: ProjectSourceInput, org: ProfileDraftInput): string[] {
-  const lines: string[] = [];
-  if (proj.location_en) lines.push(`Location: ${proj.location_en}`);
-  if (proj.nearby_places_en) lines.push(`Nearby Places: ${proj.nearby_places_en}`);
+interface ProjectLineEntry {
+  en: string;
+  te: string;
+}
+
+function collectProjectLines(proj: ProjectSourceInput, org: ProfileDraftInput): ProjectLineEntry[] {
+  const entries: ProjectLineEntry[] = [];
+  const add = (enLabel: string, teLabel: string, value?: string) => {
+    if (value) entries.push({ en: `${enLabel}: ${value}`, te: `${teLabel}: ${value}` });
+  };
+
+  add("Location", "లొకేషన్", proj.location_en);
+  add("Nearby Places", "దగ్గర్లోని ప్రదేశాలు", proj.nearby_places_en);
 
   if (proj.unit_types && proj.unit_types.length > 0) {
     for (const u of proj.unit_types) {
       const parts = [u.name];
       if (u.size) parts.push(`Size ${u.size}`);
       if (u.price) parts.push(`Price ${u.price}`);
-      lines.push(`Unit: ${parts.join(", ")}`);
+      entries.push({
+        en: `Unit: ${parts.join(", ")}`,
+        te: `${u.name} సైజు & ధర: ${u.size || ""} ధర ${u.price || ""}`,
+      });
     }
-  } else if (proj.price_text_en) {
-    lines.push(`Price: ${proj.price_text_en}`);
+  } else {
+    add("Price", "ధర", proj.price_text_en);
   }
 
-  if (proj.approvals_text_en) lines.push(`Approvals: ${proj.approvals_text_en}`);
-  if (proj.possession_text_en) lines.push(`Possession: ${proj.possession_text_en}`);
-  if (proj.booking_amount_text_en) lines.push(`Booking Amount: ${proj.booking_amount_text_en}`);
-  if (proj.loan_text_en) lines.push(`Home Loans: ${proj.loan_text_en}`);
-  if (proj.amenities_en) lines.push(`Amenities: ${proj.amenities_en}`);
-  if (proj.parking_and_power_text_en) lines.push(`Parking and Power: ${proj.parking_and_power_text_en}`);
-  if (proj.maintenance_text_en) lines.push(`Maintenance: ${proj.maintenance_text_en}`);
+  add("Approvals", "అనుమతులు", proj.approvals_text_en);
+  add("Possession", "పొసెషన్", proj.possession_text_en);
+  add("Booking Amount", "బుకింగ్ అమౌంట్", proj.booking_amount_text_en);
+  add("Home Loans", "హోమ్ లోన్లు", proj.loan_text_en);
+  add("Amenities", "ఎమినిటీస్", proj.amenities_en);
+  add("Parking and Power", "పార్కింగ్ & పవర్", proj.parking_and_power_text_en);
+  add("Maintenance", "మెయింటెనెన్స్", proj.maintenance_text_en);
 
-  const visitLine = org.visit_hours_text
-    ? `Site Visit: ${org.visit_hours_text}${org.free_pickup_text ? `, ${org.free_pickup_text}` : ""}`
-    : "";
-  if (visitLine) lines.push(visitLine);
+  if (org.visit_hours_text) {
+    const visitVal = `${org.visit_hours_text}${org.free_pickup_text ? `, ${org.free_pickup_text}` : ""}`;
+    entries.push({ en: `Site Visit: ${visitVal}`, te: `సైట్ విజిట్: ${visitVal}` });
+  }
 
   if (proj.extra_facts_en && proj.extra_facts_en.length > 0) {
     for (const ef of proj.extra_facts_en) {
-      if (ef && ef.trim()) lines.push(ef.trim());
+      if (ef && ef.trim()) {
+        const trimmed = ef.trim();
+        entries.push({ en: trimmed, te: trimmed });
+      }
     }
   }
 
-  return lines;
+  return entries;
+}
+
+/**
+ * Converts English project source fields into structured numbered English facts lines.
+ */
+export function buildEnglishProjectLines(proj: ProjectSourceInput, org: ProfileDraftInput): string[] {
+  return collectProjectLines(proj, org).map((e) => e.en);
 }
 
 /**
@@ -186,55 +205,7 @@ async function callSarvamLLM(
  * so user can immediately edit Telugu text if LLM is offline or unconfigured.
  */
 function generateFallbackProjectFacts(proj: ProjectSourceInput, org: ProfileDraftInput): string {
-  const lines: string[] = [];
-  let idx = 1;
-
-  if (proj.location_en) {
-    lines.push(`${idx++}. లొకేషన్: ${proj.location_en}`);
-  }
-  if (proj.nearby_places_en) {
-    lines.push(`${idx++}. దగ్గర్లోని ప్రదేశాలు: ${proj.nearby_places_en}`);
-  }
-  if (proj.unit_types && proj.unit_types.length > 0) {
-    for (const u of proj.unit_types) {
-      lines.push(`${idx++}. ${u.name} సైజు & ధర: ${u.size || ""} ధర ${u.price || ""}`);
-    }
-  } else if (proj.price_text_en) {
-    lines.push(`${idx++}. ధర: ${proj.price_text_en}`);
-  }
-  if (proj.approvals_text_en) {
-    lines.push(`${idx++}. అనుమతులు: ${proj.approvals_text_en}`);
-  }
-  if (proj.possession_text_en) {
-    lines.push(`${idx++}. పొసెషన్: ${proj.possession_text_en}`);
-  }
-  if (proj.booking_amount_text_en) {
-    lines.push(`${idx++}. బుకింగ్ అమౌంట్: ${proj.booking_amount_text_en}`);
-  }
-  if (proj.loan_text_en) {
-    lines.push(`${idx++}. హోమ్ లోన్లు: ${proj.loan_text_en}`);
-  }
-  if (proj.amenities_en) {
-    lines.push(`${idx++}. ఎమినిటీస్: ${proj.amenities_en}`);
-  }
-  if (proj.parking_and_power_text_en) {
-    lines.push(`${idx++}. పార్కింగ్ & పవర్: ${proj.parking_and_power_text_en}`);
-  }
-  if (proj.maintenance_text_en) {
-    lines.push(`${idx++}. మెయింటెనెన్స్: ${proj.maintenance_text_en}`);
-  }
-  if (org.visit_hours_text) {
-    lines.push(
-      `${idx++}. సైట్ విజిట్: ${org.visit_hours_text}${org.free_pickup_text ? `, ${org.free_pickup_text}` : ""}`
-    );
-  }
-  if (proj.extra_facts_en) {
-    for (const ef of proj.extra_facts_en) {
-      if (ef && ef.trim()) {
-        lines.push(`${idx++}. ${ef.trim()}`);
-      }
-    }
-  }
+  const lines = collectProjectLines(proj, org).map((e, i) => `${i + 1}. ${e.te}`);
 
   return `ప్రాజెక్ట్ వివరాలు: ${org.business_name_te || org.business_name_en} వారి ${proj.project_name_te || proj.project_name_en}\n\n` +
     lines.join("\n") +
@@ -245,17 +216,12 @@ function generateFallbackProjectFacts(proj: ProjectSourceInput, org: ProfileDraf
  * Main draft generation function.
  */
 export async function generateProfileDraft(
-  crmOrgId: string,
+  _crmOrgId: string,
   input: ProfileDraftInput
 ): Promise<ProfileDraftOutput> {
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
   let llmRequests = 0;
-
-  const allowedToDraft = await checkAndIncrementDraftLimit(crmOrgId);
-  if (!allowedToDraft) {
-    throw new Error("DAILY_LIMIT_EXCEEDED: Maximum 20 drafts per organization per day reached.");
-  }
 
   const shareContact = Boolean(input.share_contact);
   const companyNameEn = sanitizeEnglishInput(input.business_name_en, 255).cleaned;
