@@ -39,6 +39,10 @@ class Project(Base):
     color = Column(String(16), default="#059669")
     # Structured Training Room profile: {details: {...}, collect_fields: [{key,label,enabled,required,hint}]}
     training_profile = Column(JSON, default=dict)
+    # Multi-Industry Polymorphic Offering fields
+    industry_vertical = Column(String(64), default="REAL_ESTATE", index=True)  # REAL_ESTATE, BFSI_LOANS, EDUCATION, AUTOMOTIVE, HEALTHCARE, ECOMMERCE_D2C, B2B_SAAS, SOLAR_HOME, CUSTOM
+    offering_metadata = Column(JSON, default=dict)  # vertical catalog: courses & fees, car variants, loan types/interest rates, BHK & sq yds
+    qualification_schema = Column(JSON, default=list)  # 3-5 fields AI extracts: ["monthly_salary", "cibil_score"]
     created_at = Column(DateTime, default=utc_now)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
@@ -52,6 +56,10 @@ class Project(Base):
     call_jobs = relationship("CallJob", back_populates="project")
 
 
+# Polymorphic Offering alias for universal multi-industry compatibility
+Offering = Project
+
+
 class Organization(Base):
     __tablename__ = "organizations"
 
@@ -59,7 +67,8 @@ class Organization(Base):
     name = Column(String(255), nullable=False)
     slug = Column(String(100), unique=True, nullable=False)
     api_key = Column(String(128), default=generate_api_key, unique=True)
-    industry = Column(String(128), nullable=True)  # optional / unused by Master Creations
+    industry = Column(String(128), nullable=True)  # optional / legacy
+    industry_vertical = Column(String(64), default="REAL_ESTATE")  # REAL_ESTATE, BFSI_LOANS, EDUCATION, AUTOMOTIVE, etc.
     address = Column(Text, nullable=True)
     plan_tier = Column(String(32), default="PAY_AS_YOU_GO")
     billing_mode = Column(String(32), default="PAYG")
@@ -168,6 +177,9 @@ class Lead(Base):
     status = Column(String(64), default="NEW")  # NEW, CONTACTED, INTERESTED, QUALIFIED, APPOINTMENT_BOOKED, NOT_INTERESTED, CONVERTED, UNREACHABLE
     preferred_language = Column(String(32), nullable=True)
     custom_fields = Column(JSON, default=dict)
+    # Dynamic extracted fields matching qualification_schema without migrations
+    extracted_data = Column(JSON, default=dict)
+    industry_vertical = Column(String(64), nullable=True)
     idempotency_key = Column(String(128), nullable=True, unique=True, index=True)
     is_dnc = Column(Boolean, default=False, index=True)
     dnc_reason = Column(String(255), nullable=True)
@@ -223,6 +235,9 @@ class CallSession(Base):
     # 🤖 AI Handled, 📅 Appointment Booked, 📞 Callback Scheduled, 📵 No Answer, 📵 Busy, ❌ Call Failed, 🚫 Not Interested
     status = Column(String(64), default="AI_HANDLED")
     outcome = Column(String(64), default="INTERESTED")  # APPOINTMENT_BOOKED, INTERESTED, QUALIFIED, CALLBACK_REQUESTED, NOT_INTERESTED, UNREACHABLE, FAILED
+
+    # Dynamic qualification & vertical-specific fields extracted during the call
+    extracted_data = Column(JSON, default=dict)
 
     recording_id = Column(String(64), nullable=True)
     ai_participated = Column(Boolean, default=True)
@@ -310,6 +325,8 @@ class Appointment(Base):
     title = Column(String(255), nullable=False)
     scheduled_at = Column(DateTime, nullable=False)
     status = Column(String(32), default="UPCOMING")  # UPCOMING, COMPLETED, CANCELLED, RESCHEDULED
+    # Universal Multi-Industry Appointment Type
+    appointment_type = Column(String(64), default="SITE_VISIT")  # SITE_VISIT, TEST_DRIVE, DEMO_CLASS, CONSULTATION, HOME_AUDIT, SALES_CALL, COD_CONFIRMATION
     
     appointment_source = Column(String(64), default="AI_VOICE_AGENT")  # 🤖 AI Booked
     # Mirrors linked call_session.call_source for view filtering (no duplicate records)
@@ -825,5 +842,18 @@ class DncAuditLog(Base):
     reason = Column(Text, nullable=True)
     actor_type = Column(String(32), default="USER")  # USER | VOICE_PLATFORM | SYSTEM
     actor_id = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+
+class DeletedCallUsage(Base):
+    """Preserves billed/quota call duration seconds when a project and its CallSessions are deleted."""
+    __tablename__ = "deleted_call_usages"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    project_id = Column(String(64), nullable=True)
+    call_session_id = Column(String(64), nullable=True)
+    duration_seconds = Column(Integer, nullable=False, default=0)
+    started_at = Column(DateTime, nullable=False, default=utc_now, index=True)
     created_at = Column(DateTime, default=utc_now)
 

@@ -446,17 +446,41 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ project_id: getApiProjectId(), ...lead }),
     }),
-  bulkImportLeads: (payload: { leads: any[]; queue_calls?: boolean; batch_id?: string; language?: string }) =>
+  bulkImportLeads: (payload: {
+    leads: any[];
+    queue_calls?: boolean;
+    batch_id?: string;
+    language?: string;
+    project_id?: string;
+  }) =>
     fetchJson<{
       success: boolean;
       batch_id: string;
       imported_count: number;
+      existing_leads_count?: number;
       queued_for_call: number;
+      skipped_duplicates?: number;
+      invalid_count?: number;
+      queue_failed_count?: number;
       message: string;
     }>(`${API_BASE}/leads/bulk-import`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getBulkBatchStatus: (batchId: string) =>
+    fetchJson<{
+      batch_id: string;
+      jobs: Array<{
+        job_id: string;
+        name: string;
+        phone: string;
+        job_status: string;
+        call_session_id?: string | null;
+        call_status?: string | null;
+        outcome?: string | null;
+        last_error?: string | null;
+      }>;
+    }>(`${API_BASE}/leads/bulk-batches/${encodeURIComponent(batchId)}`),
 
   // Appointments
   getAppointments: (params?: {
@@ -541,6 +565,7 @@ export const api = {
     language_mode?: string;
     organization_id?: string;
     call_source?: 'INSTANT_MANUAL' | 'INSTANT_AUTO';
+    call_type?: 'form_submission' | 'manual_entry' | 'bulk_call';
     platform_source?: string;
     event_id?: string;
     consent_given?: boolean;

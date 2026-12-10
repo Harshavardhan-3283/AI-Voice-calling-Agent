@@ -294,3 +294,30 @@ class ApiClient:
             )
 
         return False
+
+    async def get_lead_memory(self, phone: str, org_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Fetch past caller memory, previous summaries, and extracted data by phone."""
+        path = f"/api/v1/leads/memory-by-phone?phone={phone}"
+        if org_id:
+            path += f"&organization_id={org_id}"
+        return await self._request("GET", path, is_critical=False)
+
+    async def transfer_call(
+        self,
+        call_id: str,
+        department: str = "sales",
+        urgency: str = "normal",
+        whisper_summary: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        """Initiate warm transfer via service endpoint."""
+        return await self._request(
+            "POST",
+            "/service/transfer-call",
+            json_data={
+                "call_id": call_id,
+                "department": department,
+                "urgency": urgency,
+                "whisper_summary": whisper_summary,
+            },
+            is_critical=False,
+        )

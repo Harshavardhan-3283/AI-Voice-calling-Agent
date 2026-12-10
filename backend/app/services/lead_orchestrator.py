@@ -9,7 +9,18 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.models import Lead, CallSession, ConversationMessage, CallOutcomeIntelligence, Appointment, CallRecording, Organization
+from app.models.models import (
+    Lead,
+    CallSession,
+    ConversationMessage,
+    CallOutcomeIntelligence,
+    Appointment,
+    CallRecording,
+    Organization,
+    Application,
+    FollowUpMessage,
+    CallJob,
+)
 from app.services.plivo_service import plivo_service
 from app.services.sarvam_service import sarvam_service
 from app.services.livekit_service import livekit_service
@@ -104,7 +115,7 @@ class LeadOrchestrator:
             raise ValueError("organization_id is required — no default-org fallback")
         org_id = organization_id
 
-        from app.models.models import Organization as OrgModel, AgentConfig
+        from app.models.models import Organization as OrgModel
         from app.services.project_service import resolve_write_project_id
 
         try:
@@ -120,19 +131,12 @@ class LeadOrchestrator:
                 "organization_id": org_id,
             }
 
-        # Load per-project Training Room instructions, falling back to org-level
-        agent_cfg = (
-            db_sql.query(AgentConfig)
-            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id == resolved_project_id)
-            .order_by(AgentConfig.updated_at.desc())
-            .first()
-        ) or (
-            db_sql.query(AgentConfig)
-            .filter(AgentConfig.organization_id == org_id)
-            .order_by(AgentConfig.updated_at.desc())
-            .first()
-        )
-        training_instructions = (agent_cfg.system_instructions if agent_cfg else "") or ""
+        # Selected project's Training Room. Empty or stock text falls back to the
+        # organization concept, never to another project's config.
+        from app.services.training_context import resolve_call_training
+
+        training = resolve_call_training(db_sql, org_id, resolved_project_id)
+        training_instructions = training.get("concept") or ""
         org_display_name = org_check.name if org_check else "our team"
 
         # 1. Lead Record (PostgreSQL)
@@ -204,6 +208,11 @@ class LeadOrchestrator:
                 form_submission_id=form_submission_id,
                 idempotency_key=idempotency_key,
                 now=now,
+                concept=training.get("concept"),
+                welcome_message=training.get("welcome_message"),
+                agent_name=training.get("agent_name"),
+                project_name=training.get("project_name"),
+                crm_project_id=resolved_project_id,
             )
 
         # 2. Plivo Outbound Dispatch
@@ -345,6 +354,8 @@ class LeadOrchestrator:
             call_session.retry_status = "COMPLETED"
 
         db_sql.add(call_session)
+        if current_attempt > 0 or original_call_id is not None or not is_retryable:
+            self.purge_prior_unanswered_attempts(db_sql, call_session)
 
         # Recording Record with waveform
         recording_obj = CallRecording(
@@ -561,6 +572,11 @@ class LeadOrchestrator:
         form_submission_id: Optional[str],
         idempotency_key: Optional[str],
         now: datetime,
+        concept: Optional[str] = None,
+        welcome_message: Optional[str] = None,
+        agent_name: Optional[str] = None,
+        project_name: Optional[str] = None,
+        crm_project_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         consent_text = (
             f"Call requested from the CRM ({resolved_platform}) by organization {org_id} "
@@ -571,9 +587,22 @@ class LeadOrchestrator:
             crm_lead_id=lead_id,
             name=name,
             phone=phone,
-            project=lead_context,
+            project=project_name or lead_context,
             source=source or resolved_platform,
             consent_text=consent_text,
+            concept=concept,
+            welcome_message=welcome_message,
+            agent_name=agent_name,
+            crm_project_id=crm_project_id,
+            call_type=(
+                "bulk_call"
+                if any(k in (resolved_platform or "").lower() for k in ("bulk", "excel", "csv"))
+                else (
+                    "manual_entry"
+                    if "manual" in (resolved_platform or "").lower() or resolved_call_source == "INSTANT_MANUAL"
+                    else "form_submission"
+                )
+            ),
         )
         result = await voice_platform.dial_lead(**dial_kwargs)
         if result.status_code == 404 and result.error == "TENANT_NOT_ONBOARDED":
@@ -618,6 +647,7 @@ class LeadOrchestrator:
             created_at=now,
         )
         db_sql.add(call_session)
+        self.purge_prior_unanswered_attempts(db_sql, call_session)
         db_sql.commit()
         return {
             "success": True,
@@ -691,5 +721,97 @@ class LeadOrchestrator:
         conn_dur = max(3, min(12, total_duration // 12))
         return "Connection Issue", "CONNECTION_ISSUE", False, conn_dur, 0, 0
 
+    @staticmethod
+    def purge_prior_unanswered_attempts(db: Session, current_call: CallSession) -> int:
+        """
+        Clean Replacement (Option A):
+        Purges previous unanswered/failed attempt records (and their empty recording
+        entries, messages, and intelligence) for that lead and retry chain, keeping
+        only the active/answered call (or single latest attempt if none answered).
+        Re-links any associated Appointments, Applications, or FollowUpMessages.
+        """
+        if not current_call or not getattr(current_call, "id", None):
+            return 0
+
+        root_id = current_call.original_call_id or current_call.id
+        if not root_id:
+            return 0
+
+        # Find prior attempts in the same organization and chain
+        query = db.query(CallSession).filter(
+            CallSession.organization_id == current_call.organization_id,
+            CallSession.id != current_call.id,
+            (CallSession.id == root_id) | (CallSession.original_call_id == root_id),
+        )
+        if current_call.lead_id:
+            query = query.filter(CallSession.lead_id == current_call.lead_id)
+
+        candidates = query.all()
+        if not candidates:
+            return 0
+
+        purged_count = 0
+        for prior in candidates:
+            # Check if prior attempt was answered with an actual completed conversation.
+            # Never purge a call that had an actual completed conversation!
+            is_prior_answered = (
+                (prior.duration_seconds or 0) > 0
+                and not LeadOrchestrator._is_retryable_outcome(prior.outcome, prior.status)
+                and str(prior.status or "").upper() in ("COMPLETED", "ANSWERED", "APPOINTMENT BOOKED")
+            )
+            if is_prior_answered:
+                continue
+
+            # 1. Preserve form submission ID on current call if current doesn't have it
+            if not current_call.form_submission_id and prior.form_submission_id:
+                current_call.form_submission_id = prior.form_submission_id
+
+            # 2. Preserve highest retry attempt count so current_call reflects the true attempt number
+            prior_attempt = prior.retry_attempt if prior.retry_attempt is not None else 0
+            cur_attempt = current_call.retry_attempt if current_call.retry_attempt is not None else 0
+            if cur_attempt <= prior_attempt:
+                current_call.retry_attempt = prior_attempt + 1
+                current_call.retry_count = current_call.retry_attempt
+
+            # 3. Ensure current_call has the chain anchor original_call_id
+            if not current_call.original_call_id:
+                current_call.original_call_id = root_id
+
+            # 4. Re-link foreign key references to current_call
+            db.query(Appointment).filter(Appointment.call_session_id == prior.id).update(
+                {"call_session_id": current_call.id}, synchronize_session=False
+            )
+            db.query(Application).filter(Application.call_session_id == prior.id).update(
+                {"call_session_id": current_call.id}, synchronize_session=False
+            )
+            db.query(FollowUpMessage).filter(FollowUpMessage.call_session_id == prior.id).update(
+                {"call_session_id": current_call.id}, synchronize_session=False
+            )
+            db.query(CallJob).filter(CallJob.call_session_id == prior.id).update(
+                {"call_session_id": current_call.id}, synchronize_session=False
+            )
+
+            # 5. Delete child records of prior unanswered attempt
+            db.query(CallRecording).filter(CallRecording.call_session_id == prior.id).delete(synchronize_session=False)
+            db.query(ConversationMessage).filter(ConversationMessage.call_session_id == prior.id).delete(synchronize_session=False)
+            db.query(CallOutcomeIntelligence).filter(CallOutcomeIntelligence.call_session_id == prior.id).delete(synchronize_session=False)
+
+            # 6. Delete prior CallSession
+            db.delete(prior)
+            purged_count += 1
+
+        if purged_count > 0:
+            db.flush()
+            logger.info(
+                "[CleanReplacement] Purged %d prior unanswered attempt(s) in chain %s for call %s (lead %s)",
+                purged_count,
+                root_id,
+                current_call.id,
+                current_call.lead_id,
+            )
+
+        return purged_count
+
 
 lead_orchestrator = LeadOrchestrator()
+purge_prior_unanswered_attempts = lead_orchestrator.purge_prior_unanswered_attempts

@@ -13,6 +13,7 @@ import logging
 from app.core.database import get_db
 from app.core.deps import get_current_admin
 from app.services import voice_service_client
+from app.services.plan_quota_service import total_duration_seconds
 
 logger = logging.getLogger(__name__)
 from app.models.models import (
@@ -252,16 +253,14 @@ def get_company_overview(
     deactivated_clients = max(0, total_clients - active_clients)
 
     total_ai_calls = db.query(func.count(CallSession.id)).scalar() or 0
-    total_duration_sec = db.query(func.sum(CallSession.duration_seconds)).scalar() or 0
+    total_duration_sec = total_duration_seconds(db)
     total_calling_minutes = round(float(total_duration_sec) / 60.0, 1)
 
     current_billing_inr = 0.0
     for org in client_orgs:
         if not is_payg_org(org):
             continue
-        org_sec = db.query(func.sum(CallSession.duration_seconds)).filter(
-            CallSession.organization_id == org.id
-        ).scalar() or 0
+        org_sec = total_duration_seconds(db, org.id)
         rate = org.rate_per_minute if org.rate_per_minute is not None else 4.50
         current_billing_inr += (org_sec / 60.0) * rate
 
@@ -383,16 +382,14 @@ def list_master_clients(
 
         call_q = db.query(CallSession).filter(CallSession.organization_id == org.id)
         appt_q = db.query(Appointment).filter(Appointment.organization_id == org.id)
-        sec_q = db.query(func.sum(CallSession.duration_seconds)).filter(CallSession.organization_id == org.id)
 
         if start_time:
             call_q = call_q.filter(CallSession.started_at >= start_time)
             appt_q = appt_q.filter(Appointment.created_at >= start_time)
-            sec_q = sec_q.filter(CallSession.started_at >= start_time)
 
         calls_count = call_q.count()
         appts_count = appt_q.count()
-        sec_count = sec_q.scalar() or 0
+        sec_count = total_duration_seconds(db, org.id, start=start_time)
         mins_count = round(sec_count / 60.0, 1)
 
         rate = org.rate_per_minute or 4.50
@@ -748,10 +745,14 @@ async def save_training_concept(
 
     synced_to_voice = False
     if voice_service_client.is_enabled():
+        from app.services.training_context import resolve_call_training
+
+        spoken = resolve_call_training(db, org.id, None)
         sync_res = await voice_service_client.sync_training_concept(
             {
                 "org_id": org.id,
-                "company_name": org.name,
+                "company_name": spoken.get("company_name") or org.name,
+                "project_name": spoken.get("project_name") or "",
                 "business_type": org.industry or "General Business",
                 "agent_name": agent.name or "మాయ",
                 "concept": concept,
@@ -958,7 +959,7 @@ def get_client_full_details(org_id: str, db: Session = Depends(get_db)) -> Dict[
         raise HTTPException(status_code=404, detail="Client not found")
 
     calls_count = db.query(func.count(CallSession.id)).filter(CallSession.organization_id == org.id).scalar() or 0
-    sec_count = db.query(func.sum(CallSession.duration_seconds)).filter(CallSession.organization_id == org.id).scalar() or 0
+    sec_count = total_duration_seconds(db, org.id)
     mins_count = round(sec_count / 60.0, 1)
     appts_count = db.query(func.count(Appointment.id)).filter(Appointment.organization_id == org.id).scalar() or 0
 
@@ -1357,9 +1358,7 @@ def get_billing_overview(
 
     client_billing_rows = []
     for org in orgs:
-        sec = db.query(func.sum(CallSession.duration_seconds)).filter(
-            CallSession.organization_id == org.id
-        ).scalar() or 0
+        sec = total_duration_seconds(db, org.id)
         mins = round(sec / 60.0, 1)
         calls_cnt = db.query(func.count(CallSession.id)).filter(
             CallSession.organization_id == org.id
@@ -1435,9 +1434,7 @@ def generate_client_invoice(
     now = datetime.now(timezone.utc)
     inv_num = f"INV-{now.strftime('%Y-%m')}-{uuid.uuid4().hex[:4].upper()}"
 
-    sec = db.query(func.sum(CallSession.duration_seconds)).filter(
-        CallSession.organization_id == org.id
-    ).scalar() or 0
+    sec = total_duration_seconds(db, org.id)
     mins = round(sec / 60.0, 1)
     calls_cnt = db.query(func.count(CallSession.id)).filter(
         CallSession.organization_id == org.id
@@ -1713,7 +1710,7 @@ def get_finance_margin_analysis(db: Session = Depends(get_db)) -> Dict[str, Any]
     """
     Internal Cost vs Client Rate analysis.
     """
-    total_sec = db.query(func.sum(CallSession.duration_seconds)).scalar() or 0
+    total_sec = total_duration_seconds(db)
     total_minutes = round(total_sec / 60.0, 1)
 
     active_rate = db.query(FinanceRate).filter(

@@ -77,6 +77,29 @@ def get_non_telugu_indic_script(ch: str) -> Optional[str]:
     return None
 
 
+def keep_call_script(text: str, language: str = "te-IN") -> str:
+    """Drop letters from another Indian script. A Telugu call was saving Tamil as the caller's words."""
+    lang = (language or "te-IN").strip().lower()[:2]
+    if lang == "en" or not text:
+        return text
+    kept: List[str] = []
+    for ch in text:
+        script = get_non_telugu_indic_script(ch)
+        if script is None:
+            kept.append(ch)
+            continue
+        if lang == "te":
+            continue
+        if lang == "hi" and script != "Devanagari":
+            continue
+        if lang == "ta" and script != "Tamil":
+            continue
+        if lang == "kn" and script != "Kannada":
+            continue
+        kept.append(ch)
+    return "".join(kept).strip()
+
+
 def detect_non_telugu_indic_scripts(text: str) -> List[str]:
     """Detects unique non-Telugu Indic scripts present in text, preserving encounter order."""
     if not text:

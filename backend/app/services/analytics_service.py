@@ -50,13 +50,24 @@ def _outcome_bucket(outcome: Optional[str], status: Optional[str]) -> str:
     return "answered"
 
 
+def _limit_projects(query, column, project_id: Optional[str], project_ids: Optional[List[str]]):
+    if project_id:
+        return query.filter(column == project_id)
+    if project_ids is not None:
+        return query.filter(column.in_(project_ids or ["__no_project_access__"]))
+    return query
+
+
 def calculate_dashboard_metrics(
-    db: Session, org_id: str, date_range: str = "last_30_days", project_id: Optional[str] = None
+    db: Session,
+    org_id: str,
+    date_range: str = "last_30_days",
+    project_id: Optional[str] = None,
+    project_ids: Optional[List[str]] = None,
 ) -> DashboardMetricsOut:
     start = _range_start(date_range)
     q = db.query(CallSession).filter(CallSession.organization_id == org_id)
-    if project_id:
-        q = q.filter(CallSession.project_id == project_id)
+    q = _limit_projects(q, CallSession.project_id, project_id, project_ids)
     if start is not None:
         q = q.filter(CallSession.started_at >= start)
     calls = q.all()
@@ -104,8 +115,7 @@ def calculate_dashboard_metrics(
 
     # Prefer appointment table count when available (same org + period)
     apt_q = db.query(func.count(Appointment.id)).filter(Appointment.organization_id == org_id)
-    if project_id:
-        apt_q = apt_q.filter(Appointment.project_id == project_id)
+    apt_q = _limit_projects(apt_q, Appointment.project_id, project_id, project_ids)
     if start is not None:
         apt_q = apt_q.filter(Appointment.created_at >= start)
     appointments_booked = int(apt_q.scalar() or 0)
@@ -139,9 +149,15 @@ def calculate_dashboard_metrics(
 
 
 def get_ai_performance_analytics(
-    db: Session, org_id: str, date_range: str = "last_30_days", project_id: Optional[str] = None
+    db: Session,
+    org_id: str,
+    date_range: str = "last_30_days",
+    project_id: Optional[str] = None,
+    project_ids: Optional[List[str]] = None,
 ) -> AIPerformanceOut:
-    overview = calculate_dashboard_metrics(db, org_id, date_range, project_id=project_id)
+    overview = calculate_dashboard_metrics(
+        db, org_id, date_range, project_id=project_id, project_ids=project_ids
+    )
 
     status_distribution = {
         "ai_handled": overview.ai_handled_calls,
@@ -158,8 +174,7 @@ def get_ai_performance_analytics(
         CallSession.started_at >= start,
         CallSession.started_at <= end,
     )
-    if project_id:
-        calls_q = calls_q.filter(CallSession.project_id == project_id)
+    calls_q = _limit_projects(calls_q, CallSession.project_id, project_id, project_ids)
     calls = calls_q.all()
 
     # Bucket by calendar day

@@ -97,6 +97,24 @@ export function formatBillAmount(durationSeconds?: number): string {
   return `₹${amount.toFixed(2)}`;
 }
 
+/** Milliseconds for a call timestamp. Missing values sort last when newest-first. */
+export function callSortTime(iso?: string | null): number {
+  if (!iso) return 0;
+  const t = new Date(iso).getTime();
+  return Number.isNaN(t) ? 0 : t;
+}
+
+export function compareCallsByTime<T extends { started_at?: string | null; created_at?: string | null }>(
+  a: T,
+  b: T,
+  direction: 'asc' | 'desc' = 'desc',
+): number {
+  const av = callSortTime(a.started_at || a.created_at);
+  const bv = callSortTime(b.started_at || b.created_at);
+  if (av === bv) return 0;
+  return direction === 'asc' ? av - bv : bv - av;
+}
+
 export function formatDateTime(iso?: string): string {
   if (!iso) return '—';
   try {

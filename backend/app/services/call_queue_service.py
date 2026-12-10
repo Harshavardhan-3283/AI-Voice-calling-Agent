@@ -156,11 +156,25 @@ def recover_stale_jobs(db: Session) -> int:
 
 
 def _org_in_flight(db: Session, org_id: str) -> int:
-    return (
+    """Count RUNNING queue jobs plus active voice CallSessions so 202 queued calls hold slots."""
+    from app.models.models import CallSession
+
+    running_jobs = (
         db.query(CallJob)
         .filter(CallJob.organization_id == org_id, CallJob.status == "RUNNING")
-        .count()
+        .all()
     )
+    running_session_ids = {j.call_session_id for j in running_jobs if j.call_session_id}
+    cutoff = _utcnow() - timedelta(minutes=15)
+    active_q = db.query(CallSession).filter(
+        CallSession.organization_id == org_id,
+        CallSession.status.in_(["QUEUED", "RINGING", "IN_PROGRESS", "ANSWERED", "CALLING", "UNKNOWN"]),
+        CallSession.ended_at.is_(None),
+        CallSession.created_at >= cutoff,
+    )
+    if running_session_ids:
+        active_q = active_q.filter(~CallSession.id.in_(running_session_ids))
+    return len(running_jobs) + active_q.count()
 
 
 def schedule_eligible_auto_retries(db: Session, org_id: Optional[str] = None) -> int:
@@ -400,6 +414,7 @@ async def _place_voice_retry(db: Session, job: CallJob, payload: Dict[str, Any],
         city=custom.get("city") or payload.get("city"),
         lead_context=custom.get("inquiry") or (lead.requirement if lead else None) or payload.get("lead_context"),
         target_goal=custom.get("target_goal") or payload.get("target_goal"),
+        project_id=job.project_id or getattr(original, "project_id", None),
         call_source=job.call_source or original.call_source or "INSTANT_MANUAL",
         platform_source="Auto Retry",
         event_id=job.idempotency_key,
@@ -419,18 +434,46 @@ async def _finish_instant_call_job(db: Session, job: CallJob, placing: Any) -> N
     try:
         result = await placing
     except HTTPException as he:
-        # Refused (limits, blocked number, org not linked, service down). A CallSession, when
-        # one was created, records why; the retry scheduler decides whether to try again.
         db.rollback()
+        detail_str = str(he.detail or "")
+        is_concurrency = he.status_code == 422 and "concurrency" in detail_str.lower()
+        is_transient = he.status_code in (429, 502, 503, 504) or is_concurrency
+        max_attempts = int(job.max_attempts or MAX_ATTEMPTS_DEFAULT)
+        attempts = int(job.attempts or 0)
+
+        if is_transient and attempts < max_attempts:
+            backoff = 10 if is_concurrency else min(120, (2 ** max(1, attempts)) * 5)
+            now = _utcnow()
+            job.status = "QUEUED"
+            job.started_at = None
+            job.next_attempt_at = now + timedelta(seconds=backoff)
+            job.last_error = detail_str[:2000]
+            job.updated_at = now
+            if job.lead_id:
+                lead = db.query(Lead).filter(Lead.id == job.lead_id).first()
+                if lead:
+                    lead.call_status = "QUEUED"
+                    lead.call_skip_reason = detail_str[:64]
+            db.commit()
+            logger.info(
+                "[CallQueue] Transient refusal (%s) for job %s; re-queued in %ss (attempt %s/%s)",
+                he.status_code,
+                job.id,
+                backoff,
+                attempts,
+                max_attempts,
+            )
+            return
+
         job.status = "FAILED"
-        job.last_error = str(he.detail)[:2000]
+        job.last_error = detail_str[:2000]
         job.completed_at = _utcnow()
         job.updated_at = _utcnow()
         if job.lead_id:
             lead = db.query(Lead).filter(Lead.id == job.lead_id).first()
             if lead:
                 lead.call_status = "BLOCKED"
-                lead.call_skip_reason = str(he.detail)[:255]
+                lead.call_skip_reason = detail_str[:64]
         db.commit()
         logger.info("[CallQueue] Instant call job %s refused: %s", job.id, he.detail)
         return
@@ -521,11 +564,33 @@ async def process_job(job_id: str) -> None:
         except Exception:
             pass
 
-        # Website API lead (public intake): an Instant Call → Auto call, placed like the CRM dialer does.
-        if payload.get("instant_call"):
+        # Voice platform path (/service) for instant calls, website leads, and queued bulk jobs
+        from app.services import voice_service_client as voice_service
+
+        if voice_service.is_enabled():
             from app.api.v1.leads import InstantCallPayload, place_instant_call
 
-            instant = InstantCallPayload(**payload["instant_call"])
+            instant_dict = payload.get("instant_call")
+            if not instant_dict:
+                instant_dict = {
+                    "name": job.name,
+                    "phone": job.phone,
+                    "project_id": job.project_id or payload.get("project_id"),
+                    "email": payload.get("email"),
+                    "city": payload.get("city", "Hyderabad"),
+                    "lead_context": payload.get("lead_context", "Bulk import inquiry"),
+                    "target_goal": payload.get("target_goal", "Book Site Visit"),
+                    "organization_id": job.organization_id,
+                    "call_source": job.call_source or "INSTANT_AUTO",
+                    "platform_source": payload.get("platform_source", "Queue Worker"),
+                    "preferred_language": payload.get("preferred_language") or payload.get("language_mode"),
+                    "language": payload.get("preferred_language") or payload.get("language_mode"),
+                    "language_mode": payload.get("language_mode"),
+                    "consent_given": True,
+                    "consent_text": "I confirm this person agreed to receive a call, including from an AI voice agent, and post-call WhatsApp messages if requested.",
+                    "consent_captured_by": payload.get("platform_source", "Queue Worker"),
+                }
+            instant = InstantCallPayload(**instant_dict)
             await _finish_instant_call_job(db, job, place_instant_call(instant, db, job.organization_id))
             return
 
@@ -546,7 +611,12 @@ async def process_job(job_id: str) -> None:
         p_call = None
         if orig_call_id:
             from app.models.models import CallSession
-            p_call = db.query(CallSession).filter(CallSession.id == orig_call_id).first()
+            p_call = (
+                db.query(CallSession)
+                .filter((CallSession.id == orig_call_id) | (CallSession.original_call_id == orig_call_id))
+                .order_by(CallSession.started_at.desc().nullslast(), CallSession.created_at.desc())
+                .first()
+            )
             if p_call:
                 p_call.retry_status = "CALLING"
                 db.commit()
@@ -556,6 +626,36 @@ async def process_job(job_id: str) -> None:
 
             if voice_service.is_enabled():
                 await _finish_instant_call_job(db, job, _place_voice_retry(db, job, payload, p_call))
+                return
+
+        # Bulk and other queued dials go through the same voice instant-call path,
+        # so the selected project's training snapshot and the concurrency gate apply.
+        if not payload.get("is_auto_retry"):
+            from app.services import voice_service_client as voice_service
+
+            if voice_service.is_enabled():
+                from app.api.v1.leads import InstantCallPayload, _trigger_voice_service_call
+
+                instant = InstantCallPayload(
+                    name=job.name or "Customer",
+                    phone=job.phone,
+                    project_id=job.project_id or payload.get("project_id"),
+                    email=payload.get("email"),
+                    city=payload.get("city"),
+                    lead_context=payload.get("lead_context") or "Queued outbound call",
+                    target_goal=payload.get("target_goal") or "Book Consultation",
+                    call_source=job.call_source or "INSTANT_MANUAL",
+                    call_type="bulk_call" if (job.call_source or "").upper() == "INSTANT_MANUAL" else None,
+                    platform_source=payload.get("platform_source") or "Bulk Excel",
+                    event_id=job.idempotency_key,
+                    preferred_language=payload.get("preferred_language") or payload.get("language_mode"),
+                    consent_given=True,
+                    consent_text="Consent confirmed in the CRM bulk calling upload",
+                    consent_captured_by="CRM bulk calling upload",
+                )
+                await _finish_instant_call_job(
+                    db, job, _trigger_voice_service_call(instant, db, job.organization_id)
+                )
                 return
 
         try:

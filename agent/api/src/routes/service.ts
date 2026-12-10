@@ -1,11 +1,12 @@
 import fs from "fs";
 import { Router, Request, Response, NextFunction } from "express";
+import { z } from "zod";
 import { requireServiceKey } from "../middleware/auth";
 import { InstantCallSchema, placeInstantCall } from "../services/instantCallService";
-import { getPlayableRecording, getServiceCallDetail, parseRange } from "../services/callRecordService";
+import { deleteRecordingsForCrmCalls, getPlayableRecording, getServiceCallDetail, parseRange } from "../services/callRecordService";
 import { query } from "../db/index";
 import { config } from "../config";
-import { normalizeIndianPhone } from "../utils/phone";
+import { normalizeE164, normalizeIndianPhone } from "../utils/phone";
 import { checkCallingWindow } from "../utils/callingWindow";
 import { isUuid, paramString } from "../utils/http";
 import { isNumberDnc, addDncNumber, removeDncNumber } from "../services/dncService";
@@ -44,12 +45,128 @@ router.post("/instant-calls", async (req: Request, res: Response, next: NextFunc
   }
 });
 
+router.post("/calls/purge", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const raw = Array.isArray(req.body?.crm_call_ids) ? req.body.crm_call_ids : [];
+    const ids = raw.map((id: unknown) => String(id || "").trim()).filter(Boolean).slice(0, 5000);
+    if (!ids.length) {
+      res.status(200).json({ deleted: 0 });
+      return;
+    }
+    const files = await deleteRecordingsForCrmCalls(res.locals.serviceTenantId as string, ids);
+    const deleted = await query(
+      `DELETE FROM calls WHERE tenant_id = $1 AND crm_call_id = ANY($2::text[])`,
+      [res.locals.serviceTenantId, ids]
+    );
+    res.status(200).json({ deleted: deleted.rowCount ?? 0, files });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const InboundTrainingSchema = z.object({
+  phone: z.string().trim().min(1).max(32),
+  concept: z.string().max(32000).optional().nullable(),
+  welcome_message: z.string().max(2000).optional().nullable(),
+  agent_name: z.string().max(255).optional().nullable(),
+});
+
+router.post("/inbound-training/clear", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const phone = String(req.body?.phone || "").trim();
+    const e164 = normalizeE164(phone);
+    if (!e164) {
+      res.status(422).json({ error: "invalid_number", message: "Enter a valid phone number." });
+      return;
+    }
+    const updated = await query(
+      `UPDATE phone_numbers
+       SET training_concept = NULL, training_welcome = NULL, training_agent_name = NULL
+       WHERE tenant_id = $1 AND e164 = $2`,
+      [res.locals.serviceTenantId, e164]
+    );
+    res.status(200).json({ updated: updated.rowCount ?? 0 });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/inbound-training", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const body = InboundTrainingSchema.parse(req.body);
+    const e164 = normalizeE164(body.phone);
+    if (!e164) {
+      res.status(422).json({ error: "invalid_number", message: "Enter a valid phone number." });
+      return;
+    }
+    const updated = await query(
+      `UPDATE phone_numbers
+       SET training_concept = $3, training_welcome = $4, training_agent_name = $5
+       WHERE tenant_id = $1 AND e164 = $2`,
+      [
+        res.locals.serviceTenantId,
+        e164,
+        body.concept?.trim() || null,
+        body.welcome_message?.trim() || null,
+        body.agent_name?.trim() || null,
+      ]
+    );
+    res.status(200).json({ updated: updated.rowCount ?? 0 });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post("/training-concept", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const tenantId = res.locals.serviceTenantId as string;
     const crmOrgId = res.locals.crmOrgId as string;
     const result = await saveTrainingConcept(tenantId, crmOrgId, req.body);
     res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/transfer-call", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { call_id, department, urgency, whisper_summary } = req.body || {};
+    if (!call_id) {
+      res.status(400).json({ error: "MISSING_CALL_ID", message: "call_id is required" });
+      return;
+    }
+    const tenantId = res.locals.serviceTenantId as string;
+    const callRes = await query(
+      `SELECT id, status, client_phone FROM calls WHERE id = $1 AND tenant_id = $2`,
+      [call_id, tenantId]
+    );
+    if (!callRes.rowCount || callRes.rowCount === 0) {
+      res.status(404).json({ error: "CALL_NOT_FOUND", message: "Call not found for tenant." });
+      return;
+    }
+
+    const payload = {
+      department: department || "sales",
+      urgency: urgency || "normal",
+      whisper_summary: whisper_summary || "",
+      requested_at: new Date().toISOString(),
+    };
+
+    await query(
+      `INSERT INTO call_events (call_id, event_type, payload, created_at)
+       VALUES ($1, 'call.transfer_requested', $2, NOW())`,
+      [call_id, JSON.stringify(payload)]
+    );
+
+    res.status(200).json({
+      success: true,
+      call_id,
+      transferred: true,
+      department: payload.department,
+      urgency: payload.urgency,
+      whisper_summary: payload.whisper_summary,
+      destination: "AGENT_TRANSFER_QUEUE",
+    });
   } catch (err) {
     next(err);
   }

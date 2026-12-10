@@ -58,6 +58,24 @@ VOICEMAIL_PATTERNS = [
     "పరిధి వెలుపల",
 ]
 
+CARRIER_HOLD_PATTERNS = [
+    "please hold",
+    "stay on the line",
+    "hold-లో",
+    "line-లో వేచి",
+    "మీరు మాట్లాడే వ్యక్తి",
+    "please wait",
+    "దయచేసి line",
+]
+
+
+def is_carrier_hold(text: str) -> bool:
+    """A network hold announcement, not the person on the phone."""
+    if not text:
+        return False
+    lower = text.lower()
+    return any(p in lower for p in CARRIER_HOLD_PATTERNS)
+
 
 def is_voicemail_or_machine(text: str) -> bool:
     """Returns True if the transcript strongly indicates an IVR, answering machine, or voicemail greeting/beep."""

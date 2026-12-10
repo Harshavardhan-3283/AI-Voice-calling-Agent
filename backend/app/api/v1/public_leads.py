@@ -83,6 +83,7 @@ def _queue_auto_call(db: Session, org: Organization, lead: Lead, consent_text: s
         city=form_fields.get("city"),
         lead_context=lead.requirement or "Website enquiry",
         call_source="INSTANT_AUTO",
+        call_type="form_submission",
         platform_source=(lead.source or "Website API")[:128],
         event_id=key,
         preferred_language=lead.preferred_language,

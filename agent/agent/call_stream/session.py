@@ -29,13 +29,14 @@ try:
     from agent.call_stream.protocols import StreamProtocol, VobizProtocol
     from agent.call_stream.recorder import AGENT, CUSTOMER, CallRecorder, recording_enabled
     from agent.call_stream.transcript_writer import TranscriptWriter
-    from agent.echo_guard import EchoGuard
+    from agent.echo_guard import EchoGuard, keep_call_script
     from agent.lead_scoring import build_sales_lead_summary, compute_lead_score
     from agent.main import (
         TeluguVoiceAgent,
         attach_session_event_handlers,
         build_turn_handling_options,
         format_system_prompt,
+        caller_intent,
         get_greeting_text,
         name_spelling_note,
         split_greeting_text,
@@ -52,6 +53,7 @@ try:
         SarvamLLMProvider,
         SarvamSTTProvider,
         normalize_tts_language,
+        usable_llm_model,
     )
     from agent.safety import CallSafetyManager
     from agent.spoken_lines import (
@@ -74,13 +76,14 @@ except ImportError:
     from call_stream.protocols import StreamProtocol, VobizProtocol
     from call_stream.recorder import AGENT, CUSTOMER, CallRecorder, recording_enabled
     from call_stream.transcript_writer import TranscriptWriter
-    from echo_guard import EchoGuard
+    from echo_guard import EchoGuard, keep_call_script
     from lead_scoring import build_sales_lead_summary, compute_lead_score
     from main import (
         TeluguVoiceAgent,
         attach_session_event_handlers,
         build_turn_handling_options,
         format_system_prompt,
+        caller_intent,
         get_greeting_text,
         name_spelling_note,
         split_greeting_text,
@@ -97,6 +100,7 @@ except ImportError:
         SarvamLLMProvider,
         SarvamSTTProvider,
         normalize_tts_language,
+        usable_llm_model,
     )
     from safety import CallSafetyManager
     from spoken_lines import (
@@ -210,6 +214,8 @@ class CallStreamSession:
         self._custom_vad_provider = vad_provider
 
         self.t_start = time.time()
+        self.t_answered: Optional[float] = None
+        self._talk_seconds: Optional[int] = None
         self.call_id: Optional[str] = None
         self.lead_id: Optional[str] = None
         self.context: dict[str, Any] = {}
@@ -233,12 +239,15 @@ class CallStreamSession:
         self._reject_mark_event = asyncio.Event()
         self._running = True
         self._closed = False
+        self._last_filler_played_at: float = 0.0
+        self._assistant_spoke_in_current_turn: bool = False
 
         # Live transcript and recording (shared by every carrier protocol)
         self.transcript_writer: Optional[TranscriptWriter] = None
         self.recorder: Optional[CallRecorder] = None
         self.recording_notice_played = False
         self._call_t0_wall: Optional[float] = None
+        self._spoken_parts: list[str] = []
 
     async def send_media_chunk(self, pcm_bytes: bytes) -> None:
         """Sends an 8 kHz 16-bit mono PCM chunk to the carrier (encoded by the protocol)."""
@@ -296,6 +305,35 @@ class CallStreamSession:
             "max_ms": max(values) if values else None,
         }
 
+    def _schedule_micro_ack(self) -> None:
+        """Schedules a rapid conversational micro-ack filler if LLM response takes >350ms to eliminate dead air."""
+        if self._is_greeting_playing or self._finalized or not self._running:
+            return
+        turn_id = len(self._turn_delays_ms) + 1
+
+        async def _delayed_filler():
+            await asyncio.sleep(0.35)
+            if (
+                self._running
+                and not self.ws.closed
+                and not self._assistant_spoke_in_current_turn
+                and self._caller_turn_ended_at is not None
+            ):
+                lang = str(self._language() or "te-IN").lower()
+                filler = (
+                    "ఆహా, సరే అండి..."
+                    if lang.startswith("te")
+                    else ("जी, बिल्कुल..." if lang.startswith("hi") else "Sure...")
+                )
+                try:
+                    if self.agent_session and hasattr(self.agent_session, "say"):
+                        self._assistant_spoke_in_current_turn = True
+                        self.agent_session.say(filler, allow_interruptions=True, add_to_chat_ctx=False)
+                except Exception as e:
+                    logger.debug("[CallStreamSession] micro-ack skipped: %s", e)
+
+        asyncio.create_task(_delayed_filler(), name=f"micro_ack_{turn_id}")
+
     async def handle_start(self, start_data: dict[str, Any]) -> None:
         """Processes the stream start event: registers the stream with the API, then either
         starts the agent (action 'accept') or plays a fixed apology line and closes.
@@ -304,6 +342,8 @@ class CallStreamSession:
         from, to, custom_parameters, media_format. A 'direction' field is not part of the
         protocol; the direction comes from the API (call row linked by call_sid, else inbound).
         """
+        if self.t_answered is None:
+            self.t_answered = time.monotonic()
         self.stream_sid = start_data.get("stream_sid") or self.stream_sid
         self.call_sid = start_data.get("call_sid") or self.call_sid
         self.raw_from_phone = start_data.get("from") or self.raw_from_phone
@@ -482,7 +522,7 @@ class CallStreamSession:
                         pcm += bytes(ev.frame.data if hasattr(ev, "frame") else ev.data)
                 elif api_key and not api_key.startswith("fake_"):
                     voice = str(self.context.get("voice") or os.environ.get("TTS_VOICE") or "")
-                    tts_inst = get_tts_provider().create_tts(
+                    tts_inst = get_tts_provider(language=language).create_tts(
                         voice=voice or None,
                         sample_rate=8000,
                         output_audio_codec=os.environ.get("TTS_OUTPUT_AUDIO_CODEC", "linear16"),
@@ -542,7 +582,6 @@ class CallStreamSession:
         )
 
         stt_provider = self._custom_stt_provider or SarvamSTTProvider()
-        tts_provider = self._custom_tts_provider or get_tts_provider()
         llm_provider = self._custom_llm_provider or SarvamLLMProvider()
 
         default_voice = os.environ.get("TTS_VOICE") or "kavitha_te_conversation"
@@ -558,11 +597,16 @@ class CallStreamSession:
         bind_speech_language(self._speech_language)
         # Company / agent / project names in Telugu script, so a Telugu reply never switches the voice to an
         # English accent mid-sentence ("Demo Builders" -> "డెమో బిల్డర్స్"); also told to the LLM below
-        self._name_spellings = await spoken_name_spellings(self.context)
+        # The spelling lookup can take over a second. The caller is already waiting, so do not hold the greeting for it.
+        self._name_spellings = await spoken_name_spellings(self.context, timeout=0.35)
         bind_call_names(self._name_spellings)
-        # Speech-to-text listens in the call's chosen language (codemix keeps English words); auto-detect
-        # misheard English calls. STT_LANGUAGE overrides it for every call.
-        stt_lang = os.environ.get("STT_LANGUAGE") or normalize_tts_language(language_mode)
+        # Lock speech-to-text to this call's language. Auto-detect (STT_AUTO_DETECT=true) guesses
+        # again on every short phone turn and is what mixes Telugu and English into the wrong words.
+        auto_detect = os.environ.get("STT_AUTO_DETECT", "false").strip().lower() not in ("0", "false", "no")
+        stt_lang = os.environ.get("STT_LANGUAGE") or (
+            "auto" if auto_detect else normalize_tts_language(language_mode)
+        )
+        tts_provider = self._custom_tts_provider or get_tts_provider(language=language_mode)
 
         if hasattr(stt_provider, "create_stt"):
             stt_instance = stt_provider.create_stt(language=stt_lang, sample_rate=8000)
@@ -597,7 +641,7 @@ class CallStreamSession:
             vad_instance = None
         else:
             vad_instance = self._custom_vad_provider or silero.VAD.load(
-                min_silence_duration=float(os.environ.get("VAD_MIN_SILENCE_DURATION", "0.3")),
+                min_silence_duration=float(os.environ.get("VAD_MIN_SILENCE_DURATION", "0.2")),
             )
 
         vh_cfg = self.context.get("visit_hours", {}) if isinstance(self.context.get("visit_hours"), dict) else {}
@@ -607,6 +651,60 @@ class CallStreamSession:
         async def _on_tool_started(tool_name: str) -> None:
             if self.metrics_tracker:
                 self.metrics_tracker.on_tool_called()
+
+            # Safeguard: Spoken fillers only for slow external action tools,
+            # never for silent state tools (update_lead_profile, end_call, mark_not_interested, add_to_dnc)
+            lang = str(self._language() or "te-IN").lower()
+            if lang.startswith("hi"):
+                action_fillers = {
+                    "book_site_visit": "जी, एक सेकंड, मैं स्लॉट चेक कर रही हूँ...",
+                    "book_appointment": "जी, एक सेकंड, मैं स्लॉट चेक कर रही हूँ...",
+                    "check_catalog_or_eligibility": "जी, डिटेल्स चेक कर रही हूँ...",
+                    "transfer_to_human": "मैं सीनियर मैनेजर से कनेक्ट कर रही हूँ, एक मिनट रुकिए...",
+                    "schedule_auto_retry": "जी, मैं टाइमिंग नोट कर रही हूँ...",
+                    "request_callback": "जी, मैं टाइमिंग नोट कर रही हूँ...",
+                    "send_on_whatsapp": "जी, मैं व्हाट्सएप डिटेल्स भेज रही हूँ...",
+                }
+            elif lang.startswith("en"):
+                action_fillers = {
+                    "book_site_visit": "One moment please, checking the available slot...",
+                    "book_appointment": "One moment please, checking the appointment slot...",
+                    "check_catalog_or_eligibility": "Checking the details for you right now...",
+                    "transfer_to_human": "Connecting you to our senior manager, please stay on the line...",
+                    "schedule_auto_retry": "Sure, noting down your preferred time...",
+                    "request_callback": "Sure, noting down your callback time...",
+                    "send_on_whatsapp": "Sure, preparing the WhatsApp details for you...",
+                }
+            else:
+                action_fillers = {
+                    "book_site_visit": "ఒక్క నిమిషం అండి, ఆ టైమ్ స్లాట్ చెక్ చేస్తున్నాను...",
+                    "book_appointment": "ఒక్క నిమిషం అండి, ఆ టైమ్ స్లాట్ చెక్ చేస్తున్నాను...",
+                    "check_catalog_or_eligibility": "చూస్తున్నాను సార్, వివరాలు చెక్ చేస్తున్నాను...",
+                    "transfer_to_human": "మా సీనియర్ మేనేజర్ కి లైన్ కనెక్ట్ చేస్తున్నాను అండి, ఒక్క నిమిషం...",
+                    "schedule_auto_retry": "సరే అండి, టైమింగ్ నోట్ చేసుకుంటున్నాను...",
+                    "request_callback": "సరే అండి, టైమింగ్ నోట్ చేసుకుంటున్నాను...",
+                    "send_on_whatsapp": "షూర్ అండి, వాట్సాప్ డీటెయిల్స్ రెడీ చేస్తున్నాను...",
+                }
+            if tool_name not in action_fillers:
+                return
+
+            now = time.monotonic()
+            # Guard against double-speaking:
+            # 1. Don't speak filler if assistant already spoke or streamed text in this turn
+            # 2. Add cooldown (min 3.0s) so back-to-back tool calls in same turn don't stack fillers
+            if self._assistant_spoke_in_current_turn:
+                return
+            if (now - self._last_filler_played_at) < 3.0:
+                return
+
+            self._last_filler_played_at = now
+            filler_text = action_fillers[tool_name]
+            try:
+                if self.agent_session and hasattr(self.agent_session, "say"):
+                    self._assistant_spoke_in_current_turn = True
+                    self.agent_session.say(filler_text, allow_interruptions=False, add_to_chat_ctx=False)
+            except Exception as e:
+                logger.debug("[CallStreamSession] filler trigger skipped: %s", e)
 
         def _sync_end_call(reason: str) -> None:
             asyncio.create_task(self._end_call_from_tool(reason))
@@ -618,6 +716,7 @@ class CallStreamSession:
             on_tool_started=_on_tool_started,
             visit_hours=(start_vh, end_vh),
             language_fn=self._language,
+            project_context=self.context,
         )
 
         async def _safety_say(instruction: str) -> None:
@@ -635,7 +734,7 @@ class CallStreamSession:
             end_call_fnc=_safety_end,
         )
 
-        turn_handling, min_interruption_words, min_interruption_dur = build_turn_handling_options()
+        turn_handling, min_interruption_words, min_interruption_dur = build_turn_handling_options("0.35", "0.85")
         self.turn_handling = turn_handling
 
         self.echo_guard = EchoGuard(
@@ -643,7 +742,7 @@ class CallStreamSession:
             min_interruption_duration=min_interruption_dur,
         )
 
-        llm_model_name = os.environ.get("LLM_MODEL", "sarvam-105b-conversations")
+        llm_model_name = usable_llm_model(os.environ.get("LLM_MODEL"))
         stt_info = f"sarvam:saaras:fast:{language_mode}"
         self.metrics_tracker = TurnMetricsTracker(
             call_id=self.call_id or "",
@@ -690,8 +789,17 @@ class CallStreamSession:
         session.output.audio = self.audio_output
         self.agent_session = session
 
+        def _on_user_item() -> None:
+            self._assistant_spoke_in_current_turn = False
+
+        def _resolve_assistant_text(raw_str: str) -> str:
+            self._assistant_spoke_in_current_turn = True
+            return self._take_spoken_agent_text() or raw_str
+
         def _mark_user_turn_ended() -> None:
-            self._caller_turn_ended_at = time.monotonic()
+            if not self._is_greeting_playing:
+                self._caller_turn_ended_at = time.monotonic()
+            self._schedule_micro_ack()
 
         attach_session_event_handlers(
             session,
@@ -701,6 +809,11 @@ class CallStreamSession:
             get_tools=lambda: self.tools,
             get_agent=lambda: self.agent,
             is_greeting_playing=lambda: self._is_greeting_playing,
+            on_user_item=_on_user_item,
+            format_customer_transcript=lambda txt: keep_call_script(
+                txt, str(self.context.get("language_mode") or "te-IN")
+            ),
+            resolve_assistant_text=_resolve_assistant_text,
             on_transcript_turn=lambda speaker, text, item: self._add_transcript_turn(
                 CUSTOMER if speaker == "customer" else AGENT, text, item
             ),
@@ -720,8 +833,12 @@ class CallStreamSession:
                 # R5: the greeting opener is non-interruptible
                 allow_int = os.environ.get("GREETING_ALLOW_INTERRUPTIONS", "0").lower() in ("1", "true")
                 opener_text = (self._opener or "").strip()
+                call_lang = str(self.context.get("language_mode") or "te-IN").lower()
+                # Never speak an ASCII-only English greeting directly via a non-English TTS voice:
+                # let the LLM translate/deliver it naturally in the configured call language.
+                script_mismatch = bool(opener_text and opener_text.isascii() and not call_lang.startswith("en"))
 
-                if opener_text and self._custom_llm_provider is None:
+                if opener_text and self._custom_llm_provider is None and not script_mismatch:
                     # Fix fused Telugu lead name pronunciation (e.g. సైగగన్ -> సాయి గగన్)
                     opener_text = opener_text.replace("సైగగన్", "సాయి గగన్")
                     if self.recorder is not None:
@@ -755,9 +872,18 @@ class CallStreamSession:
 
     def note_agent_speech(self, text: str) -> None:
         """Every spoken agent sentence passes here: the recording notice is the LLM's words, so it is found
-        in them (the recording's notice_played flag and the call event)."""
+        in them (the recording's notice_played flag and the call event). The same words are the transcript,
+        so the line matches the recording instead of a second rewrite of the reply."""
+        clean = (text or "").strip()
+        if clean:
+            self._spoken_parts.append(clean)
         if self.recorder is not None and not self.recording_notice_played and mentions_recording_notice(text):
             self._recording_notice_pending = True  # counts once that speech has played out (see _on_agent_state)
+
+    def _take_spoken_agent_text(self) -> str:
+        parts = self._spoken_parts
+        self._spoken_parts = []
+        return " ".join(parts).strip()
 
     def _confirm_recording_notice(self) -> None:
         if not getattr(self, "_recording_notice_pending", False) or not self._running or self._finalized:
@@ -862,6 +988,11 @@ class CallStreamSession:
         if self._finalized:
             return
         self._finalized = True
+        if self._talk_seconds is None:
+            if self.t_answered is not None:
+                self._talk_seconds = max(0, int(round(time.monotonic() - self.t_answered)))
+            else:
+                self._talk_seconds = max(0, int(round(time.time() - self.t_start)))
 
         if self._greeting_task and not self._greeting_task.done():
             self._greeting_task.cancel()
@@ -885,7 +1016,7 @@ class CallStreamSession:
                 lat["max_ms"],
             )
 
-        duration_seconds = max(1, int(time.time() - self.t_start))
+        duration_seconds = self._talk_seconds or 0
         profile_payload = None
 
         if self.tools is not None and self.call_id:
@@ -894,6 +1025,21 @@ class CallStreamSession:
             c_state = getattr(self.tools.context, "callback_state", {})
             marked_ni = getattr(self.tools.context, "marked_not_interested", False)
             added_dnc = getattr(self.tools.context, "added_to_dnc", False)
+            turns = getattr(self.metrics_tracker, "transcript", []) if self.metrics_tracker else []
+            caller_text = " ".join(
+                str(turn.get("text") or "")
+                for turn in turns
+                if str(turn.get("role") or "") == "user"
+            )
+            heard = caller_intent(caller_text)
+            if b_state.get("has_booked") or heard == "appointment_booked":
+                outcome = "appointment_booked"
+            elif c_state.get("has_callback") or heard == "callback_requested":
+                outcome = "callback_requested"
+            elif added_dnc:
+                outcome = "dnc"
+            elif marked_ni or heard == "not_interested":
+                outcome = "not_interested"
             score, score_reasons = compute_lead_score(
                 profile=ctx_profile,
                 has_booked=b_state.get("has_booked", False),
@@ -924,7 +1070,11 @@ class CallStreamSession:
 
         if self.metrics_tracker and not self.metrics_tracker.is_finalized:
             try:
-                await self.metrics_tracker.finalize_call(outcome, profile_data=profile_payload)
+                await self.metrics_tracker.finalize_call(
+                    outcome,
+                    profile_data=profile_payload,
+                    duration_seconds=duration_seconds,
+                )
             except Exception as e:
                 logger.error("[CallStreamSession] metrics_tracker.finalize_call failed: %s", e)
 

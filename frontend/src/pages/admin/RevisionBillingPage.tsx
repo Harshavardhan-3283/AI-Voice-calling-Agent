@@ -153,7 +153,7 @@ export const RevisionBillingPage: React.FC = () => {
   };
   const matchesOutput = (c: CallSession) => {
     if (outputFilter === 'ALL') return true;
-    return normalizeCallOutput(c.outcome, c.status) === outputFilter;
+    return normalizeCallOutput(c.outcome, c.status, c.duration_seconds) === outputFilter;
   };
   const selectedClient = clients.find((c) => c.id === selectedClientId);
 
@@ -491,7 +491,12 @@ export const RevisionBillingPage: React.FC = () => {
                     />
                   </td>
                   <td className="px-4 py-3">
-                    <CallOutputBadge outcome={call.outcome} status={call.status} size="sm" />
+                    <CallOutputBadge
+                      outcome={call.outcome}
+                      status={call.status}
+                      duration_seconds={call.duration_seconds}
+                      size="sm"
+                    />
                   </td>
                   <td className="px-4 py-3">
                 <button

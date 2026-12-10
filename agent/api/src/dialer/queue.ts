@@ -52,12 +52,21 @@ export interface DialJobData {
   reason?: EnqueueReason;
   callbackId?: string;
   concurrencyRetries?: number;
+  instantCallId?: string;
+  trainingConcept?: string | null;
+  trainingWelcome?: string | null;
+  trainingAgentName?: string | null;
 }
 
 export interface EnqueueOptions {
   delayMs?: number;
   attempt?: number;
   reason?: EnqueueReason;
+  customJobId?: string;
+  instantCallId?: string;
+  trainingConcept?: string | null;
+  trainingWelcome?: string | null;
+  trainingAgentName?: string | null;
 }
 
 /**
@@ -76,10 +85,15 @@ export async function enqueueDialLead(
   tenantId: string,
   options: EnqueueOptions = {}
 ): Promise<Job<DialJobData>> {
-  const { delayMs = 0, attempt = 1, reason = "initial" } = options;
+  const { delayMs = 0, attempt = 1, reason = "initial", customJobId, instantCallId, trainingConcept, trainingWelcome, trainingAgentName } = options;
 
   let jobId: string;
-  if (reason === "initial" && attempt <= 1) {
+  if (customJobId) {
+    jobId =
+      customJobId.includes(":") && customJobId.split(":").length === 2
+        ? `${customJobId}:${Date.now()}`
+        : customJobId;
+  } else if (reason === "initial" && attempt <= 1) {
     jobId = leadId; // EXACT lead.id for first dial only
   } else if (reason === "retry_attempt") {
     jobId = `${leadId}:attempt-${attempt}:${Date.now()}`;
@@ -95,7 +109,7 @@ export async function enqueueDialLead(
 
   return dialQueue.add(
     "dial-lead",
-    { leadId, tenantId, attempt, reason },
+    { leadId, tenantId, attempt, reason, instantCallId, trainingConcept, trainingWelcome, trainingAgentName },
     {
       jobId,
       delay: delayMs,

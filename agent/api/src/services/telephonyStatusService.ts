@@ -37,6 +37,18 @@ export function isEarlierNonTerminalStatus(current: string | undefined, next: st
     : false;
 }
 
+/** The seconds the line was open. A later bill often rounds that up to the next minute. */
+export function talkSeconds(current: number, incoming: number): number {
+  const cur = Math.max(0, Math.trunc(Number(current) || 0));
+  const inc = Math.max(0, Math.trunc(Number(incoming) || 0));
+  if (inc <= 0) return cur;
+  if (cur <= 0) return inc;
+  const ceil60 = (n: number) => Math.ceil(n / 60) * 60;
+  if (inc % 60 === 0 && inc === ceil60(cur) && inc > cur) return cur;
+  if (cur % 60 === 0 && cur === ceil60(inc) && cur > inc) return inc;
+  return Math.min(cur, inc);
+}
+
 export function isTerminalStatus(status: string | undefined): boolean {
   return Boolean(status) && TERMINAL_STATUSES.includes(status!);
 }
@@ -181,10 +193,11 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
     cost_stt: string | number;
     cost_llm: string | number;
     cost_tts: string | number;
+    duration_seconds: number | null;
   }>(
     `
     SELECT c.id, c.tenant_id, c.lead_id, c.status, c.direction, c.provider_call_id, c.started_at,
-           c.answered_at, c.cost_stt, c.cost_llm, c.cost_tts, l.attempts, c.source
+           c.answered_at, c.cost_stt, c.cost_llm, c.cost_tts, c.duration_seconds, l.attempts, c.source
     FROM calls c
     JOIN leads l ON c.lead_id = l.id
     WHERE c.provider_call_id = $1 OR ($2::uuid IS NOT NULL AND c.id = $2::uuid)
@@ -338,7 +351,7 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
         ]
       );
     } else if (normalized.status === "completed") {
-      const durationSeconds = normalized.duration_seconds || 0;
+      const durationSeconds = talkSeconds(Number(call.duration_seconds) || 0, normalized.duration_seconds || 0);
       const billing = computeTelephonyCost(durationSeconds);
       costTelephony = billing.costTelephony;
       if (costTelephony === null) {
@@ -349,7 +362,7 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
       const noStreamOutcome = call.direction === "outbound" && !call.answered_at ? "answered_no_stream" : null;
 
       callStatusUpdateSql = `UPDATE calls SET status = 'completed', ended_at = COALESCE(ended_at, NOW()),
-           duration_seconds = CASE WHEN COALESCE(duration_seconds, 0) = 0 THEN $1 ELSE duration_seconds END,
+           duration_seconds = $1,
            recording_url = COALESCE($2, recording_url), cost_telephony = $3,
            outcome = COALESCE(outcome, $4)
          WHERE id = $5`;
@@ -496,10 +509,39 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
         }
 
         const bookingEvt = await query<{ payload_json: any }>(
-          "SELECT payload_json FROM call_events WHERE call_id = $1 AND type = 'appointment_booked' LIMIT 1",
+          "SELECT payload_json FROM call_events WHERE call_id = $1 AND type IN ('site_visit_booked', 'site_visit_updated', 'appointment_booked') ORDER BY created_at DESC LIMIT 1",
           [call.id]
         );
         const bookingData = bookingEvt.rows[0]?.payload_json || null;
+
+        const waEvents = await query<{ payload_json: any }>(
+          "SELECT payload_json FROM call_events WHERE call_id = $1 AND type = 'whatsapp_requested' ORDER BY created_at ASC",
+          [call.id]
+        );
+        const whatsappRequests = Array.from(
+          new Set(
+            waEvents.rows
+              .map((r) => String(r.payload_json?.item || "").toLowerCase().trim())
+              .map((item) =>
+                item === "details" || item === "packages" || item === "package_details" || item === "enquiry" || item === "inquiry"
+                  ? "brochure"
+                  : item === "address" || item === "directions" || item === "map" || item === "maps"
+                    ? "location"
+                    : item
+              )
+              .filter((item) => item === "brochure" || item === "location")
+          )
+        );
+
+        const callMetaRes = await query<{ outcome: string | null; score: string | null }>(
+          "SELECT c.outcome, l.score FROM calls c LEFT JOIN leads l ON l.id = c.lead_id WHERE c.id = $1",
+          [call.id]
+        );
+        const realOutcome = callMetaRes.rows[0]?.outcome || "completed";
+        const rawScore = (callMetaRes.rows[0]?.score || "").trim().toUpperCase();
+        const scoreMap: Record<string, number> = { HOT: 9, WARM: 6, COLD: 3 };
+        const parsedScore = rawScore in scoreMap ? scoreMap[rawScore] : Number(rawScore);
+        const realScore = Number.isFinite(parsedScore) ? parsedScore : 0;
 
         const finalDuration = normalized.duration_seconds || 0;
         await enqueueCrmEvent(call.tenant_id, crmOrgId, "call.completed", {
@@ -507,13 +549,14 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
           crm_org_id: crmOrgId,
           voice_call_id: call.id,
           status: "COMPLETED",
-          outcome: "completed",
-          duration_seconds: finalDuration,
-          call_score: 8.0,
+          outcome: realOutcome,
+          call_score: Number.isFinite(realScore) ? realScore : 0,
           transcript,
           recording_url: `/service/calls/${call.id}/recording`,
           summary: `Call completed (${finalDuration}s)`,
+          duration_seconds: finalDuration,
           booking: bookingData,
+          whatsapp_requests: whatsappRequests,
         });
 
         deliverPendingCrmEvents().catch(() => {});

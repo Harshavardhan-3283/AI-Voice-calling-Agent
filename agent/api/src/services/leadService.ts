@@ -83,6 +83,10 @@ export async function createLeadAndEnqueueDial(params: {
   consentSource?: string;
   externalRef?: string;
   preferredLanguage?: string;
+  trainingConcept?: string;
+  trainingWelcome?: string;
+  trainingAgentName?: string;
+  crmProjectId?: string;
 }): Promise<CreateLeadResult> {
   const {
     tenantId,
@@ -94,6 +98,10 @@ export async function createLeadAndEnqueueDial(params: {
     consentSource,
     externalRef,
     preferredLanguage,
+    trainingConcept,
+    trainingWelcome,
+    trainingAgentName,
+    crmProjectId,
   } = params;
 
   // 1. Phone number validation & normalization
@@ -137,11 +145,11 @@ export async function createLeadAndEnqueueDial(params: {
     // Insert Lead
     const leadRes = await client.query<Lead>(
       `
-      INSERT INTO leads (tenant_id, name, phone_e164, source, project_interest, status, external_ref, preferred_language)
-      VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7)
+      INSERT INTO leads (tenant_id, name, phone_e164, source, project_interest, status, external_ref, preferred_language, crm_project_id)
+      VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8)
       RETURNING *
       `,
-      [tenantId, name.trim(), normalizedPhone, source, project || null, externalRef || null, preferredLanguage || null]
+      [tenantId, name.trim(), normalizedPhone, source, project || null, externalRef || null, preferredLanguage || null, crmProjectId || null]
     );
     const createdLead = leadRes.rows[0];
 
@@ -158,7 +166,11 @@ export async function createLeadAndEnqueueDial(params: {
   });
 
   // 4. Enqueue BullMQ dial-lead job (uses lead ID as job ID for uniqueness)
-  const job = await enqueueDialLead(lead.id, tenantId);
+  const job = await enqueueDialLead(lead.id, tenantId, {
+    trainingConcept: trainingConcept || null,
+    trainingWelcome: trainingWelcome || null,
+    trainingAgentName: trainingAgentName || null,
+  });
 
   return {
     lead,

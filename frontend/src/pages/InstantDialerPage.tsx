@@ -28,10 +28,12 @@ import {
 } from '../components/calls/CallStatusBadge';
 import { useCallingSettings, CALLING_SETTINGS_UPDATED_EVENT } from '../context/CallingSettingsContext';
 import {
+  getApiProjectId,
   getClientOrganizationId,
   formatCallDuration,
   formatDateTime,
   formatBillAmount,
+  compareCallsByTime,
 } from '../services/clientContext';
 import { clientHasBilling, getAuthUser } from '../services/authContext';
 import { maxBulkCalling } from '../services/platformAccess';
@@ -71,6 +73,21 @@ function callDay(iso?: string): string {
   return iso.slice(0, 10);
 }
 
+const BULK_STILL_RUNNING = new Set([
+  '',
+  'QUEUED',
+  'PENDING',
+  'RINGING',
+  'ANSWERED',
+  'IN_PROGRESS',
+  'UNKNOWN',
+  'SCHEDULED',
+]);
+
+function phoneTail(value?: string) {
+  return (value || '').replace(/\D/g, '').slice(-10);
+}
+
 /**
  * Instant Call → Auto: website integrations + CRM lead form → INSTANT_AUTO
  * Instant Call → Bulk: Excel/CSV bulk upload → INSTANT_MANUAL
@@ -85,6 +102,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const hasBilling = clientHasBilling();
   const { autoCallingEnabled, loading: settingsLoading } = useCallingSettings();
   const [activeOption, setActiveOption] = useState<'auto' | 'manual'>(initialOption);
+  const [autoSubMode, setAutoSubMode] = useState<'form' | 'manual_entry'>('manual_entry');
 
   useEffect(() => {
     if (activePage === 'instant-call-manual') setActiveOption('manual');
@@ -116,6 +134,19 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     );
   };
 
+  const isManualEntryRecord = (c: CallSession) => {
+    const src = (c.platform_source || '').toLowerCase();
+    const key = (c.idempotency_key || '').toLowerCase();
+    const form = (c.form_submission?.form_name || '').toLowerCase();
+    return (
+      src.includes('manual') ||
+      src === 'crm lead form' ||
+      key.startsWith('manual_call_') ||
+      key.startsWith('auto_form_') ||
+      form.includes('manual')
+    );
+  };
+
   // Shared list state
   const [calls, setCalls] = useState<CallSession[]>([]);
   const [loading, setLoading] = useState(true);
@@ -123,6 +154,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [outputFilter, setOutputFilter] = useState('ALL');
+  const [dateSort, setDateSort] = useState<'desc' | 'asc'>('desc');
   /** YYYY-MM-DD or 'ALL' for every day — defaults to Today on load/refresh */
   const [dayFilter, setDayFilter] = useState<string>(() => localYMD());
   const [banner, setBanner] = useState<string | null>(null);
@@ -134,8 +166,20 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     placed: number;
     failed: number;
     skipped: number;
-    status: 'Completed' | 'Partial' | 'Failed' | 'Processing';
+    status: 'Completed' | 'Partial' | 'Failed' | 'Processing' | 'Queued';
   } | null>(null);
+  const [bulkRows, setBulkRows] = useState<
+    {
+      name: string;
+      phone: string;
+      jobStatus?: string;
+      callStatus?: string | null;
+      outcome?: string | null;
+      error?: string | null;
+      callSessionId?: string | null;
+    }[] | null
+  >(null);
+  const [bulkBatchId, setBulkBatchId] = useState<string | null>(null);
 
   const callSource = activeOption === 'auto' ? 'INSTANT_AUTO' : 'INSTANT_MANUAL';
 
@@ -167,6 +211,84 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   }, [loadCalls]);
 
   useEffect(() => {
+    if (!bulkBatchId || !bulkRows?.length) return;
+    const isTerminalRow = (row: NonNullable<typeof bulkRows>[number]) => {
+      const js = (row.jobStatus || 'QUEUED').toUpperCase();
+      if (js === 'FAILED' || js === 'DEAD' || js === 'CANCELLED') return true;
+      if (js === 'COMPLETED') {
+        const cs = (row.callStatus || '').toUpperCase();
+        return Boolean(cs) && !BULK_STILL_RUNNING.has(cs);
+      }
+      return false;
+    };
+    if (bulkRows.every(isTerminalRow)) return;
+
+    let cancelled = false;
+    const pollBatch = async () => {
+      try {
+        const res = await api.getBulkBatchStatus(bulkBatchId);
+        if (cancelled || !Array.isArray(res?.jobs)) return;
+        const byTail = new Map(res.jobs.map((j) => [phoneTail(j.phone), j]));
+        setBulkRows((prev) =>
+          (prev || []).map((row) => {
+            const job = byTail.get(phoneTail(row.phone));
+            if (!job) return row;
+            return {
+              ...row,
+              jobStatus: job.job_status,
+              callStatus: job.call_status,
+              outcome: job.outcome,
+              error: job.last_error,
+              callSessionId: job.call_session_id,
+            };
+          })
+        );
+        const anyRunning = res.jobs.some((j) => {
+          const js = (j.job_status || 'QUEUED').toUpperCase();
+          if (js === 'QUEUED' || js === 'RUNNING') return true;
+          if (js === 'COMPLETED') {
+            const cs = (j.call_status || '').toUpperCase();
+            return !cs || BULK_STILL_RUNNING.has(cs);
+          }
+          return false;
+        });
+        const jobFailures = res.jobs.filter((j) =>
+          ['FAILED', 'DEAD', 'CANCELLED'].includes((j.job_status || '').toUpperCase())
+        ).length;
+        const jobPlaced = res.jobs.length - jobFailures;
+        setBulkConfirm((prev) =>
+          prev
+            ? {
+                ...prev,
+                placed: jobPlaced,
+                failed: jobFailures,
+                status: anyRunning
+                  ? 'Queued'
+                  : jobPlaced === 0 && jobFailures > 0
+                    ? 'Failed'
+                    : jobFailures > 0
+                      ? 'Partial'
+                      : 'Completed',
+              }
+            : prev
+        );
+        await loadCalls();
+      } catch {
+        /* retry next tick */
+      }
+    };
+
+    void pollBatch();
+    const timer = window.setInterval(() => {
+      void pollBatch();
+    }, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [bulkBatchId, bulkRows, loadCalls]);
+
+  useEffect(() => {
     const onSettingsUpdate = () => {
       loadCalls();
     };
@@ -177,10 +299,15 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   }, [loadCalls]);
 
   const filtered = useMemo(() => {
-    return calls.filter((c) => {
+    const rows = calls.filter((c) => {
       if (dayFilter !== 'ALL' && callDay(c.started_at || c.created_at) !== dayFilter) return false;
       // Bulk tab: only Excel/CSV upload records
       if (activeOption === 'manual' && !isBulkUploadRecord(c)) return false;
+      // Auto tab: divide Form Submission triggers from Manual Lead Entry calls
+      if (activeOption === 'auto') {
+        if (autoSubMode === 'form' && isManualEntryRecord(c)) return false;
+        if (autoSubMode === 'manual_entry' && !isManualEntryRecord(c)) return false;
+      }
       if (
         statusFilter !== 'ALL' &&
         normalizeCallStatus(c.status, c.outcome, c.duration_seconds) !== statusFilter
@@ -189,13 +316,14 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       }
       if (
         outputFilter !== 'ALL' &&
-        normalizeCallOutput(c.outcome, c.status) !== outputFilter
+        normalizeCallOutput(c.outcome, c.status, c.duration_seconds) !== outputFilter
       ) {
         return false;
       }
       return true;
     });
-  }, [calls, statusFilter, outputFilter, dayFilter, activeOption]);
+    return [...rows].sort((a, b) => compareCallsByTime(a, b, dateSort));
+  }, [calls, statusFilter, outputFilter, dayFilter, activeOption, autoSubMode, dateSort]);
 
   // —— Manual form ——
   const [name, setName] = useState('');
@@ -313,7 +441,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         'Date & time': formatDateTime(call.started_at || call.created_at),
         Duration: formatCallDuration(call.duration_seconds),
         Status: normalizeCallStatus(call.status, call.outcome, call.duration_seconds),
-        Output: normalizeCallOutput(call.outcome, call.status) || '',
+        Output: normalizeCallOutput(call.outcome, call.status, call.duration_seconds) || '',
         Source: activeOption === 'auto' ? 'Instant Auto' : 'Instant Bulk',
       };
       if (hasBilling) base.Bill = formatBillAmount(call.duration_seconds);
@@ -348,6 +476,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setBulkRows(null);
 
     if (getAuthUser()?.subscription_expired) {
       setFormError(
@@ -479,52 +608,45 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         return;
       }
 
-      let ok = 0;
-      let fail = 0;
-      for (let i = 0; i < leads.length; i++) {
-        const lead = leads[i];
-        setBulkProgress(`Calling ${i + 1} of ${leads.length}: ${lead.name}`);
-        setBulkConfirm({
-          fileName: file.name,
-          rowsInFile: rows.length,
-          extracted: leads.length,
-          placed: ok,
-          failed: fail,
-          skipped,
-          status: 'Processing',
-            });
-            try {
-          const eventId = `manual_bulk_${orgId}_${lead.phone}_${Date.now()}_${i}`;
-          await api.triggerInstantCall({
-            name: lead.name,
-            phone: lead.phone,
-            email: lead.email || undefined,
-            city: lead.city,
-            lead_context: lead.lead_context,
-            target_goal: lead.target_goal,
-            organization_id: orgId,
-            call_source: 'INSTANT_MANUAL',
-            platform_source: 'Excel Upload',
-            preferred_language: (lead as any).language || bulkLanguage || undefined,
-            language_mode: (lead as any).language || bulkLanguage || undefined,
-            event_id: eventId,
-          });
-          ok += 1;
-        } catch {
-          fail += 1;
-        }
-      }
-
-      const finalStatus =
-        fail === 0 ? 'Completed' : ok === 0 ? 'Failed' : 'Partial';
+      setBulkBatchId(null);
+      setBulkRows(leads.map((lead) => ({ name: lead.name, phone: lead.phone, jobStatus: 'QUEUED' })));
+      setBulkProgress(`Queuing ${leads.length} calls for this project…`);
       setBulkConfirm({
         fileName: file.name,
         rowsInFile: rows.length,
         extracted: leads.length,
-        placed: ok,
-        failed: fail,
+        placed: 0,
+        failed: 0,
         skipped,
-        status: finalStatus,
+        status: 'Processing',
+      });
+      const queued = await api.bulkImportLeads({
+        queue_calls: true,
+        project_id: getApiProjectId(),
+        language: bulkLanguage || undefined,
+        leads: leads.map((lead) => ({
+          name: lead.name,
+          phone: lead.phone,
+          email: lead.email || undefined,
+          company: lead.city,
+          requirement: lead.lead_context,
+          notes: lead.lead_context,
+          language: lead.language || bulkLanguage || undefined,
+          source: 'Excel Upload',
+        })),
+      });
+      setBulkBatchId(queued.batch_id || null);
+      const placed = queued.queued_for_call || 0;
+      const dupSkipped = queued.skipped_duplicates || 0;
+      const fail = queued.queue_failed_count ?? Math.max(0, leads.length - placed - dupSkipped);
+      setBulkConfirm({
+        fileName: file.name,
+        rowsInFile: rows.length,
+        extracted: leads.length,
+        placed,
+        failed: fail,
+        skipped: skipped + dupSkipped,
+        status: placed > 0 ? (fail > 0 ? 'Partial' : 'Queued') : 'Failed',
       });
       setBanner(null);
       await loadCalls();
@@ -581,10 +703,6 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         return;
       }
     }
-    if (!leadContext.trim()) {
-      setFormError('Enquiry details are required');
-      return;
-    }
     if (!callConsent) {
       setFormError('Confirm call consent before placing an AI call');
       return;
@@ -592,17 +710,18 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
     setIsCalling(true);
     try {
-      const eventId = `auto_form_${orgId}_${phone}_${Date.now()}`;
+      const eventId = `manual_call_${orgId}_${phone}_${Date.now()}`;
       const result = await api.triggerInstantCall({
         name: name.trim(),
         phone: phone.trim(),
         email: email.trim() || undefined,
         city: city.trim() || 'Hyderabad',
-        lead_context: leadContext.trim(),
+        lead_context: leadContext.trim() || 'Direct service introduction call',
         target_goal: targetGoal,
         organization_id: orgId,
         call_source: 'INSTANT_AUTO',
-        platform_source: 'CRM Lead Form',
+        call_type: 'manual_entry',
+        platform_source: 'Manual Lead Entry',
         preferred_language: selectedLanguage || undefined,
         language_mode: selectedLanguage || undefined,
         event_id: eventId,
@@ -652,8 +771,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           </h2>
           <p className="text-xs text-[#716a65] mt-0.5">
             {activeOption === 'auto'
-              ? 'Auto: website integrations or enter a lead below to place an AI call'
-              : 'Bulk: upload Excel/CSV to place Instant calls'}
+              ? autoSubMode === 'form'
+                ? 'Form Submissions: AI confirms the customer’s website/form enquiry and assists them'
+                : 'Manual Call: AI introduces your company and services directly and asks how it can help'
+              : 'Bulk: upload Excel/CSV to place Instant calls with direct service introduction'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -687,33 +808,62 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           </div>
       )}
 
-      {/* Auto: integrations + lead form */}
+      {/* Auto: divided into Form Submissions (Auto) vs Manual Call Entry */}
       {activeOption === 'auto' && (
         <div className="space-y-4">
-          <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-6 shadow-xs space-y-3">
-            <div className="flex items-center gap-2 text-sm font-bold text-[#111113]">
-              <Bot className="w-4 h-4 text-emerald-600" />
-              Website & platform form integrations
-            </div>
-            <p className="text-[11px] text-[#716a65]">
-              Valid enquiry submissions hit{' '}
-              <code className="font-mono bg-zinc-100 px-1 rounded">/applications/submit</code> with
-              your API key, save the lead, and trigger an Instant Auto call. Webhook retries use{' '}
-              <code className="font-mono bg-zinc-100 px-1 rounded">event_id</code> for idempotency.
-              Configure your key under Forms.
-            </p>
+          <div className="inline-flex items-center gap-1.5 p-1 rounded-full bg-[#f4ebe3] border border-[#e6d8ce]">
+            <button
+              type="button"
+              onClick={() => setAutoSubMode('manual_entry')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                autoSubMode === 'manual_entry'
+                  ? 'bg-[#111113] text-white shadow-2xs'
+                  : 'text-[#716a65] hover:text-[#111113]'
+              }`}
+            >
+              <User className="w-3.5 h-3.5" /> Manual Call
+            </button>
+            <button
+              type="button"
+              onClick={() => setAutoSubMode('form')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                autoSubMode === 'form'
+                  ? 'bg-[#111113] text-white shadow-2xs'
+                  : 'text-[#716a65] hover:text-[#111113]'
+              }`}
+            >
+              <Bot className="w-3.5 h-3.5" /> Form Submission Triggers
+            </button>
           </div>
 
+          {autoSubMode === 'form' && (
+            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-6 shadow-xs space-y-3">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#111113]">
+                <Bot className="w-4 h-4 text-emerald-600" />
+                Auto Form Submission Triggers (Website &amp; Platform Forms)
+              </div>
+              <p className="text-[11px] text-[#716a65]">
+                Valid enquiry submissions hit{' '}
+                <code className="font-mono bg-zinc-100 px-1 rounded">/applications/submit</code> or{' '}
+                <code className="font-mono bg-zinc-100 px-1 rounded">/public/leads</code> with your API
+                key, save the lead, and trigger an AI call. On these calls, the AI greets the customer
+                about their submitted form and asks about their enquiry.
+              </p>
+            </div>
+          )}
+
+          {autoSubMode === 'manual_entry' && (
           <form
             onSubmit={handleManualSubmit}
             className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-6 shadow-xs space-y-4"
           >
             <div className="flex items-center gap-2 text-sm font-bold text-[#111113]">
               <User className="w-4 h-4 text-sky-600" />
-              Lead entry
+              Manual Call Entry
             </div>
             <p className="text-[11px] text-[#716a65]">
-              Enter a lead and place an Instant Auto call. For Excel/CSV upload, use the Bulk tab.
+              Manually enter a contact to place an AI call. The AI introduces your company and services
+              directly and asks what they need or if they have any doubts (without claiming they submitted a form).
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <label className="text-xs space-y-1">
@@ -780,14 +930,13 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 </select>
               </label>
               <label className="text-xs space-y-1 md:col-span-2">
-                <span className="text-[#716a65] font-semibold">Enquiry details *</span>
+                <span className="text-[#716a65] font-semibold">Call notes / services to highlight (optional)</span>
                 <textarea
                   value={leadContext}
                   onChange={(e) => setLeadContext(e.target.value)}
                   rows={3}
                   className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113]"
-                  placeholder="3BHK consultation / GST filing / site visit…"
-                  required
+                  placeholder="Optional notes or specific service to highlight on this call…"
                 />
               </label>
               <label className="text-xs space-y-1">
@@ -823,6 +972,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   : 'Call now'}
             </button>
           </form>
+          )}
         </div>
       )}
 
@@ -899,7 +1049,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 </p>
                 <span
                   className={`text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-lg border ${
-                    bulkConfirm.status === 'Completed'
+                    bulkConfirm.status === 'Completed' || bulkConfirm.status === 'Queued'
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                       : bulkConfirm.status === 'Partial'
                         ? 'bg-amber-50 text-amber-900 border-amber-200'
@@ -931,6 +1081,40 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   </div>
                 ))}
               </div>
+              {bulkRows && bulkRows.length > 0 && (
+                <div className="max-h-48 overflow-auto rounded-lg border border-zinc-200 bg-white">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="sticky top-0 bg-zinc-50 text-zinc-500">
+                      <tr>
+                        <th className="px-2 py-1.5 font-semibold">Name</th>
+                        <th className="px-2 py-1.5 font-semibold">Phone</th>
+                        <th className="px-2 py-1.5 font-semibold">Status</th>
+                        <th className="px-2 py-1.5 font-semibold">Outcome</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bulkRows.map((row, idx) => {
+                        const match = row.callSessionId
+                          ? calls.find((call) => call.id === row.callSessionId)
+                          : undefined;
+                        const displayStatus = match?.status || row.callStatus || row.jobStatus || 'QUEUED';
+                        const displayOutcome =
+                          match?.outcome ||
+                          row.outcome ||
+                          (row.error ? `Failed: ${row.error}` : 'PENDING');
+                        return (
+                          <tr key={`${row.phone}-${idx}`} className="border-t border-zinc-100">
+                            <td className="px-2 py-1.5">{row.name}</td>
+                            <td className="px-2 py-1.5">{row.phone}</td>
+                            <td className="px-2 py-1.5">{displayStatus}</td>
+                            <td className="px-2 py-1.5">{displayOutcome}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1090,7 +1274,17 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   </th>
                   <th className="px-4 py-3 font-semibold">Name</th>
                   <th className="px-4 py-3 font-semibold">Num</th>
-                  <th className="px-4 py-3 font-semibold">Date &amp; time</th>
+                  <th className="px-4 py-3 font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setDateSort((current) => (current === 'desc' ? 'asc' : 'desc'))}
+                      className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-[#111113]"
+                      title={dateSort === 'desc' ? 'Newest first. Click for oldest first.' : 'Oldest first. Click for newest first.'}
+                    >
+                      Date &amp; time
+                      <span aria-hidden="true">{dateSort === 'desc' ? '↓' : '↑'}</span>
+                    </button>
+                  </th>
                   <th className="px-4 py-3 font-semibold">Duration</th>
                   {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
                   <th className="px-4 py-3 font-semibold">Status</th>
@@ -1149,7 +1343,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                       />
                     </td>
                     <td className="px-4 py-3">
-                      <CallOutputBadge outcome={call.outcome} status={call.status} size="sm" />
+                      <CallOutputBadge
+                        outcome={call.outcome}
+                        status={call.status}
+                        duration_seconds={call.duration_seconds}
+                        size="sm"
+                      />
                     </td>
                     <td className="px-4 py-3">
                       {(() => {

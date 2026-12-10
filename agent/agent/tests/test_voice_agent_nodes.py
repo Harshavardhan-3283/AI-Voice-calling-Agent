@@ -744,3 +744,159 @@ async def test_filter_passes_the_opening_phrase_through_before_the_sentence_ends
     out = [c async for c in filter_tts_chunks("ఓ, మంచిదండి, ", rest())]
     assert out[0].strip() == "ఓ, మంచిదండి,"
     assert "ఫ్లాట్లు ఉన్నాయి." in "".join(out[1:])
+
+
+@pytest.mark.asyncio
+async def test_tts_node_keeps_telugu_voice_for_telugu_script_even_if_caller_language_en(agent_setup):
+    """Turn 6 regression: even if caller spoke short English earlier, Telugu LLM output must stay on Telugu TTS."""
+    from types import SimpleNamespace
+
+    agent, _ = agent_setup
+    agent._caller_language = "en-IN"
+    agent.language_mode = "en-IN"
+    agent.speech_language = {"lang": "te-IN"}
+    agent.telugu_voice = None
+
+    class FakeStream:
+        def __init__(self):
+            self.push_text = MagicMock()
+            self.end_input = MagicMock()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def __aiter__(self):
+            async def _gen():
+                frame = rtc.AudioFrame(data=b"\x00" * 320, sample_rate=8000, num_channels=1, samples_per_channel=160)
+                yield MagicMock(frame=frame)
+
+            return _gen()
+
+    fake_stream = FakeStream()
+    fake_tts = MagicMock()
+    fake_tts.provider = "Cartesia"
+    fake_tts._opts = SimpleNamespace(language="te", voice="cf061d8b-a752-4865-81a2-57570a6e0565", model="sonic-3")
+    fake_tts.capabilities.streaming = True
+    fake_tts.update_options = MagicMock()
+    fake_tts.stream.return_value = fake_stream
+
+    class ReadOnlyActivity:
+        @property
+        def tts(self):
+            return fake_tts
+
+        def _resolve_expressive_options(self):
+            return None
+
+        session = MagicMock()
+
+    activity = ReadOnlyActivity()
+    activity.stt = None
+
+    async def telugu_reply():
+        yield "అవునండి, నేను ఆ డీటెయిల్స్ నోట్ చేసుకుంటాను."
+
+    with patch.object(agent, "_get_activity_or_raise", return_value=activity):
+        frames = [f async for f in agent.tts_node(telugu_reply(), MagicMock())]
+
+    assert len(frames) == 1
+    fake_tts.update_options.assert_not_called()
+    assert agent.speech_language["lang"] == "te-IN"
+
+
+@pytest.mark.asyncio
+async def test_tts_node_handles_non_cartesia_language_without_assigning_readonly_activity_tts(agent_setup):
+    """Turn 7-14 regression: AgentActivity.tts has no setter; non-Cartesia switch must not raise AttributeError."""
+    from types import SimpleNamespace
+
+    agent, _ = agent_setup
+    agent.language_mode = "ta-IN"
+    agent.speech_language = {"lang": "te-IN"}
+    agent.telugu_voice = None
+
+    class FakeStream:
+        def __init__(self):
+            self.push_text = MagicMock()
+            self.end_input = MagicMock()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def __aiter__(self):
+            async def _gen():
+                frame = rtc.AudioFrame(data=b"\x00" * 320, sample_rate=8000, num_channels=1, samples_per_channel=160)
+                yield MagicMock(frame=frame)
+
+            return _gen()
+
+    cartesia_tts = MagicMock()
+    cartesia_tts.provider = "Cartesia"
+    cartesia_tts._opts = SimpleNamespace(language="te", sample_rate=8000, voice="ramya", model="sonic-3")
+    cartesia_tts.capabilities.streaming = True
+
+    sarvam_tts = MagicMock()
+    sarvam_tts.provider = "Sarvam"
+    sarvam_tts._opts = SimpleNamespace(target_language_code="ta-IN", model="bulbul:v3", speaker="ishita")
+    sarvam_tts.capabilities.streaming = True
+    sarvam_tts.stream.return_value = FakeStream()
+
+    class ReadOnlyActivity:
+        @property
+        def tts(self):
+            return cartesia_tts
+
+        def _resolve_expressive_options(self):
+            return None
+
+        session = MagicMock()
+
+    activity = ReadOnlyActivity()
+    activity.stt = None
+
+    async def tamil_reply():
+        yield "வணக்கம் ஐயா, உங்கள் விவரங்களை குறித்துக் கொண்டேன்."
+
+    with (
+        patch.object(agent, "_get_activity_or_raise", return_value=activity),
+        patch("agent.main.SarvamTTSProvider.create_tts", return_value=sarvam_tts),
+    ):
+        frames = [f async for f in agent.tts_node(tamil_reply(), MagicMock())]
+
+    assert len(frames) == 1
+    sarvam_tts.stream.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_llm_node_ignores_short_english_or_stray_indic_script_noise(agent_setup):
+    from livekit.agents import llm
+
+    agent, _ = agent_setup
+    agent.language_mode = "te-IN"
+
+    async def run_turn(text: str):
+        ctx = llm.ChatContext()
+        ctx.add_message(role="user", content=text)
+
+        async def fake_super(*args, **kwargs):
+            yield "ok"
+
+        with patch.object(Agent.default, "llm_node", side_effect=fake_super):
+            return [chunk async for chunk in agent.llm_node(ctx, [], MagicMock())]
+
+    await run_turn("Thank you")
+    assert agent.language_mode == "te-IN"
+    assert getattr(agent, "_caller_language", None) is None
+
+    await run_turn("Joslin Ahmed ஐயா")
+    assert agent.language_mode == "te-IN"
+    assert getattr(agent, "_caller_language", None) is None
+
+    await run_turn("Can you please speak in English?")
+    assert agent.language_mode == "en-IN"
+    assert agent._caller_language == "en-IN"

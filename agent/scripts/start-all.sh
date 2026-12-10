@@ -190,6 +190,13 @@ start_all() {
   # Stop any stale processes before spawning
   stop_all >/dev/null 2>&1
 
+  if [[ "${WITH_TUNNELS:-0}" == "1" ]]; then
+    echo -e "\n${BOLD}Starting Cloudflare tunnels before services...${RESET}"
+    bash "$ROOT/scripts/start-tunnels.sh" || {
+      echo -e "  ${YELLOW}! Tunnels did not start cleanly; check $LOGS/tunnel-*.log.${RESET}"
+    }
+  fi
+
   # 3. Start Voice API Server (Port 3000)
   echo -e "\n${BOLD}[3/6] Starting Voice API Server on port 3000...${RESET}"
   cd "$ROOT/api"
@@ -278,16 +285,24 @@ start_all() {
   done
 }
 
-case "${1:-start}" in
+WITH_TUNNELS=0
+DAEMON=0
+CMD="start"
+for arg in "$@"; do
+  case "$arg" in
+    -d|--daemon|daemon) DAEMON=1 ;;
+    --with-tunnels) WITH_TUNNELS=1 ;;
+    start|stop|restart|status|logs) CMD="$arg" ;;
+    *)
+      echo "Usage: $0 {start|stop|restart|status|logs} [-d|--daemon] [--with-tunnels]"
+      exit 1
+      ;;
+  esac
+done
+
+case "$CMD" in
   start)
-    if [[ "${2:-}" == "-d" || "${2:-}" == "--daemon" ]]; then
-      DAEMON=1 start_all
-    else
-      start_all
-    fi
-    ;;
-  -d|--daemon|daemon)
-    DAEMON=1 start_all
+    start_all
     ;;
   stop)
     stop_all
@@ -298,17 +313,9 @@ case "${1:-start}" in
   restart)
     stop_all
     sleep 1
-    if [[ "${2:-}" == "-d" || "${2:-}" == "--daemon" ]]; then
-      DAEMON=1 start_all
-    else
-      start_all
-    fi
+    start_all
     ;;
   logs)
     tail -f "$LOGS"/*.log
-    ;;
-  *)
-    echo "Usage: $0 {start|stop|restart|status|logs}"
-    exit 1
     ;;
 esac

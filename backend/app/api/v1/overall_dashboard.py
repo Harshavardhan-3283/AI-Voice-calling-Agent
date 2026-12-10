@@ -1,13 +1,22 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import require_client_org_id
-from app.models.models import CallSession, Organization, Project, ClientPaymentPeriod
+from app.core.deps import get_current_user, require_client_org_id
+from app.models.models import CallSession, Organization, Project, ClientPaymentPeriod, User
+from app.services.team_service import allowed_project_ids, page_allowed_for_project
 
 router = APIRouter()
+
+
+def _scope_calls(query, active_project_id: str, allowed: Optional[List[str]]):
+    if active_project_id != "ALL":
+        return query.filter(CallSession.project_id == active_project_id)
+    if allowed is not None:
+        return query.filter(CallSession.project_id.in_(allowed or ["__no_project_access__"]))
+    return query
 
 
 def format_duration(seconds: int) -> str:
@@ -75,6 +84,7 @@ def get_overall_dashboard(
     view_mode: Optional[str] = Query("monthly", description="monthly or yearly"),
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
     Client Portal Overall Dashboard:
@@ -88,7 +98,11 @@ def get_overall_dashboard(
     rate = float(org.rate_per_minute or 4.50) if org else 4.50
 
     # 1. Fetch all projects for this organization for the project filter dropdown
-    projects_db = db.query(Project).filter(Project.organization_id == org_id).order_by(Project.name.asc()).all()
+    allowed = allowed_project_ids(db, current_user)
+    projects_q = db.query(Project).filter(Project.organization_id == org_id)
+    if allowed is not None:
+        projects_q = projects_q.filter(Project.id.in_(allowed or ["__no_project_access__"]))
+    projects_db = projects_q.order_by(Project.name.asc()).all()
     projects_list = [{"id": "ALL", "name": "All Projects", "is_default": False, "color": "#059669"}]
     valid_pids = set()
     for p in projects_db:
@@ -102,11 +116,18 @@ def get_overall_dashboard(
         })
 
     active_project_id = project_id if (project_id and project_id in valid_pids) else "ALL"
+    if project_id and project_id not in ("ALL", "", None) and project_id not in valid_pids and allowed is not None:
+        raise HTTPException(status_code=403, detail="You do not have access to this project.")
+    scoped_pid = None if active_project_id == "ALL" else active_project_id
+    if not page_allowed_for_project(db, current_user, "overall-dashboard", scoped_pid):
+        raise HTTPException(status_code=403, detail="You do not have access to Overall Dashboard.")
 
     # 2. Base CallSession query scoped to organization and optional project
-    call_q = db.query(CallSession).filter(CallSession.organization_id == org_id)
-    if active_project_id != "ALL":
-        call_q = call_q.filter(CallSession.project_id == active_project_id)
+    call_q = _scope_calls(
+        db.query(CallSession).filter(CallSession.organization_id == org_id),
+        active_project_id,
+        allowed,
+    )
 
     all_calls_list = call_q.all()
 
@@ -151,8 +172,7 @@ def get_overall_dashboard(
             CallSession.started_at >= m_start,
             CallSession.started_at < m_end,
         )
-        if active_project_id != "ALL":
-            m_calls_q = m_calls_q.filter(CallSession.project_id == active_project_id)
+        m_calls_q = _scope_calls(m_calls_q, active_project_id, allowed)
 
         m_calls = m_calls_q.all()
         m_total_calls = len(m_calls)
@@ -219,8 +239,7 @@ def get_overall_dashboard(
             CallSession.started_at >= y_start,
             CallSession.started_at < y_end,
         )
-        if active_project_id != "ALL":
-            y_calls_q = y_calls_q.filter(CallSession.project_id == active_project_id)
+        y_calls_q = _scope_calls(y_calls_q, active_project_id, allowed)
 
         y_calls = y_calls_q.all()
         y_total_calls = len(y_calls)

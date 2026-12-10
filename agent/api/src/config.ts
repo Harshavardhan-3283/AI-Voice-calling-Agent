@@ -97,9 +97,12 @@ export const config = {
   maxConcurrentCalls: parseInt(process.env.MAX_CONCURRENT_CALLS || "5", 10),
   callWindowStart: process.env.CALL_WINDOW_START || "09:00",
   callWindowEnd: process.env.CALL_WINDOW_END || "21:00",
-  // TRAI calling hours (09:00-21:00 IST): off unless ENFORCE_CALLING_HOURS=true (owner's choice, 2026-11-02).
+  // TRAI calling hours (09:00-21:00 IST): enforced in production unless ENFORCE_CALLING_HOURS=false;
+  // off in local dev unless ENFORCE_CALLING_HOURS=true (owner's choice, 2026-11-02).
   // Duplicate-call rules: on unless set to "false". Tests always run with both on (vitest.config.ts).
-  enforceCallingHours: (process.env.ENFORCE_CALLING_HOURS || "false").toLowerCase() === "true",
+  enforceCallingHours: isProduction
+    ? (process.env.ENFORCE_CALLING_HOURS || "true").toLowerCase() !== "false"
+    : (process.env.ENFORCE_CALLING_HOURS || "false").toLowerCase() === "true",
   enforceDuplicateChecks: (process.env.ENFORCE_DUPLICATE_CHECKS || "true").toLowerCase() !== "false",
   dialAllowlist,
   defaultTenantId: process.env.DEFAULT_TENANT_ID || "00000000-0000-0000-0000-000000000001",

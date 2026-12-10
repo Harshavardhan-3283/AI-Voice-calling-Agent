@@ -69,11 +69,14 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
     let cancelled = false;
     let timer: number | undefined;
     let failures = 0;
+    let recordingTries = 0;
 
     const isFinal = (status?: string) =>
       ['completed', 'failed', 'busy', 'no-answer', 'no_answer', 'blocked', 'cancelled'].includes((status || '').toLowerCase());
     const hasRecording = (data: CallSession) => Boolean(
-      data.recording_id || (data.voice_snapshot?.recording as { available?: boolean } | undefined)?.available
+      data.recording_id
+      || (data.voice_snapshot?.recording as { available?: boolean } | undefined)?.available
+      || (data.voice_call_id && (data.duration_seconds || 0) > 0)
     );
     const loadRecording = async (data: CallSession) => {
       if (!hasRecording(data)) return;
@@ -106,7 +109,11 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
         setReconnecting(false);
         setCall(data);
         await loadRecording(data);
-        if (!isFinal(data.status)) timer = window.setTimeout(() => void refresh(), 2000);
+        const waitingForFile = hasRecording(data) && loadedRecordingCallIdRef.current !== data.id;
+        if (!isFinal(data.status) || (waitingForFile && recordingTries < 4)) {
+          if (isFinal(data.status)) recordingTries += 1;
+          timer = window.setTimeout(() => void refresh(), 2000);
+        }
       } catch {
         if (!cancelled) {
           failures += 1;
@@ -192,7 +199,11 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
               {call?.status && (
                 <div className="flex items-center gap-2">
                   <CallStatusBadge status={call.status} outcome={call.outcome} duration_seconds={call.duration_seconds} />
-                  <CallOutputBadge outcome={call.outcome} status={call.status} />
+                  <CallOutputBadge
+                    outcome={call.outcome}
+                    status={call.status}
+                    duration_seconds={call.duration_seconds}
+                  />
                 </div>
               )}
             </div>
@@ -327,7 +338,9 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                           Call Attempts
                         </h3>
                         <p className="text-[11px] text-[#716a65]">
-                          {attempts.length === 1
+                          {attempts.length === 1 && (call.retry_attempt || 0) > 0
+                            ? `Attempt ${(call.retry_attempt || 0) + 1} (earlier unanswered attempts replaced)`
+                            : attempts.length === 1
                             ? '1 attempt'
                             : `${attempts.length} attempts`}
                         </p>
@@ -391,61 +404,62 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
               );
             })()}
 
-            {/* WhatsApp follow-up message (content only) */}
+            {/* WhatsApp follow-up message (real dispatch status only) */}
             {(() => {
               const wa = call.whatsapp_dispatch;
-              const leadName = wa?.recipient_name || call.lead_name || call.lead?.name || 'Customer';
+              if (!wa) return null;
+
               const leadPhone =
-                wa?.to_phone || call.lead_phone || call.lead?.phone || call.called_number || '—';
-              const reqText =
-                wa?.requirement ||
-                call.form_submission?.requirement ||
-                call.lead_requirement ||
-                call.lead?.requirement ||
-                call.intelligence?.customer_intent ||
-                'General Inquiry';
-
-              const normStatus = normalizeCallStatus(call.status, call.outcome, call.duration_seconds);
-              const isAnswered =
-                normStatus === 'Answered' ||
-                (call.duration_seconds != null && call.duration_seconds > 0);
-
-              const isWaSent = wa ? Boolean(wa.sent) : isAnswered;
-
-              const aptInfo =
-                wa?.appointment_time ||
-                (call.intelligence?.appointment_date
-                  ? `${call.intelligence.appointment_date} ${call.intelligence.appointment_time || ''}`.trim()
-                  : null);
-
-              const messageBody =
-                wa?.message_text ||
-                (isWaSent
-                  ? [
-                      `నమస్కారం ${leadName} గారు!`,
-                      aptInfo ? `Appointment: ${aptInfo}` : null,
-                      reqText && reqText !== 'General Inquiry' ? `Requirement: ${reqText}` : null,
-                    ]
-                      .filter(Boolean)
-                      .join('\n\n')
-                  : null);
-
-              if (!isWaSent && !messageBody) return null;
+                wa.to_phone || call.lead_phone || call.lead?.phone || call.called_number || '—';
+              const statusUpper = (wa.status || 'NOT_SENT').toUpperCase();
+              const isSent = Boolean(wa.sent);
+              const badgeCls = isSent
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : statusUpper === 'FAILED'
+                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  : statusUpper === 'QUEUED' || statusUpper === 'PENDING'
+                    ? 'bg-blue-50 text-blue-700 border-blue-200'
+                    : 'bg-zinc-100 text-zinc-600 border-zinc-200';
+              const statusLabel =
+                statusUpper === 'DELIVERED'
+                  ? 'Delivered'
+                  : statusUpper === 'READ'
+                    ? 'Read'
+                    : statusUpper === 'SENT'
+                      ? 'Sent'
+                      : statusUpper === 'FAILED'
+                        ? 'Failed'
+                        : statusUpper === 'QUEUED' || statusUpper === 'PENDING'
+                          ? 'Queued'
+                          : 'Not Sent';
 
               return (
                 <div className="bg-white rounded-xl border border-zinc-200/80 shadow-xs p-5 space-y-3">
-                  <div className="flex items-center gap-2.5 border-b border-[#ede0d5] pb-3">
-                    <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                      <MessageSquare className="w-4 h-4" />
+                  <div className="flex items-center justify-between gap-2 border-b border-[#ede0d5] pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                        <MessageSquare className="w-4 h-4" />
+                      </div>
+                      <h3 className="text-xs font-bold text-zinc-900 tracking-tight">WhatsApp</h3>
                     </div>
-                    <h3 className="text-xs font-bold text-zinc-900 tracking-tight">WhatsApp</h3>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badgeCls}`}>
+                      {statusLabel}
+                    </span>
                   </div>
 
-                  {messageBody ? (
+                  {wa.message_text ? (
                     <div className="rounded-xl border border-zinc-100 bg-zinc-50/60 p-3.5 text-xs text-zinc-800 leading-relaxed whitespace-pre-line">
-                      {messageBody}
+                      {wa.message_text}
                     </div>
-                  ) : null}
+                  ) : (
+                    <p className="text-xs text-[#716a65]">
+                      {wa.error_detail || 'No WhatsApp follow-up message was sent for this call.'}
+                    </p>
+                  )}
+
+                  {wa.message_text && wa.error_detail && (
+                    <p className="text-[11px] text-rose-600">{wa.error_detail}</p>
+                  )}
 
                   {leadPhone && leadPhone !== '—' && (
                     <p className="text-[11px] text-[#716a65] font-mono">{leadPhone}</p>

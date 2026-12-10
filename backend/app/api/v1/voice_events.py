@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import logging
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -17,7 +18,6 @@ from app.models.models import (
     CallOutcomeIntelligence,
     CallRecording,
     CallSession,
-    ConversationMessage,
     DncAuditLog,
     Lead,
     Organization,
@@ -112,18 +112,23 @@ async def receive_voice_platform_event(
     db.add(webhook_rec)
 
     # Dispatch event handlers
+    completed_call_id: Optional[str] = None
     if event_type == "call.completed":
-        _handle_call_completed(db, payload)
+        completed_call_id = _handle_call_completed(db, payload)
     elif event_type == "lead.dnc":
         _handle_lead_dnc(db, payload)
     else:
         logger.info("[voice-webhook] Unhandled event type: %s", event_type)
 
     db.commit()
+    if completed_call_id:
+        from app.services.follow_up_service import schedule_voice_call_follow_up
+
+        schedule_voice_call_follow_up(completed_call_id)
     return {"status": "processed", "event_id": x_voice_event_id}
 
 
-def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
+def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> Optional[str]:
     crm_lead_id = payload.get("crm_lead_id")
     crm_org_id = payload.get("crm_org_id")
     voice_call_id = payload.get("voice_call_id")
@@ -132,6 +137,7 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
     duration = int(payload.get("duration_seconds") or 0)
     score = payload.get("call_score") or {}
     booking = payload.get("booking")
+    callback = payload.get("callback")
 
     lead = None
     if crm_lead_id and crm_org_id:
@@ -144,7 +150,7 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
         lead.last_called_at = now
         lead.call_status = call_status
 
-        if outcome in ("APPOINTMENT_BOOKED", "BOOKED") or booking:
+        if outcome in ("APPOINTMENT_BOOKED", "BOOKED") or booking or callback:
             lead.status = "APPOINTMENT_BOOKED"
         elif outcome in ("INTERESTED", "QUALIFIED"):
             lead.status = "INTERESTED"
@@ -184,7 +190,9 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
     elif call_session:
         call_session.status = call_status
         call_session.ended_at = now
-        call_session.duration_seconds = duration
+        from app.api.v1.calls import prefer_talk_seconds
+
+        call_session.duration_seconds = prefer_talk_seconds(int(call_session.duration_seconds or 0), duration)
 
     # 3. Store Recording & Transcript if provided
     if call_session:
@@ -197,19 +205,10 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
                 duration_seconds=duration,
             ))
 
-        transcript = payload.get("transcript")
-        if transcript and isinstance(transcript, list):
-            for i, turn in enumerate(transcript):
-                role = "AI" if turn.get("role") in ("agent", "assistant") else "LEAD"
-                text = turn.get("text") or turn.get("content") or ""
-                if text:
-                    db.add(ConversationMessage(
-                        call_session_id=call_session.id,
-                        speaker=role,
-                        text=text,
-                        start_time=float(i * 3.0),
-                        end_time=float((i + 1) * 3.0),
-                    ))
+        # Timed transcript lines come from the voice call turns. This event's
+        # transcript has no audio times; saving it as a 3-second grid puts a
+        # second copy of every line on the recording and the player highlights
+        # the copy.
 
         # Store intelligence
         score_val = float(score.get("overall_score", 0.0)) if isinstance(score, dict) else float(score or 0.0)
@@ -223,9 +222,25 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
             next_action=payload.get("recommended_next_action") or "Follow up with site visit details.",
         ))
 
-    # 4. Create Appointment if booked
+    # 4. Create, update, or cancel the one appointment for this call.
     if booking and lead:
-        scheduled_at_raw = booking.get("scheduled_at") or booking.get("datetime")
+        from app.services.appointment_sync import apply_booking
+
+        result = apply_booking(db, lead, call_session, booking, appointment_cls=Appointment, now=now)
+        if result.get("action") not in ("cancelled", "cancel_missing", "ignored", "failed") and call_session:
+            apt = db.query(Appointment).filter(Appointment.call_session_id == call_session.id).first()
+            if apt:
+                apt.title = booking.get("title") or f"Site Visit - {lead.name}"
+                apt.status = "UPCOMING"
+                apt.appointment_source = "AI_VOICE_AGENT"
+                apt.location_or_link = booking.get("location") or apt.location_or_link or "Site visit"
+                if booking.get("notes"):
+                    apt.notes = booking.get("notes") or apt.notes
+                lead.status = "APPOINTMENT_BOOKED"
+    elif lead and callback and not db.query(Appointment).filter(
+        Appointment.call_session_id == (call_session.id if call_session else None)
+    ).first():
+        scheduled_at_raw = callback.get("datetime") or callback.get("requested_for")
         scheduled_at = now
         if scheduled_at_raw:
             try:
@@ -233,17 +248,36 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> None:
             except Exception:
                 scheduled_at = now
 
-        apt = Appointment(
+        db.add(Appointment(
+            id=f"voice_apt_{call_session.id}" if call_session else f"apt_{uuid.uuid4().hex[:8]}",
             organization_id=lead.organization_id,
             lead_id=lead.id,
             call_session_id=call_session.id if call_session else None,
-            title=booking.get("title") or f"Site Visit - {lead.name}",
+            title=callback.get("title") or f"Scheduled Consultation - {lead.name}",
             scheduled_at=scheduled_at,
-            appointment_source="VOICE_AGENT",
-            status="SCHEDULED",
-            notes=booking.get("notes") or f"Booked via Voice Agent call {voice_call_id}",
-        )
-        db.add(apt)
+            appointment_source="AI_VOICE_AGENT",
+            call_flow_source=call_session.call_source if call_session else "VOICE_SERVICE",
+            status="UPCOMING",
+            notes=callback.get("notes") or f"Callback consultation booked via voice agent for {callback.get('date', '')} {callback.get('time', '')}".strip(),
+            location_or_link=callback.get("location") or "Phone Call",
+        ))
+        lead.status = "APPOINTMENT_BOOKED"
+
+    if call_session and call_session.original_call_id:
+        from app.services.lead_orchestrator import lead_orchestrator
+        lead_orchestrator.purge_prior_unanswered_attempts(db, call_session)
+
+    if call_session and not call_session.voice_snapshot:
+        call_session.voice_snapshot = {
+            **payload,
+            "status": call_status.lower(),
+            "outcome": outcome,
+        }
+        call_session.voice_snapshot_at = now
+
+    if call_session and call_status == "COMPLETED":
+        return call_session.id
+    return None
 
 
 def _handle_lead_dnc(db: Session, payload: Dict[str, Any]) -> None:

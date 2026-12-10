@@ -321,6 +321,144 @@ MEDICAL_DICTIONARY: List[Tuple[str, str]] = [
 ]
 
 
+# Multi-lingual conversational phrase idiom scrubber
+# Applied BEFORE word-level replacements to replace robotic literal translations with natural spoken expressions
+PHRASE_IDIOM_SCRUBBER: List[Tuple[str, str]] = [
+    # Telugu (te-IN)
+    ("నేను మీకు ఎలా సహాయపడగలను", "చెప్పండి సార్, మీకు ఎలా హెల్ప్ చేయమంటారు"),
+    ("నేను మీకు ఏ విధంగా సహాయపడగలను", "చెప్పండి సార్, మీకు ఎలా హెల్ప్ చేయమంటారు"),
+    ("మీకు ఎలా సహాయం చేయగలను", "చెప్పండి అండి, ఏం డీటెయిల్స్ కావాలి"),
+    ("దయచేసి వేచి ఉండండి", "ఒక్క నిమిషం ఉండండి సార్"),
+    ("దయచేసి లైన్ లో ఉండండి", "ఒక్క నిమిషం ఉండండి సార్"),
+    ("మీ సమాచారం కోసం ధన్యవాదాలు", "డీటెయిల్స్ చెప్పినందుకు థాంక్స్ అండి"),
+    ("ఇది సరైన సమయమేనా", "ఇప్పుడు మాట్లాడొచ్చా అండి, ఫ్రీయేనా"),
+    ("ఇది మాట్లాడటానికి సరైన సమయమేనా", "ఇప్పుడు మాట్లాడొచ్చా అండి, ఫ్రీయేనా"),
+    ("శుభ దినం", "హలో అండి, నమస్తే"),
+    ("శుభోదయం", "హలో అండి, నమస్తే"),
+    ("శుభ సాయంత్రం", "గుడ్ ఈవెనింగ్ అండి"),
+
+    # Hindi (hi-IN)
+    ("मैं आपकी क्या सहायता कर सकता हूँ", "बताइए सर, मैं आपकी कैसे help कर सकती हूँ"),
+    ("मैं आपकी क्या सहायता कर सकती हूँ", "बताइए सर, मैं आपकी कैसे help कर सकती हूँ"),
+    ("मैं आपकी कैसे सहायता कर सकता हूँ", "बताइए सर, मैं आपकी कैसे help कर सकती हूँ"),
+    ("मैं आपकी कैसे सहायता कर सकती हूँ", "बताइए सर, मैं आपकी कैसे help कर सकती हूँ"),
+    ("कृपया प्रतीक्षा करें", "बस एक second रुकिए जी"),
+    ("कृपया लाइन पर बने रहें", "बस एक second रुकिए जी"),
+    ("क्या यह बात करने का सही समय है", "क्या अभी दो minute बात हो सकती है?"),
+    ("क्या यह आपसे बात करने का सही समय है", "क्या अभी दो minute बात हो सकती है?"),
+
+    # Tamil (ta-IN)
+    ("நான் உங்களுக்கு எப்படி உதவ முடியும்", "சொல்லுங்க சார், உங்களுக்கு என்ன details வேணும்"),
+    ("நான் உங்களுக்கு எப்படி உதவலாம்", "சொல்லுங்க சார், உங்களுக்கு என்ன details வேணும்"),
+    ("தயவுசெய்து காத்திருக்கவும்", "ஒரு நிமிஷம் இருங்க சார்"),
+    ("தயவுசெய்து லைனில் இருங்கள்", "ஒரு நிமிஷம் இருங்க சார்"),
+
+    # Kannada (kn-IN)
+    ("ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಬಹುದು", "ಹೇಳಿ ಸರ್, ನಿಮಗೆ ಯಾವ details ಬೇಕು"),
+    ("ದಯವಿಟ್ಟು ಕಾಯಿರಿ", "ಒಂದು ನಿಮಿಷ ಇರಿ ಸರ್"),
+    ("ದಯವಿಟ್ಟು ನಿರೀಕ್ಷಿಸಿ", "ಒಂದು ನಿಮಿಷ ಇರಿ ಸರ್"),
+]
+
+# BFSI & Loan terms to spoken Telugu phonetic script
+BFSI_DICTIONARY: List[Tuple[str, str]] = [
+    ("interest rate", "ఇంట్రెస్ట్ రేట్"),
+    ("loan amount", "లోన్ అమౌంట్"),
+    ("home loan", "హోమ్ లోన్"),
+    ("personal loan", "పర్సనల్ లోన్"),
+    ("business loan", "బిజినెస్ లోన్"),
+    ("car loan", "కార్ లోన్"),
+    ("gold loan", "గోల్డ్ లోన్"),
+    ("education loan", "ఎడ్యుకేషన్ లోన్"),
+    ("cibil score", "సిబిల్ స్కోర్"),
+    ("cibil", "సిబిల్"),
+    ("credit score", "క్రెడిట్ స్కోర్"),
+    ("credit card", "క్రెడిట్ కార్డ్"),
+    ("net salary", "నెట్ శాలరీ"),
+    ("monthly salary", "మంత్లీ శాలరీ"),
+    ("salary slip", "శాలరీ స్లిప్"),
+    ("bank statement", "బ్యాంక్ స్టేట్‌మెంట్"),
+    ("turnover", "టర్నోవర్"),
+    ("disbursal", "డిస్‌బర్సల్"),
+    ("processing fee", "ప్రాసెసింగ్ ఫీజు"),
+    ("repayment", "రీపేమెంట్"),
+    ("tenure", "టెన్యూర్"),
+    ("kyc document", "కెవైసి డాక్యుమెంట్"),
+    ("kyc verification", "కెవైసి వెరిఫికేషన్"),
+    ("kyc link", "కెవైసి లింక్"),
+    ("kyc", "కెవైసి"),
+    ("nach", "నాచ్"),
+    ("pre approved", "ప్రీ అప్రూవ్డ్"),
+    ("pre-approved", "ప్రీ అప్రూవ్డ్"),
+    ("foreclosure", "ఫోర్‌క్లోజర్"),
+]
+
+# Education & Coaching terms to spoken Telugu phonetic script
+EDTECH_DICTIONARY: List[Tuple[str, str]] = [
+    ("demo class", "డెమో క్లాస్"),
+    ("demo session", "డెమో సెషన్"),
+    ("counseling session", "కౌన్సిలింగ్ సెషన్"),
+    ("course fees", "కోర్స్ ఫీజు"),
+    ("fee structure", "ఫీ స్ట్రక్చర్"),
+    ("batch timing", "బ్యాచ్ టైమింగ్"),
+    ("weekend batch", "వీకెండ్ బ్యాచ్"),
+    ("study abroad", "స్టడీ అబ్రాడ్"),
+    ("scholarship", "స్కాలర్షిప్"),
+    ("admission", "అడ్మిషన్"),
+    ("admissions", "అడ్మిషన్స్"),
+    ("target exam", "టార్గెట్ ఎగ్జామ్"),
+    ("neet coaching", "నీట్ కోచింగ్"),
+    ("neet", "నీట్"),
+    ("jee mains", "జేఈఈ మెయిన్స్"),
+    ("jee advanced", "జేఈఈ అడ్వాన్స్‌డ్"),
+    ("jee", "జేఈఈ"),
+    ("upsc coaching", "యుపిఎస్సి కోచింగ్"),
+    ("upsc", "యుపిఎస్సి"),
+    ("gre", "జిఆర్ఈ"),
+    ("ielts", "ఐఈఎల్టిఎస్"),
+    ("toefl", "టోఫెల్"),
+    ("syllabus", "సిలబస్"),
+    ("curriculum", "కరికులం"),
+    ("faculty", "ఫ్యాకల్టీ"),
+    ("placement assistance", "ప్లేస్‌మెంట్ అసిస్టెన్స్"),
+    ("mock tests", "మాక్ టెస్టులు"),
+    ("mock test", "మాక్ టెస్ట్"),
+]
+
+# Automotive & EV terms to spoken Telugu phonetic script
+AUTO_DICTIONARY: List[Tuple[str, str]] = [
+    ("test drive", "టెస్ట్ డ్రైవ్"),
+    ("on-road price", "ఆన్ రోడ్ ప్రైస్"),
+    ("on road price", "ఆన్ రోడ్ ప్రైస్"),
+    ("ex-showroom price", "ఎక్స్ షోరూమ్ ప్రైస్"),
+    ("ex showroom price", "ఎక్స్ షోరూమ్ ప్రైస్"),
+    ("ex-showroom", "ఎక్స్ షోరూమ్"),
+    ("ex showroom", "ఎక్స్ షోరూమ్"),
+    ("down payment", "డౌన్ పేమెంట్"),
+    ("exchange value", "ఎక్స్ఛేంజ్ వాల్యూ"),
+    ("exchange bonus", "ఎక్స్ఛేంజ్ బోనస్"),
+    ("old car exchange", "ఓల్డ్ కార్ ఎక్స్ఛేంజ్"),
+    ("fuel type", "ఫ్యూయల్ టైప్"),
+    ("petrol variant", "పెట్రోల్ వేరియంట్"),
+    ("diesel variant", "డీజిల్ వేరియంట్"),
+    ("petrol", "పెట్రోల్"),
+    ("diesel", "డీజిల్"),
+    ("electric vehicle", "ఎలక్ట్రిక్ వెహికల్"),
+    ("ev charger", "ఈవి ఛార్జర్"),
+    ("ev", "ఈవి"),
+    ("manual transmission", "మాన్యువల్ ట్రాన్స్‌మిషన్"),
+    ("automatic transmission", "ఆటోమేటిక్ ట్రాన్స్‌మిషన్"),
+    ("manual", "మాన్యువల్"),
+    ("automatic", "ఆటోమేటిక్"),
+    ("sunroof", "సన్‌రూఫ్"),
+    ("panoramic sunroof", "పనోరమిక్ సన్‌రూఫ్"),
+    ("mileage", "మైలేజ్"),
+    ("waiting period", "వెయిటింగ్ పీరియడ్"),
+    ("dealership", "డీలర్‌షిప్"),
+    ("showroom visit", "షోరూమ్ విజిట్"),
+    ("showroom", "షోరూమ్"),
+]
+
+
 def number_to_telugu(n: int) -> str:
     """Converts a non-negative integer into spoken Telugu words."""
     if n < 0:
@@ -374,6 +512,107 @@ def number_to_telugu(n: int) -> str:
     if rem == 0:
         return c_str
     return f"{c_str} {number_to_telugu(rem)}"
+
+
+# Pre-compiled phrase idiom patterns sorted by length descending
+PHRASE_IDIOM_PATTERNS: List[Tuple[re.Pattern, str]] = [
+    (
+        re.compile(
+            rf"(?:^|(?<=[\s,;.!?।॥\(\)\[\]{{}}\"']))"
+            + re.escape(idiom)
+            + rf"(?:$|(?=[\s,;.!?।॥\(\)\[\]{{}}\"']))",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        natural_spoken,
+    )
+    for idiom, natural_spoken in sorted(PHRASE_IDIOM_SCRUBBER, key=lambda p: len(p[0]), reverse=True)
+]
+
+
+def normalize_phrase_idioms(text: str) -> str:
+    """Scrubs robotic literal translation phrases across Telugu, Hindi, Tamil, and Kannada into natural spoken expressions."""
+    if not text:
+        return ""
+    result = text
+    for pattern, spoken in PHRASE_IDIOM_PATTERNS:
+        result = pattern.sub(spoken, result)
+    return result
+
+
+def normalize_standalone_numbers_and_currency(text: str, lang: str = "te-IN") -> str:
+    """Normalizes raw numbers, currency (₹ 25,000, Rs. 12,500), and scores (CIBIL 750) into natural spoken words.
+
+    Protects 10-digit phone numbers, 6-digit pincodes, and 4-digit years from inappropriate lakhs/crores conversion.
+    """
+    if not text:
+        return ""
+
+    # 1. Score patterns (e.g. CIBIL 750, cibil score 720, సిబిల్ 750)
+    def _replace_score(m: re.Match) -> str:
+        prefix = m.group(1)
+        val = int(m.group(2))
+        tel_prefix = "సిబిల్" if "cibil" in prefix.lower() or "సిబిల్" in prefix else prefix
+        return f"{tel_prefix} {number_to_telugu(val)}"
+
+    text = re.sub(
+        r"\b(cibil(?:\s*score)?|సిబిల్(?:\s*స్కోర్)?)\s*(\d{3})\b",
+        _replace_score,
+        text,
+        flags=re.IGNORECASE,
+    )
+
+    # 2. Currency expressions: ₹ 25,000, Rs. 12,500, INR 50,000
+    def _replace_currency(m: re.Match) -> str:
+        num_str = m.group(1).replace(",", "")
+        try:
+            val = int(float(num_str))
+            if val < 100:
+                return f"{number_to_telugu(val)} రూపాయలు"
+            if val < 100000:
+                # E.g. 25000 -> "ఇరవై ఐదు వేల రూపాయలు"
+                if val % 1000 == 0:
+                    k = val // 1000
+                    return f"{number_to_telugu(k)} వేల రూపాయలు"
+                return f"{number_to_telugu(val)} రూపాయలు"
+            # Over 1 lakh: normalize using lakhs/crores
+            lakhs = val / 100000.0
+            if lakhs == int(lakhs):
+                return f"{number_to_telugu(int(lakhs))} లక్షల రూపాయలు"
+            return f"{number_to_telugu(val)} రూపాయలు"
+        except Exception:
+            return m.group(0)
+
+    curr_pattern = re.compile(r"(?:₹|rs\.?|inr)\s*(\d{1,3}(?:,\d{2,3})*(?:\.\d+)?)", re.IGNORECASE)
+    text = curr_pattern.sub(_replace_currency, text)
+
+    # 3. Protect 6-digit pincodes: e.g. 500081 -> spoken digit by digit
+    def _replace_pincode(m: re.Match) -> str:
+        pin = m.group(1)
+        if len(pin) == 6 and pin[0] in "12345678":
+            digits_tel = " ".join(TELUGU_UNITS[int(d)] for d in pin)
+            return digits_tel
+        return m.group(0)
+
+    text = re.sub(r"(?<!\d)([1-8]\d{5})(?!\d)", _replace_pincode, text)
+
+    # 4. Standalone integers with commas: 25,000 -> ఇరవై ఐదు వేలు
+    def _replace_comma_int(m: re.Match) -> str:
+        raw = m.group(0).replace(",", "")
+        if not raw.isdigit():
+            return m.group(0)
+        val = int(raw)
+        # Protect 4-digit calendar years
+        if 1990 <= val <= 2099:
+            return m.group(0)
+        # Protect phone numbers (>= 10 digits)
+        if len(raw) >= 10:
+            return m.group(0)
+        if 100 <= val <= 9999999:
+            return number_to_telugu(val)
+        return m.group(0)
+
+    text = re.sub(r"(?<![A-Za-z0-9])\d{1,3}(?:,\d{2,3})+(?![A-Za-z0-9])", _replace_comma_int, text)
+    return text
 
 
 def normalize_bhk(text: str) -> str:
@@ -947,9 +1186,17 @@ def normalize_measurements_and_percentages(text: str) -> str:
 
 
 def normalize_dictionary_words(text: str) -> str:
-    """Replaces English real-estate and medical terms, and this call's company / agent / project names, with Telugu script."""
+    """Replaces English real-estate, medical, BFSI, EdTech, and Auto terms with Telugu script."""
     names = _CALL_NAMES.get() or {}
-    for eng, tel in [*sorted(names.items(), key=lambda kv: -len(kv[0])), *MEDICAL_DICTIONARY, *REAL_ESTATE_DICTIONARY]:
+    all_dicts = [
+        *sorted(names.items(), key=lambda kv: -len(kv[0])),
+        *BFSI_DICTIONARY,
+        *EDTECH_DICTIONARY,
+        *AUTO_DICTIONARY,
+        *MEDICAL_DICTIONARY,
+        *REAL_ESTATE_DICTIONARY,
+    ]
+    for eng, tel in sorted(all_dicts, key=lambda kv: -len(kv[0])):
         # Bounded by Latin letters/digits only, so "Vijayawadaలో" (a Telugu suffix glued on) matches too.
         pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(eng)}(?![A-Za-z0-9])", re.IGNORECASE)
         text = pattern.sub(tel, text)
@@ -1055,6 +1302,9 @@ def normalize_text(text: str) -> str:
     if not text:
         return ""
 
+    # 0. Always scrub robotic literal translation phrase idioms across all languages first
+    text = normalize_phrase_idioms(text)
+
     lang = detect_text_language(text, default="te-IN")
     call_lang = _call_language()
     if (
@@ -1093,6 +1343,8 @@ def normalize_text(text: str) -> str:
     normalized = normalize_hybrid_telugu_amounts(normalized)
     normalized = re.sub(r"(?<![\d-])(\d{1,4}(?:\.\d+)?)\s*[-–]\s*(\d{1,4}(?:\.\d+)?)(?![\d-])", r"\1 నుంచి \2", normalized)
     normalized = normalize_prices(normalized)
+    # Standalone numbers, scores (CIBIL 750), and raw currency (₹ 25,000)
+    normalized = normalize_standalone_numbers_and_currency(normalized, lang="te-IN")
     # "వన్ కోటి" (the LLM echoing "1 crore") is said "ఒక కోటి"
     normalized = re.sub(r"(?<![\u0C00-\u0C7F])వన్\s+కోటి", "ఒక కోటి", normalized)
 
@@ -1159,12 +1411,17 @@ def _sentence_end(buffer: str) -> int:
 def _clean_tts_chunk(text: str) -> str:
     """Pre-TTS safety cleanup.
 
-    Replaces 'గంటలకి' with 'గంటలకు' to prevent Sarvam normalizer misinterpreting 'కి'
-    after a time/hour number as the abbreviation 'కి.మీ.' ('కిలోమీటర్లు').
+    1. Applies phrase-level idiom scrubbing across Telugu, Hindi, Tamil, and Kannada.
+    2. Replaces 'గంటలకి' with 'గంటలకు' to prevent Sarvam normalizer misinterpreting 'కి'
+       after a time/hour number as the abbreviation 'కి.మీ.' ('కిలోమీటర్లు').
+    3. Applies bookish-to-spoken colloquial scrubbing so formal literary Telugu words
+       become natural spoken Tenglish before reaching TTS.
     """
     if not text:
         return ""
-    return re.sub(r"గంటలకి", "గంటలకు", text)
+    cleaned = normalize_phrase_idioms(text)
+    cleaned = re.sub(r"గంటలకి", "గంటలకు", cleaned)
+    return normalize_bookish_to_spoken(cleaned)
 
 
 async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable[str]:
@@ -1195,10 +1452,9 @@ async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable
                 emitted_any = True
                 yield _clean_tts_chunk(normalized)
 
-        # If buffer is long enough and ends at a clause boundary (the reply's first phrase from 8 chars, so the agent
-        # starts speaking sooner; later phrases from 35)
+        # If buffer ends at a clause boundary (commas, semicolons, dashes)
+        # Allows first phrase to emit from 8 chars (e.g. "సరే అండి,") so speech begins immediately
         if len(buffer) >= (8 if not emitted_any else 35) and any(buffer.rstrip().endswith(p) for p in clause_endings):
-            # Ensure not ending on a virama or trailing combining mark
             if not buffer or (buffer[-1] not in TELUGU_COMBINING_MARKS and buffer[-1] != "\u0C4D"):
                 normalized = normalize_text(buffer)
                 if normalized:
@@ -1207,8 +1463,21 @@ async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable
                 buffer = ""
                 continue
 
-        # If buffer gets very long (>= 75 chars) without punctuation, split at last word boundary
-        if len(buffer) >= 75 and " " in buffer:
+        # Check for conjunction boundary at the end of phrase (e.g. " ... మరియు ")
+        if len(buffer) >= 15 and not emitted_any:
+            conj_match = re.search(r"\s+(?:మరియు|కానీ|అలాగే|కాబట్టి|సో|और|लेकिन|किन्तु|மற்றும்|ஆனால்|ಮತ್ತು|ಆದರೆ)\s*$", buffer)
+            if conj_match and (buffer[-1] not in TELUGU_COMBINING_MARKS and buffer[-1] != "\u0C4D"):
+                normalized = normalize_text(buffer)
+                if normalized:
+                    emitted_any = True
+                    yield _clean_tts_chunk(normalized)
+                buffer = ""
+                continue
+
+        # If buffer gets long without punctuation (>= 35 chars for opening phrase, >= 75 for later phrases),
+        # split at the last safe word boundary to avoid dead air
+        threshold = 35 if not emitted_any else 75
+        if len(buffer) >= threshold and " " in buffer:
             last_space = buffer.rfind(" ")
             split_idx = _safe_split_boundary(buffer, last_space)
             clause = buffer[:split_idx]
@@ -1235,6 +1504,77 @@ LATIN_LOANWORDS_MAP: List[Tuple[str, str]] = [
     ("ఈఎంఐ", "EMI"),
     ("ఈఎమ్ఐ", "EMI"),
 ]
+
+
+# Bookish / formal Telugu words to spoken colloquial Tenglish.
+# Used by normalize_bookish_to_spoken to keep voice natural for phone calls.
+BOOKISH_TO_SPOKEN_MAP: List[Tuple[str, str]] = [
+    # Multi-word and longer phrases first
+    ("ఒక లక్ష యాభై వేల రూపాయలు", "1.5 Lakhs"),
+    ("ఒక లక్ష యాభై వేలు", "1.5 Lakhs"),
+    ("నిర్ణయించుకోకపోయినా", "డిసైడ్ అవ్వకపోయినా"),
+    ("నిర్ణయించుకోలేదు", "డిసైడ్ అవ్వలేదు"),
+    ("నివాస సముదాయం", "ప్రాజెక్ట్"),
+    ("శుభ సాయంత్రం", "గుడ్ ఈవెనింగ్ అండి"),
+    ("నిస్సందేహంగా", "డెఫినెట్ గా"),
+    ("సంప్రదించండి", "కాల్ చేయండి"),
+    ("నిర్ధారించండి", "కన్ఫర్మ్ చేయండి"),
+    ("సందర్శించండి", "విజిట్ చేయండి"),
+    ("అనుమతించండి", "చూడండి"),
+    ("తెలియజేయండి", "చెప్పండి"),
+    ("ధన్యవాదాలు", "థాంక్స్ అండి"),
+    ("ముఖ్యమైన ఫీచర్స్", "కీ ఫీచర్స్"),
+    ("ముఖ్యమైన ఫీచర్లు", "కీ ఫీచర్స్"),
+    ("సదుపాయాలు", "ఎమినిటీస్"),
+    ("అనుకూలమైన", "కన్వీనియంట్"),
+    ("వివరములు", "డీటెయిల్స్"),
+    ("శుభోదయం", "గుడ్ మార్నింగ్ అండి"),
+    ("ఖచ్చితంగా", "షూర్ అండి"),
+    ("అందువల్ల", "అందుకే"),
+    ("సమాచారం", "ఇన్ఫర్మేషన్"),
+    ("అవకాశం", "ఛాన్స్"),
+    ("నిర్మాణం", "కన్స్ట్రక్షన్"),
+    ("ప్రస్తుతం", "ఇప్పుడు"),
+    ("పని భారం", "వర్క్‌లోడ్"),
+    ("నమస్కారం", "హలో అండి"),
+    ("వివరాలు", "డీటెయిల్స్"),
+    ("కావున", "సో"),
+    ("వ్యవస్థ", "సిస్టమ్"),
+    ("వేతనం", "శాలరీ"),
+    ("వేతనాలు", "శాలరీలు"),
+    # Short roots with boundary protection
+    ("స్థలం", "లొకేషన్"),
+    ("ధర", "ప్రైస్"),
+]
+
+# Pre-compiled regex patterns sorted by length descending with boundary matching for safety
+BOOKISH_PATTERNS: List[Tuple[re.Pattern, str]] = [
+    (
+        re.compile(
+            rf"(?:^|(?<=[\s,;.!?।॥\(\)\[\]{{}}\"']))"
+            + re.escape(bookish)
+            + rf"(?:$|(?=[\s,;.!?।॥\(\)\[\]{{}}\"']))"
+        ),
+        spoken,
+    )
+    for bookish, spoken in sorted(BOOKISH_TO_SPOKEN_MAP, key=lambda p: len(p[0]), reverse=True)
+]
+
+
+def normalize_bookish_to_spoken(text: str) -> str:
+    """Replaces formal/bookish Telugu words with colloquial spoken Tenglish equivalents.
+
+    Enforces whitespace/punctuation boundary matching and length-descending order
+    so longer phrases match before roots, and short roots (e.g. 'ధర', 'స్థలం')
+    never corrupt compound words like 'ధరణి' or 'సాధారణంగా'.
+    """
+    if not text:
+        return ""
+    result = text
+    for pattern, spoken in BOOKISH_PATTERNS:
+        result = pattern.sub(spoken, result)
+    return result
+
 
 
 def is_latin_english_words_enabled() -> bool:

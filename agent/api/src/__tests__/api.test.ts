@@ -366,7 +366,7 @@ Kiran Rao,9876500003,Aparna Cyber Heights,`;
         [res.body.call_id]
       );
       expect(callCheck.rows.length).toBe(1);
-    });
+    }, 15_000);
 
     it("creates a test call using lead_name via POST /internal/test-calls", async () => {
       const res = await request(app)

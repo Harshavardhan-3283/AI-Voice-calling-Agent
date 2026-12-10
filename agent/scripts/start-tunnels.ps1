@@ -69,6 +69,45 @@ function Get-TunnelUrl([string]$Service) {
   return ''
 }
 
+function Test-TunnelRateLimited([string]$Service) {
+  return (Read-Shared (Join-Path $Logs "$Service.log")) -match 'status 429|rate limit'
+}
+
+function Stop-TunnelProcess([string]$Service) {
+  $pidFile = Join-Path $Logs "$Service.pid"
+  if (-not (Test-Path $pidFile)) { return }
+  $procId = 0
+  [void][int]::TryParse((Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1), [ref]$procId)
+  if ($procId -gt 0) {
+    Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# One quick tunnel at a time. Two requests in the same second are often answered with HTTP 429.
+function Wait-TunnelUrl([string]$Service) {
+  for ($i = 0; $i -lt 30; $i++) {
+    $url = Get-TunnelUrl $Service
+    if ($url) { return $url }
+    if (Test-TunnelRateLimited $Service) { return '' }
+    Start-Sleep -Seconds 1
+  }
+  return ''
+}
+
+function Start-TunnelRetry([string]$Service, [int]$Port) {
+  for ($attempt = 1; $attempt -le 4; $attempt++) {
+    Start-Tunnel $Service $Port
+    $url = Wait-TunnelUrl $Service
+    if ($url) { return $url }
+    Stop-TunnelProcess $Service
+    if (-not (Test-TunnelRateLimited $Service) -or $attempt -eq 4) { break }
+    $wait = 20 * $attempt
+    Write-Host "$Service was rate-limited by Cloudflare (429). Retrying in ${wait}s ($attempt/3)..." -ForegroundColor Yellow
+    Start-Sleep -Seconds $wait
+  }
+  return ''
+}
+
 function Get-StatusCode([string]$Url) {
   try {
     # Quick tunnels often need >5s on first request after registration.
@@ -79,17 +118,9 @@ function Get-StatusCode([string]$Url) {
   }
 }
 
-Start-Tunnel 'tunnel-stream' 8765
-Start-Tunnel 'tunnel-api' 3000
-
-$stream = ''
-$api = ''
-for ($i = 0; $i -lt 40; $i++) {
-  if (-not $stream) { $stream = Get-TunnelUrl 'tunnel-stream' }
-  if (-not $api) { $api = Get-TunnelUrl 'tunnel-api' }
-  if ($stream -and $api) { break }
-  Start-Sleep -Seconds 1
-}
+Write-Host 'Requesting the stream tunnel, then the API tunnel...'
+$stream = Start-TunnelRetry 'tunnel-stream' 8765
+$api = Start-TunnelRetry 'tunnel-api' 3000
 if (-not $stream -or -not $api) {
   Write-Host "tunnel addresses not found, see $Logs\tunnel-*.log" -ForegroundColor Red
   exit 1

@@ -1,4 +1,4 @@
-<#
+﻿<#
 ==============================================================================
 Unified Stack Launcher for Telugu AI Voice Agent & CRM Platform (Windows)
 
@@ -317,15 +317,22 @@ function Start-All {
   }
   Write-Host '  OK Database containers are running.' -ForegroundColor Green
 
-  # 2. Build TypeScript API
+  # 2. Apply Voice API DB migrations & build TypeScript API
   Write-Host ''
-  Write-Host '[2/6] Building Voice API...' -ForegroundColor White
+  Write-Host '[2/6] Migrating & Building Voice API...' -ForegroundColor White
   Push-Location (Join-Path $Root 'api')
+  & npm.cmd run migrate *> $null
+  $migrateOk = ($LASTEXITCODE -eq 0)
+  if (-not $migrateOk) {
+    Pop-Location
+    Write-Host '  x Failed to run Voice API migrations. Run "npm run migrate" in agent\api to see the errors.' -ForegroundColor Red
+    exit 1
+  }
   & npm.cmd run build *> $null
   $buildOk = ($LASTEXITCODE -eq 0)
   Pop-Location
   if (-not $buildOk) { Write-Host '  x Failed to build Voice API. Run "npm run build" in agent\api to see the errors.' -ForegroundColor Red; exit 1 }
-  Write-Host '  OK Voice API build completed.' -ForegroundColor Green
+  Write-Host '  OK Voice API migrations and build completed.' -ForegroundColor Green
 
   # Stop any stale processes before spawning, then make sure no other program holds our ports
   Stop-All -Quiet

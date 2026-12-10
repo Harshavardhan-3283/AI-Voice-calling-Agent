@@ -1,6 +1,8 @@
+import { identityFromTraining, isPlatformBrand, spokenTrainingFacts } from "./spokenTraining.mjs";
 import { query, withTransaction } from "../db/index";
 import { AppError } from "../middleware/errorHandler";
 import { addDncNumber } from "./dncService";
+import { talkSeconds } from "./telephonyStatusService";
 import { transliterateToTelugu } from "./transliterationService";
 import { config } from "../config";
 import { enqueueCallback, removeCallbackJob } from "../dialer/queue";
@@ -143,7 +145,7 @@ function buildCallContextPayload(
     CallContext,
     "project" | "company_name" | "agent_name" | "system_prompt" | "project_facts" | "greeting_templates"
   > &
-    Partial<Pick<CallContext, "profile_version_id" | "profile_project_id" | "facts_hash">>
+    Partial<Pick<CallContext, "call_type" | "profile_version_id" | "profile_project_id" | "facts_hash">>
 ): CallContext {
   return {
     call_id: row.call_id,
@@ -259,8 +261,8 @@ export async function updateCallOutcome(
     cost_telephony?: number | null;
   }
 ): Promise<CallDetail> {
-  const callRes = await query<{ id: string; tenant_id: string; lead_id: string }>(
-    "SELECT id, tenant_id, lead_id FROM calls WHERE id = $1",
+  const callRes = await query<{ id: string; tenant_id: string; lead_id: string; duration_seconds: number | null }>(
+    "SELECT id, tenant_id, lead_id, duration_seconds FROM calls WHERE id = $1",
     [callId]
   );
 
@@ -296,7 +298,7 @@ export async function updateCallOutcome(
       [
         data.status || "completed",
         data.outcome,
-        data.duration_seconds || 0,
+        talkSeconds(Number(currentCall.duration_seconds) || 0, data.duration_seconds || 0),
         data.transcript ? JSON.stringify(data.transcript) : null,
         data.recording_url || null,
         data.cost_stt || 0,
@@ -500,6 +502,7 @@ export interface CallContext {
   lead_name: string;
   phone: string;
   lead_source: string;
+  call_type?: string;
   direction?: string;
   project: string;
   company_name: string;
@@ -530,6 +533,8 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       c.tenant_id,
       c.status,
       c.direction,
+      c.call_type,
+      c.source,
       c.provider_call_id,
       c.profile_version_id,
       c.profile_project_id,
@@ -548,7 +553,11 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       a.id AS agent_id,
       a.project_facts,
       a.company_name AS agent_company_name,
-      a.project_name AS agent_project_name
+      a.project_name AS agent_project_name,
+      l.project_interest,
+      c.training_concept,
+      c.training_welcome,
+      c.training_agent_name
     FROM calls c
     JOIN leads l ON c.lead_id = l.id
     LEFT JOIN agents a ON a.id = COALESCE(c.agent_id, (SELECT id FROM agents WHERE tenant_id = c.tenant_id ORDER BY created_at ASC LIMIT 1))
@@ -566,8 +575,9 @@ export async function getCallContext(callId: string): Promise<CallContext | null
   // The CRM may send a label ("English", "Telugu (తెలుగు)"); prompts, greetings and the worker need a code.
   row.language_mode = normalizeLanguageCode(row.language_mode);
 
-  // When agent joins, transition queued or ringing call to 'answered'
-  if (row.status === "queued" || row.status === "ringing") {
+  // For browser test calls, when agent joins, transition queued or ringing call to 'answered'.
+  // Telephony calls transition to 'answered' only when the stream actually connects (streamStartService).
+  if (row.source === "browser_test" && (row.status === "queued" || row.status === "ringing")) {
     await query(
       "UPDATE calls SET status = 'answered', answered_at = COALESCE(answered_at, NOW()) WHERE id = $1",
       [callId]
@@ -584,18 +594,40 @@ export async function getCallContext(callId: string): Promise<CallContext | null
     }
   }
 
-  // If the agent has a custom training room concept (different from the demo Vennela Heights facts),
-  // dynamically serve that concept immediately for any business domain (Education, Healthcare, Real Estate, etc.)
-  const hasCustomTrainingConcept =
-    row.project_facts &&
-    row.project_facts.trim().length > 0 &&
-    row.project_facts.trim() !== VENNELA_HEIGHTS_PROJECT_FACTS.trim();
+  // This call's Training Room snapshot wins over the shared agent row, so two projects
+  // dialed at the same time do not speak each other's concept.
+  const spoken = spokenTrainingFacts(
+    row.training_concept,
+    row.project_facts,
+    VENNELA_HEIGHTS_PROJECT_FACTS
+  );
+  const hasCustomTrainingConcept = Boolean(spoken);
+
+  // Determine effective call_type (form_submission vs manual_entry vs bulk_call vs callback vs inbound)
+  const rawSource = String(row.lead_source || "").toLowerCase();
+  const rawDirection = String(row.direction || "outbound").toLowerCase();
+  const callType: string =
+    (row.call_type || "").trim().toLowerCase() ||
+    (rawDirection === "inbound" || rawSource === "inbound"
+      ? "inbound"
+      : rawSource.includes("callback")
+        ? "callback"
+        : rawSource.includes("bulk") || rawSource.includes("excel") || rawSource.includes("csv")
+          ? "bulk_call"
+          : rawSource.includes("manual") || rawSource.includes("dialer")
+            ? "manual_entry"
+            : "form_submission");
 
   if (hasCustomTrainingConcept) {
-    const facts = row.project_facts;
-    const companyName = row.agent_company_name || "మా సంస్థ";
-    const projectName = row.agent_project_name || "మా సేవలు";
-    const agentName = row.agent_name || "మాయ";
+    const facts = spoken?.facts || row.project_facts;
+    const fromTraining = identityFromTraining(facts);
+    const storedCompany = isPlatformBrand(row.agent_company_name) ? "" : String(row.agent_company_name || "").trim();
+    const storedProject = [row.project_interest, row.agent_project_name]
+      .map((value) => String(value || "").trim())
+      .find((value) => value && !isPlatformBrand(value)) || "";
+    const companyName = fromTraining.company || storedCompany || "మా సంస్థ";
+    const projectName = fromTraining.project || storedProject || companyName;
+    const agentName = (row.training_agent_name || "").trim() || row.agent_name || "మాయ";
     // Built for this call's language from the current rules. The copies saved in the agents table were
     // generated from the same facts, but in the language of the moment they were saved (often Telugu,
     // even for an English call) and with older rules.
@@ -604,13 +636,17 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       agentName,
       concept: facts,
       languageMode: row.language_mode,
+      callType,
     });
 
     const rawTemplates = buildDynamicGreetingTemplates(row.language_mode);
 
     const greetingTemplates = formatGreetingTemplates(rawTemplates, companyName, projectName, agentName);
+    const welcome = (row.training_welcome || "").trim();
+    if (welcome) greetingTemplates.training_welcome = welcome;
 
     return buildCallContextPayload(row, isTeluguCall ? (leadNameTelugu || row.lead_name) : row.lead_name, {
+      call_type: callType,
       project: projectName,
       company_name: companyName,
       agent_name: agentName,
@@ -707,6 +743,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
     // If agent has explicit project_facts (legacy test fallback), resolve
     if (row.project_facts && row.project_facts.trim()) {
       return buildCallContextPayload(row, leadNameTelugu || row.lead_name, {
+        call_type: callType,
         project: row.agent_project_name || "వెన్నెల హైట్స్",
         company_name: row.agent_company_name || "ఆరుణ్య డెవలపర్స్",
         agent_name: row.agent_name || "మాయ",
@@ -746,6 +783,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
   }
 
   return buildCallContextPayload(row, isTeluguCall ? (leadNameTelugu || row.lead_name) : row.lead_name, {
+    call_type: callType,
     project: projectNameTe,
     company_name: companyNameTe,
     agent_name: agentName,
@@ -775,8 +813,15 @@ export async function recordCallAction(
 
   // 2. Update lead status based on the action
   let leadStatus: string | null = "contacted";
-  if (action === "site_visit_booked" || action === "site_visit_updated") {
+  if (
+    action === "site_visit_booked" ||
+    action === "site_visit_updated" ||
+    action === "appointment_booked" ||
+    action === "appointment_updated"
+  ) {
     leadStatus = "converted";
+  } else if (action === "transfer_requested") {
+    leadStatus = "transferred";
   } else if (action === "callback_requested") {
     leadStatus = "callback_requested";
 

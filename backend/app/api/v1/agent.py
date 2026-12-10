@@ -43,8 +43,12 @@ def get_agent_config(
     project_id: Optional[str] = Query(None, description="Project workspace; ALL/empty = org default"),
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
+    from app.services.team_service import allowed_when_unscoped
+
     pid = _filter_pid(db, org_id, project_id)
+    allowed_when_unscoped(db, current_user, pid)
     if pid:
         config = (
             db.query(AgentConfig)
@@ -73,7 +77,15 @@ def update_agent_config(
     org_id: str = Depends(require_client_org_id),
     current_user: User = Depends(get_current_user),
 ):
+    from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
+
     pid = _filter_pid(db, org_id, project_id)
+    allowed_when_unscoped(db, current_user, pid)
+    if not (
+        page_allowed_for_project(db, current_user, "training-room", pid)
+        or page_allowed_for_project(db, current_user, "settings", pid)
+    ):
+        raise HTTPException(status_code=403, detail="You do not have permission to update agent configuration.")
     config = None
     if pid:
         config = (
@@ -263,11 +275,16 @@ def get_my_training_concept(
     project_id: Optional[str] = Query(None, description="Project workspace; ALL/empty = client-wide concept"),
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     """Training Room for the logged-in client only — never another client's concept."""
     from app.services.platform_permissions import training_steps_allowed
+    from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
 
     pid = _filter_pid(db, org_id, project_id)
+    allowed_when_unscoped(db, current_user, pid)
+    if not page_allowed_for_project(db, current_user, "training-room", pid):
+        raise HTTPException(status_code=403, detail="You do not have access to Training Room.")
     config = _resolve_training_config(db, org_id, pid)
     view = _training_view(db, org_id, pid, config)
     org = db.query(Organization).filter(Organization.id == org_id).first()
@@ -317,7 +334,12 @@ async def save_my_training_concept(
     if writing_concept:
         assert_training_step(org, "step3")
 
+    from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
+
     pid = _filter_pid(db, org_id, project_id)
+    allowed_when_unscoped(db, current_user, pid)
+    if not page_allowed_for_project(db, current_user, "training-room", pid):
+        raise HTTPException(status_code=403, detail="You do not have permission to edit Training Room.")
     concept = (payload.concept or "").strip() if s3 else ""
 
     # Structured profile → concrete Project row (Default project when All Projects)
@@ -428,10 +450,14 @@ async def save_my_training_concept(
     # organization-level concept (All Projects) is pushed to it.
     synced_to_voice = False
     if s3 and config and pid is None and voice_service_client.is_enabled():
+        from app.services.training_context import resolve_call_training
+
+        spoken = resolve_call_training(db, org_id, profile_project.id if profile_project else pid)
         sync_res = await voice_service_client.sync_training_concept(
             {
                 "org_id": org_id,
-                "company_name": org.name if org else "",
+                "company_name": spoken.get("company_name") or (org.name if org else ""),
+                "project_name": spoken.get("project_name") or "",
                 "business_type": (org.industry if org else None) or "General Business",
                 "agent_name": config.name or "మాయ",
                 "concept": concept,
@@ -441,6 +467,20 @@ async def save_my_training_concept(
         synced_to_voice = sync_res.ok
         if not sync_res.ok:
             logger.warning("[training] Voice platform sync failed: %s", sync_res.error)
+
+    if profile_project is not None and profile_project.receiving_phone_number and voice_service_client.is_enabled():
+        from app.services.training_context import resolve_call_training
+
+        inbound = resolve_call_training(db, org_id, profile_project.id)
+        number_sync = voice_service_client.sync_inbound_training(
+            profile_project.receiving_phone_number,
+            concept=inbound.get("concept"),
+            welcome_message=inbound.get("welcome_message"),
+            agent_name=inbound.get("agent_name"),
+            org_id=org_id,
+        )
+        if not number_sync.ok:
+            logger.warning("[training] Inbound number training sync failed: %s", number_sync.error)
 
     view = _training_view(db, org_id, pid, config)
     view.update({
@@ -461,11 +501,17 @@ def list_knowledge_documents(
     project_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
+    from app.services.team_service import allowed_when_unscoped
+
     pid = _filter_pid(db, org_id, project_id)
+    allowed = allowed_when_unscoped(db, current_user, pid)
     q = db.query(KnowledgeDocument).filter(KnowledgeDocument.organization_id == org_id)
     if pid:
         q = q.filter(KnowledgeDocument.project_id == pid)
+    elif allowed is not None:
+        q = q.filter(KnowledgeDocument.project_id.in_(allowed or ["__no_project_access__"]))
     return q.order_by(KnowledgeDocument.created_at.desc()).all()
 
 
@@ -474,11 +520,17 @@ def add_knowledge_document(
     payload: KnowledgeDocumentCreate,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
 ):
+    from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
+
     try:
         pid = resolve_write_project_id(db, org_id, payload.project_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    allowed_when_unscoped(db, current_user, pid)
+    if not page_allowed_for_project(db, current_user, "training-room", pid):
+        raise HTTPException(status_code=403, detail="You do not have permission to add knowledge documents.")
     doc = KnowledgeDocument(
         organization_id=org_id,
         project_id=pid,

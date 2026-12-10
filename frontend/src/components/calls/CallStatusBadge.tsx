@@ -11,8 +11,8 @@ import {
 /** Call connection / ring result — not the conversation result. */
 export type PlatformCallStatus = 'Answered' | 'Failed' | 'Not answered' | 'Busy';
 
-/** Post-call conversation result — only these two values are shown. */
-export type PlatformCallOutput = 'Followup' | 'Appointment';
+/** Post-call conversation result. Every answered call has one of these. */
+export type PlatformCallOutput = 'Followup' | 'Appointment' | 'Not interested';
 
 /**
  * Normalize raw session status/outcome into a call Status.
@@ -85,15 +85,28 @@ export function normalizeCallStatus(
 
 /**
  * Normalize raw outcome into Call Output.
- * Only Followup or Appointment — otherwise null (show —).
+ * Not interested when the caller refused or asked not to be called.
+ * Appointment when they agreed to a visit or a time.
+ * Followup when they are busy, want a later call, the price does not fit, or the talk never chose a next step.
+ * A missed or failed call stays blank.
  */
 export function normalizeCallOutput(
   outcome?: string,
-  status?: string
+  status?: string,
+  durationSeconds?: number,
 ): PlatformCallOutput | null {
   const o = (outcome || '').toLowerCase();
   const s = (status || '').toLowerCase();
   const blob = `${o} ${s}`;
+
+  if (
+    blob.includes('not_interested') ||
+    blob.includes('not interested') ||
+    blob.includes('dnc') ||
+    blob.includes('do_not_call')
+  ) {
+    return 'Not interested';
+  }
 
   if (
     blob.includes('appointment') ||
@@ -108,13 +121,35 @@ export function normalizeCallOutput(
     blob.includes('follow') ||
     blob.includes('callback') ||
     blob.includes('call_back') ||
-    blob.includes('interested') ||
     blob.includes('qualified') ||
     blob.includes('followup') ||
-    blob.includes('follow_up')
+    blob.includes('follow_up') ||
+    (blob.includes('interested') && !blob.includes('not interested') && !blob.includes('not_interested'))
   ) {
     return 'Followup';
   }
+
+  const missed =
+    s.includes('no-answer') ||
+    s.includes('no_answer') ||
+    s.includes('not_answer') ||
+    s.includes('not answered') ||
+    s.includes('failed') ||
+    s.includes('busy') ||
+    s.includes('cancel') ||
+    s.includes('blocked') ||
+    o.includes('no_answer') ||
+    o.includes('no-answer') ||
+    o.includes('failed') ||
+    o.includes('busy') ||
+    o.includes('blocked');
+  const answered =
+    !missed &&
+    ((durationSeconds ?? 0) > 0 ||
+      s.includes('completed') ||
+      s.includes('answered') ||
+      s.includes('ai_handled'));
+  if (answered) return 'Followup';
 
   return null;
 }
@@ -190,20 +225,33 @@ export const CallStatusBadge: React.FC<CallStatusBadgeProps> = ({
 interface CallOutputBadgeProps {
   outcome?: string;
   status?: string;
+  duration_seconds?: number;
   size?: 'sm' | 'md';
 }
 
 export const CallOutputBadge: React.FC<CallOutputBadgeProps> = ({
   outcome,
   status,
+  duration_seconds,
   size = 'md',
 }) => {
-  const output = normalizeCallOutput(outcome, status);
+  const output = normalizeCallOutput(outcome, status, duration_seconds);
   if (!output) {
     return <span className="text-[11px] text-[#716a65]">—</span>;
   }
 
   const padding = size === 'sm' ? 'px-2.5 py-0.5 text-[11px]' : 'px-3 py-1 text-xs';
+
+  if (output === 'Not interested') {
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 font-semibold rounded-full border bg-[#f4ebe3] text-[#716a65] border-[#e6d8ce] ${padding} whitespace-nowrap shadow-2xs`}
+      >
+        <PhoneOff className="w-3.5 h-3.5 text-[#716a65] shrink-0" />
+        <span>Not interested</span>
+      </span>
+    );
+  }
 
   if (output === 'Appointment') {
     return (
@@ -237,6 +285,7 @@ export const CALL_STATUS_FILTER_OPTIONS: PlatformCallStatus[] = [
 export const CALL_OUTPUT_FILTER_OPTIONS: PlatformCallOutput[] = [
   'Followup',
   'Appointment',
+  'Not interested',
 ];
 
 export function isRetryableCallStatus(status: PlatformCallStatus): boolean {

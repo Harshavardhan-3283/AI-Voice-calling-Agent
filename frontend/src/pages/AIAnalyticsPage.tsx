@@ -199,7 +199,7 @@ export const AIAnalyticsPage: React.FC = () => {
             Call outcomes
           </h3>
           <p className="text-[11px] text-[#716a65] mt-0.5">
-            Status: Answered, Failed, Not answered, Busy · Output: Followup, Appointment
+            Status: Answered, Failed, Not answered, Busy · Output: Followup, Appointment, Not interested
           </p>
         </div>
         <div className="p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">

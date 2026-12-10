@@ -69,3 +69,7 @@ def test_leftover_english_words_are_logged(caplog):
         out = contextvars.copy_context().run(lambda: normalize_text("మా sales executive మీకు కాల్ చేస్తారు అండి."))
     assert "sales executive" in out
     assert any("[Leftover English] sales executive" in r.getMessage() for r in caplog.records)
+
+
+def test_acronym_transliteration():
+    assert main_mod.transliterate_name_to_language("NTR", "te-IN") == "ఎన్ టీ ఆర్"

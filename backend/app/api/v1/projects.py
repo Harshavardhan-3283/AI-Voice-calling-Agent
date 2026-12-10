@@ -131,23 +131,61 @@ def update_project(
         setattr(project, field, val)
     db.commit()
     db.refresh(project)
+    if project.receiving_phone_number and ("receiving_phone_number" in data or data.get("name")):
+        from app.services import voice_service_client
+        from app.services.training_context import resolve_call_training
+
+        if voice_service_client.is_enabled():
+            inbound = resolve_call_training(db, org_id, project.id)
+            voice_service_client.sync_inbound_training(
+                project.receiving_phone_number,
+                concept=inbound.get("concept"),
+                welcome_message=inbound.get("welcome_message"),
+                agent_name=inbound.get("agent_name"),
+                org_id=org_id,
+            )
     return serialize_project(db, project)
 
 
+def _strip_deleted_project(perms, project_id: str):
+    if not isinstance(perms, dict):
+        return perms
+    updated = dict(perms)
+    projects = updated.get("projects")
+    if isinstance(projects, list):
+        updated["projects"] = [item for item in projects if item != project_id]
+    nested = updated.get("project_permissions")
+    if isinstance(nested, dict) and project_id in nested:
+        nested = dict(nested)
+        nested.pop(project_id, None)
+        updated["project_permissions"] = nested
+    return updated
+
+
+def _ids_or_none(ids: list) -> list:
+    return ids or ["__none__"]
+
+
 @router.delete("/{project_id}")
-def archive_project(
+def delete_project(
     project_id: str,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
     current_user: User = Depends(get_current_user),
 ):
-    """Archive (soft-delete) a project. Its leads/calls stay readable under All Projects."""
+    """Permanently delete a project and the calls, appointments, uploads, and training that belong to it."""
+    from app.models.models import (
+        AgentConfig, Application, Appointment, AuditLog, CallJob, CallOutcomeIntelligence,
+        CallRecording, CallSession, ClientRole, ConversationMessage, DeletedCallUsage,
+        FollowUpMessage, KnowledgeDocument, Lead,
+    )
+    from app.services import voice_service_client as voice_service
     from app.services.team_service import can_create_projects
 
     if not can_create_projects(db, current_user):
         raise HTTPException(
             status_code=403,
-            detail="Only the Client Super Admin or users with full system permissions can archive projects.",
+            detail="Only the Client Super Admin or users with full system permissions can delete projects.",
         )
 
     project = db.query(Project).filter(
@@ -155,11 +193,132 @@ def archive_project(
     ).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    if project.is_default:
+
+    other_default = (
+        db.query(Project)
+        .filter(
+            Project.organization_id == org_id,
+            Project.id != project.id,
+            Project.is_default.is_(True),
+        )
+        .count()
+    )
+    if project.is_default or other_default == 0:
         raise HTTPException(
             status_code=400,
-            detail="Cannot archive the Default project. Set another project as default first.",
+            detail="Set another project as the default before deleting this one.",
         )
-    project.status = "ARCHIVED"
+
+    lead_ids = [
+        row[0]
+        for row in db.query(Lead.id).filter(
+            Lead.organization_id == org_id, Lead.project_id == project.id
+        ).all()
+    ]
+    call_ids = [
+        row[0]
+        for row in db.query(CallSession.id).filter(
+            CallSession.organization_id == org_id,
+            (CallSession.project_id == project.id) | (CallSession.lead_id.in_(_ids_or_none(lead_ids))),
+        ).all()
+    ]
+
+    if call_ids:
+        purged = voice_service.purge_calls(call_ids, org_id=org_id)
+        if not purged.ok:
+            raise HTTPException(
+                status_code=503,
+                detail="Could not remove this project's calls from the voice platform. Nothing was deleted.",
+            )
+    if project.receiving_phone_number:
+        cleared = voice_service.clear_inbound_training(project.receiving_phone_number, org_id=org_id)
+        if not cleared.ok:
+            raise HTTPException(
+                status_code=503,
+                detail="Could not remove this project's inbound training. Nothing was deleted.",
+            )
+
+    if call_ids:
+        db.query(ConversationMessage).filter(
+            ConversationMessage.call_session_id.in_(call_ids)
+        ).delete(synchronize_session=False)
+        db.query(CallRecording).filter(
+            CallRecording.call_session_id.in_(call_ids)
+        ).delete(synchronize_session=False)
+        db.query(CallOutcomeIntelligence).filter(
+            CallOutcomeIntelligence.call_session_id.in_(call_ids)
+        ).delete(synchronize_session=False)
+    db.query(FollowUpMessage).filter(
+        FollowUpMessage.organization_id == org_id,
+        (FollowUpMessage.call_session_id.in_(_ids_or_none(call_ids)))
+        | (FollowUpMessage.lead_id.in_(_ids_or_none(lead_ids))),
+    ).delete(synchronize_session=False)
+    db.query(Appointment).filter(
+        Appointment.organization_id == org_id,
+        (Appointment.project_id == project.id)
+        | (Appointment.lead_id.in_(_ids_or_none(lead_ids)))
+        | (Appointment.call_session_id.in_(_ids_or_none(call_ids))),
+    ).delete(synchronize_session=False)
+    db.query(Application).filter(
+        Application.organization_id == org_id,
+        (Application.project_id == project.id)
+        | (Application.call_session_id.in_(_ids_or_none(call_ids))),
+    ).delete(synchronize_session=False)
+    db.query(CallJob).filter(
+        CallJob.organization_id == org_id,
+        (CallJob.project_id == project.id) | (CallJob.lead_id.in_(_ids_or_none(lead_ids))),
+    ).delete(synchronize_session=False)
+    if call_ids:
+        # Preserve call duration seconds for quota and billing before deleting CallSession rows.
+        usage_rows = (
+            db.query(
+                CallSession.id,
+                CallSession.project_id,
+                CallSession.duration_seconds,
+                CallSession.started_at,
+                CallSession.created_at,
+            )
+            .filter(CallSession.id.in_(call_ids))
+            .all()
+        )
+        for cid, c_pid, dur, started_at, created_at in usage_rows:
+            if int(dur or 0) > 0:
+                db.add(
+                    DeletedCallUsage(
+                        organization_id=org_id,
+                        project_id=c_pid or project.id,
+                        call_session_id=cid,
+                        duration_seconds=int(dur or 0),
+                        started_at=started_at or created_at,
+                    )
+                )
+        db.query(CallSession).filter(CallSession.id.in_(call_ids)).delete(synchronize_session=False)
+    if lead_ids:
+        db.query(Lead).filter(Lead.id.in_(lead_ids)).delete(synchronize_session=False)
+    db.query(AgentConfig).filter(
+        AgentConfig.organization_id == org_id, AgentConfig.project_id == project.id
+    ).delete(synchronize_session=False)
+    db.query(KnowledgeDocument).filter(
+        KnowledgeDocument.organization_id == org_id, KnowledgeDocument.project_id == project.id
+    ).delete(synchronize_session=False)
+
+    for role in db.query(ClientRole).filter(ClientRole.organization_id == org_id).all():
+        role.permissions = _strip_deleted_project(role.permissions, project.id)
+    for person in db.query(User).filter(
+        User.organization_id == org_id, User.permission_overrides.isnot(None)
+    ).all():
+        person.permission_overrides = _strip_deleted_project(person.permission_overrides, project.id)
+
+    deleted_id = project.id
+    db.add(AuditLog(
+        organization_id=org_id,
+        user_id=getattr(current_user, "id", None),
+        user_name=getattr(current_user, "full_name", None) or getattr(current_user, "email", None) or "user",
+        action="project_deleted",
+        module="Projects",
+        previous_value=project.name,
+        details={"project_id": project.id, "calls": len(call_ids), "leads": len(lead_ids)},
+    ))
+    db.delete(project)
     db.commit()
-    return {"success": True, "project_id": project.id, "status": "ARCHIVED"}
+    return {"success": True, "project_id": deleted_id, "status": "DELETED"}

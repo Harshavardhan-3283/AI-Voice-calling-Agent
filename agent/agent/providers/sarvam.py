@@ -26,6 +26,22 @@ ALLOWED_LLM_MODELS = {
     "sarvam-30b-chat",
     "sarvam-2b",
 }
+# Sarvam rejects these on live calls. A configured 30B model is spoken with the conversational 105B.
+_RETIRED_LLM_MODELS = {
+    "sarvam-30b",
+    "sarvam-30b-chat",
+    "sarvam-2b",
+    "sarvam-2b-conversations",
+}
+
+
+def usable_llm_model(model: Optional[str]) -> str:
+    """The model Sarvam still accepts. Retired names map to sarvam-105b-conversations."""
+    chosen = (model or os.environ.get("LLM_MODEL") or "sarvam-105b-conversations").strip()
+    if chosen in _RETIRED_LLM_MODELS:
+        logger.warning("[Sarvam LLM] %s is retired; using sarvam-105b-conversations", chosen)
+        return "sarvam-105b-conversations"
+    return chosen
 
 
 def validate_model_configuration() -> None:
@@ -51,14 +67,30 @@ class SarvamSTTProvider(STTProvider):
         self.api_key = api_key or os.environ.get("SARVAM_API_KEY")
 
     def create_stt(self, language: Optional[str] = None, sample_rate: int = 16000) -> stt.STT:
-        vad_min_silence_ms = int(os.environ.get("STT_VAD_MIN_SILENCE_MS", "500"))
-        vad_min_speech_ms = int(os.environ.get("STT_VAD_MIN_SPEECH_MS", "150"))
+        vad_min_silence_ms = int(os.environ.get("STT_VAD_MIN_SILENCE_MS", "700"))
+        vad_min_speech_ms = int(os.environ.get("STT_VAD_MIN_SPEECH_MS", "200"))
         # Sarvam Saaras realtime streaming STT strictly requires sample_rate to be 8000 or 16000
         stt_sample_rate = sample_rate if sample_rate in (8000, 16000) else (8000 if sample_rate == 8000 else 16000)
         env_lang = os.environ.get("STT_LANGUAGE")
         stt_lang = env_lang if env_lang else (language if language is not None else "te-IN")
-        stt_mode = os.environ.get("STT_MODE", "codemix")
-        engine = os.environ.get("STT_ENGINE", "realtime").strip().lower() or "realtime"
+        # codemix on a locked language writes Telugu in English letters and sometimes another script.
+        # transcribe keeps the call language. codemix stays only when the language is being guessed.
+        requested_mode = os.environ.get("STT_MODE", "").strip().lower()
+        locked_language = stt_lang not in ("auto", "unknown", "")
+        if not locked_language:
+            stt_mode = requested_mode or "codemix"
+        elif requested_mode in ("verbatim", "translit", "translate", "transcribe"):
+            stt_mode = requested_mode
+        else:
+            stt_mode = "transcribe"
+        # saaras:v4 is the more accurate phone model. STT_ENGINE=realtime keeps saaras:v3.
+        engine = os.environ.get("STT_ENGINE", "v4").strip().lower() or "v4"
+        # sarvam.STTRealtime (saaras:v3-realtime) expects "auto" for language detection,
+        # whereas sarvam.STT (saaras:v4) expects "unknown".
+        if engine == "v4" and stt_lang == "auto":
+            stt_lang = "unknown"
+        elif engine != "v4" and stt_lang == "unknown":
+            stt_lang = "auto"
         # "vad": Sarvam ends the utterance after its own silence timer (STT_VAD_MIN_SILENCE_MS). "manual": our
         # Silero VAD ends it; the agent's flush_stt() then sends speech_end and the final transcript comes back
         # at once instead of after Sarvam's timer.
@@ -113,7 +145,7 @@ class SarvamLLMProvider(LLMProvider):
         self.base_url = os.environ.get("SARVAM_LLM_BASE_URL", base_url).rstrip("/")
 
     def create_llm(self, model: Optional[str] = None) -> llm.LLM:
-        env_model = model or os.environ.get("LLM_MODEL", "sarvam-105b-conversations")
+        env_model = usable_llm_model(model or os.environ.get("LLM_MODEL", "sarvam-105b-conversations"))
         if env_model not in ALLOWED_LLM_MODELS:
             raise ValueError(
                 f"Configured LLM_MODEL '{env_model}' is not in allowed models list: {sorted(ALLOWED_LLM_MODELS)}"
@@ -144,6 +176,7 @@ class SarvamLLMProvider(LLMProvider):
         fallback_model = os.environ.get("LLM_FALLBACK_MODEL")
         if not fallback_model:
             return None
+        fallback_model = usable_llm_model(fallback_model)
         if fallback_model not in ALLOWED_LLM_MODELS:
             raise ValueError(
                 f"Configured LLM_FALLBACK_MODEL '{fallback_model}' is not in allowed models list: {sorted(ALLOWED_LLM_MODELS)}"
@@ -248,15 +281,21 @@ def switch_tts_language(tts_instance: Any, language: str, telugu_voice: Optional
     if opts is None:
         return False
 
-    # Cartesia TTS handling
-    if getattr(tts_instance, "provider", "") == "Cartesia" or hasattr(tts_instance, "update_options"):
+    # Cartesia TTS handling. Sarvam uses a speaker, so a shared update_options method must not take this path.
+    provider_name = getattr(tts_instance, "provider", "") or ""
+    is_cartesia = provider_name == "Cartesia" or (
+        "sarvam" not in provider_name.lower() and hasattr(opts, "voice") and hasattr(tts_instance, "update_options")
+    )
+    if is_cartesia:
         try:
-            from agent.providers.cartesia import LANGUAGE_MAP, voice_for_cartesia_language
+            from agent.providers.cartesia import LANGUAGE_MAP, cartesia_speaks, voice_for_cartesia_language
         except ImportError:
-            from providers.cartesia import LANGUAGE_MAP, voice_for_cartesia_language
+            from providers.cartesia import LANGUAGE_MAP, cartesia_speaks, voice_for_cartesia_language
 
         raw = (language or "te").strip().lower()
         target_lang = LANGUAGE_MAP.get(raw, raw[:2] if len(raw) >= 2 else "te")
+        if not cartesia_speaks(target_lang):
+            return False
         target_voice = voice_for_cartesia_language(target_lang, telugu_voice)
 
         current_lang = getattr(getattr(opts, "language", None), "language", None) or str(getattr(opts, "language", "") or "")

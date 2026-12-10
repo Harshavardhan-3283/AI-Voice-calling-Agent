@@ -7,8 +7,8 @@ import {
   CalendarCheck,
   Clock,
   Star,
-  Archive,
   ArchiveRestore,
+  Trash2,
   Pause,
   Play,
   Pencil,
@@ -542,9 +542,9 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                                 type="button"
                                 onClick={() => setPendingConfirm({ type: 'ARCHIVE', project: p })}
                                 className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                title="Archive project"
+                                title="Permanently delete project"
                               >
-                                <Archive className="w-3 h-3" /> Archive
+                                <Trash2 className="w-3 h-3" /> Delete
                               </button>
                             )}
                             {archived && (
@@ -584,7 +584,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                     : 'bg-zinc-100 text-[#111113] border border-zinc-200'
                 }`}
               >
-                {pendingConfirm.type === 'ARCHIVE' && <Archive className="w-5 h-5" />}
+                {pendingConfirm.type === 'ARCHIVE' && <Trash2 className="w-5 h-5" />}
                 {pendingConfirm.type === 'UNARCHIVE' && <ArchiveRestore className="w-5 h-5" />}
                 {pendingConfirm.type === 'PAUSE' && <Pause className="w-5 h-5" />}
                 {pendingConfirm.type === 'ACTIVATE' && <Play className="w-5 h-5" />}
@@ -593,7 +593,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
 
               <div className="min-w-0 flex-1">
                 <h3 className="text-base font-bold text-[#111113]">
-                  {pendingConfirm.type === 'ARCHIVE' && 'Archive Project'}
+                  {pendingConfirm.type === 'ARCHIVE' && 'Delete Project'}
                   {pendingConfirm.type === 'UNARCHIVE' && 'Unarchive Project'}
                   {pendingConfirm.type === 'PAUSE' && 'Pause Project'}
                   {pendingConfirm.type === 'ACTIVATE' && 'Activate Project'}
@@ -602,7 +602,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                 <p className="text-xs text-[#716a65] mt-1">
                   Are you sure you want to{' '}
                   <span className="font-semibold text-[#111113]">
-                    {pendingConfirm.type === 'ARCHIVE' && 'archive'}
+                    {pendingConfirm.type === 'ARCHIVE' && 'permanently delete'}
                     {pendingConfirm.type === 'UNARCHIVE' && 'unarchive'}
                     {pendingConfirm.type === 'PAUSE' && 'pause'}
                     {pendingConfirm.type === 'ACTIVATE' && 'activate'}
@@ -616,7 +616,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
             <div className="bg-zinc-50 rounded-xl p-3 text-xs text-[#716a65] border border-zinc-200/80 leading-relaxed">
               {pendingConfirm.type === 'ARCHIVE' && (
                 <p>
-                  Archived projects are removed from the active workspace switcher. Historical calls, leads, and recordings remain fully intact and accessible under <b>All Projects</b>.
+                  This permanently deletes the project and its calls, appointments, uploads, and Training Room config. This cannot be undone. Already archived projects can still be restored.
                 </p>
               )}
               {pendingConfirm.type === 'UNARCHIVE' && (
@@ -636,7 +636,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
               )}
               {pendingConfirm.type === 'DEFAULT' && (
                 <p>
-                  The Default project acts as the primary fallback workspace for unassigned inbound calls and website inquiries. Default projects cannot be archived.
+                  The Default project acts as the primary fallback workspace for unassigned inbound calls and website inquiries. Set another project as the default before deleting this one.
                 </p>
               )}
             </div>
@@ -669,7 +669,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                   {actionLoading
                     ? 'Processing…'
                     : pendingConfirm.type === 'ARCHIVE'
-                    ? 'Yes, Archive'
+                    ? 'Yes, Delete'
                     : pendingConfirm.type === 'UNARCHIVE'
                     ? 'Yes, Unarchive'
                     : pendingConfirm.type === 'PAUSE'

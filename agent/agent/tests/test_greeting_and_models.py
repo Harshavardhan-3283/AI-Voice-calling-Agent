@@ -117,3 +117,18 @@ def test_system_prompt_telugu_affirmation_rule():
     assert "ఊ" in formatted
     assert "హా" in formatted
     assert "means yes" in formatted
+
+
+def test_training_welcome_bracket_placeholders_are_expanded():
+    context = {
+        "lead_name": "Ravi",
+        "company_name": "Arunya Developers",
+        "agent_name": "Tara",
+        "project": "Vennela Heights",
+        "language_mode": "en-IN",
+        "greeting_templates": {
+            "training_welcome": "Hello [Customer Name]! This is [Agent Name] from [Business Name] regarding [Project Name].",
+        },
+    }
+    greeting = get_greeting_text(context)
+    assert greeting == "Hello Ravi! This is Tara from Arunya Developers regarding Vennela Heights."

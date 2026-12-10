@@ -95,10 +95,12 @@ def build_agent_payload(db: Session, org_id: str) -> Dict[str, Any]:
             parts.append(f"{doc.title}:\n{doc.content.strip()}")
     facts = "\n\n".join(parts)[:MAX_FACTS_CHARS]
 
+    from app.services.training_context import resolve_call_training
+
+    spoken = resolve_call_training(db, org_id, None)
     agent: Dict[str, Any] = {
-        "company_name": org.name[:128],
-        # The CRM has no project field yet; the organization name is used until it does.
-        "project_name": org.name[:128],
+        "company_name": (spoken.get("company_name") or org.name)[:128],
+        "project_name": (spoken.get("project_name") or spoken.get("company_name") or org.name)[:128],
         "project_facts": facts,
     }
     # The agent name is spoken in the Telugu greeting; only Telugu-script names are sent.
@@ -147,6 +149,11 @@ async def dial_lead(
     source: Optional[str],
     consent_text: str,
     language_mode: Optional[str] = None,
+    concept: Optional[str] = None,
+    welcome_message: Optional[str] = None,
+    agent_name: Optional[str] = None,
+    crm_project_id: Optional[str] = None,
+    call_type: Optional[str] = None,
 ) -> VoiceResult:
     """POST /crm/v1/dial. Never raises; returns the result (2xx = queued or already queued)."""
     body = {
@@ -158,8 +165,18 @@ async def dial_lead(
         "source": (source or "crm")[:100],
         "consent_text": consent_text[:2000],
     }
+    if call_type:
+        body["call_type"] = call_type
     if language_mode:
         body["language_mode"] = language_mode
+    if concept:
+        body["concept"] = concept[:32000]
+    if welcome_message:
+        body["welcome_message"] = welcome_message[:2000]
+    if agent_name:
+        body["agent_name"] = agent_name[:255]
+    if crm_project_id:
+        body["crm_project_id"] = crm_project_id[:128]
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(f"{settings.VOICE_PLATFORM_URL}/crm/v1/dial", json=body, headers=_headers())

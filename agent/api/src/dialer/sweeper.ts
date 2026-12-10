@@ -5,6 +5,7 @@ import { processTelephonyStatus } from "../services/telephonyStatusService";
 export interface SweeperThresholds {
   queuedOrRingingSeconds?: number; // default: 120 (2 minutes)
   answeredSeconds?: number; // default: 900 (15 minutes)
+  scheduledSeconds?: number; // default: 86400 (24 hours; preserves overnight schedules)
 }
 
 export interface SweptCall {
@@ -33,6 +34,7 @@ export async function sweepStuckCalls(
 ): Promise<SweeperResult> {
   const queuedRingingSec = thresholds.queuedOrRingingSeconds ?? 120;
   const answeredSec = thresholds.answeredSeconds ?? 900;
+  const scheduledSec = thresholds.scheduledSeconds ?? 86400;
 
   // Find stuck calls
   const stuckRes = await query<SweptCall>(
@@ -43,9 +45,11 @@ export async function sweepStuckCalls(
       (status IN ('queued', 'ringing', 'unknown') AND created_at < NOW() - ($1 || ' seconds')::INTERVAL)
       OR
       (status = 'answered' AND COALESCE(answered_at, created_at) < NOW() - ($2 || ' seconds')::INTERVAL)
+      OR
+      (status = 'scheduled' AND created_at < NOW() - ($3 || ' seconds')::INTERVAL)
     ORDER BY created_at ASC
     `,
-    [queuedRingingSec, answeredSec]
+    [queuedRingingSec, answeredSec, scheduledSec]
   );
 
   const sweptCalls: SweptCall[] = [];
@@ -74,7 +78,11 @@ export async function sweepStuckCalls(
             previous_status: call.previous_status,
             reason: "stale",
             threshold_seconds:
-              call.previous_status === "answered" ? answeredSec : queuedRingingSec,
+              call.previous_status === "answered"
+                ? answeredSec
+                : call.previous_status === "scheduled"
+                  ? scheduledSec
+                  : queuedRingingSec,
             created_at: call.created_at,
             answered_at: call.answered_at,
           }),

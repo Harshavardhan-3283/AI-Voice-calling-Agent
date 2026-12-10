@@ -33,6 +33,7 @@ import {
   formatDateTime,
   calculateBillAmount,
   formatBillAmount,
+  compareCallsByTime,
 } from '../services/clientContext';
 import { clientHasBilling, getAuthUser } from '../services/authContext';
 
@@ -254,7 +255,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
 
   const matchesOutput = (c: CallSession) => {
     if (outputFilter === 'ALL') return true;
-    return normalizeCallOutput(c.outcome, c.status) === outputFilter;
+    return normalizeCallOutput(c.outcome, c.status, c.duration_seconds) === outputFilter;
   };
 
   // Calls for the selected day / month — all statuses with a date/time (not appointments-only)
@@ -268,7 +269,9 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     } else {
       list = rawCalls;
     }
-    return list.filter((c) => hasCallTime(c) && matchesStatus(c) && matchesOutput(c));
+    return list
+      .filter((c) => hasCallTime(c) && matchesStatus(c) && matchesOutput(c))
+      .sort((a, b) => compareCallsByTime(a, b, 'desc'));
   }, [rawCalls, periodMode, selectedDay, selectedMonth, selectedMonthKey, statusFilter, outputFilter]);
 
   /** Month-wise rows when Monthly + month = None */
@@ -289,7 +292,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
       }
       if (
         outputFilter !== 'ALL' &&
-        normalizeCallOutput(c.outcome, c.status) !== outputFilter
+        normalizeCallOutput(c.outcome, c.status, c.duration_seconds) !== outputFilter
       ) {
         continue;
       }
@@ -444,7 +447,17 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                     </span>
               </td>
                   <td className="px-4 py-3 font-medium">
-                    {number ? '—' : call.lead_name || call.lead?.name || '—'}
+                    <div className="flex items-center gap-1.5">
+                      <span>{number ? '—' : call.lead_name || call.lead?.name || '—'}</span>
+                      {call.retry_attempt && call.retry_attempt > 0 ? (
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200"
+                          title={`Attempt #${call.retry_attempt + 1}`}
+                        >
+                          Attempt {call.retry_attempt + 1}
+                        </span>
+                      ) : null}
+                    </div>
                   </td>
                   <td className="px-4 py-3 font-mono font-semibold">
                     {call.lead_phone || call.lead?.phone || '—'}
@@ -467,7 +480,12 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                     />
                   </td>
                   <td className="px-4 py-3">
-                    <CallOutputBadge outcome={call.outcome} status={call.status} size="sm" />
+                    <CallOutputBadge
+                      outcome={call.outcome}
+                      status={call.status}
+                      duration_seconds={call.duration_seconds}
+                      size="sm"
+                    />
                   </td>
                   <td className="px-4 py-3">
                     <button
@@ -500,7 +518,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
             Dashboard
           </h2>
           <p className="text-xs text-[#716a65] mt-0.5">
-            Call Status: Answered, Failed, Not answered, Busy · Call Output: Followup, Appointment
+            Call Status: Answered, Failed, Not answered, Busy · Call Output: Followup, Appointment, Not interested
           </p>
       </div>
         <button

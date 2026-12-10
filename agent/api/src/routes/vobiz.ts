@@ -236,7 +236,8 @@ router.post("/status", async (req: Request, res: Response, next: NextFunction) =
       CallSid: callUuid,
       CustomField: auth.callId || call?.id || "",
       Status: mapped,
-      ConversationDuration: body.BillDuration ?? body.Duration,
+      // Duration is the seconds the line was open. BillDuration is the next full minute on the bill.
+      ConversationDuration: body.Duration,
     });
     res.status(result.httpStatus).json(result.body);
   } catch (err) {

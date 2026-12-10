@@ -30,6 +30,8 @@ PAGE_CATALOG: List[Dict[str, str]] = [
     {"id": "appointments-instant", "label": "Appointments — Instant Call", "group": "AI Operations"},
     {"id": "api-key", "label": "API Key", "group": "AI Operations"},
     {"id": "analytics", "label": "AI Analytics", "group": "AI Operations"},
+    {"id": "overall-dashboard", "label": "Overall Dashboard", "group": "AI Operations"},
+    {"id": "recordings", "label": "Call Recordings", "group": "AI Operations"},
 ]
 PAGE_IDS = [p["id"] for p in PAGE_CATALOG]
 
@@ -69,6 +71,9 @@ def sanitize_permissions(raw: Any, valid_project_ids: Optional[set] = None) -> D
     raw = raw or {}
     pages_in = raw.get("pages") or {}
     pages = {pid: bool(pages_in.get(pid, False)) for pid in PAGE_IDS}
+    # Roles saved before recordings existed keep playback when they can already open calls.
+    if "recordings" not in pages_in and (pages.get("instant-call") or pages.get("number-calls")):
+        pages["recordings"] = True
     # Auto-infer parent page if sub-item is true
     if pages.get("instant-call-auto") or pages.get("instant-call-manual"):
         pages["instant-call"] = True
@@ -163,6 +168,33 @@ def allowed_project_ids(db: Session, user: User) -> Optional[List[str]]:
     perms = resolve_permissions(db, user)
     projects = perms.get("projects", "ALL")
     return None if projects == "ALL" else list(projects)
+
+
+def page_allowed_for_project(db: Session, user: User, page_id: str, project_id: Optional[str] = None) -> bool:
+    """Sidebar flags are also the API rule, including a per-project override."""
+    if is_super_admin(user):
+        return True
+    perms = resolve_permissions(db, user)
+    override = (perms.get("project_permissions") or {}).get(project_id or "") or {}
+    if project_id and page_id in override:
+        return bool(override[page_id])
+    return bool((perms.get("pages") or {}).get(page_id))
+
+
+def allowed_when_unscoped(db: Session, user: User, project_id: Optional[str]) -> Optional[List[str]]:
+    """None when the caller may see every project.
+
+    A list when an all-projects query must stay inside the caller's assignments.
+    A requested project outside that list is rejected.
+    """
+    from fastapi import HTTPException
+
+    allowed = allowed_project_ids(db, user)
+    if project_id:
+        if allowed is not None and project_id not in allowed:
+            raise HTTPException(status_code=403, detail="You do not have access to this project.")
+        return None
+    return allowed
 
 
 def serialize_role(db: Session, role: ClientRole) -> Dict[str, Any]:

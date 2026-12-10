@@ -28,7 +28,8 @@ export interface DialGateLead {
 export async function evaluateDialGate(
   tenantId: string,
   lead: DialGateLead,
-  overrideNow?: Date
+  overrideNow?: Date,
+  options?: { hasTrainingConcept?: boolean }
 ): Promise<DialGateResult> {
   // Check 1: Dev allowlist (Non-production environments must never call numbers outside allowlist)
   if (!config.isProduction) {
@@ -97,7 +98,9 @@ export async function evaluateDialGate(
     };
   }
 
-  // Check 5: Active Business Profile (R6.7.1: organization must have an active profile version or training facts)
+  // Check 5: Active Business Profile (R6.7.1: organization must have an active profile version or training facts).
+  // A call that already carries this project's Training Room concept does not need the shared profile row.
+  if (!options?.hasTrainingConcept) {
   const tenantRes = await query<{ active_profile_version_id: string | null }>(
     `SELECT active_profile_version_id FROM tenants WHERE id = $1`,
     [tenantId]
@@ -117,6 +120,7 @@ export async function evaluateDialGate(
         },
       };
     }
+  }
   }
 
   // Check 6: Active Calls Concurrency Limit ('queued', 'ringing', 'answered', and 'unknown' = request timed out, may be live)
