@@ -184,27 +184,27 @@ class EchoGuard:
         single_filler_words: Optional[Set[str]] = None,
     ):
         self.window_seconds = (
-            window_seconds if window_seconds is not None else float(os.environ.get("ECHO_WINDOW_SECONDS", "10.0"))
+            window_seconds if window_seconds is not None else float((os.environ.get("ECHO_WINDOW_SECONDS") or "").strip() or "10.0")
         )
         self.similarity_threshold = (
             similarity_threshold
             if similarity_threshold is not None
-            else float(os.environ.get("ECHO_SIMILARITY_THRESHOLD", "0.6"))
+            else float((os.environ.get("ECHO_SIMILARITY_THRESHOLD") or "").strip() or "0.6")
         )
         self.min_interruption_words = (
             min_interruption_words
             if min_interruption_words is not None
-            else int(os.environ.get("MIN_INTERRUPTION_WORDS", "2"))
+            else int((os.environ.get("MIN_INTERRUPTION_WORDS") or "").strip() or "2")
         )
         self.min_interruption_duration = (
             min_interruption_duration
             if min_interruption_duration is not None
-            else float(os.environ.get("MIN_INTERRUPTION_DURATION", "0.6"))
+            else float((os.environ.get("MIN_INTERRUPTION_DURATION") or "").strip() or "0.6")
         )
         self.min_consecutive_words = (
             min_consecutive_words
             if min_consecutive_words is not None
-            else int(os.environ.get("ECHO_MIN_CONSECUTIVE_WORDS", "3"))
+            else int((os.environ.get("ECHO_MIN_CONSECUTIVE_WORDS") or "").strip() or "3")
         )
 
         # Configurable ignore words (filler/politeness words)

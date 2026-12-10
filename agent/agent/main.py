@@ -1854,54 +1854,54 @@ def _pickup_intro(lang: str, lead: str, agent: str, company: str, project: str, 
     code = (lang or "te").lower()
     if code.startswith("kn"):
         if topic:
-            middle = f"ನಮ್ಮ {topic}." + (f" {detail}." if detail else "")
-            ask = "ಇದರ ವಿವರ ಬೇಕೇ?"
+            middle = f"ನಾವು {topic} ಸೇವೆಗಳನ್ನು ನೀಡುತ್ತಿದ್ದೇವೆ." + (f" {detail}." if detail else "")
+            ask = "ನಿಮಗೆ ಇದರ ಬಗ್ಗೆ ವಿವರಗಳು ಬೇಕೇ?"
         elif detail:
-            middle = f"ನಮ್ಮ {detail}."
-            ask = "ಇದರ ವಿವರ ಬೇಕೇ?"
+            middle = f"ನಾವು {detail} ಸೇವೆಗಳನ್ನು ನೀಡುತ್ತಿದ್ದೇವೆ."
+            ask = "ನಿಮಗೆ ಇದರ ಬಗ್ಗೆ ವಿವರಗಳು ಬೇಕೇ?"
         else:
             middle = ""
             ask = "ನಮ್ಮ ಸೇವೆಗಳ ವಿವರ ಬೇಕೇ?"
         return f"ನಮಸ್ಕಾರ {lead} ಅವರೇ, ನಾನು {agent}, {company} ಇಂದ ಕರೆ ಮಾಡುತ್ತಿದ್ದೇನೆ. {middle} {ask}".strip()
     if code.startswith("hi"):
         if topic:
-            middle = f"हमारा {topic}." + (f" {detail}." if detail else "")
-            ask = "क्या आपको ये विवरण चाहिए?"
+            middle = f"हम {topic} की सेवाएं देते हैं।" + (f" {detail}." if detail else "")
+            ask = "क्या आपको इसकी जानकारी चाहिए?"
         elif detail:
-            middle = f"हमारी {detail}."
-            ask = "क्या आपको ये विवरण चाहिए?"
+            middle = f"हम {detail} की सेवाएं देते हैं।"
+            ask = "क्या आपको इसकी जानकारी चाहिए?"
         else:
             middle = ""
             ask = "क्या आपको हमारी सेवाओं का विवरण चाहिए?"
         return f"नमस्ते {lead} जी, मैं {agent}, {company} से कॉल कर रही हूँ। {middle} {ask}".strip()
     if code.startswith("ta"):
         if topic:
-            middle = f"எங்கள் {topic}." + (f" {detail}." if detail else "")
-            ask = "இந்த விவரங்கள் வேண்டுமா?"
+            middle = f"நாங்கள் {topic} சேவைகளை வழங்குகிறோம்." + (f" {detail}." if detail else "")
+            ask = "உங்களுக்கு இதுபற்றி விவரங்கள் வேண்டுமா?"
         elif detail:
-            middle = f"எங்கள் {detail}."
-            ask = "இந்த விவரங்கள் வேண்டுமா?"
+            middle = f"நாங்கள் {detail} சேவைகளை வழங்குகிறோம்."
+            ask = "உங்களுக்கு இதுபற்றி விவரங்கள் வேண்டுமா?"
         else:
             middle = ""
             ask = "எங்கள் சேவைகளின் விவரங்கள் வேண்டுமா?"
         return f"வணக்கம் {lead}, நான் {agent}, {company}-லிருந்து பேசுகிறேன். {middle} {ask}".strip()
     if code.startswith("en") or not code.startswith("te"):
         if topic:
-            middle = f"This call is about {topic}." + (f" {detail}." if detail else "")
-            ask = "Would you like these details?"
+            middle = f"We provide {topic} services." + (f" {detail}." if detail else "")
+            ask = "Would you like details on this?"
         elif detail:
-            middle = f"This call is about {detail}."
-            ask = "Would you like these details?"
+            middle = f"We provide {detail} services."
+            ask = "Would you like details on this?"
         else:
             middle = ""
             ask = "Would you like the details of our services?"
         return f"Hello {lead}, I am {agent} from {company}. {middle} {ask}".strip()
     if topic:
-        middle = f"మా {topic}." + (f" {detail}." if detail else "")
-        ask = "మీకు ఈ వివరాలు కావాలా?"
+        middle = f"మేము {topic} సేవలు అందిస్తున్నాము." + (f" {detail}." if detail else "")
+        ask = "మీకు దీని గురించి వివరాలు కావాలా?"
     elif detail:
-        middle = f"మా {detail}."
-        ask = "మీకు ఈ వివరాలు కావాలా?"
+        middle = f"మేము {detail} సేవలు అందిస్తున్నాము."
+        ask = "మీకు దీని గురించి వివరాలు కావాలా?"
     else:
         middle = ""
         ask = "మీకు మా సేవల వివరాలు కావాలా?"
@@ -2463,13 +2463,14 @@ def build_turn_handling_options(
     max_endpointing_default: str = "1.2",
 ) -> tuple[TurnHandlingOptions, int, float]:
     """Builds LiveKit turn-handling options from environment settings (shared by browser and stream paths)."""
-    min_endpointing = float(os.environ.get("MIN_ENDPOINTING_DELAY", min_endpointing_default))
-    max_endpointing = float(os.environ.get("MAX_ENDPOINTING_DELAY", max_endpointing_default))
+    min_endpointing = float((os.environ.get("MIN_ENDPOINTING_DELAY") or "").strip() or min_endpointing_default)
+    max_endpointing = float((os.environ.get("MAX_ENDPOINTING_DELAY") or "").strip() or max_endpointing_default)
     # While the agent is speaking it pauses as soon as the caller talks for MIN_INTERRUPTION_DURATION
     # seconds (default 0.4; set to 0.6 in .env). MIN_INTERRUPTION_WORDS above 0 makes it wait for transcribed words.
-    min_interruption_words = int(os.environ.get("MIN_INTERRUPTION_WORDS", "0"))
-    min_interruption_dur = float(os.environ.get("MIN_INTERRUPTION_DURATION", "0.4"))
-    false_interruption_timeout = float(os.environ.get("FALSE_INTERRUPTION_TIMEOUT", "0.8"))
+    min_interruption_words = int((os.environ.get("MIN_INTERRUPTION_WORDS") or "").strip() or "0")
+    min_interruption_dur = float((os.environ.get("MIN_INTERRUPTION_DURATION") or "").strip() or "0.5")
+    false_interruption_timeout = float((os.environ.get("FALSE_INTERRUPTION_TIMEOUT") or "").strip() or "0.8")
+    preemptive_enabled = os.environ.get("PREEMPTIVE_GENERATION", "false").strip().lower() in ("1", "true", "yes")
 
     # Without an explicit value LiveKit uses its cloud TurnDetector, which does not support Telugu and
     # holds every turn for max_delay. "vad" ends the turn min_delay after the caller stops speaking.
@@ -2488,7 +2489,7 @@ def build_turn_handling_options(
             false_interruption_timeout=false_interruption_timeout,
         ),
         preemptive_generation=PreemptiveGenerationOptions(
-            enabled=True,
+            enabled=preemptive_enabled,
         ),
     )
     return turn_handling, min_interruption_words, min_interruption_dur

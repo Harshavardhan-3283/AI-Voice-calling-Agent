@@ -776,14 +776,64 @@ def normalize_times(text: str) -> str:
     text = pattern_ampm.sub(_replace_time_ampm, text)
 
     # 1b. Normalize spoken Telugu time ranges like "ఉదయం 10 నుంచి సాయంత్రం 6 వరకు"
+    # Also fix 24-hour hours paired with a period/gantala (e.g. "రాత్రి 18 గంటల మధ్యలో" -> "సాయంత్రం ఆరు గంటల మధ్యలో")
+    def _period_for_hour24(h: int) -> Tuple[str, int]:
+        if h == 0:
+            return "రాత్రి", 12
+        if h < 5:
+            return "రాత్రి", h
+        if 5 <= h < 12:
+            return "ఉదయం", h
+        if h == 12:
+            return "మధ్యాహ్నం", 12
+        if 13 <= h <= 15:
+            return "మధ్యాహ్నం", h - 12
+        if 16 <= h <= 19:
+            return "సాయంత్రం", h - 12
+        return "రాత్రి", h - 12
+
     def _replace_period_hour(m: re.Match) -> str:
-        return _format_telugu_time(None, m.group(1), int(m.group(2)), 0, m.group(4))
+        raw_hour = int(m.group(2))
+        if raw_hour > 12 or raw_hour == 0:
+            true_period, hour_12 = _period_for_hour24(raw_hour % 24)
+            return _format_telugu_time(None, true_period, hour_12, 0, m.group(3))
+        return _format_telugu_time(None, m.group(1), raw_hour, 0, m.group(3))
 
     pattern_period_hour = re.compile(
-        r"\b(ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+(\d{1,2})(?:\s*(కి|కు))?(?:\s*(నుంచి|నుండి|వరకు|మధ్య))(?![A-Za-z0-9\u0C00-\u0C7F])",
+        r"\b(ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+(\d{1,2})(?:\s*(?:గంటల(?:కు|కి)?|(?:కి|కు)))?(?:\s*(నుంచి|నుండి|వరకు|మధ్యలో|మధ్య))(?![A-Za-z0-9\u0C00-\u0C7F])",
         re.UNICODE,
     )
     text = pattern_period_hour.sub(_replace_period_hour, text)
+
+    # 1c. Fix standalone 24-hour "13..23 గంటల..." (e.g. "18 గంటల మధ్యలో") or "రాత్రి పద్దెనిమిది గంటల"
+    def _replace_24h_gantala(m: re.Match) -> str:
+        raw_h = int(m.group(1))
+        period, h12 = _period_for_hour24(raw_h)
+        return _format_telugu_time(None, period, h12, 0, m.group(2))
+
+    text = re.sub(
+        r"(?:(?:ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+)?\b(1[3-9]|2[0-3])\s+గంటల(?:కు|కి)?(?:\s+(నుంచి|నుండి|వరకు|మధ్యలో|మధ్య))?",
+        _replace_24h_gantala,
+        text,
+        flags=re.UNICODE,
+    )
+    _SPOKEN_24H_WORDS = {
+        "పదమూడు": 13, "పద్నాలుగు": 14, "పదిహేను": 15, "పదహారు": 16,
+        "పదిహేడు": 17, "పద్దెనిమిది": 18, "పంతొమ్మిది": 19, "ఇరవై": 20,
+        "ఇరవై ఒకటి": 21, "ఇరవై రెండు": 22, "ఇరవై మూడు": 23,
+    }
+    _spoken_24_pat = "|".join(re.escape(k) for k in sorted(_SPOKEN_24H_WORDS, key=len, reverse=True))
+    text = re.sub(
+        rf"(?:(?:ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+)?({_spoken_24_pat})\s+గంటల(?:కు|కి)?(?:\s+(నుంచి|నుండి|వరకు|మధ్యలో|మధ్య))?",
+        lambda m: _format_telugu_time(
+            None,
+            *_period_for_hour24(_SPOKEN_24H_WORDS[m.group(1)]),
+            0,
+            m.group(2),
+        ),
+        text,
+        flags=re.UNICODE,
+    )
 
     # 2. Normalize 24-hr or standalone time expressions like "10:00", "18:00", "10:30"
     def _replace_time_24h(m: re.Match) -> str:
@@ -792,25 +842,13 @@ def normalize_times(text: str) -> str:
         minute = int(m.group(3))
         connector = m.group(5)
 
-        if hour == 0:
-            period, hour_12 = "రాత్రి", 12
-        elif hour < 5:
-            period, hour_12 = "రాత్రి", hour
-        elif 5 <= hour < 12:
-            period, hour_12 = "ఉదయం", hour
-        elif hour == 12:
-            period, hour_12 = "మధ్యాహ్నం", 12
-        elif 13 <= hour <= 15:
-            period, hour_12 = "మధ్యాహ్నం", hour - 12
-        elif 16 <= hour <= 19:
-            period, hour_12 = "సాయంత్రం", hour - 12
-        else:
-            period, hour_12 = "రాత్రి", hour - 12
-
-        return _format_telugu_time(preceding_period, period, hour_12, minute, connector)
+        period, hour_12 = _period_for_hour24(hour)
+        # Never preserve wrong period (e.g. "రాత్రి 18:00") when 24h hour is outside 1..12
+        effective_preceding = None if (hour > 12 or hour == 0) else preceding_period
+        return _format_telugu_time(effective_preceding, period, hour_12, minute, connector)
 
     pattern_24h = re.compile(
-        r"(?:(ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+)?\b([01]?\d|2[0-3]):([0-5]\d)\b(?:\s*(కి|కు))?(?:\s*(నుంచి|నుండి|వరకు|మధ్య))?",
+        r"(?:(ఉదయం|మధ్యాహ్నం|సాయంత్రం|రాత్రి)\s+)?\b([01]?\d|2[0-3]):([0-5]\d)\b(?:\s*(కి|కు))?(?:\s*(నుంచి|నుండి|వరకు|మధ్యలో|మధ్య))?",
         re.UNICODE,
     )
     return pattern_24h.sub(_replace_time_24h, text)
@@ -1416,12 +1454,14 @@ def _clean_tts_chunk(text: str) -> str:
        after a time/hour number as the abbreviation 'కి.మీ.' ('కిలోమీటర్లు').
     3. Applies bookish-to-spoken colloquial scrubbing so formal literary Telugu words
        become natural spoken Tenglish before reaching TTS.
+    4. Collapses any duplicate 'అండి అండి' created by dictionary/bookish substitution.
     """
     if not text:
         return ""
     cleaned = normalize_phrase_idioms(text)
     cleaned = re.sub(r"గంటలకి", "గంటలకు", cleaned)
-    return normalize_bookish_to_spoken(cleaned)
+    cleaned = normalize_bookish_to_spoken(cleaned)
+    return re.sub(r"(అండి)(?:[\s,।!?]+\1)+", r"\1", cleaned)
 
 
 async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable[str]:
@@ -1573,7 +1613,7 @@ def normalize_bookish_to_spoken(text: str) -> str:
     result = text
     for pattern, spoken in BOOKISH_PATTERNS:
         result = pattern.sub(spoken, result)
-    return result
+    return re.sub(r"(అండి)(?:[\s,।!?]+\1)+", r"\1", result)
 
 
 

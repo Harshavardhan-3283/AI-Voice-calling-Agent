@@ -241,6 +241,8 @@ class CallStreamSession:
         self._closed = False
         self._last_filler_played_at: float = 0.0
         self._assistant_spoke_in_current_turn: bool = False
+        self._has_pending_user_turn: bool = False
+        self._greeting_finished_wall: Optional[float] = None
 
         # Live transcript and recording (shared by every carrier protocol)
         self.transcript_writer: Optional[TranscriptWriter] = None
@@ -306,24 +308,27 @@ class CallStreamSession:
         }
 
     def _schedule_micro_ack(self) -> None:
-        """Schedules a rapid conversational micro-ack filler if LLM response takes >350ms to eliminate dead air."""
-        if self._is_greeting_playing or self._finalized or not self._running:
+        """Optional delayed filler (disabled by default; opt-in via ENABLE_MICRO_ACK=true)."""
+        if os.environ.get("ENABLE_MICRO_ACK", "false").strip().lower() not in ("1", "true", "yes"):
+            return
+        if self._is_greeting_playing or self._finalized or not self._running or not self._has_pending_user_turn:
             return
         turn_id = len(self._turn_delays_ms) + 1
 
         async def _delayed_filler():
-            await asyncio.sleep(0.35)
+            await asyncio.sleep(0.6)
             if (
                 self._running
                 and not self.ws.closed
+                and self._has_pending_user_turn
                 and not self._assistant_spoke_in_current_turn
                 and self._caller_turn_ended_at is not None
             ):
                 lang = str(self._language() or "te-IN").lower()
                 filler = (
-                    "ఆహా, సరే అండి..."
+                    "సరే అండి..."
                     if lang.startswith("te")
-                    else ("जी, बिल्कुल..." if lang.startswith("hi") else "Sure...")
+                    else ("जी..." if lang.startswith("hi") else "Sure...")
                 )
                 try:
                     if self.agent_session and hasattr(self.agent_session, "say"):
@@ -641,7 +646,7 @@ class CallStreamSession:
             vad_instance = None
         else:
             vad_instance = self._custom_vad_provider or silero.VAD.load(
-                min_silence_duration=float(os.environ.get("VAD_MIN_SILENCE_DURATION", "0.2")),
+                min_silence_duration=float((os.environ.get("VAD_MIN_SILENCE_DURATION") or "").strip() or "0.55"),
             )
 
         vh_cfg = self.context.get("visit_hours", {}) if isinstance(self.context.get("visit_hours"), dict) else {}
@@ -734,7 +739,7 @@ class CallStreamSession:
             end_call_fnc=_safety_end,
         )
 
-        turn_handling, min_interruption_words, min_interruption_dur = build_turn_handling_options("0.35", "0.85")
+        turn_handling, min_interruption_words, min_interruption_dur = build_turn_handling_options("0.65", "1.6")
         self.turn_handling = turn_handling
 
         self.echo_guard = EchoGuard(
@@ -791,9 +796,12 @@ class CallStreamSession:
 
         def _on_user_item() -> None:
             self._assistant_spoke_in_current_turn = False
+            self._has_pending_user_turn = True
+            self._spoken_parts.clear()
 
         def _resolve_assistant_text(raw_str: str) -> str:
             self._assistant_spoke_in_current_turn = True
+            self._has_pending_user_turn = False
             return self._take_spoken_agent_text() or raw_str
 
         def _mark_user_turn_ended() -> None:
@@ -867,6 +875,7 @@ class CallStreamSession:
                 logger.warning("[CallStreamSession] Greeting playback finished/interrupted: %s", e)
             finally:
                 self._is_greeting_playing = False
+                self._greeting_finished_wall = time.time()
 
         self._greeting_task = asyncio.create_task(_speak_greeting(), name="stream_greeting_task")
 
@@ -1114,6 +1123,19 @@ class CallStreamSession:
             metrics = getattr(item, "metrics", None) or {}
             started = metrics.get("started_speaking_at") or getattr(item, "created_at", None)
             ended = metrics.get("stopped_speaking_at") or time.time()
+            # Guard opening transcript alignment: if a caller response finishes after greeting
+            # playout ended, never backdate started_at before the greeting finished.
+            if (
+                speaker == CUSTOMER
+                and not self._is_greeting_playing
+                and self._greeting_finished_wall is not None
+                and self.transcript_writer._seq >= 1
+                and started is not None
+                and started < self._greeting_finished_wall
+            ):
+                started = self._greeting_finished_wall
+            if ended is not None and started is not None and ended < started:
+                ended = started
             self.transcript_writer.add_turn(
                 speaker,
                 text,

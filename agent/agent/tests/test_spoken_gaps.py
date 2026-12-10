@@ -92,3 +92,29 @@ async def test_a_short_acknowledgement_is_spoken_when_nothing_follows():
 
     spoken = "".join([chunk async for chunk in filter_tts_chunks("సరే అండి", nothing())])
     assert "సరే అండి" in spoken
+
+
+def test_call_recording_gap_regressions():
+    from agent.main import _pickup_intro
+    from agent.normalizer import _clean_tts_chunk, normalize_bookish_to_spoken, normalize_times
+
+    # Gap 3: Complete grammatical Telugu opening instead of fragment "మా Invoice Financing."
+    intro = _pickup_intro("te-IN", "రవికుమార్", "Tara", "Karncy", "Invoice Financing", "")
+    assert "మా Invoice Financing." not in intro
+    assert "మేము Invoice Financing సేవలు అందిస్తున్నాము." in intro
+
+    # Gap 5: Never speak "రాత్రి పద్దెనిమిది గంటల" (literal 18h)
+    fixed_time = normalize_times("ఉదయం 10 నుంచి రాత్రి 18 గంటల మధ్యలో ఏ టైం వీలవుతుంది?")
+    assert "పద్దెనిమిది" not in fixed_time
+    assert "సాయంత్రం ఆరు గంటల మధ్యలో" in fixed_time
+    fixed_word_time = normalize_times("రాత్రి పద్దెనిమిది గంటల మధ్యలో")
+    assert "సాయంత్రం ఆరు గంటల మధ్యలో" in fixed_word_time
+
+    # Gap 6: Never emit double "అండి అండి" after bookish-to-spoken replacement
+    cleaned_bye = _clean_tts_chunk("చాలా ధన్యవాదాలు అండి, ఉంటాను!")
+    assert "అండి అండి" not in cleaned_bye
+    assert "థాంక్స్ అండి" in cleaned_bye
+    assert "అండి అండి" not in normalize_bookish_to_spoken("చాలా ధన్యవాదాలు అండి.")
+
+    # Gap 2: Mid-clause Telugu continuation waits before cutting off caller
+    assert caller_turn_should_wait("నేను క్లోతింగ్ బిజినెస్ చేస్తానండి")

@@ -116,10 +116,13 @@ UNFINISHED_CONTINUE_NOTE = (
 
 # The caller paused in the middle of an answer ("నా బిజినెస్."). Replying here makes the agent
 # ask the same question again, then speak a second time when the rest of the sentence arrives.
-_UNFINISHED_TAILS = ("బిజినెస్", "business", "వ్యాపారం", "వ్యాపారం", "కంపెనీ", "company", "షాప్", "shop")
-_COMPLETE_ANSWER = ("కావాలి", "కావాలండి", "క్రోర్", "కోటి", "లక్ష", "crore", "lakh", "store", "స్టోర్", "క్లాతింగ్", "clothing")
+_UNFINISHED_TAILS = (
+    "బిజినెస్", "business", "వ్యాపారం", "కంపెనీ", "company", "షాప్", "shop",
+    "చేస్తానండి", "చేస్తాను", "ఉన్నాను", "ఉన్నాము", "నాకు", "మాకు", "ఇంకా", "అయితే",
+)
+_COMPLETE_ANSWER = ("కావాలి", "కావాలండి", "క్రోర్", "క్రోర్స్", "కోటి", "కోట్లు", "లక్ష", "లక్షలు", "crore", "crores", "lakh", "lakhs", "store", "స్టోర్", "క్లాతింగ్", "clothing")
 
-_ANDI_REPEAT = re.compile(r"(అండి)(?:\s+\1)+")
+_ANDI_REPEAT = re.compile(r"(అండి)(?:[\s,।!?]+\1)+")
 _ACK_ONLY = re.compile(
     r"^(?:ఆహా|ఓ|హా|సూపర్|సరే|ఓకే|okay|ok|అర్థమైంది|అర్థమైందండి|మంచిదండి|మంచిది|got it|sure)"
     r"(?:[\s,!.…]*"

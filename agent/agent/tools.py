@@ -641,7 +641,7 @@ def create_call_tools(
         time: str = "",
         date: str = "",
     ) -> str:
-        """Schedule a callback if the customer is busy or driving right now.
+        """Schedule a callback when the customer asks to be called back later (e.g. tomorrow morning, or when busy).
 
         Args:
             preferred_time: When to call back in 24-hour HH:MM format (between 09:00 and 21:00 Asia/Kolkata).
@@ -705,15 +705,20 @@ def create_call_tools(
         time_part = f"{disp_hour}" if minute == 0 else f"{disp_hour}:{minute:02d}"
         spoken_time = f"{period} {time_part}"
 
+        facts_blob = str((ctx.project_context or {}).get("project_facts") or (ctx.project_context or {}).get("system_prompt") or "").lower()
+        is_funding = any(k in facts_blob for k in ("funding", "invoice financing", "loan", "ventures", "startup", "capital"))
+        team_te = "మా ఫండింగ్ టీమ్" if is_funding else "మా టీమ్"
+        team_en = "our funding team" if is_funding else "our team"
+
         if not ctx.is_telugu():
             return (
                 "Callback time noted. "
-                + say_in_call_language(f"Okay, our sales team will call you {spoken_date_en} at {formatted_time}.")
+                + say_in_call_language(f"Okay, {team_en} will call you {spoken_date_en} at {formatted_time}.")
                 + " Then say goodbye."
             )
         return (
             f"కాల్ బ్యాక్ సమయం నోట్ చేయబడింది ({formatted_date} {formatted_time}). కస్టమర్‌కి ఒక్క వాక్యంలో "
-            f"'సరే అండి, {spoken_date} {spoken_time} గంటలకి మా సేల్స్ టీమ్ మీకు కాల్ చేస్తుంది.' "
+            f"'సరే అండి, {spoken_date} {spoken_time} గంటలకి {team_te} మీకు కాల్ చేస్తుంది.' "
             f"అని చెప్పి వీడ్కోలు పలకండి."
         )
 

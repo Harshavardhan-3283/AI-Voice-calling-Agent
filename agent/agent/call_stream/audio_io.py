@@ -155,7 +155,7 @@ class StreamAudioOutput(io.AudioOutput):
         self.on_interruption_fn = on_interruption_fn
 
         # Configurable chunk size and lead time
-        raw_chunk_bytes = chunk_bytes or int(os.environ.get("STREAM_CHUNK_BYTES", DEFAULT_CHUNK_BYTES))
+        raw_chunk_bytes = chunk_bytes or int((os.environ.get("STREAM_CHUNK_BYTES") or "").strip() or DEFAULT_CHUNK_BYTES)
         # Ensure chunk_bytes is a multiple of 320 and within [3200, 100000]
         if raw_chunk_bytes % CHUNK_MULTIPLE != 0:
             raw_chunk_bytes = (raw_chunk_bytes // CHUNK_MULTIPLE) * CHUNK_MULTIPLE
@@ -165,7 +165,7 @@ class StreamAudioOutput(io.AudioOutput):
         self._pad = pad_fn or pad_outgoing_chunk
         self.chunk_bytes = raw_chunk_bytes
 
-        self.lead_ms = lead_ms if lead_ms is not None else int(os.environ.get("STREAM_SEND_LEAD_MS", DEFAULT_SEND_LEAD_MS))
+        self.lead_ms = lead_ms if lead_ms is not None else int((os.environ.get("STREAM_SEND_LEAD_MS") or "").strip() or DEFAULT_SEND_LEAD_MS)
         # False: wait MARK_TIMEOUT_SECONDS from the mark send. True: from the expected end
         # of playback (Vobiz playedStream is conditional; docs/telephony/vobiz-stream.md section 4).
         self.mark_timeout_after_playback = mark_timeout_after_playback
