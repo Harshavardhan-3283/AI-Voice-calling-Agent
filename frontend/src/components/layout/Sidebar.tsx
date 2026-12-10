@@ -15,10 +15,7 @@ import {
   GraduationCap,
   Users,
   LayoutGrid,
-  ArrowUpCircle,
-  Clock,
   LogOut,
-  FolderDot,
 } from 'lucide-react';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { getAuthUser } from '../../services/authContext';
@@ -32,13 +29,6 @@ interface SidebarProps {
   onOpenSimulator: () => void;
   liveCallActive?: boolean;
   onLogout?: () => void;
-  onUpgradePlan?: () => void;
-  canUpgradePlan?: boolean;
-  upgradePlanPending?: boolean;
-  isAccessApproved?: boolean;
-  hasSubmittedEnquiry?: boolean;
-  onRestrictedClick?: (itemLabel: string) => void;
-  showAllNavWhilePending?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -49,13 +39,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenSimulator: _onOpenSimulator,
   liveCallActive: _liveCallActive = false,
   onLogout,
-  onUpgradePlan,
-  canUpgradePlan = true,
-  upgradePlanPending = false,
-  isAccessApproved = true,
-  hasSubmittedEnquiry = false,
-  onRestrictedClick: _onRestrictedClick,
-  showAllNavWhilePending = false,
 }) => {
   // Navigation structure with General and Tools sections (matching the image)
   const generalNavItems = [
@@ -119,7 +102,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (item.id === 'api-key') {
       if (!canUseWebsiteIntegrations(sessionUser)) return false;
     }
-    if (showAllNavWhilePending || sessionUser?.is_super_admin || !effectivePages) {
+    if (sessionUser?.is_super_admin || !effectivePages) {
       return true;
     }
     return effectivePages[item.id] !== false;
@@ -192,7 +175,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {!isCollapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
 
-          {!isCollapsed && item.badge && isAccessApproved && (
+          {!isCollapsed && item.badge && (
             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-500/20 text-pink-300 border border-pink-500/30 font-semibold font-mono">
               {item.badge}
             </span>
@@ -369,33 +352,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
 
-      {/* Footer Area — Upgrade and Logout (matching image style) */}
+      {/* Footer Area — Logout */}
       <div className="border-t border-neutral-800/60 p-3 space-y-1 bg-[#0d0d0f] rounded-b-3xl">
-        {onUpgradePlan && canUpgradePlan && (
-          <button
-            type="button"
-            onClick={onUpgradePlan}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-xs font-semibold transition group cursor-pointer shadow-sm ${
-              upgradePlanPending
-                ? 'bg-amber-500/15 border border-amber-500/40 text-amber-300'
-                : 'bg-neutral-800/80 hover:bg-neutral-800 text-white border border-neutral-700/60 hover:border-[#f7c2d2]/40'
-            } ${isCollapsed ? 'justify-center px-0' : ''}`}
-            title="Upgrade plan"
-          >
-            <ArrowUpCircle className="w-4 h-4 text-[#f7c2d2] group-hover:scale-110 transition-transform shrink-0" />
-            {!isCollapsed && (
-              <span className="truncate flex-1 text-left flex items-center justify-between">
-                <span>{upgradePlanPending ? 'Upgrade Pending' : 'Upgrade Plan'}</span>
-                {!upgradePlanPending && (
-                  <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded-full bg-[#f7c2d2]/15 text-[#f7c2d2] border border-[#f7c2d2]/20">
-                    Pro
-                  </span>
-                )}
-              </span>
-            )}
-          </button>
-        )}
-
         {onLogout && (
           <button
             type="button"

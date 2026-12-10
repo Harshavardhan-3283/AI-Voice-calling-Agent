@@ -125,7 +125,7 @@ const INDUSTRIES = [
 const PRIMARY_OBJECTIVES = [
   'Qualify lead and book on-site site visit / appointment',
   'Collect customer requirements and schedule consultation callback',
-  'Answer product / service queries and share brochure via WhatsApp',
+  'Answer product / service queries and share product details',
   'Follow up with existing lead on proposal or pricing',
   'Event / webinar invitation and confirmation',
   'General customer inquiry screening & routing',

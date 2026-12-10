@@ -150,49 +150,18 @@ export function updateAuthUser(user: AuthUser): void {
   }
 }
 
-/** True for self-signup subscription clients (minute quota, no ₹ billing). */
-export function isSubscriptionClient(user: AuthUser | null = getAuthUser()): boolean {
-  if (!user) return false;
-  if (user.is_payg === true || user.has_billing === true) return false;
-  const mode = String(user.billing_mode || '').toUpperCase();
-  if (mode === 'PAYG') return false;
-  const tier = String(user.plan_tier || '')
-    .toUpperCase()
-    .replace(/-/g, '_');
-  if (['PAY_AS_YOU_GO', 'PAYG', 'PAY_AS_YOUGO', 'CUSTOM'].includes(tier)) return false;
-  if (mode === 'SUBSCRIPTION') return true;
-  if (['STARTER', 'GROWTH', 'BUSINESS'].includes(tier)) return true;
-  if (user.is_subscription === true) return true;
+/** Subscription plans are removed in Phase 1 (Pay as you go only). */
+export function isSubscriptionClient(_user: AuthUser | null = getAuthUser()): boolean {
   return false;
 }
 
-/** True for Pay as you go (PAYG / Custom) accounts. */
+/** True for Pay as you go (PAYG) accounts. */
 export function isPayAsYouGoClient(user: AuthUser | null = getAuthUser()): boolean {
-  if (!user) return false;
-  if (user.is_payg === true) return true;
-  const mode = String(user.billing_mode || '').toUpperCase();
-  if (mode === 'PAYG') return true;
-  if (mode === 'SUBSCRIPTION') return false;
-  const tier = String(user.plan_tier || '')
-    .toUpperCase()
-    .replace(/-/g, '_');
-  if (['PAY_AS_YOU_GO', 'PAYG', 'PAY_AS_YOUGO', 'CUSTOM'].includes(tier)) return true;
-  if (['STARTER', 'GROWTH', 'BUSINESS'].includes(tier)) return false;
-  return !isSubscriptionClient(user);
+  return Boolean(user);
 }
 
-/**
- * Landing-page signup users who must complete / await the access-request form.
- * Admin-created PAYG clients (is_access_approved true / ACTIVE) never hit this gate.
- */
-export function needsSubscriptionAccessGate(user: AuthUser | null = getAuthUser()): boolean {
-  if (!user) return false;
-  if (isPayAsYouGoClient(user)) return false;
-  if (user.is_access_approved === false) return true;
-  const status = String(user.subscription_status || '').toUpperCase();
-  if (['PENDING_APPROVAL', 'REJECTED', 'PENDING'].includes(status)) return true;
-  const mode = String(user.billing_mode || '').toUpperCase();
-  if (mode === 'SUBSCRIPTION' && user.is_access_approved !== true) return true;
+/** Self-signup subscription access gate is removed in Phase 1. */
+export function needsSubscriptionAccessGate(_user: AuthUser | null = getAuthUser()): boolean {
   return false;
 }
 
@@ -217,9 +186,7 @@ export function canUserManageProjects(user: AuthUser | null): boolean {
     'manage-users',
     'dashboard',
     'training-room',
-    'number-calls',
     'instant-call',
-    'appointments',
     'api-key',
     'analytics',
   ];

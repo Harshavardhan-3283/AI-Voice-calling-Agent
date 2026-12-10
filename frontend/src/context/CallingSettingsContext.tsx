@@ -1,5 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { api } from '../services/api';
+import React, { createContext, useContext, useCallback } from 'react';
 import type { CallingSettings } from '../types';
 
 /**
@@ -22,62 +21,22 @@ const CallingSettingsContext = createContext<CallingSettingsContextType | undefi
 export const CALLING_SETTINGS_UPDATED_EVENT = 'calling_settings_updated';
 
 export const CallingSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [settings, setSettings] = useState<CallingSettings | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const refreshSettings = useCallback(async (): Promise<CallingSettings | null> => {
-    try {
-      setError(null);
-      const data = await api.getCallingSettings();
-      setSettings(data);
-      return data;
-    } catch (err: any) {
-      console.warn('[CallingSettingsContext] Failed to load settings:', err);
-      setError(err?.message || 'Failed to load calling settings');
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const refreshSettings = useCallback(async (): Promise<CallingSettings | null> => null, []);
 
   const updateSettings = useCallback(
     async (_payload: Partial<CallingSettings>): Promise<CallingSettings> => {
-      // Client overrides are ignored — policy is platform-fixed.
-      const current = await refreshSettings();
-      if (!current) {
-        throw new Error('Calling settings unavailable');
-      }
-      return current;
+      throw new Error('Calling settings are platform-managed in Phase 1.');
     },
-    [refreshSettings]
+    []
   );
-
-  useEffect(() => {
-    refreshSettings();
-
-    const handleExternalUpdate = (evt: Event) => {
-      const custom = evt as CustomEvent<CallingSettings>;
-      if (custom.detail) {
-        setSettings(custom.detail);
-      } else {
-        refreshSettings();
-      }
-    };
-
-    window.addEventListener(CALLING_SETTINGS_UPDATED_EVENT, handleExternalUpdate);
-    return () => {
-      window.removeEventListener(CALLING_SETTINGS_UPDATED_EVENT, handleExternalUpdate);
-    };
-  }, [refreshSettings]);
 
   return (
     <CallingSettingsContext.Provider
       value={{
-        settings,
+        settings: null,
         autoCallingEnabled: PLATFORM_AUTO_CALLING,
-        loading,
-        error,
+        loading: false,
+        error: null,
         refreshSettings,
         updateSettings,
       }}

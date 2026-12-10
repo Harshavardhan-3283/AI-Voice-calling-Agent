@@ -30,7 +30,6 @@ import {
   compareCallsByTime,
 } from '../services/clientContext';
 import { clientHasBilling } from '../services/authContext';
-import { SubscriptionExpiredNotice } from '../components/subscription/SubscriptionExpiredNotice';
 import { downloadExcel } from '../utils/excel';
 
 interface DirectCallPageProps {
@@ -231,8 +230,6 @@ export const DirectCallPage: React.FC<DirectCallPageProps> = ({ onSelectCall }) 
           </button>
         </div>
       </div>
-
-      <SubscriptionExpiredNotice />
 
       {/* Receiving number config */}
       <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-sm space-y-3">

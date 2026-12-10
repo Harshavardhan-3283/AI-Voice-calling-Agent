@@ -35,9 +35,8 @@ import {
   formatBillAmount,
   compareCallsByTime,
 } from '../services/clientContext';
-import { clientHasBilling, getAuthUser } from '../services/authContext';
+import { clientHasBilling } from '../services/authContext';
 import { maxBulkCalling } from '../services/platformAccess';
-import { SubscriptionExpiredNotice } from '../components/subscription/SubscriptionExpiredNotice';
 import {
   downloadExcel,
   downloadExcelTemplate,
@@ -538,8 +537,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             'phone_number',
             'contact',
             'contact_number',
-            'num',
-            'whatsapp'
+            'num'
           );
           const digits = phoneDigits(phoneRaw);
           const phone =
@@ -726,7 +724,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         language_mode: selectedLanguage || undefined,
         event_id: eventId,
         consent_given: true,
-        consent_text: 'I confirm this person agreed to receive a call, including from an AI voice agent, and post-call WhatsApp messages if requested.',
+        consent_text: 'I confirm this person agreed to receive a call, including from an AI voice agent.',
         consent_captured_by: 'CRM user',
       });
 
@@ -759,7 +757,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     }
   };
 
-  const subscriptionExpired = Boolean(getAuthUser()?.subscription_expired);
+  const subscriptionExpired = false;
 
   return (
     <div className="space-y-6 pb-12">
@@ -798,8 +796,6 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           </button>
         </div>
       </div>
-
-      <SubscriptionExpiredNotice />
 
       {banner && (
         <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-100 px-4 py-2.5 rounded-xl flex items-center gap-2">
@@ -884,7 +880,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   className="mt-0.5 h-4 w-4 shrink-0 accent-zinc-900"
                   required
                 />
-                <span>I confirm this person agreed to receive a call, including from an AI voice agent, and post-call WhatsApp messages if requested.</span>
+                <span>I confirm this person agreed to receive a call, including from an AI voice agent.</span>
               </label>
               <label className="text-xs space-y-1">
                 <span className="text-[#716a65] font-semibold">Phone *</span>

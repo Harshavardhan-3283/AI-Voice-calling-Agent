@@ -88,7 +88,6 @@ export function summarizePermissions(p: unknown): string {
     `Projects: ${x.project_creation_enabled ? x.max_projects : 0}`,
     `Bulk: ${x.bulk_calling_enabled ? x.max_bulk_calling : 'off'}`,
     `Users/Roles: ${x.sub_users_enabled ? `${x.max_users}/${x.max_roles}` : 'off'}`,
-    `WhatsApp: ${x.whatsapp_integration ? 'on' : 'off'}`,
     `Billing: ${x.billing_type || 'PAYG'}${
       x.minutes_restriction_enabled ? ` · ${x.calling_minutes_limit}m` : ''
     }`,

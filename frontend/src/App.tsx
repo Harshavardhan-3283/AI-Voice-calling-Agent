@@ -2,8 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
-import { SubscriptionAccessGate } from './components/subscription/SubscriptionAccessGate';
-import { UpgradePlanModal } from './components/subscription/UpgradePlanModal';
 import { CallsPage } from './pages/CallsPage';
 import { FormsPage } from './pages/FormsPage';
 import { DirectCallPage } from './pages/DirectCallPage';
@@ -28,10 +26,7 @@ import {
   clearSession,
   getAuthUser,
   isAuthenticated,
-  isPayAsYouGoClient,
-  isSubscriptionClient,
   mustChangePassword,
-  needsSubscriptionAccessGate,
   updateAuthUser,
   type AuthUser,
 } from './services/authContext';
@@ -207,8 +202,6 @@ export function App() {
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   const [selectedCallData, setSelectedCallData] = useState<CallSession | null>(null);
   const [isSimulatorOpen, setIsSimulatorOpen] = useState<boolean>(false);
-  const [isUpgradePlanOpen, setIsUpgradePlanOpen] = useState<boolean>(false);
-  const [accessGateEpoch, setAccessGateEpoch] = useState(0);
   const [liveCallActive, setLiveCallActive] = useState<boolean>(false);
   const [headerDuration, setHeaderDuration] = useState<{
     seconds: number;
@@ -264,20 +257,6 @@ export function App() {
   }, [currentPage, loadGlobalCallingStats]);
 
   useEffect(() => {
-    try {
-      const searchParams = new URLSearchParams(window.location.search);
-      const plan = searchParams.get('plan');
-      const price = searchParams.get('price');
-      if (plan) {
-        localStorage.setItem('selected_subscription_plan', plan.toLowerCase().trim());
-      }
-      if (price) {
-        localStorage.setItem('selected_subscription_price', price);
-      }
-    } catch {
-      /* ignore */
-    }
-
     const pathname = window.location.pathname.toLowerCase();
     const hash = window.location.hash.toLowerCase();
     const searchParams = new URLSearchParams(window.location.search);
@@ -285,19 +264,9 @@ export function App() {
       pathname.includes('/login') ||
       hash.includes('login') ||
       searchParams.get('mode') === 'login';
-    const isSignupPath =
-      pathname.includes('/signup') ||
-      hash.includes('signup') ||
-      searchParams.get('mode') === 'signup' ||
-      Boolean(searchParams.get('plan'));
-    const isExplicitAuthPath =
-      isLoginPath ||
-      isSignupPath ||
-      pathname.includes('/admin') ||
-      hash.includes('admin');
 
-    // Landing "Sign in" / signup must always ask for credentials — never resume a prior session
-    if (isLoginPath || isSignupPath) {
+    // Explicit /login must always ask for credentials — never resume a prior session
+    if (isLoginPath) {
       void clearSession();
       setLoggedIn(false);
       setSessionUser(null);
@@ -323,7 +292,7 @@ export function App() {
       setCurrentPageState('dashboard');
       try {
         const path = window.location.pathname.toLowerCase();
-        if (!path.includes('/login') && !path.includes('/signup')) {
+        if (!path.includes('/login')) {
           window.history.replaceState(null, '', '/login');
         }
       } catch {
@@ -380,48 +349,6 @@ export function App() {
       })
       .catch(() => {});
   }, [loggedIn, currentPage]);
-
-  const refreshUser = useCallback(async () => {
-    try {
-      const u = await api.getMe();
-      if (u) {
-        updateAuthUser(u);
-        setSessionUser(u);
-      }
-    } catch {
-      /* ignore */
-    }
-  }, []);
-
-  const [sidebarWarning, setSidebarWarning] = useState<string | null>(null);
-  const [hasSubmittedEnquiry, setHasSubmittedEnquiry] = useState<boolean>(false);
-  /** Completed PENDING/UNDER_REVIEW request — no further plan changes until admin acts */
-  const [enquiryPendingLocked, setEnquiryPendingLocked] = useState<boolean>(false);
-
-  useEffect(() => {
-    if (!loggedIn) return;
-    api
-      .getMyEnquiryStatus()
-      .then((res) => {
-        const enq = res?.enquiry;
-        const st = (enq?.status || '').toUpperCase();
-        const complete = Boolean(enq?.mobile_number && enq.mobile_number.trim() !== '');
-        const locked = complete && (st === 'PENDING' || st === 'UNDER_REVIEW');
-        setEnquiryPendingLocked(locked);
-        if (needsSubscriptionAccessGate(sessionUser) && complete) {
-          setHasSubmittedEnquiry(true);
-        }
-      })
-      .catch(() => {});
-  }, [loggedIn, sessionUser, accessGateEpoch]);
-
-  useEffect(() => {
-    if (!needsSubscriptionAccessGate(sessionUser)) return;
-    const interval = setInterval(() => {
-      refreshUser();
-    }, 3000);
-    return () => clearInterval(interval);
-  }, [sessionUser, refreshUser]);
 
   const handleLogout = async () => {
     try {
@@ -677,52 +604,18 @@ export function App() {
   }
 
   const authUser = sessionUser ?? getAuthUser();
-  const accessGated = needsSubscriptionAccessGate(authUser);
 
   return (
     <CallingSettingsProvider>
       <div className="min-h-screen bg-[#fbf7f4] flex text-zinc-900 font-sans antialiased">
-        {/* Sidebar stays visible while pending — content area is gated */}
         <Sidebar
           currentPage={currentPage}
           onSelectPage={(page) => setCurrentPage(page)}
           isCollapsed={isSidebarCollapsed}
           onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-          onOpenSimulator={() => {
-            if (accessGated) return;
-            setIsSimulatorOpen(true);
-          }}
+          onOpenSimulator={() => setIsSimulatorOpen(true)}
           liveCallActive={liveCallActive}
           onLogout={handleLogout}
-          onUpgradePlan={() => setIsUpgradePlanOpen(true)}
-          canUpgradePlan={Boolean(sessionUser)}
-          upgradePlanPending={enquiryPendingLocked}
-          isAccessApproved={!accessGated}
-          hasSubmittedEnquiry={hasSubmittedEnquiry}
-          showAllNavWhilePending={accessGated}
-        />
-
-        <UpgradePlanModal
-          open={isUpgradePlanOpen}
-          onClose={() => setIsUpgradePlanOpen(false)}
-          onUpdated={async (_plan, meta) => {
-            const latest = getAuthUser();
-            setSessionUser(latest);
-            if (meta?.submitted) {
-              setHasSubmittedEnquiry(true);
-              setEnquiryPendingLocked(true);
-            }
-            try {
-              const res = await api.getMyEnquiryStatus();
-              const enq = res?.enquiry;
-              const st = (enq?.status || '').toUpperCase();
-              const complete = Boolean(enq?.mobile_number && enq.mobile_number.trim() !== '');
-              const locked = complete && (st === 'PENDING' || st === 'UNDER_REVIEW');
-              setEnquiryPendingLocked(locked);
-            } catch {}
-            setAccessGateEpoch((n) => n + 1);
-            await refreshUser();
-          }}
         />
 
         <div
@@ -733,77 +626,40 @@ export function App() {
           <Header
             currentPage={currentPage}
             onSelectPage={(page) => setCurrentPage(page)}
-            onOpenSimulator={() => {
-              if (accessGated) return;
-              setIsSimulatorOpen(true);
-            }}
+            onOpenSimulator={() => setIsSimulatorOpen(true)}
             liveCallActive={liveCallActive}
             userName={authUser?.name}
             userEmail={authUser?.email}
             userRole={authUser?.client_role_name || (authUser?.is_super_admin ? 'Super Admin' : 'Admin')}
             organizationName={authUser?.organization_name || 'Client Portal'}
             onLogout={handleLogout}
-            onUpgradePlan={() => setIsUpgradePlanOpen(true)}
-            globalCallingSeconds={accessGated ? 0 : globalCallingStats.totalSeconds}
-            globalCallsCount={accessGated ? 0 : globalCallingStats.totalCalls}
+            globalCallingSeconds={globalCallingStats.totalSeconds}
+            globalCallsCount={globalCallingStats.totalCalls}
           />
 
-          {accessGated && (
-            <div className="relative z-10 bg-amber-500 text-zinc-950 px-4 py-2 text-xs font-semibold border-b border-amber-600">
-              {hasSubmittedEnquiry
-                ? 'Access request submitted — awaiting administrator approval. Features unlock after activation.'
-                : 'Subscription access required — complete the form below to request activation. Browse the sidebar to preview available sections.'}
-            </div>
-          )}
-
           <main
-            key={
-              accessGated
-                ? 'subscription-access-gate'
-                : `${projectWorkspaceKey}-${currentPage}-${visitEpoch}`
-            }
-            className={`flex-1 p-4 sm:p-6 md:p-8 w-full mx-auto relative ${
-              accessGated ? 'max-w-2xl' : 'max-w-7xl'
-            }`}
+            key={`${projectWorkspaceKey}-${currentPage}-${visitEpoch}`}
+            className="flex-1 p-4 sm:p-6 md:p-8 w-full mx-auto relative max-w-7xl"
           >
-            {accessGated ? (
-              <SubscriptionAccessGate
-                key={`access-gate-${accessGateEpoch}`}
-                user={authUser}
-                pageLabel={currentPage}
-                onApproved={async () => {
-                  setSidebarWarning(null);
-                  await refreshUser();
-                }}
-                onSubmissionStateChange={(submitted) => setHasSubmittedEnquiry(submitted)}
-                warningAlert={sidebarWarning}
-                onClearWarning={() => setSidebarWarning(null)}
-              />
-            ) : (
-              renderPage()
-            )}
+            {renderPage()}
           </main>
         </div>
 
-        {!accessGated && (
-          <>
-            <CallDetailDrawer
-              callId={selectedCallId}
-              callData={selectedCallData}
-              onClose={() => {
-                setSelectedCallId(null);
-                setSelectedCallData(null);
-              }}
-            />
-            <LiveCallSimulatorModal
-              isOpen={isSimulatorOpen}
-              onClose={() => setIsSimulatorOpen(false)}
-              onCallFinished={() => {
-                loadGlobalCallingStats();
-              }}
-            />
-          </>
-        )}
+        <CallDetailDrawer
+          callId={selectedCallId}
+          callData={selectedCallData}
+          onClose={() => {
+            setSelectedCallId(null);
+            setSelectedCallData(null);
+          }}
+        />
+        <LiveCallSimulatorModal
+          isOpen={isSimulatorOpen}
+          onClose={() => setIsSimulatorOpen(false)}
+          onCallFinished={() => {
+            loadGlobalCallingStats();
+          }}
+        />
       </div>
     </CallingSettingsProvider>
   );

@@ -57,20 +57,13 @@ export function canManageSubUsers(user: AuthUser | null = getAuthUser()): boolea
   return false;
 }
 
-export function canUseWhatsApp(user: AuthUser | null = getAuthUser()): boolean {
-  const p = getPlatformPermissions(user);
-  return Boolean(p?.whatsapp_integration === true);
+export function canUseWhatsApp(_user: AuthUser | null = getAuthUser()): boolean {
+  return false;
 }
 
-/** Website form API keys — Business subscription (or explicit admin override). */
+/** Website form API keys — enabled for Pay as you go unless explicitly disabled. */
 export function canUseWebsiteIntegrations(user: AuthUser | null = getAuthUser()): boolean {
-  const mode = String((user as any)?.billing_mode || '').toUpperCase();
-  const isSubscription = mode === 'SUBSCRIPTION';
   const p = getPlatformPermissions(user);
-  if (isSubscription) {
-    return p?.website_integrations === true;
-  }
-  // PAYG / admin-created: allow unless explicitly disabled
   if (p && Object.prototype.hasOwnProperty.call(p, 'website_integrations')) {
     return p.website_integrations === true;
   }

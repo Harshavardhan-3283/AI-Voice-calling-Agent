@@ -5,7 +5,6 @@ import {
   Calendar,
   Phone,
   ExternalLink,
-  MessageSquare,
   PhoneCall,
 } from 'lucide-react';
 import { CallSession, CallRetryHistoryItem } from '../../types';
@@ -400,70 +399,6 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                       </tbody>
                     </table>
                   </div>
-                </div>
-              );
-            })()}
-
-            {/* WhatsApp follow-up message (real dispatch status only) */}
-            {(() => {
-              const wa = call.whatsapp_dispatch;
-              if (!wa) return null;
-
-              const leadPhone =
-                wa.to_phone || call.lead_phone || call.lead?.phone || call.called_number || '—';
-              const statusUpper = (wa.status || 'NOT_SENT').toUpperCase();
-              const isSent = Boolean(wa.sent);
-              const badgeCls = isSent
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : statusUpper === 'FAILED'
-                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                  : statusUpper === 'QUEUED' || statusUpper === 'PENDING'
-                    ? 'bg-blue-50 text-blue-700 border-blue-200'
-                    : 'bg-zinc-100 text-zinc-600 border-zinc-200';
-              const statusLabel =
-                statusUpper === 'DELIVERED'
-                  ? 'Delivered'
-                  : statusUpper === 'READ'
-                    ? 'Read'
-                    : statusUpper === 'SENT'
-                      ? 'Sent'
-                      : statusUpper === 'FAILED'
-                        ? 'Failed'
-                        : statusUpper === 'QUEUED' || statusUpper === 'PENDING'
-                          ? 'Queued'
-                          : 'Not Sent';
-
-              return (
-                <div className="bg-white rounded-xl border border-zinc-200/80 shadow-xs p-5 space-y-3">
-                  <div className="flex items-center justify-between gap-2 border-b border-[#ede0d5] pb-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                        <MessageSquare className="w-4 h-4" />
-                      </div>
-                      <h3 className="text-xs font-bold text-zinc-900 tracking-tight">WhatsApp</h3>
-                    </div>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badgeCls}`}>
-                      {statusLabel}
-                    </span>
-                  </div>
-
-                  {wa.message_text ? (
-                    <div className="rounded-xl border border-zinc-100 bg-zinc-50/60 p-3.5 text-xs text-zinc-800 leading-relaxed whitespace-pre-line">
-                      {wa.message_text}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-[#716a65]">
-                      {wa.error_detail || 'No WhatsApp follow-up message was sent for this call.'}
-                    </p>
-                  )}
-
-                  {wa.message_text && wa.error_detail && (
-                    <p className="text-[11px] text-rose-600">{wa.error_detail}</p>
-                  )}
-
-                  {leadPhone && leadPhone !== '—' && (
-                    <p className="text-[11px] text-[#716a65] font-mono">{leadPhone}</p>
-                  )}
                 </div>
               );
             })()}

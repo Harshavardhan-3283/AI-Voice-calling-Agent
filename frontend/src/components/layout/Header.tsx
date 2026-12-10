@@ -2,13 +2,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   ChevronDown,
   User,
-  Settings,
   KeyRound,
   LogOut,
-  ArrowUpCircle,
-  Sparkles,
 } from 'lucide-react';
-import { getAuthUser, isSubscriptionClient } from '../../services/authContext';
 
 interface HeaderProps {
   currentPage?: string;
@@ -34,7 +30,6 @@ export const Header: React.FC<HeaderProps> = ({
   userEmail,
   userRole = 'Admin',
   onLogout,
-  onUpgradePlan,
   globalCallingSeconds = 0,
 }) => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -44,13 +39,6 @@ export const Header: React.FC<HeaderProps> = ({
   const m = Math.floor(secs / 60);
   const s = secs % 60;
   const compact = `${m}m ${s.toString().padStart(2, '0')}s`;
-  const authUser = getAuthUser();
-  const isSubscription = isSubscriptionClient(authUser);
-  const included = Number(authUser?.included_minutes || 0);
-  const used = Number(authUser?.minutes_used || 0);
-  const remaining = authUser?.minutes_remaining;
-  const quotaExhausted = Boolean(authUser?.quota_exhausted);
-  const subscriptionExpired = Boolean(authUser?.subscription_expired);
 
   // Initials for avatar
   const initials = (() => {
@@ -85,47 +73,14 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Left: Empty spacer */}
       <div className="flex-1" />
 
-      {/* Middle: Calling minutes — subscription shows quota, PAYG shows usage only */}
+      {/* Middle: Pay as you go calling usage */}
       <div className="flex items-center justify-center gap-2 text-xs text-[#111113] select-none bg-[#f4ebe3] border border-[#e6d8ce] rounded-full px-4 py-1.5 shadow-2xs">
-        {isSubscription && subscriptionExpired ? (
-          <span className="text-[10px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full">
-            Subscription expired — AI calling paused
-          </span>
-        ) : isSubscription && included > 0 ? (
-          <>
-            <span className="font-medium text-[#716a65]">Plan minutes:</span>
-            <span className={`font-bold font-mono ${quotaExhausted ? 'text-rose-600' : 'text-[#111113]'}`}>
-              {used.toFixed(0)} / {included}
-            </span>
-            {quotaExhausted ? (
-              <span className="text-[10px] font-semibold text-rose-600 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded-full">
-                Exhausted — calling paused
-              </span>
-            ) : remaining != null ? (
-              <span className="text-[10px] text-[#716a65]">{remaining.toFixed(0)} left</span>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <span className="font-medium text-[#716a65]">Calling min:</span>
-            <span className="font-bold font-mono text-[#111113]">{compact}</span>
-          </>
-        )}
+        <span className="font-medium text-[#716a65]">Calling min:</span>
+        <span className="font-bold font-mono text-[#111113]">{compact}</span>
       </div>
 
       {/* Right: User Profile & Arrow Dropdown */}
       <div className="flex-1 flex items-center justify-end gap-3 relative" ref={dropdownRef}>
-        {onUpgradePlan && (
-          <button
-            type="button"
-            onClick={onUpgradePlan}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#111113] hover:bg-neutral-800 text-[#f7c2d2] border border-[#2b2b30] shadow-sm transition hover:scale-105 cursor-pointer"
-            title="Upgrade Subscription Plan"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[#f7c2d2]" />
-            <span>Upgrade</span>
-          </button>
-        )}
 
         {(userName || userEmail || onLogout) && (
           <div className="relative">
@@ -172,20 +127,6 @@ export const Header: React.FC<HeaderProps> = ({
 
                 {/* Menu items */}
                 <div className="py-1">
-                  {onUpgradePlan && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDropdownOpen(false);
-                        onUpgradePlan();
-                      }}
-                      className="w-full px-4 py-2 text-xs text-[#be185d] hover:bg-[#fce7f3] flex items-center gap-2.5 transition cursor-pointer text-left font-semibold border-b border-[#ebdcd3]/40"
-                    >
-                      <ArrowUpCircle className="w-4 h-4 text-[#ec4899]" />
-                      <span>Upgrade Plan</span>
-                    </button>
-                  )}
-
                   <button
                     type="button"
                     onClick={() => handleNavigate('profile')}
@@ -193,15 +134,6 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <User className="w-4 h-4 text-[#716a65]" />
                     <span>Profile</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleNavigate('settings')}
-                    className="w-full px-4 py-2 text-xs text-[#111113] hover:bg-[#f4ebe3] flex items-center gap-2.5 transition cursor-pointer text-left font-medium"
-                  >
-                    <Settings className="w-4 h-4 text-[#716a65]" />
-                    <span>Settings</span>
                   </button>
 
                   <button
