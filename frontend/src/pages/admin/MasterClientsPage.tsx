@@ -73,7 +73,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
   const [clientDetails, setClientDetails] = useState<ClientFullDetailsData | null>(null);
   const [detailsLoading, setDetailsLoading] = useState<boolean>(false);
   const [activeDrawerView, setActiveDrawerView] = useState<'view' | 'configure'>('view');
-  const [configTab, setConfigTab] = useState<'ai' | 'whatsapp' | 'crm' | 'profile' | 'permissions'>('permissions');
+  const [configTab, setConfigTab] = useState<'ai' | 'crm' | 'profile' | 'permissions'>('permissions');
   const [copiedKey, setCopiedKey] = useState<boolean>(false);
 
   // Configuration Form State
@@ -89,8 +89,6 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
     ai_voice: 'Pavithra (Natural Female Telugu)',
     ai_goal: 'Book AI Platform Demo',
     ai_greeting_te: '',
-    whatsapp_brochure_url: '',
-    whatsapp_location_url: '',
     crm_webhook_url: '',
   });
   const [editPerms, setEditPerms] = useState<PlatformPermissions>({ ...DEFAULT_PLATFORM_PERMISSIONS });
@@ -105,10 +103,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
         search: search || undefined,
       });
       const list = Array.isArray(res) ? res : [];
-      // Clients Management must only show:
-      // 1. Rollback onboarded users through Business Enquiries
-      // 2. Direct created from Master Creations
-      // Filter out subscription accounts (Starter, Growth, Business tier)
+      // Direct created Pay as you go clients only (filter out legacy subscription accounts)
       const nonSubscription = list.filter((c: any) => {
         const mode = String(c.billing_mode || '').toUpperCase();
         const tier = String(c.plan_tier || '').toUpperCase();
@@ -165,8 +160,6 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
           ai_voice: (data as any).customization_config?.ai_voice || '',
           ai_goal: (data as any).customization_config?.ai_goal || '',
           ai_greeting_te: (data as any).customization_config?.ai_greeting_te || '',
-          whatsapp_brochure_url: (data as any).customization_config?.whatsapp_brochure_url || '',
-          whatsapp_location_url: (data as any).customization_config?.whatsapp_location_url || '',
           crm_webhook_url: (data as any).customization_config?.crm_webhook_url || '',
         });
         setEditPerms({
@@ -221,8 +214,6 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
           ai_voice: '',
           ai_goal: '',
           ai_greeting_te: '',
-          whatsapp_brochure_url: '',
-          whatsapp_location_url: '',
           crm_webhook_url: '',
         });
       }
@@ -252,7 +243,11 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
       await api.updateClientDetails(rawId, {
         ...configForm,
         rate_per_minute: rate,
-        platform_permissions: editPerms,
+        platform_permissions: {
+          ...editPerms,
+          billing_type: 'PAYG',
+          whatsapp_integration: false,
+        },
       });
       setSaveSuccess(
         `Settings saved for ${configForm.business_name}. New rate applies from now; past minutes keep prior rate.`

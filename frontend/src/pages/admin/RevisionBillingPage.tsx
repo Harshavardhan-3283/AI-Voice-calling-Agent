@@ -681,7 +681,6 @@ export const RevisionBillingPage: React.FC = () => {
               className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] text-xs font-semibold outline-none"
             >
               <option value="ALL">All call types</option>
-              <option value="NUMBER_CALL">Number Calls</option>
               <option value="INSTANT_AUTO">Instant Auto</option>
               <option value="INSTANT_MANUAL">Instant Manual</option>
             </select>

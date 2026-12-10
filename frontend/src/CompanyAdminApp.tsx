@@ -4,31 +4,18 @@ import {
   Users,
   UserPlus,
   FileSpreadsheet,
-  Globe,
-  Plug,
   Settings,
-  ShieldCheck,
   ChevronLeft,
-  ChevronRight,
   ChevronDown,
   FolderOpen,
-  GraduationCap,
   LogOut,
   LayoutGrid,
-  Inbox,
 } from 'lucide-react';
 import { AdminDashboardOverviewPage } from './pages/admin/AdminDashboardOverviewPage';
 import { AdminOverallDashboardPage } from './pages/admin/AdminOverallDashboardPage';
 import { MasterClientsPage } from './pages/admin/MasterClientsPage';
 import { MasterCreationsPage } from './pages/admin/MasterCreationsPage';
-import { AdminEnquiriesPage } from './pages/admin/AdminEnquiriesPage';
-import {
-  AdminBusinessEnquiriesPage,
-  type BusinessEnquiryRow,
-} from './pages/admin/AdminBusinessEnquiriesPage';
 import { RevisionBillingPage } from './pages/admin/RevisionBillingPage';
-import { IntegrationsPage } from './pages/admin/IntegrationsPage';
-import { AdminClientFormsPage } from './pages/admin/AdminClientFormsPage';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage';
 import { AdminProfilePage } from './pages/admin/AdminProfilePage';
 import { CallDetailDrawer } from './components/calls/CallDetailDrawer';
@@ -45,11 +32,7 @@ const VALID_ADMIN_PAGES = [
   'overall-dashboard',
   'master-clients',
   'master-creations',
-  'enquiries',
   'revision-billing',
-  'forms',
-  'client-forms',
-  'integrations',
   'profile',
 ];
 
@@ -81,33 +64,6 @@ export function CompanyAdminApp() {
   const [isMasterExpanded, setIsMasterExpanded] = useState<boolean>(true);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
-  const [pendingEnquiriesCount, setPendingEnquiriesCount] = useState<number>(0);
-  const [enquiriesTab, setEnquiriesTab] = useState<'business' | 'subscription'>('business');
-
-  useEffect(() => {
-    if (!loggedIn) return;
-    let isCancelled = false;
-    const fetchPending = async () => {
-      try {
-        const [biz, sub] = await Promise.all([
-          api.getAdminBusinessEnquiries({ status: 'PENDING', page_size: 1 }).catch(() => null),
-          api.getAdminEnquiries({ status: 'PENDING', page_size: 1 }).catch(() => null),
-        ]);
-        if (isCancelled) return;
-        const pending =
-          (biz?.statistics?.pending || 0) + (sub?.statistics?.pending || 0);
-        setPendingEnquiriesCount(pending);
-      } catch {
-        // silent fallback
-      }
-    };
-    fetchPending();
-    const interval = setInterval(fetchPending, 8000);
-    return () => {
-      isCancelled = true;
-      clearInterval(interval);
-    };
-  }, [loggedIn]);
 
   useEffect(() => {
     let cancelled = false;
@@ -202,25 +158,6 @@ export function CompanyAdminApp() {
     }
   };
 
-  const handleRollbackToOnboarding = (enquiry: BusinessEnquiryRow) => {
-    try {
-      sessionStorage.setItem(
-        'master_creation_prefill',
-        JSON.stringify({
-          source_enquiry_id: enquiry.id,
-          business_name: enquiry.company_name,
-          address: enquiry.business_address,
-          name: enquiry.contact_name,
-          phone: enquiry.mobile_number,
-          email: enquiry.email_address,
-        })
-      );
-    } catch {
-      // ignore storage errors
-    }
-    setCurrentPage('master-creations');
-  };
-
   useEffect(() => {
     const handleHashChange = () => {
       const hash = window.location.hash.replace('#', '');
@@ -268,47 +205,8 @@ export function CompanyAdminApp() {
             onNavigateToClients={() => setCurrentPage('master-clients')}
           />
         );
-      case 'enquiries':
-        return (
-          <div className="space-y-4">
-            <div className="inline-flex rounded-xl border border-zinc-200 bg-white p-1 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setEnquiriesTab('business')}
-                className={`px-3.5 py-1.5 rounded-lg transition ${
-                  enquiriesTab === 'business'
-                    ? 'bg-zinc-900 text-white'
-                    : 'text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                Business Enquiries
-              </button>
-              <button
-                type="button"
-                onClick={() => setEnquiriesTab('subscription')}
-                className={`px-3.5 py-1.5 rounded-lg transition ${
-                  enquiriesTab === 'subscription'
-                    ? 'bg-zinc-900 text-white'
-                    : 'text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                Subscription Access
-              </button>
-            </div>
-            {enquiriesTab === 'business' ? (
-              <AdminBusinessEnquiriesPage onRollbackToOnboarding={handleRollbackToOnboarding} />
-            ) : (
-              <AdminEnquiriesPage />
-            )}
-          </div>
-        );
       case 'revision-billing':
         return <RevisionBillingPage />;
-      case 'forms':
-      case 'client-forms':
-        return <AdminClientFormsPage />;
-      case 'integrations':
-        return <IntegrationsPage />;
       case 'profile':
         return <AdminProfilePage />;
       default:
@@ -331,15 +229,8 @@ export function CompanyAdminApp() {
         return 'Master → Clients Directory';
       case 'master-creations':
         return 'Master → Master Creations';
-      case 'enquiries':
-        return 'Enquiries';
       case 'revision-billing':
         return 'Revision & Billing Engine';
-      case 'forms':
-      case 'client-forms':
-        return 'Client Forms & API Keys Hub';
-      case 'integrations':
-        return 'API & Integrations Hub';
       case 'profile':
         return 'Admin Profile';
       default:
@@ -415,7 +306,7 @@ export function CompanyAdminApp() {
           )}
         </div>
 
-        {/* SIDEBAR NAVIGATION ITEMS (STRICTLY 6 SECTIONS) */}
+        {/* SIDEBAR NAVIGATION ITEMS (PHASE 1 SCOPE) */}
         <div className="flex-1 py-4 px-3 space-y-1.5 overflow-y-auto">
           {/* 1. Dashboard */}
           <button
@@ -533,42 +424,7 @@ export function CompanyAdminApp() {
             )}
           </div>
 
-          {/* Enquiries / Subscription Access Requests */}
-          <button
-            onClick={() => setCurrentPage('enquiries')}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition group relative ${
-              currentPage === 'enquiries'
-                ? 'bg-neutral-800/90 text-white shadow-xs'
-                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
-            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
-            title={isSidebarCollapsed ? 'Enquiries' : undefined}
-          >
-            <div className="relative shrink-0 flex items-center justify-center">
-              <Inbox
-                className={`w-4 h-4 transition-colors ${
-                  currentPage === 'enquiries' ? 'text-[#f7c2d2]' : 'text-zinc-400 group-hover:text-zinc-200'
-                }`}
-              />
-              {isSidebarCollapsed && pendingEnquiriesCount > 0 && (
-                <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-zinc-950 animate-pulse" />
-              )}
-            </div>
-            {!isSidebarCollapsed && (
-              <div className="flex items-center justify-between flex-1 min-w-0">
-                <span className="truncate">Enquiries</span>
-                {pendingEnquiriesCount > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-[#f7d070] text-[#111113] shrink-0">
-                    {pendingEnquiriesCount}
-                  </span>
-                )}
-              </div>
-            )}
-            {currentPage === 'enquiries' && !isSidebarCollapsed && (
-              <div className="w-1.5 h-1.5 rounded-full bg-[#f7c2d2] ml-auto shrink-0" />
-            )}
-          </button>
-
-          {/* 4. Revision & Billing (Combined) */}
+          {/* Revision & Billing (Combined) */}
           <button
             onClick={() => setCurrentPage('revision-billing')}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition group relative ${
@@ -585,57 +441,6 @@ export function CompanyAdminApp() {
             />
             {!isSidebarCollapsed && <span className="truncate flex-1 text-left">Revision & Billing</span>}
             {currentPage === 'revision-billing' && !isSidebarCollapsed && (
-              <div className="w-1.5 h-1.5 rounded-full bg-[#f7c2d2] ml-auto shrink-0" />
-            )}
-          </button>
-
-          {/* 4. Client Forms */}
-          <button
-            onClick={() => setCurrentPage('forms')}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition group relative ${
-              currentPage === 'forms' || currentPage === 'client-forms'
-                ? 'bg-neutral-800/90 text-white shadow-xs'
-                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
-            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
-            title={isSidebarCollapsed ? 'Client Forms' : undefined}
-          >
-            <Globe
-              className={`w-4 h-4 shrink-0 transition-colors ${
-                currentPage === 'forms' || currentPage === 'client-forms'
-                  ? 'text-[#f7c2d2]'
-                  : 'text-zinc-400 group-hover:text-zinc-200'
-              }`}
-            />
-            {!isSidebarCollapsed && (
-              <div className="flex items-center justify-between flex-1 truncate">
-                <span className="truncate">Client Forms</span>
-                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-[#f7c2d2] border border-emerald-500/30">
-                  API
-                </span>
-              </div>
-            )}
-            {(currentPage === 'forms' || currentPage === 'client-forms') && !isSidebarCollapsed && (
-              <div className="w-1.5 h-1.5 rounded-full bg-[#f7c2d2] ml-auto shrink-0" />
-            )}
-          </button>
-
-          {/* 6. API & Integrations */}
-          <button
-            onClick={() => setCurrentPage('integrations')}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition group relative ${
-              currentPage === 'integrations'
-                ? 'bg-neutral-800/90 text-white shadow-xs'
-                : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
-            } ${isSidebarCollapsed ? 'justify-center px-0' : ''}`}
-            title={isSidebarCollapsed ? 'API & Integrations' : undefined}
-          >
-            <Plug
-              className={`w-4 h-4 shrink-0 transition-colors ${
-                currentPage === 'integrations' ? 'text-[#f7c2d2]' : 'text-zinc-400 group-hover:text-zinc-200'
-              }`}
-            />
-            {!isSidebarCollapsed && <span className="truncate flex-1 text-left">API & Integrations</span>}
-            {currentPage === 'integrations' && !isSidebarCollapsed && (
               <div className="w-1.5 h-1.5 rounded-full bg-[#f7c2d2] ml-auto shrink-0" />
             )}
           </button>
@@ -714,7 +519,7 @@ export function CompanyAdminApp() {
 
         {/* Page Content Body — remount on nav / tab return so lists refetch */}
         <main
-          key={`${currentPage}-${enquiriesTab}-${visitEpoch}`}
+          key={`${currentPage}-${visitEpoch}`}
           className="flex-1 p-4 md:p-6 w-full max-w-full overflow-x-hidden box-border"
         >
           {renderPageContent()}

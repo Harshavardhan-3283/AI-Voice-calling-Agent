@@ -230,21 +230,6 @@ export const PlatformPermissionsEditor: React.FC<PlatformPermissionsEditorProps>
             </div>
           )}
         </div>
-
-        <div className="space-y-2 p-3 rounded-xl border border-zinc-200 bg-zinc-50/50">
-          <label className="flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={!!perms.whatsapp_integration}
-              onChange={(e) => set('whatsapp_integration', e.target.checked)}
-              className="rounded border-zinc-300"
-            />
-            WhatsApp / auto follow-up
-          </label>
-          <p className="text-[10px] text-zinc-400">
-            When off, WhatsApp settings stay hidden in the client portal.
-          </p>
-        </div>
       </div>
 
       <div className="space-y-3 border-t border-zinc-100 pt-4">
