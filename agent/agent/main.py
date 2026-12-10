@@ -3,7 +3,7 @@
 Orchestrates real-time conversational voice interaction:
 - STT: Sarvam Saaras realtime streaming (te-IN with code switching)
 - LLM: Sarvam-105b conversational (reasoning OFF) with timeout fallback
-- TTS: Sarvam Bulbul v3 streaming with normalizer pass-through hook
+- TTS: Cartesia Sonic streaming (pcm 8 kHz on the phone) after the price check
 - VAD: Silero VAD with configurable endpointing & barge-in thresholds
 - Safety: Silence detection (8s) and maximum call duration (360s)
 - Telemetry: End-to-end turn latency, barge-in timings, and exact cost accounting
@@ -90,7 +90,6 @@ try:
         validate_tts_pace,
     )
     from agent.safety import CallSafetyManager
-    from agent.providers.cartesia import cartesia_speaks
     from agent.spoken_lines import (
         GOODBYE_INSTRUCTION,
         greeting_instruction,
@@ -132,7 +131,6 @@ except ImportError:
         validate_tts_pace,
     )
     from safety import CallSafetyManager
-    from providers.cartesia import cartesia_speaks
     from spoken_lines import (
         GOODBYE_INSTRUCTION,
         greeting_instruction,
@@ -1259,31 +1257,12 @@ class TeluguVoiceAgent(Agent):
                 and current_lang[:2] != detected_lang[:2]
                 and (caller_switched or len(first_chunk.split()) >= (4 if detected_lang.startswith("en") else 3))
             ):
-                switched_engine = False
-                if not cartesia_speaks(detected_lang) and getattr(active_tts, "provider", "") == "Cartesia":
-                    # AgentActivity.tts is a read-only property in livekit-agents; switch wrapped_tts locally.
-                    fallback_sarvam = getattr(self, "_sarvam_fallback_tts", None)
-                    if fallback_sarvam is None:
-                        sample_rate = getattr(opts, "sample_rate", 8000)
-                        if not isinstance(sample_rate, int) or sample_rate <= 0:
-                            sample_rate = 8000
-                        fallback_sarvam = SarvamTTSProvider().create_tts(
-                            sample_rate=sample_rate,
-                            language=detected_lang,
-                            output_audio_codec=os.environ.get("TTS_OUTPUT_AUDIO_CODEC", "linear16"),
-                        )
-                        self._sarvam_fallback_tts = fallback_sarvam
-                    active_tts = fallback_sarvam
-                    wrapped_tts = fallback_sarvam
-                    if temporary_adapter is not None:
-                        await temporary_adapter.aclose()
-                        temporary_adapter = None
-                    opts = getattr(active_tts, "_opts", None)
-                    switched_engine = True
                 stt_opts = getattr(getattr(activity, "stt", None), "_opts", None)
                 if stt_opts is not None and hasattr(stt_opts, "language") and stt_opts.language != "auto":
                     stt_opts.language = detected_lang
-                if switched_engine or switch_tts_language(active_tts, detected_lang, telugu_voice=self.telugu_voice):
+                # Stay on the current TTS engine. Cartesia update_options changes language
+                # when that engine supports it. Do not construct Sarvam TTS here.
+                if switch_tts_language(active_tts, detected_lang, telugu_voice=self.telugu_voice):
                     if self.speech_language is not None:
                         self.speech_language["lang"] = detected_lang  # the normalizer follows the switch
                     logger.info(
@@ -2598,7 +2577,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
     stt_provider = SarvamSTTProvider()
     llm_provider = SarvamLLMProvider()
-    tts_provider = get_tts_provider()
+    tts_provider = get_tts_provider(language=language_mode)
 
     # The call's chosen language (STT_LANGUAGE overrides it), as on phone calls
     stt_lang = os.environ.get("STT_LANGUAGE") or normalize_tts_language(language_mode)

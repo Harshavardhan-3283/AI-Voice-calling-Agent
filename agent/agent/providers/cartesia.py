@@ -53,8 +53,11 @@ LANGUAGE_MAP: dict[str, str] = {
 }
 
 # Native voices from Cartesia's catalog
+# Kavitha (Telugu). Override with CARTESIA_VOICE. Never put the API key in this file.
+KAVITHA_VOICE_ID = "01d7796d-ac10-4ea3-8df0-3cc04f2d25ff"
+
 DEFAULT_CARTESIA_VOICES: dict[str, str] = {
-    "te": "cf061d8b-a752-4865-81a2-57570a6e0565",  # Ramya - Warm Conversational (Telugu, feminine)
+    "te": KAVITHA_VOICE_ID,
     "hi": "ce45ddca-5f4b-4047-ada3-3fce2bc78acd",  # Kavya - Clear Briefing (Hindi, feminine)
     "en": "f8f5f1b2-f02d-4d8e-a40d-fd850a487b3d",  # Kiara - Joyful Woman (Indian English, feminine)
 }
@@ -64,6 +67,7 @@ CARTESIA_VOICE_ALIASES: dict[str, str] = {
     "deepthi": "062c17da-6ab6-4ecc-9f8a-d2a3dace8003",
     "pavan": "ebecd063-10f4-422e-a8ff-556ce5c4d4e4",
     "divya": "292708e4-1200-4214-a3b7-f522a88c7284",
+    "kavitha": KAVITHA_VOICE_ID,
     "ramya": "cf061d8b-a752-4865-81a2-57570a6e0565",
     "shanti": "4418bb06-8329-49a1-bb11-53bb64ca0547",
     "vidya": "3a8e6fea-81e5-4d4d-8755-86093146cdb8",
@@ -76,7 +80,7 @@ CARTESIA_VOICE_ALIASES: dict[str, str] = {
 }
 
 DEFAULT_CARTESIA_VOICE = DEFAULT_CARTESIA_VOICES["te"]
-# Sonic is given a native voice only for these languages. The others use Sarvam's own speakers.
+# Languages whose Cartesia voice can be swapped in-call. Other languages stay on the current Cartesia voice.
 CARTESIA_NATIVE_LANGUAGES = frozenset({"te", "hi", "en"})
 
 
@@ -172,23 +176,25 @@ class CartesiaTTSProvider(TTSProvider):
         output_audio_codec: Optional[str] = None,
         enable_preprocessing: Optional[bool] = None,
     ) -> tts.TTS:
-        model = os.environ.get("CARTESIA_MODEL", "sonic-3")
-        raw_lang = (language or os.environ.get("TTS_LANGUAGE", "te-IN")).strip().lower()
+        # Sarvam pace, temperature, codec, and text-cleaning knobs are accepted by the
+        # shared TTS interface and intentionally not forwarded. Cartesia speed is a
+        # different scale, and Bulbul preprocessing does not apply here.
+        _ = (pace, temperature, output_audio_codec, enable_preprocessing)
+        model = (os.environ.get("CARTESIA_MODEL") or "sonic-3.6").strip()
+        raw_lang = (language or os.environ.get("CARTESIA_LANGUAGE") or "te").strip().lower()
         target_lang = LANGUAGE_MAP.get(raw_lang, raw_lang[:2] if len(raw_lang) >= 2 else "te")
 
-        # Determine valid Cartesia voice ID
+        # A Sarvam speaker name such as kavitha_te_conversation is not a Cartesia voice id.
         selected_voice = voice_for_cartesia_language(target_lang, voice)
-        sr = sample_rate if sample_rate is not None else int(os.environ.get("TTS_SAMPLE_RATE", "8000"))
-        speed = pace if pace is not None else float(os.environ.get("TTS_PACE", "0.92"))
+        sr = sample_rate if sample_rate is not None else 8000
         session = self._get_http_session()
 
         logger.info(
-            "[Cartesia TTS] Initializing %s (voice=%s, language=%s, sample_rate=%d, speed=%.2f)",
+            "[Cartesia TTS] Initializing %s (voice=%s, language=%s, sample_rate=%d)",
             model,
             selected_voice,
             target_lang,
             sr,
-            speed,
         )
 
         kwargs: dict = {
@@ -198,7 +204,6 @@ class CartesiaTTSProvider(TTSProvider):
             "encoding": "pcm_s16le",
             "voice": selected_voice,
             "sample_rate": sr,
-            "speed": speed,
             "word_timestamps": False,
         }
         if session is not None:

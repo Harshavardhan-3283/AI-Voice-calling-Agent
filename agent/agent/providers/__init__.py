@@ -7,15 +7,16 @@ from .sarvam import SarvamLLMProvider, SarvamSTTProvider, SarvamTTSProvider
 
 
 def get_tts_provider(provider_name: Optional[str] = None, language: Optional[str] = None) -> TTSProvider:
-    """Cartesia for Telugu, Hindi, and English. Sarvam's native speaker for the other Indian languages."""
-    name = (provider_name or os.environ.get("TTS_PROVIDER", "sarvam")).strip().lower()
-    if name == "cartesia":
-        from .cartesia import cartesia_speaks
+    """Cartesia speaks. Sarvam is used only when TTS_PROVIDER=sarvam.
 
-        if language is not None and not cartesia_speaks(language):
-            return SarvamTTSProvider()
-        return CartesiaTTSProvider()
-    return SarvamTTSProvider()
+    `language` is kept so existing callers can pass the call language. It does not
+    select the engine: a Tamil turn must not fall back to Sarvam TTS.
+    """
+    del language
+    name = (provider_name or os.environ.get("TTS_PROVIDER", "cartesia")).strip().lower()
+    if name == "sarvam":
+        return SarvamTTSProvider()
+    return CartesiaTTSProvider()
 
 
 __all__ = [

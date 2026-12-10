@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 from agent.providers import CartesiaTTSProvider, SarvamTTSProvider, get_tts_provider
 from agent.providers.cartesia import (
     DEFAULT_CARTESIA_VOICES,
+    KAVITHA_VOICE_ID,
     LANGUAGE_MAP,
     is_valid_uuid,
     voice_for_cartesia_language,
@@ -26,7 +27,7 @@ def test_voice_for_cartesia_language():
     # Friendly alias resolution
     assert voice_for_cartesia_language("te", "deepthi") == "062c17da-6ab6-4ecc-9f8a-d2a3dace8003"
     assert voice_for_cartesia_language("te", "pavan") == "ebecd063-10f4-422e-a8ff-556ce5c4d4e4"
-    # If custom_voice is Sarvam persona name, fallback to Cartesia Telugu default (Deepthi)
+    # If custom_voice is a Sarvam speaker name, use the Telugu Cartesia default (Kavitha)
     assert voice_for_cartesia_language("te", "kavitha_te_conversation") == DEFAULT_CARTESIA_VOICES["te"]
     # Hindi default
     assert voice_for_cartesia_language("hi") == DEFAULT_CARTESIA_VOICES["hi"]
@@ -42,6 +43,10 @@ def test_language_map():
 
 
 def test_get_tts_provider_factory(monkeypatch):
+    monkeypatch.delenv("TTS_PROVIDER", raising=False)
+    assert isinstance(get_tts_provider(), CartesiaTTSProvider)
+    assert isinstance(get_tts_provider(language="ta-IN"), CartesiaTTSProvider)
+
     monkeypatch.setenv("TTS_PROVIDER", "sarvam")
     p1 = get_tts_provider()
     assert isinstance(p1, SarvamTTSProvider)
@@ -57,11 +62,28 @@ def test_get_tts_provider_factory(monkeypatch):
     assert isinstance(p4, CartesiaTTSProvider)
 
 
+_SARVAM_ONLY = {
+    "speed",
+    "pace",
+    "temperature",
+    "enable_preprocessing",
+    "output_audio_codec",
+    "min_buffer_size",
+    "max_chunk_length",
+    "speaker",
+    "target_language_code",
+}
+
+
 @patch("agent.providers.cartesia.cartesia.TTS")
 def test_cartesia_tts_creation(mock_tts, monkeypatch):
     monkeypatch.setenv("CARTESIA_API_KEY", "test_cartesia_key")
-    monkeypatch.setenv("CARTESIA_MODEL", "sonic-3")
-    monkeypatch.setenv("TTS_SAMPLE_RATE", "8000")
+    monkeypatch.setenv("CARTESIA_MODEL", "sonic-3.6")
+    monkeypatch.setenv("TTS_PACE", "0.98")
+    monkeypatch.setenv("TTS_TEMPERATURE", "0.65")
+    monkeypatch.setenv("TTS_ENABLE_PREPROCESSING", "true")
+    monkeypatch.setenv("TTS_MIN_BUFFER_SIZE", "30")
+    monkeypatch.setenv("TTS_MAX_CHUNK_LENGTH", "120")
 
     provider = CartesiaTTSProvider(api_key="test_cartesia_key")
     provider.create_tts(
@@ -69,18 +91,47 @@ def test_cartesia_tts_creation(mock_tts, monkeypatch):
         language="te-IN",
         sample_rate=8000,
         pace=1.05,
+        temperature=0.65,
+        output_audio_codec="linear16",
+        enable_preprocessing=True,
     )
 
     mock_tts.assert_called_once()
     call_kwargs = mock_tts.call_args[1]
     assert call_kwargs["api_key"] == "test_cartesia_key"
-    assert call_kwargs["model"] == "sonic-3"
+    assert call_kwargs["model"] == "sonic-3.6"
     assert call_kwargs["language"] == "te"
     assert call_kwargs["encoding"] == "pcm_s16le"
     assert call_kwargs["voice"] == "292708e4-1200-4214-a3b7-f522a88c7284"
     assert call_kwargs["sample_rate"] == 8000
-    assert call_kwargs["speed"] == 1.05
     assert call_kwargs["word_timestamps"] is False
+    assert _SARVAM_ONLY.isdisjoint(call_kwargs)
+
+
+@patch("agent.providers.cartesia.cartesia.TTS")
+def test_cartesia_phone_defaults_are_sonic_kavitha_telugu_8k(mock_tts, monkeypatch):
+    monkeypatch.setenv("CARTESIA_API_KEY", "test_cartesia_key")
+    monkeypatch.delenv("CARTESIA_MODEL", raising=False)
+    monkeypatch.delenv("CARTESIA_VOICE", raising=False)
+    monkeypatch.delenv("CARTESIA_LANGUAGE", raising=False)
+    monkeypatch.setenv("TTS_PACE", "0.5")
+
+    CartesiaTTSProvider(api_key="test_cartesia_key").create_tts(
+        voice="kavitha_te_conversation",
+        language="te-IN",
+        sample_rate=8000,
+        pace=0.98,
+        temperature=0.65,
+        enable_preprocessing=True,
+    )
+
+    call_kwargs = mock_tts.call_args[1]
+    assert call_kwargs["model"] == "sonic-3.6"
+    assert call_kwargs["language"] == "te"
+    assert call_kwargs["voice"] == KAVITHA_VOICE_ID
+    assert call_kwargs["sample_rate"] == 8000
+    assert call_kwargs["encoding"] == "pcm_s16le"
+    assert _SARVAM_ONLY.isdisjoint(call_kwargs)
 
 
 @patch("agent.providers.cartesia.cartesia.TTS")

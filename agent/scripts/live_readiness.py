@@ -129,7 +129,7 @@ def check_vobiz_required_vars(r: Report) -> None:
 def check_speech_providers(r: Report) -> None:
     """Sarvam hears the caller and writes the reply. Cartesia speaks when it is the TTS provider."""
     r.item("SARVAM_API_KEY present for speech-to-text and the language model", bool(env("SARVAM_API_KEY")))
-    provider = (env("TTS_PROVIDER") or "sarvam").strip().lower()
+    provider = (env("TTS_PROVIDER") or "cartesia").strip().lower()
     if provider == "cartesia":
         r.item("CARTESIA_API_KEY present for text-to-speech", bool(env("CARTESIA_API_KEY")))
         return
