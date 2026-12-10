@@ -15,13 +15,45 @@ logger = logging.getLogger("voice_agent.training")
 _FACTS_RE = re.compile(r"<<<FACTS\s*(.*?)\s*FACTS>>>", re.DOTALL)
 _UNKNOWN_RE = re.compile(r"Unknown Question Response Strategy:\s*(.+)", re.IGNORECASE)
 _SECTION_RE = re.compile(r"^(?:#{1,3}\s+.+|[A-Z][A-Z0-9 &/'\-]{3,}:?)\s*$", re.MULTILINE)
-_PRICE_RE = re.compile(
-    r"(?:₹|rs\.?|rupees?|inr)\s*\d[\d,]*(?:\.\d+)?"
-    r"|\d[\d,]*(?:\.\d+)?\s*(?:lakh|lakhs|crore|crores|%|percent)\b",
+# A caller question about our price stores nothing. An answer to our turnover or
+# amount question stores the figure even when the caller does not repeat those words.
+_PRICE_QUESTION = re.compile(r"[?？]|రూపాయలేనా|(?:ఏనా|అవునా|ఉందా)\s*$")
+_OWN_FIGURE = re.compile(r"టర్నోవర్|turnover|కావాలి|కావాలండి|\bneed\b", re.IGNORECASE)
+_ASKS_FOR_FIGURE = re.compile(
+    r"టర్నోవర్|turnover|అవసరం|funding|ఫండింగ్|కావాలి",
     re.IGNORECASE,
 )
+# Our fee, price, or charge. "మా" is not required.
+_OUR_CHARGE = re.compile(r"ఫీజు|ధర|ఛార్జ్|\b(?:fee|price|charge)\b", re.IGNORECASE)
+# A caller's turnover never authorizes an interest rate, EMI, or percentage.
+_RATE_CLAIM = re.compile(r"వడ్డీ|వడ్డి|interest|\bemi\b|ఈఎంఐ|ఇఎంఐ", re.IGNORECASE)
+_UNIT_CANON = {
+    "crore": "crore", "crores": "crore", "కోటి": "crore", "కోట్లు": "crore",
+    "lakh": "lakh", "lakhs": "lakh", "లక్ష": "lakh", "లక్షలు": "lakh",
+    "వేలు": "thousand", "వేల": "thousand",
+    "rupee": "rupee", "rupees": "rupee", "రూపాయి": "rupee", "రూపాయలు": "rupee", "రూపాయలే": "rupee",
+    "percent": "percent", "%": "percent",
+}
+_AMOUNT_RE = re.compile(
+    r"(?:₹|rs\.?|inr)\s*(?P<prefixed>\d[\d,]*(?:\.\d+)?)"
+    r"|(?P<number>\d[\d,]*(?:\.\d+)?)\s*"
+    r"(?P<unit>lakhs?|crores?|percent|rupees?|%|లక్షలు|లక్ష|కోట్లు|కోటి|వేలు|వేల|రూపాయలే|రూపాయలు|రూపాయి)",
+    re.IGNORECASE,
+)
+_EN_NUMBER_WORDS = (
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+    "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
+    "eighty", "ninety", "hundred", "thousand",
+)
+_TE_NUMBER_WORDS = (
+    "పదకొండు", "పన్నెండు", "పదమూడు", "పద్నాలుగు", "పదిహేను", "పదహారు", "పదిహేడు",
+    "పద్దెనిమిది", "పందొమ్మిది", "ఇరవై", "ముప్పై", "నలభై", "యాభై", "అరవై", "డెబ్భై",
+    "ఎనభై", "తొంభై", "ఎనిమిది", "తొమ్మిది", "నాలుగు", "మూడు", "రెండు", "ఒకటి", "ఒక్క",
+    "ఐదు", "ఆరు", "ఏడు", "పది", "వందల", "వంద", "వేలు", "వేల", "వెయ్యి", "లక్షలు", "లక్ష",
+    "కోట్లు", "కోటి",
+)
 _CLOCK_RE = re.compile(r"\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*(?:am|pm)\b", re.IGNORECASE)
-_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _SENTENCE_END_RE = re.compile(r"[.?!।\n]")
 
 DEFAULT_UNKNOWN = "Our team will share the exact detail. I will not guess."
@@ -126,25 +158,125 @@ def retrieve(concept: str, question: str, limit: int = 4, language: Optional[str
     return "\n\n".join(cleaned_chosen)
 
 
-def _money_numbers(text: str) -> set[str]:
-    stripped = _CLOCK_RE.sub(" ", text or "")
-    found: set[str] = set()
-    for match in _PRICE_RE.finditer(stripped):
-        for number in _NUMBER_RE.findall(match.group(0)):
-            found.add(number.replace(",", ""))
+def is_price_question(text: str) -> bool:
+    """The caller is asking what we charge. That amount is not their business figure."""
+    return bool(_PRICE_QUESTION.search(text or ""))
+
+
+def agent_asked_for_business_figure(text: str) -> bool:
+    """The agent asked for turnover or how much the caller needs, not for our price."""
+    raw = text or ""
+    if _OUR_CHARGE.search(raw):
+        return False
+    return bool(_ASKS_FOR_FIGURE.search(raw))
+
+
+def business_figures_from_caller(text: str, agent_asked: str = "") -> set[str]:
+    """Amounts the caller states as turnover or a requirement. Questions about price store nothing.
+
+    A bare answer such as "clothing store, 20 crores" counts when it follows the agent's
+    question about turnover or the amount they need.
+    """
+    raw = text or ""
+    if is_price_question(raw):
+        return set()
+    amounts = _money_numbers(raw)
+    if not amounts:
+        return set()
+    if _OWN_FIGURE.search(raw) or agent_asked_for_business_figure(agent_asked):
+        return amounts
+    return set()
+
+
+def number_words_in(text: str) -> list[str]:
+    """Telugu and English number words actually written in the text. Not a number parser."""
+    raw = text or ""
+    lower = raw.lower()
+    found: list[str] = []
+    for word in _EN_NUMBER_WORDS:
+        if re.search(rf"\b{word}\b", lower):
+            found.append(word)
+    for word in _TE_NUMBER_WORDS:
+        if word in raw:
+            found.append(word)
     return found
 
 
-def ground_reply(reply: str, concept: str, language: Optional[str] = None) -> tuple[str, bool]:
-    """Return the reply, or the unknown-question line when it states money not in the concept."""
+def _figure_key(number: str, unit: str) -> str:
+    """'20' + 'crores' and '20' + 'కోట్లు' are the same stored figure."""
+    canon = _UNIT_CANON.get(unit.lower(), unit.lower())
+    return f"{number.replace(',', '')} {canon}"
+
+
+def _money_numbers(text: str) -> set[str]:
+    """Money mentions as 'number unit', so 20 crores is not the same figure as 20 lakhs."""
+    stripped = _CLOCK_RE.sub(" ", text or "")
+    found: set[str] = set()
+    for match in _AMOUNT_RE.finditer(stripped):
+        number = match.group("prefixed") or match.group("number") or ""
+        unit = match.group("unit") or "rupee"
+        if number:
+            found.add(_figure_key(number, unit))
+    return found
+
+
+def _is_rate_or_percent(text: str) -> bool:
+    if _RATE_CLAIM.search(text or ""):
+        return True
+    return any(figure.endswith(" percent") for figure in _money_numbers(text))
+
+
+def ground_reply(
+    reply: str,
+    concept: str,
+    language: Optional[str] = None,
+    business_figures: Optional[set[str]] = None,
+    caller_text: str = "",
+    agent_asked: str = "",
+) -> tuple[str, bool]:
+    """Return the reply, or the unknown line when it states money the Training Room does not contain.
+
+    `business_figures` are 'number unit' amounts stored earlier in this call, such as '20 crore'.
+    A repeat is allowed only when both the number and the unit match. A stored figure never
+    authorizes our fee, price, charge, interest rate, EMI, or a percentage. Any other amount
+    has to be written in the facts. A fee or price sentence that spells a number in Telugu or
+    English is replaced unless that same word is in the facts.
+    """
     facts = extract_facts(concept)
     spoken = (reply or "").strip()
     if not facts or not spoken:
         return spoken, False
-    invented = _money_numbers(spoken) - _money_numbers(facts)
-    if not invented:
-        return spoken, False
+    stored = set(business_figures) if business_figures is not None else business_figures_from_caller(
+        caller_text, agent_asked
+    )
     replacement = unknown_line(facts, language=language)
+    # Interest, EMI, and percentages are never proved by the caller's turnover or requirement.
+    if _is_rate_or_percent(spoken):
+        invented = _money_numbers(spoken) - _money_numbers(facts)
+        if invented:
+            logger.info(
+                "[Training] rate or percentage %s is not in this project's Training Room",
+                ",".join(sorted(invented)),
+            )
+            return replacement, True
+        return spoken, False
+    if _OUR_CHARGE.search(spoken):
+        missing_words = [
+            word for word in number_words_in(spoken)
+            if word.lower() not in facts.lower() and word not in facts
+        ]
+        invented = _money_numbers(spoken) - _money_numbers(facts)
+        if missing_words or invented:
+            logger.info(
+                "[Training] price sentence is not in this project's Training Room (words=%s amounts=%s)",
+                ",".join(missing_words),
+                ",".join(sorted(invented)),
+            )
+            return replacement, True
+        return spoken, False
+    invented = _money_numbers(spoken) - _money_numbers(facts)
+    if not invented or invented <= stored:
+        return spoken, False
     logger.info(
         "[Training] unsupported amount %s is not in this project's Training Room",
         ",".join(sorted(invented)),
@@ -157,6 +289,7 @@ async def stream_grounded_text(
     rest: AsyncIterable[str],
     facts: str,
     language: Optional[str] = None,
+    business_figures: Optional[set[str]] = None,
 ) -> AsyncGenerator[tuple[str, bool], None]:
     """Stream LLM text sentence-by-sentence, grounding each sentence without draining the full reply."""
     buf = first_chunk or ""
@@ -171,7 +304,9 @@ async def stream_grounded_text(
             sentence = buf[:end_idx]
             buf = buf[end_idx:]
             if sentence.strip():
-                safe, blocked = ground_reply(sentence, facts, language=language)
+                safe, blocked = ground_reply(
+                    sentence, facts, language=language, business_figures=business_figures
+                )
                 yield safe, blocked
                 if blocked:
                     buf = ""
@@ -192,5 +327,5 @@ async def stream_grounded_text(
                 return
 
     if buf.strip():
-        safe, blocked = ground_reply(buf, facts, language=language)
+        safe, blocked = ground_reply(buf, facts, language=language, business_figures=business_figures)
         yield safe, blocked

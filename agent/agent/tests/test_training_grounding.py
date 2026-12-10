@@ -2,6 +2,8 @@
 import asyncio
 from agent.training_grounding import (
     DEFAULT_UNKNOWN_BY_LANG,
+    _money_numbers,
+    business_figures_from_caller,
     extract_facts,
     extract_prompt_facts,
     ground_reply,
@@ -31,6 +33,116 @@ def test_known_price_is_kept():
     reply, blocked = ground_reply("The 2 BHK is 95 lakhs.", CONCEPT)
     assert blocked is False
     assert "95" in reply
+
+
+ASKED = "మీ business ఏంటి, ఇంకా roughly ఎంత funding అవసరం అంటారు?"
+
+
+def test_caller_amount_is_kept_and_an_unlisted_product_price_is_blocked():
+    figures = business_figures_from_caller("clothing store, 20 crores", ASKED)
+    kept, blocked = ground_reply(
+        "సరే, clothing store, 20 crores.",
+        CONCEPT,
+        business_figures=figures,
+    )
+    assert blocked is False
+    assert "20" in kept
+
+    replaced, blocked_product = ground_reply(
+        "Our funding fee is 2 crores.",
+        CONCEPT,
+        business_figures=figures,
+    )
+    assert blocked_product is True
+    assert "2" not in replaced
+
+
+def test_real_exchange_stores_a_bare_answer_and_the_repeat_is_allowed():
+    assert business_figures_from_caller("clothing store, 20 crores") == set()
+    figures = business_figures_from_caller("clothing store, 20 crores", ASKED)
+    assert figures == {"20 crore"}
+    reply, blocked = ground_reply("సరే, clothing store, 20 crores.", CONCEPT, business_figures=figures)
+    assert blocked is False
+    assert "20" in reply
+    turnover, turnover_blocked = ground_reply(
+        "అవును, మీ టర్నోవర్ 20 crores.",
+        CONCEPT,
+        business_figures=figures,
+    )
+    assert turnover_blocked is False
+    assert "20" in turnover
+
+
+def test_a_price_question_stores_nothing_and_the_echo_is_blocked():
+    asked_price = "మా ధర ఎంత?"
+    assert business_figures_from_caller("500 రూపాయలేనా?", ASKED) == set()
+    assert business_figures_from_caller("500 రూపాయలేనా?", asked_price) == set()
+    assert business_figures_from_caller("clothing store, 20 crores", asked_price) == set()
+    reply, blocked = ground_reply(
+        "500 రూపాయలే అన్నారు కదా, సరే.",
+        CONCEPT,
+        business_figures=set(),
+    )
+    assert blocked is True
+    assert "500" not in reply
+
+
+def test_digits_before_telugu_amount_words_are_amounts():
+    assert _money_numbers("5 లక్షలు") == {"5 lakh"}
+    assert _money_numbers("2 లక్ష") == {"2 lakh"}
+    assert _money_numbers("3 కోట్లు") == {"3 crore"}
+    assert _money_numbers("1 కోటి") == {"1 crore"}
+    assert _money_numbers("10 వేలు") == {"10 thousand"}
+
+
+def test_a_crore_figure_does_not_allow_lakhs_or_a_percentage():
+    figures = business_figures_from_caller("నా టర్నోవర్ 20 crores.", "")
+    assert figures == {"20 crore"}
+    lakhs, lakhs_blocked = ground_reply("20 lakhs.", CONCEPT, business_figures=figures)
+    assert lakhs_blocked is True
+    assert "20" not in lakhs
+    rate, rate_blocked = ground_reply("వడ్డీ 20%.", CONCEPT, business_figures=figures)
+    assert rate_blocked is True
+    assert "20" not in rate
+
+
+def test_reply_may_say_the_callers_crores_as_telugu_kotlu():
+    figures = business_figures_from_caller("20 crores", ASKED)
+    assert figures == {"20 crore"}
+    reply, blocked = ground_reply("20 కోట్లు.", CONCEPT, business_figures=figures)
+    assert blocked is False
+    assert reply == "20 కోట్లు."
+
+
+def test_fee_price_and_charge_are_blocked_with_or_without_maa():
+    figures = {"20 crore"}
+    for sentence in ("మా ఫీజు 20 crores.", "ఫీజు 20 crores.", "ధర 20 crores.", "ఛార్జ్ 20 crores."):
+        reply, blocked = ground_reply(sentence, CONCEPT, business_figures=figures)
+        assert blocked is True, sentence
+        assert "20" not in reply
+
+
+def test_spelled_price_is_blocked_unless_those_words_are_in_the_facts():
+    reply, blocked = ground_reply("ఫీజు ఐదు వందల రూపాయలు.", CONCEPT)
+    assert blocked is True
+    assert "ఐదు" not in reply
+
+    english, english_blocked = ground_reply("The fee is five hundred rupees.", CONCEPT)
+    assert english_blocked is True
+    assert "five" not in english.lower()
+
+    written = CONCEPT + "\nఫీజు ఐదు వందల రూపాయలు. The fee is five hundred rupees."
+    kept, kept_blocked = ground_reply("ఫీజు ఐదు వందల రూపాయలు.", written)
+    assert kept_blocked is False
+    assert "ఐదు" in kept
+
+
+def test_stored_figures_still_allow_a_later_turn():
+    figures = business_figures_from_caller("నా టర్నోవర్ 20 crores.", "")
+    assert figures == {"20 crore"}
+    later, blocked = ground_reply("అవును, మీ టర్నోవర్ 20 crores.", CONCEPT, business_figures=figures)
+    assert blocked is False
+    assert "20" in later
 
 
 def test_invented_price_uses_unknown_strategy():

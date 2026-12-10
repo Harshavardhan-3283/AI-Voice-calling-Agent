@@ -5,6 +5,9 @@ the LLM an instruction (AgentSession.generate_reply) and the LLM says it in the 
 own words. This module holds those instructions and the checks that read what the LLM said.
 """
 
+import asyncio
+import re
+
 
 GOODBYE_INSTRUCTION = (
     "The call is ending now. Say a short, respectful goodbye in the language of this call, in one sentence "
@@ -91,6 +94,114 @@ def greeting_instruction(opener: str, asks_for_lead: bool, recorded: bool, langu
         f"own words, like a person calling, not an announcement: at most two short sentences, under 20 words in all, "
         f"with this content: \"{opener}\".{notice}"
     )
+
+
+# "ఆ చెప్పండి" during the greeting means continue once. A question or "stop" is a different turn.
+_OPENING_CONTINUERS = {
+    "ఆ", "ఆహా", "హా", "హాం", "అవును", "అవునండి", "సరే", "సరేండి", "ఓకే", "ఓకేండి", "ఓకేండి",
+    "చెప్పండి", "చెప్పు", "చెప్తారా", "బోలండి", "హలో", "హలోండి",
+    "hello", "hi", "hey", "yes", "yeah", "ok", "okay", "tell", "me", "go", "ahead", "andi", "అండి",
+}
+_STOP_WORDS = {"stop", "wait", "ఆపు", "ఆపండి", "చాలు", "ఉండండి", "వద్దు"}
+
+CONTINUE_AFTER_SECONDS = 1.5
+GREETING_CONTINUE_NOTE = (
+    "The caller said to go ahead while the greeting was still playing. Continue once from where the "
+    "greeting stopped. Do not repeat the greeting and do not ask that question again."
+)
+UNFINISHED_CONTINUE_NOTE = (
+    "The caller started an answer and then stopped. Ask once, in a few words, for the rest of what "
+    "they were saying. Do not repeat your previous question."
+)
+
+# The caller paused in the middle of an answer ("నా బిజినెస్."). Replying here makes the agent
+# ask the same question again, then speak a second time when the rest of the sentence arrives.
+_UNFINISHED_TAILS = ("బిజినెస్", "business", "వ్యాపారం", "వ్యాపారం", "కంపెనీ", "company", "షాప్", "shop")
+_COMPLETE_ANSWER = ("కావాలి", "కావాలండి", "క్రోర్", "కోటి", "లక్ష", "crore", "lakh", "store", "స్టోర్", "క్లాతింగ్", "clothing")
+
+_ANDI_REPEAT = re.compile(r"(అండి)(?:\s+\1)+")
+_ACK_ONLY = re.compile(
+    r"^(?:ఆహా|ఓ|హా|సూపర్|సరే|ఓకే|okay|ok|అర్థమైంది|అర్థమైందండి|మంచిదండి|మంచిది|got it|sure)"
+    r"(?:[\s,!.…]*"
+    r"(?:అండి|andi|సరే|ఓకే|సూపర్|మంచిది|మంచిదండి|అర్థమైంది))*"
+    r"[\s,!.…]*$",
+    re.IGNORECASE,
+)
+
+
+def _caller_words(text: str) -> list[str]:
+    return [w.strip(".,!?।\"'").lower() for w in (text or "").split() if w.strip(".,!?।\"'")]
+
+
+def is_opening_continuer(text: str) -> bool:
+    """True when the caller only said hello or "tell me", not an answer."""
+    if is_greeting_question_or_stop(text):
+        return False
+    words = _caller_words(text)
+    return bool(words) and len(words) <= 4 and all(w in _OPENING_CONTINUERS for w in words)
+
+
+def is_greeting_question_or_stop(text: str) -> bool:
+    """A question or a stop during the greeting is a real turn. It must not be treated as 'go ahead'."""
+    raw = text or ""
+    if "?" in raw or "？" in raw:
+        return True
+    return any(word in _STOP_WORDS for word in _caller_words(raw))
+
+
+def greeting_turn_note(text: str, said_before_greeting_ended: bool) -> str | None:
+    """One continuation after the greeting. None when this turn should be answered normally."""
+    if not said_before_greeting_ended or not is_opening_continuer(text):
+        return None
+    return GREETING_CONTINUE_NOTE
+
+
+async def ask_once_if_still_waiting(token: int, current_token, ask, delay: float = CONTINUE_AFTER_SECONDS) -> bool:
+    """After the caller stops mid-answer, ask once for the rest unless they have already resumed."""
+    await asyncio.sleep(delay)
+    if current_token() != token:
+        return False
+    await ask()
+    return True
+
+
+def caller_turn_should_wait(text: str) -> bool:
+    """True when this transcript is the start of an answer, not the answer."""
+    raw = (text or "").strip()
+    if not raw or any(ch.isdigit() for ch in raw):
+        return False
+    words = _caller_words(raw)
+    if not words or len(words) > 6:
+        return False
+    folded = " ".join(words)
+    if any(mark in folded for mark in _COMPLETE_ANSWER):
+        return False
+    return words[-1] in _UNFINISHED_TAILS or folded.endswith(" నా") or folded.endswith(" మా")
+
+
+def is_acknowledgement_only(text: str) -> bool:
+    """True for a reaction with no fact and no question ("ఆహా, సరే అండి.")."""
+    raw = (text or "").strip()
+    if not raw or "?" in raw or "అనుకుంట" in raw:
+        return False
+    return bool(_ACK_ONLY.match(raw))
+
+
+def smooth_spoken_text(text: str) -> str:
+    """One acknowledgement, and never "అండి అండి". The caller hears one continuous line."""
+    raw = _ANDI_REPEAT.sub(r"\1", (text or "").strip())
+    parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+", raw) if p.strip()]
+    if len(parts) < 2:
+        return raw
+    kept: list[str] = []
+    for part in parts:
+        head, sep, tail = part.partition(",")
+        if kept and is_acknowledgement_only(kept[-1]) and is_acknowledgement_only(head):
+            if sep and tail.strip():
+                kept.append(tail.strip())
+            continue
+        kept.append(part)
+    return " ".join(kept).strip()
 
 
 def opening_note(intro: str, recorded: bool) -> str:

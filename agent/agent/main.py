@@ -91,13 +91,21 @@ try:
     )
     from agent.safety import CallSafetyManager
     from agent.spoken_lines import (
+        CONTINUE_AFTER_SECONDS,
         GOODBYE_INSTRUCTION,
+        UNFINISHED_CONTINUE_NOTE,
+        ask_once_if_still_waiting,
+        caller_turn_should_wait,
         greeting_instruction,
+        greeting_turn_note,
         has_said_goodbye,
+        is_acknowledgement_only,
         language_name,
         opening_note,
+        smooth_spoken_text,
     )
     from agent.training_grounding import (
+        business_figures_from_caller,
         extract_facts,
         extract_prompt_facts,
         ground_reply,
@@ -132,13 +140,21 @@ except ImportError:
     )
     from safety import CallSafetyManager
     from spoken_lines import (
+        CONTINUE_AFTER_SECONDS,
         GOODBYE_INSTRUCTION,
+        UNFINISHED_CONTINUE_NOTE,
+        ask_once_if_still_waiting,
+        caller_turn_should_wait,
         greeting_instruction,
+        greeting_turn_note,
         has_said_goodbye,
+        is_acknowledgement_only,
         language_name,
         opening_note,
+        smooth_spoken_text,
     )
     from training_grounding import (
+        business_figures_from_caller,
         extract_facts,
         extract_prompt_facts,
         ground_reply,
@@ -506,6 +522,21 @@ def extract_caller_bhk(user_texts: list[str]) -> str:
     return "/".join(needs) if needs else "తెలియజేయలేదు"
 
 
+def _find_tool_call_args(items: list[Any], tool_name: str) -> Optional[dict[str, Any]]:
+    """Returns parsed JSON arguments for the first matching function_call item, or None."""
+    for it in items:
+        if getattr(it, "type", None) == "function_call" and getattr(it, "name", None) == tool_name:
+            args = getattr(it, "arguments", {})
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except Exception:
+                    args = {}
+            if isinstance(args, dict):
+                return args
+    return None
+
+
 def extract_caller_budget(user_texts: list[str]) -> str:
     """Extracts budget strictly from what the caller actually said.
     Filters out pure price/budget questions ('ధర ఎంత?', 'బడ్జెట్ ఎంత?')
@@ -573,21 +604,6 @@ def build_conversation_summary(items: list[Any], tools_context: Optional[Any] = 
         cb_state = getattr(tools_context, "callback_state", None)
         if cb_state is None and isinstance(tools_context, dict):
             cb_state = tools_context.get("callback_state")
-
-def _find_tool_call_args(items: list[Any], tool_name: str) -> Optional[dict[str, Any]]:
-    """Returns parsed JSON arguments for the first matching function_call item, or None."""
-    for it in items:
-        if getattr(it, "type", None) == "function_call" and getattr(it, "name", None) == tool_name:
-            args = getattr(it, "arguments", {})
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except Exception:
-                    args = {}
-            if isinstance(args, dict):
-                return args
-    return None
-
 
     # Fallback to function calls in items if tools_context does not have them yet
     if not b_state or not b_state.get("has_booked"):
@@ -833,6 +849,7 @@ async def filter_tts_chunks(
     exception_available = allow_exception
     yielded_count = 0
     stripped: list[str] = []
+    held_ack = ""
 
     def extract_sentences(buf: str, drain: bool = False) -> tuple[list[str], str]:
         hold = ""
@@ -859,17 +876,44 @@ async def filter_tts_chunks(
                 return False
         return True
 
+    def release(sentence: str, final: bool = False) -> Optional[str]:
+        """Hold a bare acknowledgement until the next sentence so the voice does not stop between them.
+        A second acknowledgement in the same reply is dropped."""
+        nonlocal held_ack
+        sentence = smooth_spoken_text(sentence)
+        if not sentence:
+            return None
+        if is_acknowledgement_only(sentence):
+            if held_ack:
+                return None
+            if not final:
+                held_ack = sentence
+                return None
+        if held_ack:
+            sentence = smooth_spoken_text(f"{held_ack} {sentence}")
+            held_ack = ""
+        return sentence
+
     # Process initial buffer
     new_sents, buffer = extract_sentences(buffer, False)
     for s in new_sents:
         if not should_process_sentence(s):
             continue
+        spoken = release(s)
+        if not spoken:
+            continue
         yielded_count += 1
-        yield s + " "
+        yield spoken + " "
 
-    # The reply opens with a phrase ending at a comma ("సరే అండి, ..."): pass it on now, so the agent starts
-    # speaking while the rest of the sentence is still being written
-    if not new_sents and len(buffer.strip()) >= 8 and re.search(r"[,;:—]\s*$", buffer):
+    # A fact that opens with a comma ("ఓ, మంచిదండి, మా దగ్గర...") can start now. A bare
+    # acknowledgement stays in the buffer until the sentence it belongs to is written.
+    if (
+        not new_sents
+        and not held_ack
+        and len(buffer.strip()) >= 8
+        and re.search(r"[,;:—]\s*$", buffer)
+        and not is_acknowledgement_only(buffer)
+    ):
         yielded_count += 1
         yield buffer.strip() + " "
         buffer = ""
@@ -880,16 +924,26 @@ async def filter_tts_chunks(
         for s in new_sents:
             if not should_process_sentence(s):
                 continue
+            spoken = release(s)
+            if not spoken:
+                continue
             yielded_count += 1
-            yield s + " "
+            yield spoken + " "
 
     # Drain remaining buffer at end of stream
     new_sents, buffer = extract_sentences(buffer, True)
     for s in new_sents:
         if not should_process_sentence(s):
             continue
+        spoken = release(s, final=True)
+        if not spoken:
+            continue
         yielded_count += 1
-        yield s
+        yield spoken
+
+    if held_ack:
+        yielded_count += 1
+        yield held_ack
 
     if yielded_count == 0 and stripped:
         yield stripped[0]
@@ -1033,6 +1087,13 @@ class TeluguVoiceAgent(Agent):
         self._active_stt_stream: Any = None
         self.caller_started_while_agent_speaking: bool = False
         self.consecutive_ignored_turns: int = 0
+        self._unfinished_holds: int = 0
+        self._continue_token: int = 0
+        self._pending_fragment: str = ""
+        self._last_caller_text: str = ""
+        self._business_figures: set[str] = set()
+        # None until the greeting has finished. A "tell me" that starts before then continues once.
+        self.greeting_playout_finished_at: Optional[float] = None
         self._closing_question_exception_used: bool = False
         self.language_mode: str = "te-IN"
         self.telugu_voice: Optional[str] = None  # the tenant's voice; applies to Telugu speech only
@@ -1215,7 +1276,13 @@ class TeluguVoiceAgent(Agent):
             )
             first_was_grounded_fallback = False
             if facts:
-                grounded_iter = stream_grounded_text(first_chunk, text_iter, facts, language=call_lang)
+                grounded_iter = stream_grounded_text(
+                    first_chunk,
+                    text_iter,
+                    facts,
+                    language=call_lang,
+                    business_figures=set(self._business_figures),
+                )
                 try:
                     first_chunk, first_was_grounded_fallback = await grounded_iter.__anext__()
                 except StopAsyncIteration:
@@ -1423,7 +1490,7 @@ class TeluguVoiceAgent(Agent):
                 )
 
             if not system_turn:
-                effective_lang = self._caller_language or self.language_mode or active_lang
+                effective_lang = getattr(self, "_caller_language", None) or self.language_mode or active_lang
                 if effective_lang and effective_lang.lower().startswith("en"):
                     target_chat_ctx = target_chat_ctx.copy()
                     target_chat_ctx.add_message(
@@ -1599,6 +1666,48 @@ class TeluguVoiceAgent(Agent):
                 },
             )
             raise StopResponse()
+
+        # "నా బిజినెస్" then "clothing store" is one answer. The model hears both parts together.
+        if self._pending_fragment and self._pending_fragment not in clean_text:
+            clean_text = f"{self._pending_fragment} {clean_text}".strip()
+            new_message.content = [clean_text]
+        self._pending_fragment = ""
+        self._last_caller_text = clean_text
+        asked = self.tracker.get_last_agent_text() if hasattr(self.tracker, "get_last_agent_text") else ""
+        self._business_figures |= business_figures_from_caller(clean_text, asked or "")
+        # A new caller turn cancels a pending "please continue".
+        self._continue_token += 1
+
+        # "ఆ చెప్పండి" before the greeting ends: one continuation, not a second copy of the question
+        # and not silence. A question or "stop" during the greeting gets no such note and is answered.
+        greeting_done = self.greeting_playout_finished_at
+        said_before_greeting_ended = greeting_done is None or (
+            caller_start_time is not None and caller_start_time < greeting_done
+        )
+        note = greeting_turn_note(clean_text, said_before_greeting_ended)
+        if note:
+            logger.info("[Turn] Greeting 'go ahead' continues once: '%s'", clean_text)
+            turn_ctx.add_message(role="system", content=note)
+
+        # "నా బిజినెస్." is the start of the answer. Speaking now asks the question again.
+        # If they are still silent after 1.5s, ask once for the rest.
+        if caller_turn_should_wait(clean_text):
+            self._unfinished_holds += 1
+            self._pending_fragment = clean_text
+            self._continue_token += 1
+            token = self._continue_token
+            logger.info("[Turn] Unfinished caller line; asking once after %.1fs: '%s'", CONTINUE_AFTER_SECONDS, clean_text)
+
+            async def _ask() -> None:
+                session = self.session_ref() if self.session_ref else None
+                if session is not None:
+                    await session.generate_reply(instructions=UNFINISHED_CONTINUE_NOTE)
+
+            asyncio.create_task(
+                ask_once_if_still_waiting(token, lambda: self._continue_token, _ask, CONTINUE_AFTER_SECONDS)
+            )
+            raise StopResponse()
+        self._unfinished_holds = 0
 
         # 4. Speech over the agent: LiveKit has already stopped the agent for it (it pauses on the caller's voice and
         # stops on their words), so it is always answered. Discarding it as a "weak interruption" left the call silent
@@ -2324,6 +2433,14 @@ def format_system_prompt(context: dict, now: Optional[datetime] = None) -> str:
     if "Multilingual In-Call Rule" not in formatted_prompt:
         formatted_prompt = f"{formatted_prompt}\n{multilingual_instruction}"
 
+    if "TURN PACING" not in formatted_prompt:
+        formatted_prompt += (
+            "\n\nTURN PACING: Say one reply, then wait. Never ask again for a business, amount, or time the caller "
+            "just gave. When they name a business and an amount, repeat both in a few words and only then ask the "
+            "next question. Use అండి at most once in a reply. Do not stack two acknowledgements "
+            "(\"ఆహా, సరే అండి. సరే అండి\" is wrong; say the acknowledgement once)."
+        )
+
     caller_mem = context.get("caller_memory") or {}
     prev_summary = caller_mem.get("previous_summary") or context.get("previous_summary")
     extracted_data = caller_mem.get("extracted_data") or context.get("extracted_data")
@@ -2485,6 +2602,9 @@ def attach_session_event_handlers(
                 agent_obj = get_agent()
                 if agent_obj:
                     agent_obj.caller_started_while_agent_speaking = agent_speaking_now
+                    # Phone calls register this same listener (call_stream/session.py).
+                    # Bump at speech start so a 1.5s "please continue" does not talk over them.
+                    agent_obj._continue_token += 1
                 tracker.on_user_speech_started(agent_speaking=agent_speaking_now)
                 if agent_speaking_now:
                     tracker.on_interruption_started()
@@ -2905,6 +3025,9 @@ async def entrypoint(ctx: JobContext) -> None:
         safety_manager.on_agent_speech_finished()
         echo_guard.on_agent_speech_stopped()
         logger.warning("[Worker] Greeting playout interrupted or encountered error: %s", err)
+    finally:
+        if agent is not None and agent.greeting_playout_finished_at is None:
+            agent.greeting_playout_finished_at = time.time()
 
     # Start safety timers (will tick after agent has finished speaking)
     safety_manager.start()
