@@ -31,31 +31,6 @@ def get_users(
     return users
 
 
-@router.get("/audit-logs")
-def get_audit_logs(
-    db: Session = Depends(get_db),
-    org_id: str = Depends(require_client_org_id),
-):
-    logs = (
-        db.query(AuditLog)
-        .filter(AuditLog.organization_id == org_id)
-        .order_by(AuditLog.created_at.desc())
-        .limit(50)
-        .all()
-    )
-    return [
-        {
-            "id": l.id,
-            "user_name": l.user_name,
-            "action": l.action,
-            "module": l.module,
-            "details": l.details,
-            "created_at": l.created_at,
-        }
-        for l in logs
-    ]
-
-
 @router.get("/payment-periods")
 def list_my_payment_periods(
     db: Session = Depends(get_db),

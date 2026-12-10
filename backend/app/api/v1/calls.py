@@ -339,11 +339,6 @@ def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
         from app.services.lead_orchestrator import lead_orchestrator
         lead_orchestrator.purge_prior_unanswered_attempts(db, call)
     db.commit()
-    if first_final and call.voice_snapshot and status == "COMPLETED":
-        # Post-call WhatsApp follow-up (idempotent per call, so a second final sync never resends)
-        from app.services.follow_up_service import schedule_voice_call_follow_up
-
-        schedule_voice_call_follow_up(call.id)
 
 
 def _voice_message_out(call: CallSession, turn: dict, index: int) -> ConversationMessageOut:
@@ -384,7 +379,7 @@ def _owned_call(db: Session, call_id: str, org_id: str, current_user: Optional[U
             raise HTTPException(status_code=403, detail="You do not have access to this project.")
         is_number = (call.call_source or "").upper() == "NUMBER_CALL"
         allowed_pages = (
-            ("number-calls", "dashboard", "overall-dashboard", "analytics", "appointments", "appointments-number")
+            ("dashboard", "overall-dashboard", "analytics")
             if is_number
             else (
                 "instant-call",
@@ -393,8 +388,6 @@ def _owned_call(db: Session, call_id: str, org_id: str, current_user: Optional[U
                 "dashboard",
                 "overall-dashboard",
                 "analytics",
-                "appointments",
-                "appointments-instant",
             )
         )
         if not any(page_allowed_for_project(db, current_user, page, project_id) for page in allowed_pages):
@@ -588,79 +581,8 @@ def get_call_details(
             call_source=call.call_source,
         )
 
-    # WhatsApp follow-up dispatch details
-    wa_msg = (
-        db.query(FollowUpMessage)
-        .filter(
-            FollowUpMessage.call_session_id == call.id,
-            FollowUpMessage.channel == "WHATSAPP",
-        )
-        .order_by(FollowUpMessage.created_at.desc())
-        .first()
-    )
-
-    apt = db.query(Appointment).filter(Appointment.call_session_id == call.id).first()
-    apt_str = apt.scheduled_at.strftime("%A, %b %d at %I:%M %p") if apt and apt.scheduled_at else None
-
-    cust_phone = detail.lead_phone or (call.lead.phone if call.lead else None) or call.called_number or ""
-    cust_name = detail.lead_name or (call.lead.name if call.lead else None) or "Customer"
-    req_text = (
-        (detail.form_submission.requirement if detail.form_submission else None)
-        or (call.lead.requirement if call.lead else None)
-        or (call.intelligence.customer_intent if call.intelligence else None)
-        or "General Consultation"
-    )
-
-    norm_status = (call.status or "Completed").title()
-    is_answered = (
-        norm_status in ("Answered", "Appointment Booked", "Completed")
-        or (call.outcome or "").upper() in ("ANSWERED", "APPOINTMENT_BOOKED")
-        or (call.duration_seconds and call.duration_seconds > 0)
-    )
-
-    if wa_msg:
-        detail.whatsapp_dispatch = WhatsAppDispatchDetails(
-            sent=wa_msg.status in ("SENT", "DELIVERED", "READ"),
-            status=wa_msg.status,
-            to_phone=wa_msg.to_phone or cust_phone,
-            recipient_name=cust_name,
-            message_text=wa_msg.body_preview,
-            sent_at=wa_msg.sent_at or wa_msg.created_at,
-            delivered_at=wa_msg.delivered_at,
-            channel="WhatsApp Cloud API",
-            requirement=req_text,
-            appointment_time=apt_str,
-            error_detail=wa_msg.error_detail,
-            fields={
-                "customer_name": cust_name,
-                "phone": wa_msg.to_phone or cust_phone,
-                "requirement": req_text,
-                "appointment": apt_str,
-                "call_code": call.call_code,
-            },
-        )
-    else:
-        detail.whatsapp_dispatch = WhatsAppDispatchDetails(
-            sent=False,
-            status="NOT_SENT",
-            to_phone=cust_phone,
-            recipient_name=cust_name,
-            message_text=None,
-            channel="WhatsApp Cloud API",
-            requirement=req_text,
-            appointment_time=apt_str,
-            error_detail=(
-                "No WhatsApp follow-up message was dispatched for this call."
-                if is_answered
-                else "Call was not answered or busy. WhatsApp follow-up was not triggered."
-            ),
-            fields={
-                "customer_name": cust_name,
-                "phone": cust_phone,
-                "requirement": req_text,
-                "call_code": call.call_code,
-            },
-        )
+    # WhatsApp follow-up is excluded in Phase 1.
+    detail.whatsapp_dispatch = None
 
     # 4. Fetch chain of retry history (original attempt + all subsequent retries)
     root_id = call.original_call_id or call.id

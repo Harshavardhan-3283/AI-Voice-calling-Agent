@@ -121,10 +121,6 @@ async def receive_voice_platform_event(
         logger.info("[voice-webhook] Unhandled event type: %s", event_type)
 
     db.commit()
-    if completed_call_id:
-        from app.services.follow_up_service import schedule_voice_call_follow_up
-
-        schedule_voice_call_follow_up(completed_call_id)
     return {"status": "processed", "event_id": x_voice_event_id}
 
 

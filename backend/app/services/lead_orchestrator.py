@@ -433,42 +433,13 @@ class LeadOrchestrator:
             lead.status = "APPOINTMENT_BOOKED"
         db_sql.commit()
 
-        # 7. Post-Call Follow-up Automation (WhatsApp / SMS) — never fails the call flow
-        from app.services.follow_up_service import follow_up_service
-
+        # 7. Post-Call WhatsApp Follow-up excluded in Phase 1
         org_record = db_sql.query(Organization).filter((Organization.id == org_id) | (Organization.slug == org_id)).first()
-        org_name = org_record.name if org_record else "Agent"
         org_slug = org_record.slug if org_record else "agent"
 
-        whatsapp_res = {"status": "SKIPPED"}
-        follow_up_res: Dict[str, Any] = {"skipped": True, "reason": "not_run"}
+        whatsapp_res = {"status": "DISABLED_PHASE_1"}
+        follow_up_res: Dict[str, Any] = {"skipped": True, "reason": "whatsapp_removed_phase_1"}
         crm_res = {"crm_status": "SKIPPED"}
-
-        try:
-            follow_up_res = await follow_up_service.process_call_completion(
-                db_sql,
-                organization_id=org_id,
-                call_session_id=call_id,
-                lead_id=lead_id,
-                outcome=call_session.outcome,
-                to_phone=clean_phone,
-                customer_name=name,
-                requirement=lead_context,
-                appointment_time=apt_time.strftime("%A, %b %d at 11:00 AM") if should_book else None,
-                target_goal=target_goal,
-            )
-            # Compat fields for existing response consumers
-            if follow_up_res and not follow_up_res.get("skipped"):
-                for r in follow_up_res.get("results") or []:
-                    if r.get("channel") == "WHATSAPP":
-                        whatsapp_res = {
-                            "status": r.get("status") or "SENT",
-                            "message_id": r.get("provider_message_id") or r.get("message_id"),
-                        }
-                        break
-        except Exception as fu_err:
-            logger.warning("[FollowUp] Non-fatal post-call hook error: %s", fu_err)
-            follow_up_res = {"skipped": True, "reason": str(fu_err)}
 
         if should_book:
             org_crm_webhook = f"https://api.{org_slug}.com/v1/leads/voice-webhook"
