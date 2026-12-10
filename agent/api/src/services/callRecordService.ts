@@ -240,13 +240,26 @@ export async function getServiceCallDetail(tenantId: string, callId: string, aft
         .filter((e) => e.type === "whatsapp_requested" && e.payload_json?.item)
         .map((e) => String(e.payload_json.item).toLowerCase().trim())
         .map((item) =>
-          item === "details" || item === "packages" || item === "package_details" || item === "enquiry" || item === "inquiry"
-            ? "brochure"
-            : item === "address" || item === "directions" || item === "map" || item === "maps"
-              ? "location"
+          item === "address" || item === "directions" || item === "map" || item === "maps"
+            ? "location"
+            : item === "enquiry" || item === "inquiry" || item === "info" || item === "information"
+              ? "details"
               : item
         )
-        .filter((item) => item === "brochure" || item === "location")
+        .filter((item) =>
+          [
+            "brochure",
+            "location",
+            "location_pin",
+            "details",
+            "packages",
+            "package_details",
+            "syllabus",
+            "quotation",
+            "kyc_link",
+            "order_confirmation",
+          ].includes(item)
+        )
     )
   );
 

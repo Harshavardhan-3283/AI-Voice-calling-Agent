@@ -75,10 +75,13 @@ export const CallActionSchema = z.object({
   action: z.enum([
     "site_visit_booked",
     "site_visit_updated",
+    "appointment_booked",
+    "appointment_updated",
     "callback_requested",
     "not_interested",
     "dnc_requested",
     "whatsapp_requested",
+    "transfer_requested",
   ]),
   payload: z.record(z.string(), z.any()).optional().default({}),
 });

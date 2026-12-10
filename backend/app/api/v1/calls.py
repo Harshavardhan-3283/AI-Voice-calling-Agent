@@ -297,10 +297,47 @@ def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
             if not call.intelligence:
                 db.add(intelligence)
         booking = payload.get("booking")
+        callback = payload.get("callback")
         if isinstance(booking, dict) and call.lead:
             from app.services.appointment_sync import apply_booking
 
-            apply_booking(db, call.lead, call, booking, appointment_cls=Appointment)
+            result = apply_booking(db, call.lead, call, booking, appointment_cls=Appointment)
+            if result.get("action") not in ("cancelled", "cancel_missing", "ignored", "failed"):
+                apt = db.query(Appointment).filter(Appointment.call_session_id == call.id).first()
+                if apt:
+                    lead_name = call.lead.name or "Lead"
+                    apt.title = str(booking.get("title") or f"Site Visit - {lead_name}")
+                    apt.status = "UPCOMING"
+                    apt.appointment_source = "AI_VOICE_AGENT"
+                    apt.location_or_link = str(booking.get("location") or apt.location_or_link or "Site visit")
+                    if booking.get("notes"):
+                        apt.notes = str(booking.get("notes"))
+                    call.lead.status = "APPOINTMENT_BOOKED"
+        elif isinstance(callback, dict) and call.lead and not db.query(Appointment).filter(Appointment.call_session_id == call.id).first():
+            lead_name = call.lead.name or "Lead"
+            raw_datetime = callback.get("datetime") or callback.get("requested_for")
+            try:
+                scheduled_at = datetime.fromisoformat(str(raw_datetime).replace("Z", "+00:00"))
+            except (TypeError, ValueError):
+                scheduled_at = None
+            if scheduled_at:
+                db.add(Appointment(
+                    id=f"voice_apt_{call.id}",
+                    organization_id=call.organization_id,
+                    lead_id=call.lead_id,
+                    call_session_id=call.id,
+                    title=str(callback.get("title") or f"Scheduled Consultation - {lead_name}"),
+                    scheduled_at=scheduled_at,
+                    status="UPCOMING",
+                    appointment_source="AI_VOICE_AGENT",
+                    call_flow_source=call.call_source,
+                    notes=str(callback.get("notes") or f"Callback consultation booked via voice agent for {callback.get('date', '')} {callback.get('time', '')}".strip()),
+                    location_or_link=str(callback.get("location") or "Phone Call"),
+                ))
+                call.lead.status = "APPOINTMENT_BOOKED"
+    if call.original_call_id:
+        from app.services.lead_orchestrator import lead_orchestrator
+        lead_orchestrator.purge_prior_unanswered_attempts(db, call)
     db.commit()
     if first_final and call.voice_snapshot and status == "COMPLETED":
         # Post-call WhatsApp follow-up (idempotent per call, so a second final sync never resends)
@@ -791,11 +828,13 @@ async def retry_call(
             retry_of=call,
             retry_attempt=next_attempt,
         )
-        call.retry_status = "COMPLETED"
+        if call not in db.deleted:
+            call.retry_status = "COMPLETED"
         db.commit()
         return result
     except Exception as exc:
-        call.retry_status = "FAILED"
+        if call not in db.deleted:
+            call.retry_status = "FAILED"
         db.commit()
         if isinstance(exc, HTTPException):
             raise exc
@@ -880,12 +919,14 @@ async def batch_retry_calls(
                 retry_of=call,
                 retry_attempt=next_attempt,
             )
-            call.retry_status = "COMPLETED"
+            if call not in db.deleted:
+                call.retry_status = "COMPLETED"
             db.commit()
             results.append({"call_id": cid, "success": True, "result": res})
             succeeded += 1
         except Exception as exc:
-            call.retry_status = "FAILED"
+            if call not in db.deleted:
+                call.retry_status = "FAILED"
             db.commit()
             err_msg = exc.detail if isinstance(exc, HTTPException) else str(exc)
             results.append({"call_id": cid, "success": False, "error": err_msg})

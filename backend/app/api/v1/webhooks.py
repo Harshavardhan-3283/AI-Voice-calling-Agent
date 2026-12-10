@@ -1,8 +1,9 @@
 import json
+import logging
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, Optional
 
 import hashlib
@@ -18,6 +19,7 @@ from app.core.deps import get_current_admin, get_current_user
 from app.models.models import WebhookEvent, Organization
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def _normalize_phone(raw: Optional[str]) -> str:
@@ -360,3 +362,178 @@ async def ai_event_webhook(
     db.add(event)
     db.commit()
     return {"status": "ok", "event_id": event.id}
+
+
+@router.post("/intake/{project_id}")
+async def universal_lead_intake_webhook(
+    project_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """
+    Universal webhook intake for ad platforms and lead portals:
+    Meta Lead Ads, Google Ads, IndiaMART, 99acres, CarDekho, Shopify, etc.
+    Extracts name, phone, email, city; puts all vertical-specific fields into extracted_data (JSONB);
+    associates with project.industry_vertical; and auto-enqueues for calling.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Expected a JSON object")
+
+    from app.models.models import Project, Lead, Organization
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    org = db.query(Organization).filter(Organization.id == project.organization_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    # Flatten Meta-style field_data if present
+    flattened = dict(body)
+    if "field_data" in body and isinstance(body["field_data"], list):
+        for item in body["field_data"]:
+            if isinstance(item, dict) and "name" in item and "values" in item:
+                val = item["values"][0] if item["values"] else ""
+                flattened[item["name"]] = val
+    if "customer" in body and isinstance(body["customer"], dict):
+        for k, v in body["customer"].items():
+            if k not in flattened:
+                flattened[k] = v
+
+    def _find_field(keys):
+        for k in keys:
+            if k in flattened and flattened[k] is not None:
+                val = str(flattened[k]).strip()
+                if val:
+                    return val
+        return None
+
+    name = _find_field(["name", "full_name", "customer_name", "caller_name", "user_name", "lead_name", "buyer_name", "first_name"]) or "Valued Customer"
+    phone_raw = _find_field(["phone", "phone_number", "mobile", "contact_number", "sender_mobile", "caller_phone", "tel", "customer_phone"])
+    email = _find_field(["email", "email_id", "sender_email", "customer_email"])
+    city = _find_field(["city", "location", "sender_city", "shipping_city", "address_city"]) or "Hyderabad"
+    requirement = _find_field(["requirement", "query", "notes", "message", "subject", "lead_context", "product_interest", "course", "car_model", "loan_type"])
+
+    if not phone_raw:
+        raise HTTPException(status_code=400, detail="Missing phone number in webhook payload")
+
+    clean_phone = _normalize_phone(phone_raw)
+    digits_only = re.sub(r"\D", "", clean_phone)
+    if len(digits_only) < 10:
+        raise HTTPException(status_code=400, detail="Invalid phone number: minimum 10 digits required")
+
+    reserved_keys = {
+        "name", "full_name", "customer_name", "caller_name", "user_name", "lead_name", "buyer_name", "first_name", "last_name",
+        "phone", "phone_number", "mobile", "contact_number", "sender_mobile", "caller_phone", "tel", "customer_phone",
+        "email", "email_id", "sender_email", "customer_email",
+        "city", "location", "sender_city", "shipping_city", "address_city",
+        "requirement", "query", "notes", "message", "subject", "lead_context",
+        "field_data", "customer"
+    }
+    extracted_data = {}
+    for k, v in flattened.items():
+        if k not in reserved_keys and v is not None:
+            extracted_data[k] = v
+
+    vertical = project.industry_vertical or "REAL_ESTATE"
+    source_platform = flattened.get("platform") or flattened.get("source") or "Universal Webhook"
+
+    cutoff_24h = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=24)
+    existing_lead = (
+        db.query(Lead)
+        .filter(
+            Lead.organization_id == org.id,
+            (Lead.phone == clean_phone) | (Lead.phone.ilike(f"%{digits_only[-10:]}")),
+            Lead.created_at >= cutoff_24h,
+        )
+        .order_by(Lead.created_at.desc())
+        .first()
+    )
+
+    queued_for_call = False
+    job_id = None
+    if existing_lead:
+        curr_ext = dict(existing_lead.extracted_data or {})
+        curr_ext.update(extracted_data)
+        existing_lead.extracted_data = curr_ext
+        if requirement and requirement not in (existing_lead.requirement or ""):
+            existing_lead.requirement = f"{existing_lead.requirement}; {requirement}" if existing_lead.requirement else requirement
+        lead = existing_lead
+    else:
+        lead = Lead(
+            organization_id=org.id,
+            project_id=project.id,
+            name=name,
+            phone=clean_phone,
+            email=email,
+            requirement=requirement,
+            source=source_platform,
+            status="NEW",
+            industry_vertical=vertical,
+            extracted_data=extracted_data,
+            custom_fields=extracted_data,
+        )
+        db.add(lead)
+        db.flush()
+
+    try:
+        from app.api.v1.leads import InstantCallPayload, assert_org_can_call
+        from app.services.call_queue_service import enqueue_outbound_call
+
+        assert_org_can_call(db, org.id)
+        delay = org.auto_call_delay_seconds if org.auto_call_delay_seconds is not None else 30
+        key = f"webhook_lead_{lead.id}_{int(time.time())}"
+        instant = InstantCallPayload(
+            name=lead.name,
+            phone=lead.phone,
+            project_id=lead.project_id,
+            email=lead.email,
+            city=city,
+            lead_context=lead.requirement or f"{vertical} enquiry",
+            call_source="INSTANT_AUTO",
+            platform_source=source_platform,
+            event_id=key,
+            preferred_language=lead.preferred_language or "te-IN",
+            consent_given=True,
+            consent_text="Webhook lead submission with calling consent",
+            consent_captured_by=f"Webhook Intake ({source_platform})",
+            form_fields=extracted_data,
+        )
+        q_res = enqueue_outbound_call(
+            db,
+            organization_id=org.id,
+            project_id=lead.project_id,
+            name=lead.name,
+            phone=lead.phone,
+            lead_id=lead.id,
+            call_source="INSTANT_AUTO",
+            idempotency_key=key,
+            payload={"instant_call": instant.model_dump(), "source": source_platform},
+            max_attempts=1,
+            delay_seconds=delay,
+        )
+        queued_for_call = q_res.get("success", False)
+        job_id = q_res.get("job_id")
+    except Exception as e:
+        logger.warning("[Webhook Intake] Outbound call not queued: %s", e)
+
+    db.commit()
+    db.refresh(lead)
+
+    return {
+        "success": True,
+        "lead_id": lead.id,
+        "project_id": project.id,
+        "industry_vertical": vertical,
+        "name": lead.name,
+        "phone": lead.phone,
+        "queued_for_call": queued_for_call,
+        "job_id": job_id,
+        "extracted_data": lead.extracted_data or {},
+    }
+

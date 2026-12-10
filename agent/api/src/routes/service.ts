@@ -132,6 +132,50 @@ router.post("/training-concept", async (req: Request, res: Response, next: NextF
   }
 });
 
+router.post("/transfer-call", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { call_id, department, urgency, whisper_summary } = req.body || {};
+    if (!call_id) {
+      res.status(400).json({ error: "MISSING_CALL_ID", message: "call_id is required" });
+      return;
+    }
+    const tenantId = res.locals.serviceTenantId as string;
+    const callRes = await query(
+      `SELECT id, status, client_phone FROM calls WHERE id = $1 AND tenant_id = $2`,
+      [call_id, tenantId]
+    );
+    if (!callRes.rowCount || callRes.rowCount === 0) {
+      res.status(404).json({ error: "CALL_NOT_FOUND", message: "Call not found for tenant." });
+      return;
+    }
+
+    const payload = {
+      department: department || "sales",
+      urgency: urgency || "normal",
+      whisper_summary: whisper_summary || "",
+      requested_at: new Date().toISOString(),
+    };
+
+    await query(
+      `INSERT INTO call_events (call_id, event_type, payload, created_at)
+       VALUES ($1, 'call.transfer_requested', $2, NOW())`,
+      [call_id, JSON.stringify(payload)]
+    );
+
+    res.status(200).json({
+      success: true,
+      call_id,
+      transferred: true,
+      department: payload.department,
+      urgency: payload.urgency,
+      whisper_summary: payload.whisper_summary,
+      destination: "AGENT_TRANSFER_QUEUE",
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get("/calls/:id", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const id = idParam(req);

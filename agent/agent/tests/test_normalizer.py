@@ -428,3 +428,72 @@ def test_telugu_pronoun_mee_not_corrupted_to_kilometers():
     # Brand / project name devdoes
     dd = normalize_text("మీరు మా devdoes గురించి ఎంక్వైరీ చేశారు.")
     assert "డెవ్ డస్" in dd
+
+
+def test_bookish_to_spoken_colloquial_normalizer():
+    from agent.normalizer import normalize_bookish_to_spoken
+
+    # Greetings and Politeness
+    assert "థాంక్స్ అండి" in normalize_bookish_to_spoken("చాలా ధన్యవాదాలు.")
+    assert "హలో అండి" in normalize_bookish_to_spoken("నమస్కారం అండి, ఎలా ఉన్నారు?")
+    assert "గుడ్ మార్నింగ్ అండి" in normalize_bookish_to_spoken("శుభోదయం సార్.")
+    assert "గుడ్ ఈవెనింగ్ అండి" in normalize_bookish_to_spoken("శుభ సాయంత్రం అండి.")
+
+    # Verbs and Actions
+    assert "చెప్పండి" in normalize_bookish_to_spoken("మీ వివరాలు తెలియజేయండి.")
+    assert "కాల్ చేయండి" in normalize_bookish_to_spoken("దయచేసి మమ్మల్ని సంప్రదించండి.")
+    assert "కన్ఫర్మ్ చేయండి" in normalize_bookish_to_spoken("మీ సమయాన్ని నిర్ధారించండి.")
+    assert "విజిట్ చేయండి" in normalize_bookish_to_spoken("రేపు సైట్ సందర్శించండి.")
+    assert "చూడండి" in normalize_bookish_to_spoken("ఒకసారి అనుమతించండి.")
+
+    # Nouns & Connectors
+    assert "ప్రాజెక్ట్" in normalize_bookish_to_spoken("మా నివాస సముదాయం తెల్లాపూర్‌లో ఉంది.")
+    assert "డీటెయిల్స్" in normalize_bookish_to_spoken("అన్ని వివరములు మరియు వివరాలు ఇస్తాము.")
+    assert "ఇన్ఫర్మేషన్" in normalize_bookish_to_spoken("మొత్తం సమాచారం వాట్సాప్‌లో పంపుతాము.")
+    assert "షూర్ అండి" in normalize_bookish_to_spoken("ఖచ్చితంగా బుక్ చేస్తాము.")
+    assert "డెఫినెట్ గా" in normalize_bookish_to_spoken("నిస్సందేహంగా మంచి ఎంపిక.")
+    assert "ఎమినిటీస్" in normalize_bookish_to_spoken("అన్ని క్లబ్‌హౌస్ సదుపాయాలు ఉన్నాయి.")
+    assert "కన్వీనియంట్" in normalize_bookish_to_spoken("ఇది మీకు అనుకూలమైన సమయం.")
+    assert "కన్స్ట్రక్షన్" in normalize_bookish_to_spoken("ఇక్కడ నిర్మాణం వేగంగా జరుగుతోంది.")
+    assert "ఇప్పుడు" in normalize_bookish_to_spoken("ప్రస్తుతం 12వ అంతస్తు స్లాబ్ పడింది.")
+    assert "ఛాన్స్" in normalize_bookish_to_spoken("మంచి అవకాశం ఉంది.")
+    assert "సో" in normalize_bookish_to_spoken("కావున మీరు రేపు రండి.")
+    assert "అందుకే" in normalize_bookish_to_spoken("అందువల్ల మేము పికప్ ఇస్తున్నాము.")
+
+    # Safeguards: boundary safety for short words (ధర and స్థలం)
+    res_dhara = normalize_bookish_to_spoken("ఫ్లాట్ ధర ఎంత?")
+    assert "ప్రైస్" in res_dhara
+
+    # Critical boundary check: do NOT corrupt 'ధరణి' or 'సాధారణంగా'
+    res_dharani = normalize_bookish_to_spoken("ధరణి పోర్టల్ ద్వారా రిజిస్ట్రేషన్ జరుగుతుంది.")
+    assert "ధరణి" in res_dharani
+    assert "ప్రైస్ణి" not in res_dharani
+
+    res_sadharana = normalize_bookish_to_spoken("ఇది సాధారణంగా జరిగే విషయం.")
+    assert "సాధారణంగా" in res_sadharana
+
+    # Boundary check for స్థలం
+    res_sthalam = normalize_bookish_to_spoken("ఆ స్థలం ఎక్కడ ఉంది?")
+    assert "లొకేషన్" in res_sthalam
+
+
+@pytest.mark.asyncio
+async def test_streaming_normalizer_transform_applies_colloquial_scrubbing():
+    from agent.normalizer import normalizer_transform
+
+    async def token_stream():
+        yield "మా నివాస "
+        yield "సముదాయం చాలా "
+        yield "మంచిది, "
+        yield "వివరాలు తెలియజేయండి. "
+        yield "ధన్యవాదాలు!"
+
+    chunks = [c async for c in normalizer_transform(token_stream())]
+    full_output = " ".join(chunks)
+    assert "ప్రాజెక్ట్" in full_output
+    assert "డీటెయిల్స్" in full_output
+    assert "చెప్పండి" in full_output
+    assert "థాంక్స్ అండి" in full_output
+    assert "నివాస సముదాయం" not in full_output
+    assert "ధన్యవాదాలు" not in full_output
+

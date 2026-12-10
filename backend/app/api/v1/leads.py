@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
-from app.core.deps import get_current_user, require_client_org_id
+from app.core.deps import get_current_user, get_current_user_optional, require_client_org_id
 from app.models.models import Lead, CallSession, Appointment, Application, User
 from app.schemas.schemas import LeadOut, LeadCreate, LeadUpdate, LeadTimelineOut, LeadTimelineEvent
 
@@ -100,6 +100,124 @@ def create_lead(
     out.total_calls_count = 0
     out.has_appointment = False
     return out
+
+@router.get("/memory-by-phone")
+def get_lead_memory_by_phone(
+    phone: str = Query(..., description="Phone number of caller"),
+    organization_id: Optional[str] = Query(None, description="Optional organization ID scope"),
+    project_id: Optional[str] = Query(None, description="Optional project ID scope"),
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Retrieve historical lead memory, previous call summaries, and extracted facts by phone number."""
+    if not phone or not phone.strip():
+        raise HTTPException(status_code=400, detail="Phone parameter is required")
+
+    clean_digits = re.sub(r"\D", "", phone.strip())
+    if len(clean_digits) >= 10:
+        match_digits = clean_digits[-10:]
+    else:
+        match_digits = clean_digits
+
+    effective_org_id = organization_id
+    if not effective_org_id and current_user:
+        effective_org_id = current_user.organization_id
+
+    query = db.query(Lead).filter(
+        (Lead.phone.ilike(f"%{match_digits}")) | (Lead.phone == phone.strip())
+    )
+    if effective_org_id and effective_org_id not in ("ALL", ""):
+        query = query.filter(Lead.organization_id == effective_org_id)
+    if project_id and project_id not in ("ALL", ""):
+        query = query.filter(Lead.project_id == project_id)
+
+    lead = query.order_by(Lead.created_at.desc()).first()
+
+    if not lead:
+        return {
+            "found": False,
+            "lead_id": None,
+            "lead_name": None,
+            "project_id": None,
+            "industry_vertical": None,
+            "last_called_at": None,
+            "call_count": 0,
+            "previous_summary": None,
+            "extracted_data": {},
+            "last_outcome": None,
+            "appointment": None,
+        }
+
+    call_sessions = (
+        db.query(CallSession)
+        .options(joinedload(CallSession.intelligence))
+        .filter(CallSession.lead_id == lead.id)
+        .order_by(CallSession.created_at.desc())
+        .limit(3)
+        .all()
+    )
+
+    call_count = len(lead.call_sessions) if lead.call_sessions else len(call_sessions)
+    last_called_at = lead.last_called_at or (call_sessions[0].started_at if call_sessions else None)
+
+    previous_summary = None
+    for cs in call_sessions:
+        if cs.intelligence and cs.intelligence.summary:
+            previous_summary = cs.intelligence.summary
+            break
+    if not previous_summary:
+        previous_summary = lead.requirement
+
+    extracted_data = {}
+    if lead.extracted_data and isinstance(lead.extracted_data, dict):
+        extracted_data.update(lead.extracted_data)
+    elif lead.custom_fields and isinstance(lead.custom_fields, dict):
+        extracted_data.update(lead.custom_fields)
+
+    for cs in reversed(call_sessions):
+        if cs.extracted_data and isinstance(cs.extracted_data, dict):
+            extracted_data.update(cs.extracted_data)
+
+    last_outcome = call_sessions[0].outcome or call_sessions[0].status if call_sessions else lead.status
+
+    apt = (
+        db.query(Appointment)
+        .filter(Appointment.lead_id == lead.id)
+        .order_by(Appointment.scheduled_at.desc())
+        .first()
+    )
+    apt_data = None
+    if apt:
+        apt_data = {
+            "id": apt.id,
+            "title": apt.title,
+            "scheduled_at": apt.scheduled_at.isoformat() if apt.scheduled_at else None,
+            "status": apt.status,
+            "appointment_type": getattr(apt, "appointment_type", None) or "SITE_VISIT",
+            "notes": apt.notes,
+        }
+
+    industry_vertical = (
+        lead.industry_vertical
+        or (lead.project.industry_vertical if lead.project else None)
+        or "REAL_ESTATE"
+    )
+
+    return {
+        "found": True,
+        "lead_id": lead.id,
+        "lead_name": lead.name,
+        "phone": lead.phone,
+        "project_id": lead.project_id,
+        "industry_vertical": industry_vertical,
+        "last_called_at": last_called_at.isoformat() if hasattr(last_called_at, "isoformat") else str(last_called_at) if last_called_at else None,
+        "call_count": call_count,
+        "previous_summary": previous_summary,
+        "extracted_data": extracted_data,
+        "last_outcome": last_outcome,
+        "appointment": apt_data,
+    }
+
 
 @router.get("/{lead_id}", response_model=LeadOut)
 def get_lead(
@@ -417,6 +535,9 @@ async def _trigger_voice_service_call(
         call.retry_status = "NONE"
     db.add(call)
     db.flush()
+    if retry_of is not None or call.original_call_id:
+        from app.services.lead_orchestrator import lead_orchestrator
+        lead_orchestrator.purge_prior_unanswered_attempts(db, call)
 
     app = None if retry_of is not None else Application(
         id=app_id,
@@ -778,6 +899,25 @@ def bulk_import_leads(
                         "book_appointment": True,
                         "preferred_language": effective_lang,
                         "language_mode": effective_lang,
+                        "instant_call": {
+                            "name": lead_for_queue.name,
+                            "phone": lead_for_queue.phone,
+                            "project_id": bulk_project_id,
+                            "email": lead_for_queue.email,
+                            "city": item.get("city") or "Hyderabad",
+                            "lead_context": lead_for_queue.requirement,
+                            "target_goal": item.get("target_goal") or "Book Site Visit",
+                            "organization_id": org_id,
+                            "call_source": "INSTANT_MANUAL",
+                            "call_type": "bulk_call",
+                            "platform_source": "Bulk Excel",
+                            "preferred_language": effective_lang,
+                            "language": effective_lang,
+                            "language_mode": effective_lang,
+                            "consent_given": True,
+                            "consent_text": "I confirm this person agreed to receive a call, including from an AI voice agent, and post-call WhatsApp messages if requested.",
+                            "consent_captured_by": "Bulk Excel Import",
+                        },
                     },
                 )
             except HTTPException as he:

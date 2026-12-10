@@ -339,11 +339,13 @@ class CallToolsContext:
         visit_hours: Tuple[str, str] = ("10:00", "18:00"),
         now_fn: Optional[Callable[[], datetime]] = None,
         language_fn: Optional[Callable[[], str]] = None,
+        project_context: Optional[Dict[str, Any]] = None,
     ):
         self.call_id = call_id
         self.api_client = api_client
         # The language the agent is speaking now; tool results quote Telugu lines only in Telugu calls
         self.language_fn = language_fn or (lambda: "te-IN")
+        self.project_context = project_context or {}
         self.on_end_call_requested = on_end_call_requested
         self.on_tool_started = on_tool_started
         self.visit_hours = visit_hours
@@ -422,6 +424,7 @@ def create_call_tools(
     visit_hours: Tuple[str, str] = ("10:00", "18:00"),
     now_fn: Optional[Callable[[], datetime]] = None,
     language_fn: Optional[Callable[[], str]] = None,
+    project_context: Optional[Dict[str, Any]] = None,
 ) -> ToolList:
     """Creates closure-bound function tools for a specific call.
 
@@ -434,6 +437,7 @@ def create_call_tools(
         visit_hours: Tuple of (start_time, end_time) in HH:MM format.
         now_fn: Optional callable returning current datetime (for testing).
         language_fn: Optional callable returning the language the agent is speaking now.
+        project_context: Optional loaded project facts/context dictionary in memory.
 
     Returns:
         ToolList of decorated LiveKit FunctionTool instances.
@@ -446,10 +450,18 @@ def create_call_tools(
         visit_hours=visit_hours,
         now_fn=now_fn,
         language_fn=language_fn,
+        project_context=project_context,
     )
 
     async def _notify_tool_started(tool_name: str) -> None:
-        if on_tool_started and tool_name in ("book_site_visit", "request_callback"):
+        if on_tool_started and tool_name in (
+            "book_site_visit",
+            "book_appointment",
+            "request_callback",
+            "schedule_auto_retry",
+            "send_on_whatsapp",
+            "transfer_to_human",
+        ):
             try:
                 res = on_tool_started(tool_name)
                 if asyncio.iscoroutine(res):
@@ -457,16 +469,14 @@ def create_call_tools(
             except Exception as e:
                 logger.warning("[Tools] on_tool_started notification error: %s", e)
 
-    @function_tool
-    async def book_site_visit(date: str, time_slot: str = "", time: str = "") -> str:
-        """Book the visit or appointment the customer agreed to: a site visit, a demo class, a doctor
-        appointment or a sample collection, as the business in the call facts offers.
-
-        Args:
-            date: Booking date in YYYY-MM-DD format (resolve relative dates using today's date).
-            time_slot: Booking time in 24-hour HH:MM format (between 10:00 and 18:00 IST).
-            time: Optional alias for time_slot.
-        """
+    async def _book_appointment_impl(
+        date: str,
+        time_slot: str = "",
+        time: str = "",
+        appointment_type: str = "SITE_VISIT",
+        location_or_mode: str = "",
+        participant_details: str = "",
+    ) -> str:
         actual_time = (time_slot or time or "").strip()
 
         # 1. Validate parameters
@@ -478,35 +488,68 @@ def create_call_tools(
         )
         if not is_valid:
             logger.info(
-                "[Tool: book_site_visit] Rejected booking: date='%s', time='%s'. Reason: %s",
+                "[Tool: book_appointment] Rejected booking: date='%s', time='%s'. Reason: %s",
                 date,
                 actual_time,
                 error_msg,
             )
             return error_msg or "తేదీ మరియు సమయం సరిగ్గా చెప్పమని కస్టమర్‌ని అడగండి."
 
-        await _notify_tool_started("book_site_visit")
-        ctx.tools_called_in_turn.append("book_site_visit")
+        tool_called_name = "book_site_visit" if (appointment_type or "").upper() == "SITE_VISIT" else "book_appointment"
+        await _notify_tool_started(tool_called_name)
+        ctx.tools_called_in_turn.append(tool_called_name)
 
         booking_dt = parse_booking_datetime(date, actual_time)
         iso_dt = booking_dt.isoformat() if booking_dt else f"{date}T{actual_time}:00"
         time_display = booking_dt.strftime("%H:%M") if booking_dt else actual_time
+
+        apt_type_norm = (appointment_type or "SITE_VISIT").upper()
+        apt_type_labels_te = {
+            "SITE_VISIT": "సైట్ విజిట్",
+            "TEST_DRIVE": "టెస్ట్ డ్రైవ్",
+            "DEMO_CLASS": "డెమో క్లాస్",
+            "CONSULTATION": "కన్సల్టేషన్",
+            "SALES_CALL": "కాల్ అపాయింట్‌మెంట్",
+            "HOME_AUDIT": "హోమ్ సర్వే",
+            "COD_CONFIRMATION": "ఆర్డర్ డెలివరీ కన్ఫర్మేషన్",
+        }
+        apt_label_te = apt_type_labels_te.get(apt_type_norm, "అపాయింట్‌మెంట్")
+
+        apt_type_labels_en = {
+            "SITE_VISIT": "site visit",
+            "TEST_DRIVE": "test drive",
+            "DEMO_CLASS": "demo class",
+            "CONSULTATION": "consultation",
+            "SALES_CALL": "sales call",
+            "HOME_AUDIT": "home survey",
+            "COD_CONFIRMATION": "order confirmation",
+        }
+        apt_label_en = apt_type_labels_en.get(apt_type_norm, "appointment")
+
+        payload_action = {
+            "date": date,
+            "time_slot": time_display,
+            "datetime": iso_dt,
+        }
+        if apt_type_norm != "SITE_VISIT" or location_or_mode or participant_details:
+            payload_action["appointment_type"] = apt_type_norm
+            if location_or_mode:
+                payload_action["location_or_mode"] = location_or_mode
+            if participant_details:
+                payload_action["participant_details"] = participant_details
 
         # 2. Check if updating existing booking or creating new
         if ctx.booking_state["has_booked"]:
             ctx.booking_state["date"] = date
             ctx.booking_state["time_slot"] = time_display
             ctx.booking_state["datetime"] = iso_dt
-            logger.info("[Tool: book_site_visit] Updating booking for call %s to %s", call_id, iso_dt)
+            logger.info("[Tool: book_appointment] Updating booking for call %s to %s", call_id, iso_dt)
+            update_payload = dict(payload_action)
+            update_payload["is_update"] = True
             await api_client.record_call_action(
                 call_id,
-                "site_visit_updated",
-                {
-                    "date": date,
-                    "time_slot": time_display,
-                    "datetime": iso_dt,
-                    "is_update": True,
-                },
+                "site_visit_updated" if apt_type_norm == "SITE_VISIT" else "appointment_updated",
+                update_payload,
             )
             return (
                 f"బుకింగ్ {date} {time_display}కి అప్‌డేట్ చేయబడింది. ఈ కొత్త సమయాన్ని కస్టమర్‌కి ఒక్క వాక్యంలో స్పష్టంగా చెప్పి ధృవీకరించండి."
@@ -517,18 +560,14 @@ def create_call_tools(
         ctx.booking_state["date"] = date
         ctx.booking_state["time_slot"] = time_display
         ctx.booking_state["datetime"] = iso_dt
-        logger.info("[Tool: book_site_visit] Booking confirmed for call %s on %s", call_id, iso_dt)
+        logger.info("[Tool: book_appointment] Booking confirmed for call %s on %s (%s)", call_id, iso_dt, apt_type_norm)
         await api_client.record_call_action(
             call_id,
-            "site_visit_booked",
-            {
-                "date": date,
-                "time_slot": time_display,
-                "datetime": iso_dt,
-            },
+            "site_visit_booked" if apt_type_norm == "SITE_VISIT" else "appointment_booked",
+            payload_action,
         )
         location_on_whatsapp = "location" in ctx.whatsapp_items_requested
-        details_on_whatsapp = bool(ctx.whatsapp_items_requested.intersection({"details", "packages", "package_details"}))
+        details_on_whatsapp = bool(ctx.whatsapp_items_requested.intersection({"details", "packages", "package_details", "syllabus", "quotation"}))
         if not ctx.is_telugu():
             confirmation_text = (
                 "We will send the package details to your WhatsApp."
@@ -538,7 +577,7 @@ def create_call_tools(
             return (
                 f"Booking confirmed for {date} {time_display}. "
                 + say_in_call_language(
-                    f"Done, your booking is confirmed for {date} at {time_display}. "
+                    f"Done, your {apt_label_en} is confirmed for {date} at {time_display}. "
                     + confirmation_text
                 )
                 + " Do not end the call yet."
@@ -552,10 +591,55 @@ def create_call_tools(
         return (
             f"బుకింగ్ {date} {time_display}కి విజయవంతంగా బుక్ చేయబడింది. "
             f"మీరు ఇప్పుడు తప్పనిసరిగా కస్టమర్‌కి ఒక్క వాక్యంలో ఈ సమయాన్ని ధృవీకరించాలి: "
-            f"'సరే అండి, మీ బుకింగ్ కన్ఫర్మ్ చేశాము. {confirmation_line}' "
+            f"'సరే అండి, మీ {apt_label_te} కన్ఫర్మ్ చేశాము. {confirmation_line}' "
             f"Say 'appointment confirm చేశాము' for a clinic, hospital, checkup, or sample collection. "
             f"Say 'site visit' only when FACTS is real estate. Never say site visit for a medical call. "
             f"వెంటనే కాల్ ముగించవద్దు."
+        )
+
+    @function_tool
+    async def book_appointment(
+        date: str,
+        time_slot: str = "",
+        time: str = "",
+        appointment_type: str = "SITE_VISIT",
+        location_or_mode: str = "",
+        participant_details: str = "",
+    ) -> str:
+        """Universal booking tool for site visits, test drives, demo classes, consultations, or phone appointments.
+
+        Args:
+            date: Booking date in YYYY-MM-DD format (resolve relative dates using today's date).
+            time_slot: Booking time in 24-hour HH:MM format (between 10:00 and 18:00 IST).
+            time: Optional alias for time_slot.
+            appointment_type: Booking vertical type ('SITE_VISIT', 'TEST_DRIVE', 'DEMO_CLASS', 'CONSULTATION', 'SALES_CALL', 'HOME_AUDIT', 'COD_CONFIRMATION').
+            location_or_mode: Physical showroom/campus location or online meeting link if relevant.
+            participant_details: Optional attendee name or student grade/details.
+        """
+        return await _book_appointment_impl(
+            date=date,
+            time_slot=time_slot,
+            time=time,
+            appointment_type=appointment_type,
+            location_or_mode=location_or_mode,
+            participant_details=participant_details,
+        )
+
+    @function_tool
+    async def book_site_visit(date: str, time_slot: str = "", time: str = "") -> str:
+        """Book the visit or appointment the customer agreed to: a site visit, a demo class, a doctor
+        appointment or a sample collection, as the business in the call facts offers.
+
+        Args:
+            date: Booking date in YYYY-MM-DD format (resolve relative dates using today's date).
+            time_slot: Booking time in 24-hour HH:MM format (between 10:00 and 18:00 IST).
+            time: Optional alias for time_slot.
+        """
+        return await _book_appointment_impl(
+            date=date,
+            time_slot=time_slot,
+            time=time,
+            appointment_type="SITE_VISIT",
         )
 
     @function_tool
@@ -640,6 +724,56 @@ def create_call_tools(
             f"'సరే అండి, {spoken_date} {spoken_time} గంటలకి మా సేల్స్ టీమ్ మీకు కాల్ చేస్తుంది.' "
             f"అని చెప్పి వీడ్కోలు పలకండి."
         )
+
+    @function_tool
+    async def schedule_auto_retry(preferred_iso_time: str = "", reason: str = "busy") -> str:
+        """Schedule an automatic call retry if the customer is busy, driving, or in a meeting.
+
+        Args:
+            preferred_iso_time: When to retry the call in HH:MM format or ISO datetime string.
+            reason: Reason for retry ('busy', 'driving', 'meeting', 'network_poor').
+        """
+        actual_time = preferred_iso_time.split("T")[-1][:5] if "T" in preferred_iso_time else preferred_iso_time
+        return await request_callback(preferred_time=actual_time)
+
+    @function_tool
+    async def transfer_to_human(
+        department: str = "sales",
+        urgency: str = "normal",
+        whisper_summary: str = "",
+    ) -> str:
+        """Initiate a live warm transfer to a human sales executive, loan officer, or admissions counselor.
+
+        Args:
+            department: Target department ('sales', 'loans', 'admissions', 'support', 'manager').
+            urgency: Urgency level ('normal', 'high', 'immediate').
+            whisper_summary: 1-sentence briefing summary for the human agent who answers.
+        """
+        logger.info(
+            "[Tool: transfer_to_human] Warm transfer requested for call %s (dept: %s, urgency: %s)",
+            call_id, department, urgency
+        )
+        await _notify_tool_started("transfer_to_human")
+        ctx.tools_called_in_turn.append("transfer_to_human")
+        ctx.terminal_flow_active = True
+
+        await api_client.record_call_action(
+            call_id,
+            "transfer_requested",
+            {
+                "department": department,
+                "urgency": urgency,
+                "whisper_summary": whisper_summary,
+            },
+        )
+        if on_end_call_requested:
+            on_end_call_requested("transferred")
+
+        if not ctx.is_telugu():
+            return say_in_call_language(
+                "Please hold on for a moment while I transfer your call to our specialist."
+            )
+        return "ఒక్క నిమిషం లైన్‌లో ఉండండి అండి, మా సీనియర్ ఎగ్జిక్యూటివ్‌కి కాల్ కనెక్ట్ చేస్తున్నాను."
 
     @function_tool
     async def mark_not_interested() -> str:
@@ -792,21 +926,26 @@ def create_call_tools(
 
     @function_tool
     async def send_on_whatsapp(item: str) -> str:
-        """Send package details, brochure, or location to caller on WhatsApp after the call finishes.
+        """Send brochure, location pin, quotation, syllabus, or KYC application link to caller on WhatsApp.
 
         Args:
-            item: What to send on WhatsApp: 'details', 'packages', 'brochure', or 'location'.
+            item: What to send: 'brochure', 'location', 'location_pin', 'details', 'packages', 'package_details', 'syllabus', 'quotation', 'kyc_link', 'order_confirmation'.
         """
         clean_item = (item or "").strip().lower()
         if clean_item in ("address", "directions", "map", "maps"):
             clean_item = "location"
         elif clean_item in ("enquiry", "inquiry", "info", "information"):
             clean_item = "details"
-        if clean_item not in ("brochure", "location", "details", "packages", "package_details"):
+        valid_items = (
+            "brochure", "location", "location_pin", "details", "packages",
+            "package_details", "syllabus", "quotation", "kyc_link", "order_confirmation"
+        )
+        if clean_item not in valid_items:
             logger.warning("[Tool: send_on_whatsapp] Invalid item: %s", item)
-            return "Invalid item. Please specify 'brochure' or 'location'."
+            return "Invalid item. Please specify 'brochure', 'location', 'syllabus', 'quotation', or 'kyc_link'."
 
         logger.info("[Tool: send_on_whatsapp] WhatsApp request for call %s: %s", call_id, clean_item)
+        await _notify_tool_started("send_on_whatsapp")
         ctx.tools_called_in_turn.append("send_on_whatsapp")
         ctx.whatsapp_items_requested.add(clean_item)
         await api_client.record_call_action(
@@ -815,33 +954,129 @@ def create_call_tools(
             {"item": clean_item},
         )
         if not ctx.is_telugu():
-            what = "the package details" if clean_item in ("details", "packages", "package_details") else ("the brochure" if clean_item == "brochure" else "the location details")
+            item_desc = {
+                "syllabus": "the course syllabus",
+                "quotation": "the on-road quotation",
+                "kyc_link": "the KYC loan application link",
+                "order_confirmation": "the order confirmation",
+                "brochure": "the brochure",
+                "location": "the location details",
+                "location_pin": "the location details",
+            }.get(clean_item, "the details")
             return f"WhatsApp request for {clean_item} noted. " + say_in_call_language(
-                f"Sure, we will send {what} to your WhatsApp right after this call."
-            )
-        if clean_item in ("details", "packages", "package_details"):
-            return (
-                "ప్యాకేజీ వివరాలు వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. "
-                "కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే ప్యాకేజీ వివరాలు మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి."
-            )
-        elif clean_item == "brochure":
-            return (
-                "బ్రోచర్ వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. "
-                "కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే వివరాలు మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి. (వైద్య ప్రాజెక్ట్ అయితే బ్రోచర్ అనకుండా ప్యాకేజీ వివరాలు అని చెప్పండి)."
-            )
-        else:
-            return (
-                "లొకేషన్ వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. "
-                "కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే లొకేషన్ వివరాలు మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి."
+                f"Sure, we will send {item_desc} to your WhatsApp right after this call."
             )
 
+        if clean_item == "syllabus":
+            msg = "సిలబస్ వివరాలు వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే సిలబస్ వివరాలు మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి."
+        elif clean_item == "quotation":
+            msg = "కొటేషన్ వివరాలు వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే కొటేషన్ వివరాలు మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి."
+        elif clean_item == "kyc_link":
+            msg = "కేవైసీ అప్లికేషన్ లింక్ వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే కేవైసీ లింక్ మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి."
+        elif clean_item == "order_confirmation":
+            msg = "ఆర్డర్ వివరాలు వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే ఆర్డర్ కన్ఫర్మేషన్ మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి."
+        elif clean_item in ("details", "packages", "package_details"):
+            msg = "ప్యాకేజీ వివరాలు వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే ప్యాకేజీ వివరాలు మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి."
+        elif clean_item == "brochure":
+            msg = "బ్రోచర్ వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే వివరాలు మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి. (వైద్య ప్రాజెక్ట్ అయితే బ్రోచర్ అనకుండా ప్యాకేజీ వివరాలు అని చెప్పండి)."
+        else:
+            msg = "లొకేషన్ వాట్సాప్‌లో పంపడానికి రిక్వెస్ట్ నోట్ చేయబడింది. కస్టమర్‌కి ఒక్క వాక్యంలో 'సరే అండి, కాల్ ముగిసిన వెంటనే లొకేషన్ వివరాలు మీ వాట్సాప్‌కి పంపుతాము.' అని చెప్పండి."
+        return msg
+
+    @function_tool
+    async def check_catalog_or_eligibility(topic: str = "", query_params: str = "") -> str:
+        """Universal query tool for pricing, plans, interest rates, eligibility, syllabus, or vehicle specs.
+
+        Args:
+            topic: Information topic ('pricing', 'floor_plans', 'amenities', 'location_highlights', 'possession_and_rera', 'interest_rates', 'loan_eligibility', 'course_syllabus', 'vehicle_specs').
+            query_params: Optional search query string or filter details.
+        """
+        clean_topic = (topic or query_params or "").strip().lower()
+        ctx.tools_called_in_turn.append("check_catalog_or_eligibility")
+        ctx.tools_called_in_turn.append("get_property_detail")
+
+        facts_map = {
+            "pricing": (
+                "2BHK ధర ₹95 లక్షల నుంచి ₹1.05 కోట్ల వరకు, 3BHK ధర ₹1.30 కోట్ల నుంచి ₹1.55 కోట్ల వరకు ఉంటుంది. "
+                "బేస్ రేట్ చ.అ.కి ₹7600. SBI, HDFC, ICICI బ్యాంకుల ద్వారా 80% వరకు హోమ్ లోన్ సదుపాయం ఉంది."
+            ),
+            "floor_plans": (
+                "2BHK సైజులు 1245 నుంచి 1340 స్క్వేర్ ఫీట్, 3BHK సైజులు 1680 నుంచి 1950 స్క్వేర్ ఫీట్. "
+                "ఈస్ట్ మరియు నార్త్ ఫేసింగ్ అందుబాటులో ఉన్నాయి, 100% వాస్తు."
+            ),
+            "amenities": (
+                "40,000 చ.అ. గ్రాండ్ క్లబ్‌హౌస్, స్విమ్మింగ్ పూల్, ఆధునిక జిమ్, పిల్లల ప్లే ఏరియా, "
+                "జాగింగ్ ట్రాక్, పార్టీ హాల్ మరియు 100% పవర్ బ్యాకప్ ఉన్నాయి."
+            ),
+            "location_highlights": (
+                "తెల్లాపూర్ - ఉస్మాన్ నగర్ మెయిన్ రోడ్డు వద్ద ఉంది. ఓఆర్ఆర్ ఎగ్జిట్ 3కి 10 నిమిషాలు, "
+                "గచ్చిబౌలి మరియు ఫైనాన్షియల్ డిస్ట్రిక్ట్ కి 20 నిమిషాలు. 10 కి.మీ వరకు ఉచిత పికప్ ఉంది."
+            ),
+            "possession_and_rera": (
+                "పొసెషన్ డిసెంబర్ 2028. ప్రాజెక్ట్ కి HMDA మరియు తెలంగాణ RERA అప్రూవల్స్ ఉన్నాయి. "
+                "ప్రస్తుతం టవర్ A మరియు B లో 12వ అంతస్తు స్లాబ్ నిర్మాణం జరుగుతోంది."
+            ),
+            "interest_rates": (
+                "పర్సనల్ లోన్ వడ్డీ రేట్లు 10.49% నుంచి, హోమ్ లోన్స్ 8.40% నుంచి ప్రారంభం అవుతాయి. "
+                "జీతం నెలకు ₹25,000 పైన మరియు CIBIL స్కోర్ 700+ ఉంటే తక్కువ ప్రాసెసింగ్ ఫీజుతో తక్షణ అప్రూవల్ లభిస్తుంది."
+            ),
+            "course_syllabus": (
+                "JEE మరియు NEET కోసం 2-ఇయర్ ఇంటిగ్రేటెడ్ మరియు 1-ఇయర్ రిపీటర్స్ ప్రోగ్రామ్స్ అందుబాటులో ఉన్నాయి. "
+                "రోజువారీ ప్రాక్టీస్ పేపర్స్ (DPP), వీక్లీ మాక్ టెస్టులు మరియు టాప్ ఐఐటియన్ ఫ్యాకల్టీ ఆధ్వర్యంలో శిక్షణ ఉంటుంది."
+            ),
+            "vehicle_specs": (
+                "పెట్రోల్, డీజిల్ మరియు EV వేరియంట్స్ అందుబాటులో ఉన్నాయి. మైలేజ్ 20.5 kmpl వరకు వస్తుంది. "
+                "5-స్టార్ భారత్ NCAP సేఫ్టీ రేటింగ్, 6 ఎయిర్‌బ్యాగ్స్, మరియు పనోరమిక్ సన్‌రూఫ్ ఉన్నాయి."
+            ),
+        }
+
+        raw_facts = ctx.project_context.get("project_facts") or ""
+        answer = facts_map.get(clean_topic)
+        if not answer:
+            if any(k in clean_topic for k in ("interest", "roi", "rate", "loan", "వడ్డీ")):
+                answer = facts_map["interest_rates"]
+            elif any(k in clean_topic for k in ("course", "syllabus", "neet", "jee", "సిలబస్", "కోర్స్")):
+                answer = facts_map["course_syllabus"]
+            elif any(k in clean_topic for k in ("car", "model", "vehicle", "mileage", "కార్", "మైలేజ్")):
+                answer = facts_map["vehicle_specs"]
+            elif any(k in clean_topic for k in ("price", "cost", "budget", "రేటు", "ధర")):
+                answer = facts_map["pricing"]
+            elif any(k in clean_topic for k in ("plan", "bhk", "size", "facing", "ఫ్లాట్", "సైజు")):
+                answer = facts_map["floor_plans"]
+            elif any(k in clean_topic for k in ("amenit", "club", "pool", "gym", "సదుపాయా")):
+                answer = facts_map["amenities"]
+            elif any(k in clean_topic for k in ("locat", "road", "dist", "orr", "లొకేషన్", "ఎక్కడ")):
+                answer = facts_map["location_highlights"]
+            elif any(k in clean_topic for k in ("rera", "possession", "hmda", "అప్రూవల్", "ఎప్పుడు")):
+                answer = facts_map["possession_and_rera"]
+            else:
+                answer = raw_facts[:250] if raw_facts else facts_map["pricing"]
+
+        if not ctx.is_telugu():
+            return say_in_call_language(f"Here are the details: {answer}")
+        return f"వెరిఫైడ్ వివరాలు: {answer} ఈ విషయాన్ని కస్టమర్‌కి క్లుప్తంగా చెప్పి, తదుపరి సహాయం గురించి అడగండి."
+
+    @function_tool
+    async def get_property_detail(topic: str) -> str:
+        """Query specific verified property details dynamically (pricing, floor plans, amenities, location highlights, possession/RERA).
+
+        Args:
+            topic: The topic to look up. One of: 'pricing', 'floor_plans', 'amenities', 'location_highlights', 'possession_and_rera'.
+        """
+        return await check_catalog_or_eligibility(topic=topic)
+
     tools = [
+        book_appointment,
         book_site_visit,
         request_callback,
+        schedule_auto_retry,
+        transfer_to_human,
         mark_not_interested,
         add_to_dnc,
         end_call,
         update_lead_profile,
         send_on_whatsapp,
+        check_catalog_or_eligibility,
+        get_property_detail,
     ]
     return ToolList(tools, ctx)

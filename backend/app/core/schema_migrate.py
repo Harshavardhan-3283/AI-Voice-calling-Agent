@@ -481,6 +481,54 @@ def ensure_multilingual_schema() -> None:
         logger.exception("[schema] Failed to ensure multilingual schema")
 
 
+def ensure_multi_industry_schema() -> None:
+    """Add multi-industry dynamic schema columns if missing."""
+    try:
+        insp = inspect(engine)
+        tables = insp.get_table_names()
+        with engine.begin() as conn:
+            if "projects" in tables:
+                p_cols = {c["name"] for c in insp.get_columns("projects")}
+                if "industry_vertical" not in p_cols:
+                    conn.execute(text("ALTER TABLE projects ADD COLUMN industry_vertical VARCHAR(64) DEFAULT 'REAL_ESTATE'"))
+                    logger.info("[schema] Added projects.industry_vertical")
+                if "offering_metadata" not in p_cols:
+                    conn.execute(text("ALTER TABLE projects ADD COLUMN offering_metadata JSON"))
+                    logger.info("[schema] Added projects.offering_metadata")
+                if "qualification_schema" not in p_cols:
+                    conn.execute(text("ALTER TABLE projects ADD COLUMN qualification_schema JSON"))
+                    logger.info("[schema] Added projects.qualification_schema")
+
+            if "organizations" in tables:
+                org_cols = {c["name"] for c in insp.get_columns("organizations")}
+                if "industry_vertical" not in org_cols:
+                    conn.execute(text("ALTER TABLE organizations ADD COLUMN industry_vertical VARCHAR(64) DEFAULT 'REAL_ESTATE'"))
+                    logger.info("[schema] Added organizations.industry_vertical")
+
+            if "leads" in tables:
+                l_cols = {c["name"] for c in insp.get_columns("leads")}
+                if "extracted_data" not in l_cols:
+                    conn.execute(text("ALTER TABLE leads ADD COLUMN extracted_data JSON"))
+                    logger.info("[schema] Added leads.extracted_data")
+                if "industry_vertical" not in l_cols:
+                    conn.execute(text("ALTER TABLE leads ADD COLUMN industry_vertical VARCHAR(64)"))
+                    logger.info("[schema] Added leads.industry_vertical")
+
+            if "call_sessions" in tables:
+                cs_cols = {c["name"] for c in insp.get_columns("call_sessions")}
+                if "extracted_data" not in cs_cols:
+                    conn.execute(text("ALTER TABLE call_sessions ADD COLUMN extracted_data JSON"))
+                    logger.info("[schema] Added call_sessions.extracted_data")
+
+            if "appointments" in tables:
+                apt_cols = {c["name"] for c in insp.get_columns("appointments")}
+                if "appointment_type" not in apt_cols:
+                    conn.execute(text("ALTER TABLE appointments ADD COLUMN appointment_type VARCHAR(64) DEFAULT 'SITE_VISIT'"))
+                    logger.info("[schema] Added appointments.appointment_type")
+    except Exception:
+        logger.exception("[schema] Failed to ensure multi-industry schema")
+
+
 def ensure_all_schema() -> None:
     """
     Schema changes live in database/*.sql — not hardcoded ALTER strings here.
@@ -507,6 +555,7 @@ def ensure_all_schema() -> None:
     ensure_business_profile_schema()
     ensure_api_keys_and_lead_intake_schema()
     ensure_multilingual_schema()
+    ensure_multi_industry_schema()
     try:
         from app.models.models import DeletedCallUsage
 
