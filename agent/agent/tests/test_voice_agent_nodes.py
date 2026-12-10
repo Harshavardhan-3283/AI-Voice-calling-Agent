@@ -837,14 +837,10 @@ async def test_tts_node_handles_non_cartesia_language_without_assigning_readonly
 
     cartesia_tts = MagicMock()
     cartesia_tts.provider = "Cartesia"
-    cartesia_tts._opts = SimpleNamespace(language="te", sample_rate=8000, voice="ramya", model="sonic-3")
+    cartesia_tts._opts = SimpleNamespace(language="te", sample_rate=8000, voice="ramya", model="sonic-3.6")
     cartesia_tts.capabilities.streaming = True
-
-    sarvam_tts = MagicMock()
-    sarvam_tts.provider = "Sarvam"
-    sarvam_tts._opts = SimpleNamespace(target_language_code="ta-IN", model="bulbul:v3", speaker="ishita")
-    sarvam_tts.capabilities.streaming = True
-    sarvam_tts.stream.return_value = FakeStream()
+    cartesia_tts.stream.return_value = FakeStream()
+    cartesia_tts.update_options.return_value = None
 
     class ReadOnlyActivity:
         @property
@@ -862,14 +858,12 @@ async def test_tts_node_handles_non_cartesia_language_without_assigning_readonly
     async def tamil_reply():
         yield "வணக்கம் ஐயா, உங்கள் விவரங்களை குறித்துக் கொண்டேன்."
 
-    with (
-        patch.object(agent, "_get_activity_or_raise", return_value=activity),
-        patch("agent.main.SarvamTTSProvider.create_tts", return_value=sarvam_tts),
-    ):
+    with patch.object(agent, "_get_activity_or_raise", return_value=activity):
         frames = [f async for f in agent.tts_node(tamil_reply(), MagicMock())]
 
     assert len(frames) == 1
-    sarvam_tts.stream.assert_called_once()
+    cartesia_tts.stream.assert_called_once()
+    cartesia_tts.update_options.assert_not_called()
 
 
 @pytest.mark.asyncio

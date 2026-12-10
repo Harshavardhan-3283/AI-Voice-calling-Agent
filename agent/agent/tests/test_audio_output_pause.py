@@ -85,6 +85,24 @@ async def test_resume_continues_the_same_audio_in_order():
 
 
 @pytest.mark.asyncio
+async def test_barge_in_sends_clear_and_drops_queued_8k_audio():
+    """Interrupting the agent must stop 8 kHz playback and tell the carrier to clear."""
+    sent: list[tuple[str, object]] = []
+    out = _output(sent)
+    finished: list[dict] = []
+    out.on_playback_finished = lambda **kw: finished.append(kw)  # type: ignore[method-assign]
+    out._is_playing = True
+    out._out_queue.put_nowait(("chunk", b"\x01\x00" * 160))  # one 20 ms frame at 8 kHz
+    out.clear_buffer()
+    await asyncio.sleep(0)
+    assert ("clear", None) in sent
+    assert out._out_queue.empty()
+    assert finished == [{"playback_position": 0.0, "interrupted": True}]
+    assert out.sample_rate == 8000
+    await out.aclose()
+
+
+@pytest.mark.asyncio
 async def test_clear_while_paused_drops_the_rest_and_reports_what_was_heard():
     sent: list[tuple[str, object]] = []
     out = _output(sent)
