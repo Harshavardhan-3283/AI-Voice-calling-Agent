@@ -51,6 +51,7 @@ interface InstantDialerPageProps {
   initialOption?: 'auto' | 'manual';
   activePage?: string;
   onOptionChange?: (option: 'auto' | 'manual') => void;
+  onAutoSubModeChange?: (mode: 'form' | 'manual_entry') => void;
 }
 
 function pad2(n: number) {
@@ -96,6 +97,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   initialOption = 'auto',
   activePage,
   onOptionChange,
+  onAutoSubModeChange,
 }) => {
   const orgId = getClientOrganizationId();
   const hasBilling = clientHasBilling();
@@ -105,8 +107,13 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
   useEffect(() => {
     if (activePage === 'instant-call-manual') setActiveOption('manual');
-    else if (activePage === 'instant-call-auto' || activePage === 'instant-call') setActiveOption('auto');
-    else if (initialOption) setActiveOption(initialOption);
+    else if (activePage === 'instant-call-form') {
+      setActiveOption('auto');
+      setAutoSubMode('form');
+    } else if (activePage === 'instant-call-auto' || activePage === 'instant-call') {
+      setActiveOption('auto');
+      setAutoSubMode('manual_entry');
+    } else if (initialOption) setActiveOption(initialOption);
   }, [activePage, initialOption]);
 
   const handleOptionChange = (opt: 'auto' | 'manual') => {
@@ -810,7 +817,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           <div className="inline-flex items-center gap-1.5 p-1 rounded-full bg-[#f4ebe3] border border-[#e6d8ce]">
             <button
               type="button"
-              onClick={() => setAutoSubMode('manual_entry')}
+              onClick={() => {
+                setAutoSubMode('manual_entry');
+                onAutoSubModeChange?.('manual_entry');
+              }}
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
                 autoSubMode === 'manual_entry'
                   ? 'bg-[#111113] text-white shadow-2xs'
@@ -821,7 +831,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setAutoSubMode('form')}
+              onClick={() => {
+                setAutoSubMode('form');
+                onAutoSubModeChange?.('form');
+              }}
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
                 autoSubMode === 'form'
                   ? 'bg-[#111113] text-white shadow-2xs'

@@ -39,6 +39,7 @@ const VALID_CLIENT_PAGES = [
   'overall-dashboard',
   'instant-call',
   'instant-call-auto',
+  'instant-call-form',
   'instant-call-manual',
   'api-key',
   'analytics',
@@ -92,6 +93,7 @@ export function isPageAllowed(
 
     case 'instant-call':
     case 'instant-call-auto':
+    case 'instant-call-form':
       return Boolean(currentPages['instant-call'] || currentPages['instant-call-auto']);
 
     case 'instant-call-manual':
@@ -423,12 +425,16 @@ export function App() {
         );
       case 'instant-call':
       case 'instant-call-auto':
+      case 'instant-call-form':
         return (
           <InstantDialerPage
             onSelectCall={handleSelectCall}
             initialOption="auto"
             activePage={currentPage}
             onOptionChange={(opt) => setCurrentPage(opt === 'auto' ? 'instant-call-auto' : 'instant-call-manual')}
+            onAutoSubModeChange={(mode) =>
+              setCurrentPage(mode === 'form' ? 'instant-call-form' : 'instant-call-auto')
+            }
           />
         );
       case 'instant-call-manual':
@@ -438,6 +444,9 @@ export function App() {
             initialOption="manual"
             activePage={currentPage}
             onOptionChange={(opt) => setCurrentPage(opt === 'auto' ? 'instant-call-auto' : 'instant-call-manual')}
+            onAutoSubModeChange={(mode) =>
+              setCurrentPage(mode === 'form' ? 'instant-call-form' : 'instant-call-auto')
+            }
           />
         );
       case 'api-key':

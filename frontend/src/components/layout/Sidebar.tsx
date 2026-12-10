@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileSpreadsheet,
+  FileText,
   Key,
   Briefcase,
   GraduationCap,
@@ -43,10 +44,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'overall-dashboard', label: 'Overall Dashboard', icon: LayoutGrid },
   ];
 
-  const toolsNavItems = [
-    { id: 'instant-call', label: 'Instant Call', icon: Zap, badge: '⚡ Call' },
+  const instantCallItem = { id: 'instant-call', label: 'Instant Call', icon: Zap, badge: '⚡ Call' };
+  const underInstantCallItems = [
     { id: 'api-key', label: 'API & Forms', icon: Key },
     { id: 'analytics', label: 'AI Analytics', icon: BarChart3 },
+  ];
+  const accountNavItems = [
     { id: 'manage-users', label: 'Manage Users', icon: Users },
   ];
 
@@ -101,7 +104,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const visibleGeneralItems = generalNavItems.filter(filterItem);
-  const visibleToolsItems = toolsNavItems.filter(filterItem);
+  const showInstantCall = filterItem(instantCallItem);
+  const visibleUnderInstantCall = underInstantCallItems.filter(filterItem);
+  const visibleAccountItems = accountNavItems.filter(filterItem);
 
   const renderNavItem = (item: { id: string; label: string; icon: any; badge?: string }) => {
     const Icon = item.icon;
@@ -111,6 +116,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const isInstantCallActive =
       currentPage === 'instant-call' ||
       currentPage === 'instant-call-auto' ||
+      currentPage === 'instant-call-form' ||
       currentPage === 'instant-call-manual';
     const isActive =
       (isDashboard && currentPage === 'dashboard') ||
@@ -172,9 +178,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <Bot className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">Auto</span>
               </div>
-              <span className="text-[9px] font-mono px-1 rounded bg-neutral-900 text-neutral-400">
-                Form
-              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectPage('instant-call-form')}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
+                currentPage === 'instant-call-form'
+                  ? 'bg-neutral-800 text-pink-300 font-semibold'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Form Submission</span>
+              </div>
             </button>
 
             <button
@@ -268,17 +286,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Tools Group */}
-        <div>
-          {!isCollapsed && (
-            <div className="px-3 pb-1.5 text-[10px] font-semibold text-neutral-500 uppercase tracking-wider">
-              Tools
+        {(showInstantCall || visibleUnderInstantCall.length > 0) && (
+          <div>
+            {!isCollapsed && (
+              <div className="px-3 pb-1.5 text-[10px] font-semibold text-neutral-500 uppercase tracking-wider">
+                Instant Call
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {showInstantCall && renderNavItem(instantCallItem)}
+              {visibleUnderInstantCall.map(renderNavItem)}
             </div>
-          )}
-          <div className="space-y-0.5">
-            {visibleToolsItems.map(renderNavItem)}
           </div>
-        </div>
+        )}
+
+        {visibleAccountItems.length > 0 && (
+          <div>
+            {!isCollapsed && (
+              <div className="px-3 pb-1.5 text-[10px] font-semibold text-neutral-500 uppercase tracking-wider">
+                Account
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {visibleAccountItems.map(renderNavItem)}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Footer Area — Logout */}
