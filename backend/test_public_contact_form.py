@@ -19,7 +19,7 @@ def test_contact_page_uses_unchecked_consent_and_no_secret_key():
     assert "plk_live_" not in page
 
 
-def test_contact_form_queues_mocked_call_within_five_seconds_and_keeps_enquiry(monkeypatch):
+def test_contact_form_queues_mocked_call_immediately_and_keeps_enquiry(monkeypatch):
     queued = {}
 
     monkeypatch.setattr(leads, "assert_org_can_call", lambda *_args: None)
@@ -54,8 +54,8 @@ def test_contact_form_queues_mocked_call_within_five_seconds_and_keeps_enquiry(m
     )
 
     assert result["status"] == "QUEUED"
-    assert result["delay_seconds"] == 5
-    assert queued["delay_seconds"] == 5
+    assert result["delay_seconds"] == 0
+    assert queued["delay_seconds"] == 0
     assert queued["payload"]["instant_call"]["name"] == "Test Visitor"
     assert queued["payload"]["instant_call"]["lead_context"] == lead.requirement
     assert queued["payload"]["instant_call"]["consent_given"] is True

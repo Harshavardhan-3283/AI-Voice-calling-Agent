@@ -10,6 +10,7 @@ import { enqueueCallback, removeCallbackJob } from "../dialer/queue";
 import { checkCallingWindow } from "../utils/callingWindow";
 import { normalizeLanguageCode } from "../utils/language";
 import {
+  DEMO_AGENT,
   DEMO_TENANT,
   DEFAULT_GREETING_TEMPLATES,
   REAL_ESTATE_SYSTEM_PROMPT,
@@ -63,42 +64,6 @@ export interface CallEvent {
   created_at: string;
 }
 
-/**
- * Lists calls for a tenant with pagination and optional status filter.
- */
-export async function listCalls(params: {
-  tenantId: string;
-  page?: number;
-  limit?: number;
-  status?: string;
-  outcome?: string;
-}): Promise<{ calls: CallDetail[]; total: number; page: number; limit: number }> {
-  const page = Math.max(1, params.page || 1);
-  const limit = Math.min(100, Math.max(1, params.limit || 20));
-  const offset = (page - 1) * limit;
-
-  const conditions: string[] = ["c.tenant_id = $1"];
-  const values: any[] = [params.tenantId];
-
-  if (params.status) {
-    values.push(params.status);
-    conditions.push(`c.status = $${values.length}`);
-  }
-
-  if (params.outcome) {
-    values.push(params.outcome);
-    conditions.push(`c.outcome = $${values.length}`);
-  }
-
-  const whereClause = conditions.join(" AND ");
-
-  // Count total matching
-  const countRes = await query<{ count: string }>(
-    `SELECT COUNT(*) AS count FROM calls c WHERE ${whereClause}`,
-    values
-  );
-  const total = parseInt(countRes.rows[0]?.count || "0", 10);
-
 const CALL_DETAIL_SELECT = `
   SELECT
     c.*,
@@ -122,11 +87,11 @@ async function requireCallSummary(callId: string): Promise<{ id: string; tenant_
 }
 
 async function cancelScheduledCallbacks(
-  runQuery: <T = any>(text: string, params?: any[]) => Promise<{ rows: T[] }>,
+  runQuery: (text: string, params?: any[]) => Promise<{ rows: any[] }>,
   leadId: string,
   reason: string
 ): Promise<void> {
-  const scheduledCbs = await runQuery<{ id: string }>(
+  const scheduledCbs = await runQuery(
     "SELECT id FROM callbacks WHERE lead_id = $1 AND status = 'scheduled'",
     [leadId]
   );
@@ -165,6 +130,42 @@ function buildCallContextPayload(
     ...fields,
   };
 }
+
+/**
+ * Lists calls for a tenant with pagination and optional status filter.
+ */
+export async function listCalls(params: {
+  tenantId: string;
+  page?: number;
+  limit?: number;
+  status?: string;
+  outcome?: string;
+}): Promise<{ calls: CallDetail[]; total: number; page: number; limit: number }> {
+  const page = Math.max(1, params.page || 1);
+  const limit = Math.min(100, Math.max(1, params.limit || 20));
+  const offset = (page - 1) * limit;
+
+  const conditions: string[] = ["c.tenant_id = $1"];
+  const values: any[] = [params.tenantId];
+
+  if (params.status) {
+    values.push(params.status);
+    conditions.push(`c.status = $${values.length}`);
+  }
+
+  if (params.outcome) {
+    values.push(params.outcome);
+    conditions.push(`c.outcome = $${values.length}`);
+  }
+
+  const whereClause = conditions.join(" AND ");
+
+  // Count total matching
+  const countRes = await query<{ count: string }>(
+    `SELECT COUNT(*) AS count FROM calls c WHERE ${whereClause}`,
+    values
+  );
+  const total = parseInt(countRes.rows[0]?.count || "0", 10);
 
   // Fetch paginated calls with lead and agent info
   values.push(limit, offset);

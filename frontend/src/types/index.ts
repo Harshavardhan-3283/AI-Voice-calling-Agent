@@ -194,6 +194,7 @@ export interface CallSession {
   outcome: string;
   recording_id?: string;
   ai_participated: boolean;
+  language?: string | null;
   created_at: string;
   lead?: Lead;
   messages?: ConversationMessage[];
@@ -307,6 +308,15 @@ export interface AutoCallSettings {
   auto_call_sources: string[];
 }
 
+export interface RecentApiSubmissionAttempt {
+  id: string;
+  status?: string | null;
+  outcome?: string | null;
+  duration_seconds?: number;
+  started_at?: string | null;
+  retry_attempt?: number;
+}
+
 export interface RecentApiSubmissionItem {
   id: string;
   project_id?: string | null;
@@ -321,6 +331,10 @@ export interface RecentApiSubmissionItem {
   consent_hash?: string | null;
   api_key_name?: string | null;
   created_at?: string | null;
+  attempts?: RecentApiSubmissionAttempt[];
+  job_status?: string | null;
+  call_session_id?: string | null;
+  submitted_count?: number;
 }
 
 export interface LeadTimelineEvent {

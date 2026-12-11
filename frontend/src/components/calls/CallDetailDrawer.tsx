@@ -6,14 +6,26 @@ import {
   Phone,
   ExternalLink,
   PhoneCall,
+  Eye,
 } from 'lucide-react';
 import { CallSession, CallRetryHistoryItem } from '../../types';
-import { CallOutputBadge, CallStatusBadge, normalizeCallStatus } from './CallStatusBadge';
+import { CallOutputBadge, CallStatusBadge } from './CallStatusBadge';
 import { AudioPlayer } from '../audio/AudioPlayer';
 import { ConversationTranscript } from './ConversationTranscript';
 import { SubmittedFormDetailsCard } from './SubmittedFormDetailsCard';
 import { InboundCallDetailsCard } from './InboundCallDetailsCard';
 import { api } from '../../services/api';
+
+export const ATTEMPT_DEFAULT_EVENT = 'instant-attempt-default';
+
+export interface AttemptDefaultDetail {
+  callId: string;
+  status?: string;
+  outcome?: string;
+  duration_seconds?: number;
+  started_at?: string;
+  chainIds?: string[];
+}
 
 interface CallDetailDrawerProps {
   callId: string | null;
@@ -52,6 +64,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
   onSelectCall,
 }) => {
   const [activeCallId, setActiveCallId] = useState<string | null>(callId);
+  const [pinnedAttemptId, setPinnedAttemptId] = useState<string | null>(callId);
   const [call, setCall] = useState<CallSession | null>(null);
   const [recordingUrl, setRecordingUrl] = useState<string | undefined>();
   const [loading, setLoading] = useState(false);
@@ -59,10 +72,18 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
   const [reconnecting, setReconnecting] = useState(false);
   const objectUrlRef = useRef<string | null>(null);
   const loadedRecordingCallIdRef = useRef<string | null>(null);
+  const callRef = useRef<CallSession | null>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  callRef.current = call;
 
   useEffect(() => {
     setActiveCallId(callId);
+    setPinnedAttemptId(callId);
   }, [callId]);
+
+  useEffect(() => {
+    scrollerRef.current?.scrollTo({ top: 0 });
+  }, [activeCallId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -72,11 +93,14 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
 
     const isFinal = (status?: string) =>
       ['completed', 'failed', 'busy', 'no-answer', 'no_answer', 'blocked', 'cancelled'].includes((status || '').toLowerCase());
-    const hasRecording = (data: CallSession) => Boolean(
-      data.recording_id
-      || (data.voice_snapshot?.recording as { available?: boolean } | undefined)?.available
-      || (data.voice_call_id && (data.duration_seconds || 0) > 0)
-    );
+    const hasRecording = (data: CallSession) => {
+      const snap = data.voice_snapshot
+      const rec = snap?.recording as { available?: boolean } | null | undefined
+      if (data.recording_id || rec?.available === true) return true
+      // A saved snapshot that does not mark a file means there is no audio to fetch.
+      if (snap && rec?.available !== true) return false
+      return false
+    }
     const loadRecording = async (data: CallSession) => {
       if (!hasRecording(data)) return;
       if (loadedRecordingCallIdRef.current === data.id && recordingUrl) return;
@@ -109,7 +133,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
         setCall(data);
         await loadRecording(data);
         const waitingForFile = hasRecording(data) && loadedRecordingCallIdRef.current !== data.id;
-        if (!isFinal(data.status) || (waitingForFile && recordingTries < 4)) {
+        if (!isFinal(data.status) || (waitingForFile && recordingTries < 1)) {
           if (isFinal(data.status)) recordingTries += 1;
           timer = window.setTimeout(() => void refresh(), 2000);
         }
@@ -144,13 +168,15 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
         objectUrlRef.current = null;
       }
     }
-    // If client already provided the full call object for the active call, use it immediately
-    if (callData && (callData.id === activeCallId || callData.call_code === activeCallId)) {
-      setCall(callData);
-    } else {
+    // Keep the open attempt list in place while another attempt's audio and transcript load.
+    const matchesActive = (item?: { id?: string; call_code?: string; status?: string } | null) =>
+      Boolean(item && item.status && (item.id === activeCallId || item.call_code === activeCallId));
+    if (matchesActive(callData)) {
+      setCall(callData || null);
+    } else if (!callRef.current) {
       setCall(null);
     }
-    void refresh(true);
+    void refresh(!callRef.current);
     return () => {
       cancelled = true;
       if (timer) window.clearTimeout(timer);
@@ -162,6 +188,22 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
   }, []);
 
   if (!callId) return null;
+
+  const panelReady = Boolean(call && (call.id === activeCallId || call.call_code === activeCallId));
+
+  const pinAttempt = (attempt: CallRetryHistoryItem, attemptId: string, chainIds: string[]) => {
+    setPinnedAttemptId(attemptId);
+    setActiveCallId(attemptId);
+    const detail: AttemptDefaultDetail = {
+      callId: attemptId,
+      status: attempt.status,
+      outcome: attempt.outcome,
+      duration_seconds: attempt.duration_seconds,
+      started_at: attempt.started_at,
+      chainIds,
+    };
+    window.dispatchEvent(new CustomEvent(ATTEMPT_DEFAULT_EVENT, { detail }));
+  };
 
   const formatDuration = (sec: number) => {
     const m = Math.floor(sec / 60);
@@ -187,7 +229,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden flex justify-end bg-black/40 backdrop-blur-xs transition-opacity animate-in fade-in">
-      <div className="w-full max-w-3xl bg-[#fbf7f4] h-full flex flex-col shadow-2xl border-l border-[#e6d8ce] overflow-y-auto">
+      <div ref={scrollerRef} className="w-full max-w-3xl bg-[#fbf7f4] h-full flex flex-col shadow-2xl border-l border-[#e6d8ce] overflow-y-auto">
         {/* Drawer Header */}
         <div className="bg-[#fdfaf7] border-b border-[#e6d8ce] px-6 py-4 sticky top-0 z-10 flex items-center justify-between shadow-xs">
           <div>
@@ -195,7 +237,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
               <h2 className="text-lg font-bold text-[#111113] tracking-tight">
                 {call?.lead_name || 'Call Details'}
               </h2>
-              {call?.status && (
+              {panelReady && call?.status && (
                 <div className="flex items-center gap-2">
                   <CallStatusBadge status={call.status} outcome={call.outcome} duration_seconds={call.duration_seconds} />
                   <CallOutputBadge
@@ -210,11 +252,11 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
             <div className="flex items-center gap-4 text-xs text-[#716a65] mt-1.5">
               <span className="flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5 text-zinc-400" />
-                {call ? formatDuration(call.duration_seconds) : '—'}
+                {panelReady && call ? formatDuration(call.duration_seconds) : '—'}
               </span>
               <span className="flex items-center gap-1">
                 <Calendar className="w-3.5 h-3.5 text-zinc-400" />
-                {formatDate(call?.started_at)}
+                {panelReady ? formatDate(call?.started_at) : '—'}
               </span>
               {call?.lead_phone && (
                 <span className="flex items-center gap-1 font-mono text-zinc-600">
@@ -259,26 +301,36 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
               <div className="text-xs font-semibold text-[#111113] uppercase tracking-wider">
                 Audio Recording
               </div>
-              {recordingUrl ? (
+              {panelReady && recordingUrl ? (
                 <AudioPlayer
                   recordingUrl={recordingUrl}
-                  durationSeconds={call.duration_seconds}
-                  waveformPeaks={call.recording?.waveform_peaks}
-                  callCode={call.call_code}
+                  durationSeconds={call?.duration_seconds || 0}
+                  waveformPeaks={call?.recording?.waveform_peaks}
+                  callCode={call?.call_code}
                   onTimeUpdate={(t) => setCurrentAudioTime(t)}
                 />
+              ) : panelReady ? (
+                <p className="rounded-2xl border border-[#e6d8ce] bg-[#fdfaf7] p-4 text-xs text-[#716a65]">
+                  {(call?.voice_snapshot?.recording as { available?: boolean } | undefined)?.available
+                    ? 'The recording is saved. Refresh this call to play it.'
+                    : 'No recording for this call.'}
+                </p>
               ) : (
-                <p className="rounded-2xl border border-[#e6d8ce] bg-[#fdfaf7] p-4 text-xs text-[#716a65]">No recording for this call.</p>
+                <p className="rounded-2xl border border-[#e6d8ce] bg-[#fdfaf7] p-4 text-xs text-[#716a65]">Loading this attempt…</p>
               )}
             </div>
 
             {reconnecting && <p className="text-xs text-amber-700" role="status">Reconnecting to the live call…</p>}
 
             {/* 2. Conversation */}
-            <ConversationTranscript
-              messages={call.messages || []}
-              currentAudioTime={currentAudioTime}
-            />
+            {panelReady ? (
+              <ConversationTranscript
+                messages={call?.messages || []}
+                currentAudioTime={currentAudioTime}
+              />
+            ) : (
+              <p className="text-xs text-[#716a65]">Loading this attempt…</p>
+            )}
 
             {/* 3. Submitted Form Details (or inbound details for number calls) */}
             {((call.call_source || '').toUpperCase() === 'INSTANT_AUTO' ||
@@ -308,11 +360,9 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
             {/* 4. Call Attempts — date, time, status only */}
             {(() => {
               const history = (call.retry_history || []) as CallRetryHistoryItem[];
-              const attempts: CallRetryHistoryItem[] =
+              const attempts: CallRetryHistoryItem[] = (
                 history.length > 0
-                  ? [...history].sort(
-                      (a, b) => Number(a.retry_attempt || 0) - Number(b.retry_attempt || 0)
-                    )
+                  ? [...history]
                   : [
                       {
                         call_id: call.id,
@@ -321,9 +371,12 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                         status: call.status,
                         outcome: call.outcome,
                         duration_seconds: call.duration_seconds || 0,
-                        retry_attempt: call.retry_attempt || 0,
+                        retry_attempt: 0,
                       },
-                    ];
+                    ]
+              ).sort(
+                (a, b) => Date.parse(a.started_at || '') - Date.parse(b.started_at || '')
+              );
 
               return (
                 <div className="bg-[#fdfaf7] rounded-2xl md:rounded-3xl border border-[#e6d8ce] shadow-xs overflow-hidden">
@@ -337,11 +390,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                           Call Attempts
                         </h3>
                         <p className="text-[11px] text-[#716a65]">
-                          {attempts.length === 1 && (call.retry_attempt || 0) > 0
-                            ? `Attempt ${(call.retry_attempt || 0) + 1} (earlier unanswered attempts replaced)`
-                            : attempts.length === 1
-                            ? '1 attempt'
-                            : `${attempts.length} attempts`}
+                          {attempts.length === 1 ? '1 attempt' : `${attempts.length} attempts`}
                         </p>
                       </div>
                     </div>
@@ -355,32 +404,31 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                           <th className="px-4 py-2.5 font-semibold">Date</th>
                           <th className="px-4 py-2.5 font-semibold">Time</th>
                           <th className="px-4 py-2.5 font-semibold">Status</th>
+                          <th className="px-4 py-2.5 font-semibold">Output</th>
+                          <th className="px-4 py-2.5 font-semibold">Default</th>
+                          <th className="px-4 py-2.5 font-semibold"></th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#ede0d5]/60">
-                        {attempts.map((attempt) => {
+                        {attempts.map((attempt, index) => {
+                          const chainIds = attempts
+                            .map((item) => item.call_id || item.id)
+                            .filter((id): id is string => Boolean(id));
                           const attemptId = attempt.call_id || attempt.id || attempt.call_code;
-                          const isCurrent =
-                            attemptId === activeCallId ||
-                            attempt.call_code === activeCallId ||
-                            attemptId === call.id;
+                          const isOnScreen =
+                            attemptId === activeCallId || attempt.call_code === activeCallId;
+                          const isDefault =
+                            attemptId === pinnedAttemptId || attempt.call_code === pinnedAttemptId;
                           const { date, time } = attemptDateParts(attempt.started_at);
-                          const n = Number(attempt.retry_attempt || 0);
+                          const n = index;
 
                           return (
                             <tr
                               key={attemptId || `${attempt.call_code}-${n}`}
-                              className={`transition ${
-                                isCurrent ? 'bg-zinc-50' : 'hover:bg-zinc-50/80'
-                              } ${onSelectCall && attemptId && !isCurrent ? 'cursor-pointer' : ''}`}
-                              onClick={() => {
-                                if (!onSelectCall || !attemptId || isCurrent) return;
-                                setActiveCallId(attemptId);
-                                onSelectCall(attemptId);
-                              }}
+                              className={`transition ${isOnScreen ? 'bg-zinc-50' : ''}`}
                             >
                               <td className="px-4 py-2.5 font-medium text-zinc-800 whitespace-nowrap">
-                                Attempt {n + 1}
+                                Attempt {index + 1}
                               </td>
                               <td className="px-4 py-2.5 text-[#111113] whitespace-nowrap">{date}</td>
                               <td className="px-4 py-2.5 text-[#111113] whitespace-nowrap font-mono text-[11px]">
@@ -392,6 +440,41 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                                   outcome={attempt.outcome}
                                   duration_seconds={attempt.duration_seconds}
                                 />
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <CallOutputBadge
+                                  outcome={attempt.outcome}
+                                  status={attempt.status}
+                                  duration_seconds={attempt.duration_seconds}
+                                  size="sm"
+                                />
+                              </td>
+                              <td className="px-4 py-2.5">
+                                {attemptId ? (
+                                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#111113] cursor-pointer">
+                                    <input
+                                      type="radio"
+                                      name="call-attempt-default"
+                                      checked={isDefault}
+                                      onChange={() => pinAttempt(attempt, String(attemptId), chainIds)}
+                                      className="accent-emerald-600"
+                                    />
+                                    Default
+                                  </label>
+                                ) : null}
+                              </td>
+                              <td className="px-4 py-2.5 text-right">
+                                {attemptId ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveCallId(String(attemptId))}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] hover:bg-[#111113] hover:text-white text-[11px] font-medium transition shadow-2xs cursor-pointer"
+                                    title="Show this attempt in the main view"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                    View
+                                  </button>
+                                ) : null}
                               </td>
                             </tr>
                           );

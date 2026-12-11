@@ -1041,7 +1041,12 @@ class CallStreamSession:
                 if str(turn.get("role") or "") == "user"
             )
             heard = caller_intent(caller_text)
-            if b_state.get("has_booked") or heard == "appointment_booked":
+            scheduled_callback = bool(
+                c_state.get("datetime") or (c_state.get("date") and c_state.get("time"))
+            )
+            if b_state.get("has_booked") or heard == "appointment_booked" or (
+                scheduled_callback and heard != "not_interested"
+            ):
                 outcome = "appointment_booked"
             elif c_state.get("has_callback") or heard == "callback_requested":
                 outcome = "callback_requested"

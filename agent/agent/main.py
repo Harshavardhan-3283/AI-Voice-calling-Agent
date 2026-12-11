@@ -1994,7 +1994,7 @@ def caller_intent(text: str) -> str:
     booked_slot = bool(
         re.search(r"(రేపు|ఎల్లుండి|tomorrow|day after tomorrow)", raw)
         and re.search(
-            r"(\d{1,2}\s*[:.]\s*\d{2}|\d{1,2}\s*(గంట|am|pm)|ఉదయం|సాయంత్రం|మధ్యాహ్నం|morning|evening|afternoon)",
+            r"(\d{1,2}\s*[:.]\s*\d{2}|\d{1,2}\s*(గంట|am|pm)|ఉదయం|పొద్దున|సాయంత్రం|మధ్యాహ్నం|morning|evening|afternoon)",
             raw,
         )
     )

@@ -35,7 +35,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def recording_enabled() -> bool:
-    return os.environ.get("RECORD_CALLS", "false").strip().lower() in ("1", "true", "yes")
+    return os.environ.get("RECORD_CALLS", "true").strip().lower() in ("1", "true", "yes")
 
 
 def recordings_dir() -> Path:

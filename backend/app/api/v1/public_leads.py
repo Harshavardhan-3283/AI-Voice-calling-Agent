@@ -44,8 +44,6 @@ _CONTROL_KEYS = {
 }
 MAX_EXTRA_FIELDS = 50
 MAX_FIELD_LENGTH = 1000
-CONTACT_FORM_SOURCE = "Contact Us Website"
-CONTACT_FORM_MAX_DELAY_SECONDS = 5
 
 
 def _first(data: Dict[str, Any], keys: tuple) -> str:
@@ -83,13 +81,12 @@ def _find_known_dnc_lead(db: Session, org_id: str, phone: str, unprefixed_phone:
 
 
 def _queue_auto_call(db: Session, org: Organization, lead: Lead, consent_text: str, form_fields: Dict[str, str]) -> Dict[str, Any]:
-    """Queue the lead as an Instant Call → Auto call, honouring the org's limits and call delay."""
+    """Queue a submitted form as an immediate Instant Call; the dial gate still applies."""
     from app.api.v1.leads import InstantCallPayload, assert_org_can_call
     from app.services.call_queue_service import enqueue_outbound_call
 
-    delay = org.auto_call_delay_seconds if org.auto_call_delay_seconds is not None else 30
-    if (lead.source or "").strip().casefold() == CONTACT_FORM_SOURCE.casefold():
-        delay = min(max(0, int(delay)), CONTACT_FORM_MAX_DELAY_SECONDS)
+    # A submitted form dials immediately as Attempt 1.
+    delay = 0
     key = f"api_lead_{lead.id}"
     instant = InstantCallPayload(
         name=lead.name,
@@ -432,11 +429,10 @@ async def submit_public_lead(
     db.commit()
     db.refresh(new_lead)
 
-    # 10. Automatic call: queued as an Instant Call → Auto call when the org enabled auto-calling
-    call_info: Dict[str, Any] = {"status": "IDLE", "reason": "Auto-call for website leads is turned off"}
     if known_dnc:
         call_info = {"status": "BLOCKED", "reason": "Number is on the do-not-call list"}
-    elif getattr(org, "auto_call_new_leads", False):
+    else:
+        # A new API / form submission dials immediately as Attempt 1.
         call_info = _queue_auto_call(db, org, new_lead, consent_text, form_fields)
 
     response.status_code = status.HTTP_201_CREATED
