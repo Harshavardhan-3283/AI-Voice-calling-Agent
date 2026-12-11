@@ -1,4 +1,5 @@
 import { identityFromTraining, isPlatformBrand, spokenTrainingFacts } from "./spokenTraining.mjs";
+import { addCustomerEnquiryAsData, separateCustomerEnquiry } from "./customerEnquiryPrompt";
 import { query, withTransaction } from "../db/index";
 import { AppError } from "../middleware/errorHandler";
 import { addDncNumber } from "./dncService";
@@ -596,8 +597,9 @@ export async function getCallContext(callId: string): Promise<CallContext | null
 
   // This call's Training Room snapshot wins over the shared agent row, so two projects
   // dialed at the same time do not speak each other's concept.
+  const { trainingConcept, customerEnquiry } = separateCustomerEnquiry(row.training_concept);
   const spoken = spokenTrainingFacts(
-    row.training_concept,
+    trainingConcept,
     row.project_facts,
     VENNELA_HEIGHTS_PROJECT_FACTS
   );
@@ -650,7 +652,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       project: projectName,
       company_name: companyName,
       agent_name: agentName,
-      system_prompt: systemPrompt,
+      system_prompt: addCustomerEnquiryAsData(systemPrompt, customerEnquiry),
       project_facts: facts,
       greeting_templates: greetingTemplates,
     });
@@ -747,7 +749,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
         project: row.agent_project_name || "వెన్నెల హైట్స్",
         company_name: row.agent_company_name || "ఆరుణ్య డెవలపర్స్",
         agent_name: row.agent_name || "మాయ",
-        system_prompt: row.system_prompt || REAL_ESTATE_SYSTEM_PROMPT,
+        system_prompt: addCustomerEnquiryAsData(row.system_prompt || REAL_ESTATE_SYSTEM_PROMPT, customerEnquiry),
         project_facts: row.project_facts,
         greeting_templates: row.greeting_templates || DEFAULT_GREETING_TEMPLATES,
       });
@@ -787,7 +789,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
     project: projectNameTe,
     company_name: companyNameTe,
     agent_name: agentName,
-    system_prompt: systemPrompt,
+    system_prompt: addCustomerEnquiryAsData(systemPrompt, customerEnquiry),
     project_facts: factsTe,
     greeting_templates: greetingTemplates,
     profile_version_id: version.id,

@@ -44,6 +44,8 @@ _CONTROL_KEYS = {
 }
 MAX_EXTRA_FIELDS = 50
 MAX_FIELD_LENGTH = 1000
+CONTACT_FORM_SOURCE = "Contact Us Website"
+CONTACT_FORM_MAX_DELAY_SECONDS = 5
 
 
 def _first(data: Dict[str, Any], keys: tuple) -> str:
@@ -68,12 +70,26 @@ def _extra_form_fields(data: Dict[str, Any]) -> Dict[str, str]:
     return extras
 
 
+def _find_known_dnc_lead(db: Session, org_id: str, phone: str, unprefixed_phone: str) -> Optional[Lead]:
+    return (
+        db.query(Lead)
+        .filter(
+            Lead.organization_id == org_id,
+            Lead.phone.in_([phone, unprefixed_phone]),
+            Lead.is_dnc.is_(True),
+        )
+        .first()
+    )
+
+
 def _queue_auto_call(db: Session, org: Organization, lead: Lead, consent_text: str, form_fields: Dict[str, str]) -> Dict[str, Any]:
     """Queue the lead as an Instant Call → Auto call, honouring the org's limits and call delay."""
     from app.api.v1.leads import InstantCallPayload, assert_org_can_call
     from app.services.call_queue_service import enqueue_outbound_call
 
     delay = org.auto_call_delay_seconds if org.auto_call_delay_seconds is not None else 30
+    if (lead.source or "").strip().casefold() == CONTACT_FORM_SOURCE.casefold():
+        delay = min(max(0, int(delay)), CONTACT_FORM_MAX_DELAY_SECONDS)
     key = f"api_lead_{lead.id}"
     instant = InstantCallPayload(
         name=lead.name,
@@ -378,10 +394,11 @@ async def submit_public_lead(
     lead_name = _first(raw_body_data, _NAME_KEYS) or "Website Visitor"
     lead_email = _first(raw_body_data, _EMAIL_KEYS) or None
     lead_company = str(raw_body_data.get("company") or "").strip() or None
-    lead_req = _first(raw_body_data, _REQUIREMENT_KEYS) or None
+    lead_req = (_first(raw_body_data, _REQUIREMENT_KEYS)[:2000] or None)
     lead_lang = _first(raw_body_data, _LANGUAGE_KEYS)[:32] or None
     lead_source = (_first(raw_body_data, _SOURCE_KEYS) or "Website Form")[:64]
 
+    known_dnc = _find_known_dnc_lead(db, org.id, lead_phone, clean_phone)
     new_lead = Lead(
         organization_id=org.id,
         project_id=resolved_project_id,
@@ -402,14 +419,14 @@ async def submit_public_lead(
         },
         source=lead_source,
         idempotency_key=idempotency_key,
-        is_dnc=False,
+        is_dnc=bool(known_dnc),
         consent_text=consent_text,
         consent_hash=consent_h,
         consent_timestamp=now_utc,
         consent_ip_hash=ip_hash,
         consent_user_agent=user_agent,
-        call_status="IDLE",
-        call_skip_reason=None,
+        call_status="BLOCKED" if known_dnc else "IDLE",
+        call_skip_reason="Do not call list" if known_dnc else None,
     )
     db.add(new_lead)
     db.commit()
@@ -417,7 +434,9 @@ async def submit_public_lead(
 
     # 10. Automatic call: queued as an Instant Call → Auto call when the org enabled auto-calling
     call_info: Dict[str, Any] = {"status": "IDLE", "reason": "Auto-call for website leads is turned off"}
-    if getattr(org, "auto_call_new_leads", False):
+    if known_dnc:
+        call_info = {"status": "BLOCKED", "reason": "Number is on the do-not-call list"}
+    elif getattr(org, "auto_call_new_leads", False):
         call_info = _queue_auto_call(db, org, new_lead, consent_text, form_fields)
 
     response.status_code = status.HTTP_201_CREATED
