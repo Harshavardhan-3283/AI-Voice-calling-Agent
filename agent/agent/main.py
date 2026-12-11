@@ -1275,34 +1275,33 @@ class TeluguVoiceAgent(Agent):
                 or (getattr(self, "speech_language", None) or {}).get("lang")
             )
             first_was_grounded_fallback = False
-            if facts:
-                grounded_iter = stream_grounded_text(
-                    first_chunk,
-                    text_iter,
-                    facts,
-                    language=call_lang,
-                    business_figures=set(self._business_figures),
+            grounded_iter = stream_grounded_text(
+                first_chunk,
+                text_iter,
+                facts,
+                language=call_lang,
+                business_figures=set(self._business_figures),
+            )
+            try:
+                first_chunk, first_was_grounded_fallback = await grounded_iter.__anext__()
+            except StopAsyncIteration:
+                return
+            if first_was_grounded_fallback:
+                logger.warning(
+                    "[Training] call=%s reply replaced because it stated an amount that is not in this project's Training Room",
+                    self.call_id,
                 )
-                try:
-                    first_chunk, first_was_grounded_fallback = await grounded_iter.__anext__()
-                except StopAsyncIteration:
-                    return
-                if first_was_grounded_fallback:
-                    logger.warning(
-                        "[Training] call=%s reply replaced because it stated an amount that is not in this project's Training Room",
-                        self.call_id,
-                    )
 
-                async def _grounded_text_only():
-                    async for chunk_txt, was_blocked in grounded_iter:
-                        if was_blocked:
-                            logger.warning(
-                                "[Training] call=%s reply replaced because it stated an amount that is not in this project's Training Room",
-                                self.call_id,
-                            )
-                        yield chunk_txt
+            async def _grounded_text_only():
+                async for chunk_txt, was_blocked in grounded_iter:
+                    if was_blocked:
+                        logger.warning(
+                            "[Training] call=%s reply replaced because it stated an amount that is not in this project's Training Room",
+                            self.call_id,
+                        )
+                    yield chunk_txt
 
-                text_iter = _grounded_text_only()
+            text_iter = _grounded_text_only()
 
             # Speak in the language/script of the text itself so Telugu Unicode is never fed to an English voice.
             # _caller_language / call_lang only serve as fallback when first_chunk has no script/language cue.
@@ -1689,6 +1688,26 @@ class TeluguVoiceAgent(Agent):
             logger.info("[Turn] Greeting 'go ahead' continues once: '%s'", clean_text)
             turn_ctx.add_message(role="system", content=note)
 
+        if caller_intent(clean_text) == "callback_requested":
+            turn_ctx.add_message(
+                role="system",
+                content=(
+                    "The caller asked for a callback. Stop the current pitch now. Acknowledge once and ask only "
+                    "for a usable callback day and time; if they already gave one, call request_callback and "
+                    "confirm only after it succeeds. Do not repeat this question after they answer."
+                ),
+            )
+        if is_dnc_or_complaint_turn(clean_text):
+            turn_ctx.add_message(
+                role="system",
+                content=(
+                    "The caller is upset, complaining, refusing, or asking not to be contacted. Respond calmly to "
+                    "their actual words and stop the sales pitch. Rudeness or a complaint alone is not a do-not-call "
+                    "request: call add_to_dnc only if they explicitly ask us not to call again. Mark not interested "
+                    "only for a clear sales refusal. If they ask to end the call, give one brief goodbye and end it."
+                ),
+            )
+
         # "నా బిజినెస్." is the start of the answer. Speaking now asks the question again.
         # If they are still silent after 1.5s, ask once for the rest.
         if caller_turn_should_wait(clean_text):
@@ -2011,15 +2030,16 @@ _CALLER_REACTIONS = """
 
 CALLER REACTIONS (live on every call — calm voice, one or two warm sentences, never sharp, never angry, never a one-word cutoff):
 
-1. NOT INTERESTED — they say not interested, don't call again, stop calling, or they sound upset.
+1. NOT INTERESTED — they clearly refuse the offer or say they are not interested.
    Speak softly and stop. Telugu: "సరే గారు, మీ సమయానికి ధన్యవాదాలు. మిమ్మల్ని మళ్ళీ disturb చేయను."
    English: "Of course. Thank you for your time. I won't call again."
-   Then call mark_not_interested. If they said do not call again, also call add_to_dnc.
+   Then call mark_not_interested. Call add_to_dnc only if they explicitly ask us not to call again. Being upset or rude is not by itself a DNC request.
    Do not argue, do not offer a visit, and do not sound cold.
 
 2. FOLLOW UP — busy, not now, call me later, the price feels high, or they cannot visit, and they never name a day and a time.
-   Agree gently. Telugu: "పర్లేదు గారు. మీకు వీలైనప్పుడు మా టీమ్ కాల్ చేస్తుంది. ఉదయం కాల్ చేయమంటారా, సాయంత్రమా?"
-   Then call request_callback. Do not repeat the same offer.
+   This rule also applies when they interrupt you or say they are busy and ask you to call later. Stop the current pitch immediately; do not finish it, repeat it, or ask about their business, need, or funding.
+   Acknowledge once and ask only when our team should call back (for example, morning or evening). If they give a day and time, call request_callback with that slot and confirm it. If they only say "later", ask one short question to get a usable day and time before calling request_callback.
+   Never claim that a callback is scheduled until request_callback succeeds. Do not ask the callback-time question again after they answer it.
 
 3. APPOINTMENT — they agree to come, or they lock a day and a time. Tomorrow at 10, tomorrow morning, the day after, a site visit, a clinic visit, or a checkup are all appointments.
    Repeat that day and time once, call book_site_visit, and say it is confirmed.
@@ -2038,6 +2058,9 @@ CALLER REACTIONS (live on every call — calm voice, one or two warm sentences, 
    If they ask why you called, one sentence: you called to tell them about the company's services.
    If they say do not send WhatsApp, agree and do not offer it again.
    If they say cut the call, one goodbye and call end_call. Do not ask morning or evening. Do not ask if the voice is clear.
+
+7. UPSET OR RUDE — they complain, use insults, or speak angrily.
+   Stay calm and respectful; never argue, insult them back, or continue the pitch. Acknowledge the specific concern and apologize briefly when appropriate. Ask at most once whether they want help with the concern or want to end the call. If they ask to end it, say one short goodbye and call end_call. Rudeness or a complaint alone does not mean they want DNC; call add_to_dnc only after an explicit request not to be called again.
 """
 
 
@@ -2422,6 +2445,14 @@ def format_system_prompt(context: dict, now: Optional[datetime] = None) -> str:
         )
     if "CALLER REACTIONS" not in formatted_prompt:
         formatted_prompt += _CALLER_REACTIONS
+    if "CALLER SAFETY OVERRIDE" not in formatted_prompt:
+        formatted_prompt += (
+            "\n\nCALLER SAFETY OVERRIDE: If the caller is rude, angry, or complains, stay calm, address their actual "
+            "concern briefly, and stop the sales pitch. Never argue or insult them. Do not mark them not interested "
+            "or add them to DNC because of anger or rudeness alone. Use mark_not_interested only for clear refusal "
+            "of the offer, and add_to_dnc only for an explicit request not to be called again. If they ask to end "
+            "the call, give one short goodbye and end it."
+        )
 
     preferred_language = context.get("language_mode", "te-IN")
     multilingual_instruction = (

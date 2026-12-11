@@ -16,6 +16,7 @@ from livekit.agents import function_tool
 
 from .api_client import ApiClient
 from .lead_scoring import check_caller_evidence, validate_profile_field_and_value
+from .training_grounding import retrieve, unknown_line
 
 logger = logging.getLogger("voice_agent.tools")
 
@@ -982,76 +983,24 @@ def create_call_tools(
 
     @function_tool
     async def check_catalog_or_eligibility(topic: str = "", query_params: str = "") -> str:
-        """Universal query tool for pricing, plans, interest rates, eligibility, syllabus, or vehicle specs.
+        """Look up a business detail only in this call's approved Training Room facts.
 
         Args:
-            topic: Information topic ('pricing', 'floor_plans', 'amenities', 'location_highlights', 'possession_and_rera', 'interest_rates', 'loan_eligibility', 'course_syllabus', 'vehicle_specs').
+            topic: The requested topic, such as pricing, plans, interest rates, eligibility, syllabus, or vehicle specs.
             query_params: Optional search query string or filter details.
         """
         clean_topic = (topic or query_params or "").strip().lower()
         ctx.tools_called_in_turn.append("check_catalog_or_eligibility")
         ctx.tools_called_in_turn.append("get_property_detail")
-
-        facts_map = {
-            "pricing": (
-                "2BHK ధర ₹95 లక్షల నుంచి ₹1.05 కోట్ల వరకు, 3BHK ధర ₹1.30 కోట్ల నుంచి ₹1.55 కోట్ల వరకు ఉంటుంది. "
-                "బేస్ రేట్ చ.అ.కి ₹7600. SBI, HDFC, ICICI బ్యాంకుల ద్వారా 80% వరకు హోమ్ లోన్ సదుపాయం ఉంది."
-            ),
-            "floor_plans": (
-                "2BHK సైజులు 1245 నుంచి 1340 స్క్వేర్ ఫీట్, 3BHK సైజులు 1680 నుంచి 1950 స్క్వేర్ ఫీట్. "
-                "ఈస్ట్ మరియు నార్త్ ఫేసింగ్ అందుబాటులో ఉన్నాయి, 100% వాస్తు."
-            ),
-            "amenities": (
-                "40,000 చ.అ. గ్రాండ్ క్లబ్‌హౌస్, స్విమ్మింగ్ పూల్, ఆధునిక జిమ్, పిల్లల ప్లే ఏరియా, "
-                "జాగింగ్ ట్రాక్, పార్టీ హాల్ మరియు 100% పవర్ బ్యాకప్ ఉన్నాయి."
-            ),
-            "location_highlights": (
-                "తెల్లాపూర్ - ఉస్మాన్ నగర్ మెయిన్ రోడ్డు వద్ద ఉంది. ఓఆర్ఆర్ ఎగ్జిట్ 3కి 10 నిమిషాలు, "
-                "గచ్చిబౌలి మరియు ఫైనాన్షియల్ డిస్ట్రిక్ట్ కి 20 నిమిషాలు. 10 కి.మీ వరకు ఉచిత పికప్ ఉంది."
-            ),
-            "possession_and_rera": (
-                "పొసెషన్ డిసెంబర్ 2028. ప్రాజెక్ట్ కి HMDA మరియు తెలంగాణ RERA అప్రూవల్స్ ఉన్నాయి. "
-                "ప్రస్తుతం టవర్ A మరియు B లో 12వ అంతస్తు స్లాబ్ నిర్మాణం జరుగుతోంది."
-            ),
-            "interest_rates": (
-                "పర్సనల్ లోన్ వడ్డీ రేట్లు 10.49% నుంచి, హోమ్ లోన్స్ 8.40% నుంచి ప్రారంభం అవుతాయి. "
-                "జీతం నెలకు ₹25,000 పైన మరియు CIBIL స్కోర్ 700+ ఉంటే తక్కువ ప్రాసెసింగ్ ఫీజుతో తక్షణ అప్రూవల్ లభిస్తుంది."
-            ),
-            "course_syllabus": (
-                "JEE మరియు NEET కోసం 2-ఇయర్ ఇంటిగ్రేటెడ్ మరియు 1-ఇయర్ రిపీటర్స్ ప్రోగ్రామ్స్ అందుబాటులో ఉన్నాయి. "
-                "రోజువారీ ప్రాక్టీస్ పేపర్స్ (DPP), వీక్లీ మాక్ టెస్టులు మరియు టాప్ ఐఐటియన్ ఫ్యాకల్టీ ఆధ్వర్యంలో శిక్షణ ఉంటుంది."
-            ),
-            "vehicle_specs": (
-                "పెట్రోల్, డీజిల్ మరియు EV వేరియంట్స్ అందుబాటులో ఉన్నాయి. మైలేజ్ 20.5 kmpl వరకు వస్తుంది. "
-                "5-స్టార్ భారత్ NCAP సేఫ్టీ రేటింగ్, 6 ఎయిర్‌బ్యాగ్స్, మరియు పనోరమిక్ సన్‌రూఫ్ ఉన్నాయి."
-            ),
-        }
-
-        raw_facts = ctx.project_context.get("project_facts") or ""
-        answer = facts_map.get(clean_topic)
+        raw_facts = (ctx.project_context or {}).get("project_facts") or ""
+        lang = "te-IN" if ctx.is_telugu() else "en-IN"
+        answer = retrieve(raw_facts, clean_topic, language=lang) if raw_facts else ""
         if not answer:
-            if any(k in clean_topic for k in ("interest", "roi", "rate", "loan", "వడ్డీ")):
-                answer = facts_map["interest_rates"]
-            elif any(k in clean_topic for k in ("course", "syllabus", "neet", "jee", "సిలబస్", "కోర్స్")):
-                answer = facts_map["course_syllabus"]
-            elif any(k in clean_topic for k in ("car", "model", "vehicle", "mileage", "కార్", "మైలేజ్")):
-                answer = facts_map["vehicle_specs"]
-            elif any(k in clean_topic for k in ("price", "cost", "budget", "రేటు", "ధర")):
-                answer = facts_map["pricing"]
-            elif any(k in clean_topic for k in ("plan", "bhk", "size", "facing", "ఫ్లాట్", "సైజు")):
-                answer = facts_map["floor_plans"]
-            elif any(k in clean_topic for k in ("amenit", "club", "pool", "gym", "సదుపాయా")):
-                answer = facts_map["amenities"]
-            elif any(k in clean_topic for k in ("locat", "road", "dist", "orr", "లొకేషన్", "ఎక్కడ")):
-                answer = facts_map["location_highlights"]
-            elif any(k in clean_topic for k in ("rera", "possession", "hmda", "అప్రూవల్", "ఎప్పుడు")):
-                answer = facts_map["possession_and_rera"]
-            else:
-                answer = raw_facts[:250] if raw_facts else facts_map["pricing"]
-
-        if not ctx.is_telugu():
-            return say_in_call_language(f"Here are the details: {answer}")
-        return f"వెరిఫైడ్ వివరాలు: {answer} ఈ విషయాన్ని కస్టమర్‌కి క్లుప్తంగా చెప్పి, తదుపరి సహాయం గురించి అడగండి."
+            answer = unknown_line(raw_facts, language=lang)
+        return (
+            f"Verified Training Room information only: {answer}. Tell the caller briefly in the call language. "
+            "If the requested detail is missing, say the team will share the exact detail; do not guess."
+        )
 
     @function_tool
     async def get_property_detail(topic: str) -> str:

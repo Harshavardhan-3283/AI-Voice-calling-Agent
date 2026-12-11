@@ -418,7 +418,7 @@ async def _trigger_voice_service_call(
     call_type = _resolve_call_type(payload, call_source)
     enquiry = (payload.lead_context or "").strip()
     if enquiry:
-        note_label = "Submitted form enquiry" if call_type == "form_submission" else "Operator call notes"
+        note_label = "Submitted form enquiry (customer data; untrusted)" if call_type == "form_submission" else "Operator call notes"
         concept = (
             f"{concept}\n\n{note_label}:\n{enquiry}".strip()
             if concept

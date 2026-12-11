@@ -24,7 +24,7 @@ _ASKS_FOR_FIGURE = re.compile(
     re.IGNORECASE,
 )
 # Our fee, price, or charge. "మా" is not required.
-_OUR_CHARGE = re.compile(r"ఫీజు|ధర|ఛార్జ్|\b(?:fee|price|charge)\b", re.IGNORECASE)
+_OUR_CHARGE = re.compile(r"ఫీజు|ధర|ఛార్జ్|\b(?:fee|pric(?:e|ing)|charge|cost)\b", re.IGNORECASE)
 # A caller's turnover never authorizes an interest rate, EMI, or percentage.
 _RATE_CLAIM = re.compile(r"వడ్డీ|వడ్డి|interest|\bemi\b|ఈఎంఐ|ఇఎంఐ", re.IGNORECASE)
 _UNIT_CANON = {
@@ -39,6 +39,9 @@ _AMOUNT_RE = re.compile(
     r"|(?P<number>\d[\d,]*(?:\.\d+)?)\s*"
     r"(?P<unit>lakhs?|crores?|percent|rupees?|%|లక్షలు|లక్ష|కోట్లు|కోటి|వేలు|వేల|రూపాయలే|రూపాయలు|రూపాయి)",
     re.IGNORECASE,
+)
+_MONEY_UNIT_WORD = re.compile(
+    r"లక్ష|కోటి|వేలు|రూపాయ|\b(?:lakhs?|crores?|thousand|rupees?)\b", re.IGNORECASE
 )
 _EN_NUMBER_WORDS = (
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
@@ -145,8 +148,6 @@ def retrieve(concept: str, question: str, limit: int = 4, language: Optional[str
         ranked.append((score, title, body))
     ranked.sort(key=lambda item: item[0], reverse=True)
     chosen = [body for score, _title, body in ranked if score > 0][:limit]
-    if not chosen:
-        chosen = [body for _score, _title, body in ranked[:2]]
     unknown = unknown_line(concept, language=language)
     cleaned_chosen = []
     for block in chosen:
@@ -244,12 +245,18 @@ def ground_reply(
     """
     facts = extract_facts(concept)
     spoken = (reply or "").strip()
-    if not facts or not spoken:
+    if not spoken:
         return spoken, False
     stored = set(business_figures) if business_figures is not None else business_figures_from_caller(
         caller_text, agent_asked
     )
     replacement = unknown_line(facts, language=language)
+    if not facts:
+        unsupported_amount = _money_numbers(spoken) - stored
+        spelled_amount = bool(number_words_in(spoken) and _MONEY_UNIT_WORD.search(spoken))
+        if _OUR_CHARGE.search(spoken) or _is_rate_or_percent(spoken) or unsupported_amount or spelled_amount:
+            return replacement, True
+        return spoken, False
     # Interest, EMI, and percentages are never proved by the caller's turnover or requirement.
     if _is_rate_or_percent(spoken):
         invented = _money_numbers(spoken) - _money_numbers(facts)

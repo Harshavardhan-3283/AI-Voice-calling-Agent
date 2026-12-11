@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Contact us form">
+  <meta name="crm-api-base-url" content="https://YOUR_CRM_HOST">
+  <meta name="crm-publishable-key" content="plk_pub_REPLACE_WITH_ORIGIN_RESTRICTED_KEY">
+  <title>Contact Us</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17211f;
+      --muted: #68736f;
+      --accent: #176b5b;
+      --accent-dark: #105246;
+      --surface: #ffffff;
+      --page: #f3f6f4;
+      --border: #dce4df;
+      --focus: rgba(23, 107, 91, .16);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 32px 16px;
+      background:
+        radial-gradient(circle at 12% 10%, rgba(23,107,91,.09), transparent 30%),
+        var(--page);
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    .contact-card {
+      width: min(100%, 560px);
+      padding: clamp(24px, 5vw, 42px);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      box-shadow: 0 18px 55px rgba(25, 45, 37, .08);
+    }
+
+    .eyebrow {
+      margin: 0 0 10px;
+      color: var(--accent);
+      font-size: .76rem;
+      font-weight: 750;
+      letter-spacing: .13em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(2rem, 6vw, 2.65rem);
+      letter-spacing: -.045em;
+      line-height: 1.1;
+    }
+
+    .intro {
+      margin: 12px 0 28px;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+
+    .field { display: flex; flex-direction: column; gap: 8px; }
+    .field.full { grid-column: 1 / -1; }
+
+    label {
+      font-size: .9rem;
+      font-weight: 650;
+    }
+
+    input, textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 13px 14px;
+      background: #fff;
+      color: var(--ink);
+      font: inherit;
+      outline: none;
+      transition: border-color .18s ease, box-shadow .18s ease;
+    }
+
+    .consent-field {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin-top: 18px;
+      color: var(--muted);
+      font-size: .9rem;
+      line-height: 1.5;
+    }
+
+    .consent-field input {
+      width: 18px;
+      min-height: 18px;
+      margin: 2px 0 0;
+      accent-color: var(--accent);
+      flex: 0 0 auto;
+    }
+
+    .form-honeypot {
+      position: absolute !important;
+      left: -9999px !important;
+      width: 1px !important;
+      height: 1px !important;
+      opacity: 0 !important;
+    }
+
+    input { min-height: 48px; }
+    textarea { min-height: 140px; resize: vertical; }
+
+    input::placeholder, textarea::placeholder { color: #9aa49f; }
+
+    input:focus, textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 4px var(--focus);
+    }
+
+    button {
+      width: 100%;
+      min-height: 50px;
+      margin-top: 22px;
+      border: 0;
+      border-radius: 11px;
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background .18s ease, transform .18s ease;
+    }
+
+    button:hover { background: var(--accent-dark); }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: .65; cursor: wait; }
+
+    .message {
+      min-height: 24px;
+      margin: 14px 0 0;
+      color: var(--accent-dark);
+      font-size: .9rem;
+      line-height: 1.5;
+    }
+
+    @media (max-width: 480px) {
+      .form-grid { grid-template-columns: 1fr; }
+      .field.full { grid-column: auto; }
+    }
+  </style>
+</head>
+<body>
+  <main class="contact-card">
+    <p class="eyebrow">We'd love to hear from you</p>
+    <h1>Contact us</h1>
+    <p class="intro">Have a question or need more information? Fill out the form and let us know how we can help.</p>
+
+    <form id="contactForm">
+      <div class="form-grid">
+        <div class="field">
+          <label for="name">Full name</label>
+          <input id="name" name="name" type="text" placeholder="Enter your name" autocomplete="name" required maxlength="100">
+        </div>
+
+        <div class="field">
+          <label for="age">Age</label>
+          <input id="age" name="age" type="number" placeholder="Enter your age" min="1" max="120" required>
+        </div>
+
+        <div class="field full">
+          <label for="phone">Phone number</label>
+          <input id="phone" name="phone" type="tel" placeholder="Enter your phone number" autocomplete="tel" inputmode="tel" pattern="[+]?[0-9\s()\-]{7,20}" required>
+        </div>
+
+        <div class="field full">
+          <label for="query">Your query</label>
+          <textarea id="query" name="query" placeholder="Type the question you'd like to ask..." required maxlength="2000"></textarea>
+        </div>
+      </div>
+
+      <label class="consent-field" for="callConsent">
+        <input id="callConsent" name="consent_given" type="checkbox" value="true" required>
+        <span>I agree to receive a call about my enquiry.</span>
+      </label>
+
+      <input type="text" name="hp" tabindex="-1" autocomplete="off" aria-hidden="true" class="form-honeypot">
+      <button id="submitButton" type="submit">Send message</button>
+      <p class="message" id="formMessage" role="status" aria-live="polite"></p>
+    </form>
+  </main>
+
+  <script>
+    const form = document.getElementById("contactForm");
+    const message = document.getElementById("formMessage");
+
+    const submitButton = document.getElementById("submitButton");
+    const apiBaseUrl = document.querySelector('meta[name="crm-api-base-url"]').content.replace(/\/+$/, "");
+    const publishableKey = document.querySelector('meta[name="crm-publishable-key"]').content.trim();
+    const consentText = "I agree to receive a call about my enquiry.";
+    const savedMessage = "Thank you. Your details were saved, and our team will contact you.";
+
+    function normaliseIndianPhone(value) {
+      let digits = value.replace(/\D/g, "");
+      if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
+      if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
+      return /^[6-9]\d{9}$/.test(digits) ? `+91${digits}` : null;
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+
+      if (!form.reportValidity()) return;
+
+      if (!apiBaseUrl || apiBaseUrl.includes("YOUR_CRM_HOST") || !publishableKey.startsWith("plk_pub_") || publishableKey.includes("REPLACE_WITH")) {
+        message.textContent = "This form is not connected yet. Please contact the team directly.";
+        return;
+      }
+
+      const formData = new FormData(form);
+      const phone = normaliseIndianPhone(String(formData.get("phone") || ""));
+      if (!phone) {
+        message.textContent = "Enter a valid 10-digit Indian mobile number.";
+        document.getElementById("phone").focus();
+        return;
+      }
+
+      const idempotencyKey = crypto.randomUUID ? crypto.randomUUID() : `contact-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      submitButton.disabled = true;
+      message.textContent = "Saving your details...";
+
+      try {
+        const response = await fetch(`${apiBaseUrl}/api/v1/public/leads`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Api-Key": publishableKey,
+            "Idempotency-Key": idempotencyKey
+          },
+          body: JSON.stringify({
+            name: String(formData.get("name")).trim(),
+            age: Number(formData.get("age")),
+            phone,
+            requirement: String(formData.get("query")).trim(),
+            consent_given: document.getElementById("callConsent").checked,
+            consent_text: consentText,
+            platform_source: "Contact Us Website",
+            hp: String(formData.get("hp") || "")
+          })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || "We could not save your details. Please try again.");
+
+        const call = data.call || {};
+        const delaySeconds = Number(call.delay_seconds);
+        const queuedImmediately = call.status === "QUEUED" && delaySeconds >= 0 && delaySeconds <= 5;
+        const doNotCall = /do-not-call|dnc/i.test(String(call.reason || ""));
+        message.textContent = queuedImmediately
+          ? "Thank you, we are calling you now."
+          : doNotCall
+            ? "Your details were saved, but we cannot call this number."
+            : savedMessage;
+        form.reset();
+      } catch (error) {
+        message.textContent = error.message || "We could not save your details. Please try again.";
+      } finally {
+        submitButton.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
