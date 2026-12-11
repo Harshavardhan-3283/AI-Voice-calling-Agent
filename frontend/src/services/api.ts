@@ -401,7 +401,7 @@ export const api = {
     if (params?.date_from) searchParams.append('date_from', params.date_from);
     if (params?.date_to) searchParams.append('date_to', params.date_to);
     if (params?.limit) searchParams.append('limit', params.limit.toString());
-    if (params?.offset) searchParams.append('offset', params.offset.toString());
+    if (params?.offset != null) searchParams.append('offset', params.offset.toString());
     return fetchJson<CallSession[]>(`${API_BASE}/calls?${searchParams.toString()}`);
   },
   getCallDetails: (callId: string) =>
@@ -1003,6 +1003,41 @@ export const api = {
     });
   },
 
+
+  getBillingClients: async () => {
+    return fetchJson<Array<{
+      id: string;
+      business_name: string;
+      client_name: string;
+      email: string;
+      status: string;
+      project_count: number;
+    }>>(`${API_BASE}/company/billing-clients`);
+  },
+
+  getClientBillingProjects: async (orgId: string) => {
+    return fetchJson<{
+      organization_id: string;
+      business_name: string;
+      client_name: string;
+      records_from_period: string;
+      projects: Array<{
+        id: string;
+        name: string;
+        color: string;
+        status: string;
+        monthly_records: Array<{
+          period: string;
+          period_key: string;
+          all_calls: number;
+          duration_seconds: number;
+          duration: string;
+          bill: number;
+          status: string;
+        }>;
+      }>;
+    }>(`${API_BASE}/company/clients/${orgId}/billing`);
+  },
 
   getAdminClientCalls: async (orgId: string, params?: {
     search?: string;

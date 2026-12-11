@@ -20,6 +20,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.models import CallSession, DeletedCallUsage, Organization
+from app.services.duration_utils import call_talk_seconds_from_values
 
 # Strict AI-calling validity for subscription orgs (from activation date/time)
 SUBSCRIPTION_VALIDITY_DAYS = 30
@@ -270,8 +271,8 @@ def total_duration_seconds(
     start: Optional[datetime] = None,
     end: Optional[datetime] = None,
 ) -> int:
-    """Sum CallSession.duration_seconds plus DeletedCallUsage.duration_seconds so deleted projects never erase usage."""
-    call_q = db.query(func.coalesce(func.sum(CallSession.duration_seconds), 0))
+    """Sum canonical talk seconds across CallSession plus DeletedCallUsage so deleted projects never erase usage."""
+    call_q = db.query(CallSession.duration_seconds, CallSession.voice_snapshot)
     del_q = db.query(func.coalesce(func.sum(DeletedCallUsage.duration_seconds), 0))
     if org_id is not None:
         call_q = call_q.filter(CallSession.organization_id == org_id)
@@ -283,7 +284,7 @@ def total_duration_seconds(
         call_q = call_q.filter(CallSession.started_at < end)
         del_q = del_q.filter(DeletedCallUsage.started_at < end)
 
-    active_sec = int(call_q.scalar() or 0)
+    active_sec = sum(call_talk_seconds_from_values(dur, snap) for dur, snap in call_q.all())
     try:
         deleted_sec = int(del_q.scalar() or 0)
     except Exception:

@@ -14,6 +14,10 @@ from app.schemas.schemas import (
     CallSessionOut, CallSessionDetailOut, ConversationMessageOut,
     SignedRecordingUrlOut, FormSubmissionDetails, WhatsAppDispatchDetails
 )
+from app.services.duration_utils import (
+    prefer_talk_seconds,
+    call_talk_seconds as _talk_seconds,
+)
 
 router = APIRouter()
 
@@ -618,7 +622,7 @@ def get_call_details(
             "started_at": c.started_at.isoformat() if c.started_at else (c.created_at.isoformat() if c.created_at else None),
             "status": c.status,
             "outcome": _displayed_outcome(c) or c.outcome,
-            "duration_seconds": c.duration_seconds,
+            "duration_seconds": _talk_seconds(c),
             "retry_attempt": index,
             "retry_source": c.retry_source,
             "retry_status": c.retry_status,

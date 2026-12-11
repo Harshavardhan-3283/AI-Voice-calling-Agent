@@ -1065,13 +1065,18 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         Duration: formatCallDuration(call.duration_seconds),
         Status: normalizeCallStatus(call.status, call.outcome, call.duration_seconds),
         Output: normalizeCallOutput(call.outcome, call.status, call.duration_seconds) || '',
-        Source: activeOption === 'auto' ? 'Instant Auto' : 'Instant Bulk',
+        Source:
+          activeOption === 'auto'
+            ? autoSubMode === 'form'
+              ? 'Enquiry Call'
+              : 'Quick Call'
+            : 'Instant Bulk',
       };
       if (hasBilling) base.Bill = formatBillAmount(call.duration_seconds);
       return base;
     });
     downloadExcel(
-      `Instant_${activeOption === 'auto' ? 'Auto' : 'Bulk'}_Calls_${new Date().toISOString().slice(0, 10)}`,
+      `Instant_${activeOption === 'auto' ? (autoSubMode === 'form' ? 'Enquiry' : 'Quick') : 'Bulk'}_Calls_${new Date().toISOString().slice(0, 10)}`,
       rows,
       'Instant Calls'
     );
@@ -1705,8 +1710,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           <p className="text-xs text-[#716a65] mt-0.5">
             {activeOption === 'auto'
               ? autoSubMode === 'form'
-                ? 'Form Submissions: AI confirms the customer’s website/form enquiry and assists them'
-                : 'Manual Call: AI introduces your company and services directly and asks how it can help'
+                ? 'Enquiry Calls: AI confirms the customer’s website/form enquiry and assists them'
+                : 'Quick Calls: AI introduces your company and services directly and asks how it can help'
               : 'Bulk: upload Excel/CSV, select the leads you want, then click Call all'}
           </p>
         </div>
@@ -1739,47 +1744,16 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           </div>
       )}
 
-      {/* Auto: divided into Form Submissions (Auto) vs Manual Call Entry */}
+      {/* Auto: Quick Calls and Enquiry Calls are opened from the sidebar */}
       {activeOption === 'auto' && (
         <div className="space-y-4">
-          <div className="inline-flex items-center gap-1.5 p-1 rounded-full bg-[#f4ebe3] border border-[#e6d8ce]">
-            <button
-              type="button"
-              onClick={() => {
-                setAutoSubMode('manual_entry');
-                onAutoSubModeChange?.('manual_entry');
-              }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
-                autoSubMode === 'manual_entry'
-                  ? 'bg-[#111113] text-white shadow-2xs'
-                  : 'text-[#716a65] hover:text-[#111113]'
-              }`}
-            >
-              <User className="w-3.5 h-3.5" /> Manual Call
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAutoSubMode('form');
-                onAutoSubModeChange?.('form');
-              }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
-                autoSubMode === 'form'
-                  ? 'bg-[#111113] text-white shadow-2xs'
-                  : 'text-[#716a65] hover:text-[#111113]'
-              }`}
-            >
-              <Bot className="w-3.5 h-3.5" /> Form Submission Triggers
-            </button>
-          </div>
-
           {autoSubMode === 'form' && (
             <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-6 shadow-xs space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2 text-sm font-bold text-[#111113]">
                     <Bot className="w-4 h-4 text-emerald-600" />
-                    Auto Form Submission Triggers (Website &amp; Platform Forms)
+                    Enquiry Calls (Website &amp; Platform Forms)
                   </div>
                   <p className="text-[11px] text-[#716a65] mt-1">
                     Leads submitted via <code className="font-mono bg-zinc-100 px-1 rounded">/api/v1/public/leads</code> or{' '}
@@ -1996,10 +1970,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           >
             <div className="flex items-center gap-2 text-sm font-bold text-[#111113]">
               <User className="w-4 h-4 text-sky-600" />
-              Manual Call Entry
+              Quick Call
             </div>
             <p className="text-[11px] text-[#716a65]">
-              Manually enter a contact to place an AI call. The AI introduces your company and services
+              Enter a contact to place a Quick Call. The AI introduces your company and services
               directly and asks what they need or if they have any doubts (without claiming they submitted a form).
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

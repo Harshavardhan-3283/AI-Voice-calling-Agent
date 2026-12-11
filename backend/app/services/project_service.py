@@ -32,6 +32,7 @@ from app.models.models import (
     Organization,
     Project,
 )
+from app.services.duration_utils import call_talk_seconds_from_values, format_duration_mmss
 
 ALL_PROJECTS = "ALL"
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   Calendar,
   PhoneCall,
@@ -21,7 +21,21 @@ import {
   OverallDashboardResponse,
   OverallDashboardProject,
   OverallDashboardStats,
+  MonthlyBillingRecord,
 } from '../types';
+
+interface ProjectGroup {
+  id: string;
+  name: string;
+  color: string;
+  statistics: OverallDashboardStats;
+  monthly_records: MonthlyBillingRecord[];
+}
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
 
 interface OverallDashboardPageProps {
   onNavigateToProjects?: () => void;
@@ -33,14 +47,15 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
   const authUser = getAuthUser();
   const hasBilling = clientHasBilling(authUser);
   const [data, setData] = useState<OverallDashboardResponse | null>(null);
+  const [summary, setSummary] = useState<OverallDashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Filters
-  const [selectedProjectId, setSelectedProjectId] = useState<string>('ALL');
-  const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
-  const [viewMode, setViewMode] = useState<'monthly' | 'yearly'>('monthly');
+  const [projectGroups, setProjectGroups] = useState<ProjectGroup[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [selectedYear, setSelectedYear] = useState(() => new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
 
   const loadData = useCallback(async (isSilent = false) => {
     if (!isSilent) setLoading(true);
@@ -48,8 +63,23 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
     setError(null);
 
     try {
-      const res = await api.getOverallDashboard(selectedProjectId, selectedStatus, viewMode);
+      const res = await api.getOverallDashboard('ALL', 'ALL', 'monthly');
       setData(res);
+      setSummary(res);
+      const projects = (res.projects || []).filter((project) => project.id !== 'ALL');
+      const groups = await Promise.all(
+        projects.map(async (project) => {
+          const detail = await api.getOverallDashboard(project.id, 'ALL', 'monthly');
+          return {
+            id: project.id,
+            name: project.name,
+            color: project.color || '#059669',
+            statistics: detail.statistics,
+            monthly_records: detail.monthly_records || [],
+          };
+        })
+      );
+      setProjectGroups(groups);
     } catch (err: any) {
       console.error('Failed to load overall dashboard:', err);
       setError(err?.message || 'Failed to load overall dashboard statistics and billing data');
@@ -57,13 +87,13 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
       setLoading(false);
       setRefreshing(false);
     }
-  }, [selectedProjectId, selectedStatus, viewMode]);
+  }, []);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  const stats: OverallDashboardStats = data?.statistics || {
+  const stats: OverallDashboardStats = summary?.statistics || {
     all_calls: 0,
     number_calls: 0,
     instant_calls: 0,
@@ -74,9 +104,16 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
     total_pending: 0,
   };
 
-  const projects: OverallDashboardProject[] = data?.projects || [
-    { id: 'ALL', name: 'All Projects', is_default: false, color: '#059669' },
-  ];
+  const selectedProject = projectGroups.find((project) => project.id === selectedProjectId) || null;
+  const projectMonthRows = useMemo(() => {
+    if (!selectedProject) return [];
+    return selectedProject.monthly_records.filter((row) => {
+      const key = row.period_key || '';
+      if (!key.startsWith(String(selectedYear))) return false;
+      if (selectedMonth == null) return true;
+      return key === `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
+    });
+  }, [selectedProject, selectedYear, selectedMonth]);
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('en-IN', {
@@ -145,75 +182,6 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
         </div>
       </div>
 
-      {/* Filter Row & View Mode Switcher */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Project Filter */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#716a65] flex items-center gap-1">
-              <FolderKanban className="w-3 h-3 text-zinc-400" />
-              Project:
-            </span>
-            <select
-              value={selectedProjectId}
-              onChange={(e) => setSelectedProjectId(e.target.value)}
-              className="text-xs font-semibold bg-[#fdfaf7] text-[#111113] border border-[#e6d8ce] rounded-full px-3.5 py-1.5 focus:outline-none focus:border-[#111113] cursor-pointer shadow-2xs"
-            >
-              {projects.map((proj) => (
-                <option key={proj.id} value={proj.id}>
-                  {proj.name} {proj.is_default ? '(Default)' : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Status Filter — PAYG payment status only */}
-          {hasBilling && (
-          <div className="flex items-center gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#716a65] flex items-center gap-1">
-              <Filter className="w-3 h-3 text-zinc-400" />
-              Status:
-            </span>
-            <select
-              value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
-              className="text-xs font-semibold bg-[#fdfaf7] text-[#111113] border border-[#e6d8ce] rounded-full px-3.5 py-1.5 focus:outline-none focus:border-[#111113] cursor-pointer shadow-2xs"
-            >
-              <option value="ALL">All</option>
-              <option value="PAID">Paid</option>
-              <option value="DUE">Due</option>
-            </select>
-          </div>
-          )}
-        </div>
-
-        {/* View Mode Switcher Toggle */}
-        <div className="flex items-center self-start md:self-auto bg-[#f4ebe3] p-1 rounded-full border border-[#e6d8ce]">
-          <button
-            type="button"
-            onClick={() => setViewMode('monthly')}
-            className={`px-3.5 py-1 rounded-full text-xs font-medium transition cursor-pointer ${
-              viewMode === 'monthly'
-                ? 'bg-[#111113] text-white font-semibold shadow-2xs'
-                : 'text-[#716a65] hover:text-[#111113]'
-            }`}
-          >
-            Monthly Breakdown
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('yearly')}
-            className={`px-3.5 py-1 rounded-full text-xs font-medium transition cursor-pointer ${
-              viewMode === 'yearly'
-                ? 'bg-[#111113] text-white font-semibold shadow-2xs'
-                : 'text-[#716a65] hover:text-[#111113]'
-            }`}
-          >
-            Yearly Breakdown
-          </button>
-        </div>
-      </div>
-
       {/* Error Notice */}
       {error && (
         <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2.5 text-rose-800 text-xs">
@@ -248,10 +216,6 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
             <span className="text-[11px] text-[#716a65] font-medium">calls recorded</span>
           </div>
           <div className="mt-2.5 pt-2.5 border-t border-zinc-100 flex items-center gap-2 text-[11px]">
-            <span className="inline-flex items-center gap-1 font-medium text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded text-[10px]">
-              <PhoneIncoming className="w-3 h-3 text-sky-600" />
-              Number: {stats.number_calls}
-            </span>
             <span className="inline-flex items-center gap-1 font-medium text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded text-[10px]">
               <Zap className="w-3 h-3 text-amber-600" />
               Instant: {stats.instant_calls}
@@ -293,7 +257,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           <div className="mt-2.5 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-[#716a65]">
             <span>Org base rate</span>
             <span className="font-semibold text-[#111113]">
-              ₹{(data?.applied_rate_per_minute || 4.5).toFixed(2)}/min
+              ₹{(summary?.applied_rate_per_minute || 4.5).toFixed(2)}/min
             </span>
           </div>
         </div>
@@ -380,6 +344,98 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
         )}
       </div>
 
+      <div className="space-y-3">
+        <h2 className="text-xs font-bold text-[#111113]">Projects</h2>
+        {loading ? (
+          <div className="p-8 text-center text-xs text-[#716a65]">Loading projects…</div>
+        ) : projectGroups.length === 0 ? (
+          <div className="p-8 text-center text-xs text-[#716a65] bg-white rounded-xl border border-zinc-200/80">
+            No projects found.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {projectGroups.map((project) => (
+              <button
+                key={project.id}
+                type="button"
+                onClick={() => {
+                  setSelectedProjectId(project.id);
+                  setSelectedMonth(null);
+                }}
+                className={`text-left bg-white rounded-xl border p-3.5 shadow-sm transition cursor-pointer ${
+                  selectedProjectId === project.id
+                    ? 'border-[#111113]'
+                    : 'border-zinc-200/80 hover:border-zinc-300'
+                }`}
+              >
+                <div className="flex items-center gap-2 mb-3">
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: project.color }} />
+                  <span className="text-sm font-bold text-[#111113]">{project.name}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold">All Calls</div>
+                    <div className="mt-0.5 font-bold font-mono text-[#111113]">{project.statistics.all_calls}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold">Total Duration</div>
+                    <div className="mt-0.5 font-bold font-mono text-[#111113]">{project.statistics.total_duration}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold">Total Billed</div>
+                    <div className="mt-0.5 font-bold font-mono text-[#111113]">{formatCurrency(project.statistics.total_bill)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold">Settlement Overview</div>
+                    <div className="mt-0.5 font-bold font-mono text-emerald-600">{formatCurrency(project.statistics.total_paid)} Paid</div>
+                    <div className="text-[11px] text-[#716a65]">
+                      Pending {formatCurrency(project.statistics.total_pending)}
+                    </div>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {selectedProject && (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-[#111113]">{selectedProject.name}</span>
+          <select
+            value={selectedYear}
+            onChange={(e) => {
+              setSelectedYear(Number(e.target.value));
+              setSelectedMonth(null);
+            }}
+            className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs font-medium"
+            title="Select year"
+          >
+            {Array.from({ length: 6 }, (_, i) => new Date().getFullYear() - i).map((year) => (
+              <option key={year} value={year}>
+                {year}
+              </option>
+            ))}
+          </select>
+          <select
+            value={selectedMonth == null ? '' : String(selectedMonth)}
+            onChange={(e) => {
+              const value = e.target.value;
+              setSelectedMonth(value === '' ? null : Number(value));
+            }}
+            className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs font-medium min-w-[130px]"
+            title="Select month"
+          >
+            <option value="">None</option>
+            {MONTH_NAMES.map((name, idx) => (
+              <option key={name} value={idx + 1}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </div>
+
       {/* Main Records Table Section */}
       <div className="bg-white rounded-xl border border-zinc-200/80 overflow-hidden shadow-sm">
         {/* Table Section Header */}
@@ -387,18 +443,10 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           <div>
             <h2 className="text-xs font-bold text-[#111113] flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5 text-[#716a65]" />
-              {viewMode === 'monthly'
-                ? hasBilling
-                  ? 'Monthly Billing & Usage Records'
-                  : 'Monthly Usage Records'
-                : hasBilling
-                  ? 'Yearly Billing & Usage Records'
-                  : 'Yearly Usage Records'}
+              {hasBilling ? 'Monthly Billing & Usage Records' : 'Monthly Usage Records'}
             </h2>
             <p className="text-[11px] text-[#716a65] mt-0.5">
-              {selectedProjectId === 'ALL'
-                ? 'Showing consolidated records across all configured projects'
-                : `Filtered for project: ${data?.selected_project_name || 'Selected project'}`}
+              {selectedProject.name}
               {data?.records_from_period
                 ? ` · Since ${data.records_from_period} (subscription start)`
                 : ''}
@@ -406,9 +454,7 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           </div>
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-medium text-[#716a65] bg-white border border-zinc-200 px-2 py-0.5 rounded-md">
-              {viewMode === 'monthly'
-                ? `${data?.monthly_records?.length || 0} Month${(data?.monthly_records?.length || 0) === 1 ? '' : 's'}`
-                : `${data?.yearly_records?.length || 0} Year${(data?.yearly_records?.length || 0) === 1 ? '' : 's'}`}
+              {`${projectMonthRows.length} Month${projectMonthRows.length === 1 ? '' : 's'}`}
             </span>
           </div>
         </div>
@@ -422,30 +468,27 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
         )}
 
         {/* Monthly View Table */}
-        {!loading && viewMode === 'monthly' && (
+        {!loading && (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-zinc-200 bg-zinc-50/80 text-[10px] font-semibold text-[#716a65] uppercase tracking-wider">
                   <th className="py-2.5 px-3">Month</th>
                   <th className="py-2.5 px-3 text-center">All calls</th>
-                  <th className="py-2.5 px-3 text-center">Number</th>
-                  <th className="py-2.5 px-3 text-center">Instant</th>
                   <th className="py-2.5 px-3 text-right">Duration</th>
-                  {hasBilling && <th className="py-2.5 px-3 text-right">Bill</th>}
-                  {hasBilling && <th className="py-2.5 px-3 text-center">Status</th>}
-                  {hasBilling && <th className="py-2.5 px-3">Payment</th>}
+                  <th className="py-2.5 px-3 text-right">Bill</th>
+                  <th className="py-2.5 px-3 text-center">Payment Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 text-xs">
-                {(data?.monthly_records || []).length === 0 ? (
+                {projectMonthRows.length === 0 ? (
                   <tr>
-                    <td colSpan={hasBilling ? 8 : 5} className="py-10 text-center text-[#716a65] text-xs">
+                    <td colSpan={5} className="py-10 text-center text-[#716a65] text-xs">
                       No monthly usage records found for the selected filters.
                     </td>
                   </tr>
                 ) : (
-                  (data?.monthly_records || []).map((row, idx) => (
+                  projectMonthRows.map((row, idx) => (
                     <tr
                       key={row.period_key || idx}
                       className="hover:bg-[#f9f3ee]/80 transition-colors"
@@ -457,34 +500,15 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
                       <td className="py-2.5 px-3 text-center font-bold text-[#111113] font-mono">
                         {row.all_calls}
                       </td>
-                      <td className="py-2.5 px-3 text-center text-[#716a65]">
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-zinc-100 text-[#111113] font-mono text-[10px]">
-                          {row.number_calls}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-center text-[#716a65]">
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-mono text-[10px]">
-                          {row.instant_calls}
-                        </span>
-                      </td>
                       <td className="py-2.5 px-3 text-right font-medium text-[#111113] font-mono">
                         {row.duration}
                       </td>
-                      {hasBilling && (
                       <td className="py-2.5 px-3 text-right font-bold text-[#111113] font-mono">
                         {formatCurrency(row.bill)}
                       </td>
-                      )}
-                      {hasBilling && (
                       <td className="py-2.5 px-3 text-center">
                         {renderStatusBadge(row.status)}
                       </td>
-                      )}
-                      {hasBilling && (
-                      <td className="py-2.5 px-3 font-medium text-[#716a65]">
-                        {row.payment || '—'}
-                      </td>
-                      )}
                     </tr>
                   ))
                 )}
@@ -493,89 +517,9 @@ export const OverallDashboardPage: React.FC<OverallDashboardPageProps> = ({
           </div>
         )}
 
-        {/* Yearly View Table */}
-        {!loading && viewMode === 'yearly' && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-zinc-200 bg-zinc-50/80 text-[10px] font-semibold text-[#716a65] uppercase tracking-wider">
-                  <th className="py-2.5 px-3">Year</th>
-                  <th className="py-2.5 px-3 text-center">All calls</th>
-                  <th className="py-2.5 px-3 text-center">Number</th>
-                  <th className="py-2.5 px-3 text-center">Instant</th>
-                  <th className="py-2.5 px-3 text-right">Duration</th>
-                  {hasBilling && <th className="py-2.5 px-3 text-right">Bill</th>}
-                  {hasBilling && <th className="py-2.5 px-3 text-center">Status</th>}
-                  {hasBilling && <th className="py-2.5 px-3">Payment</th>}
-                  <th className="py-2.5 px-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200 text-xs">
-                {(data?.yearly_records || []).length === 0 ? (
-                  <tr>
-                    <td colSpan={hasBilling ? 9 : 6} className="py-10 text-center text-[#716a65] text-xs">
-                      No yearly usage records found for the selected filters.
-                    </td>
-                  </tr>
-                ) : (
-                  (data?.yearly_records || []).map((row, idx) => (
-                    <tr
-                      key={row.period_key || idx}
-                      className="hover:bg-[#f9f3ee]/80 transition-colors"
-                    >
-                      <td className="py-2.5 px-3 font-bold text-[#111113] flex items-center gap-1.5">
-                        <TrendingUp className="w-3.5 h-3.5 text-zinc-400" />
-                        <span>{row.year}</span>
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-bold text-[#111113] font-mono">
-                        {row.all_calls}
-                      </td>
-                      <td className="py-2.5 px-3 text-center text-[#716a65]">
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-zinc-100 text-[#111113] font-mono text-[10px]">
-                          {row.number_calls}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-center text-[#716a65]">
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-mono text-[10px]">
-                          {row.instant_calls}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-medium text-[#111113] font-mono">
-                        {row.duration}
-                      </td>
-                      {hasBilling && (
-                      <td className="py-2.5 px-3 text-right font-bold text-[#111113] font-mono">
-                        {formatCurrency(row.bill)}
-                      </td>
-                      )}
-                      {hasBilling && (
-                      <td className="py-2.5 px-3 text-center">
-                        {renderStatusBadge(row.status)}
-                      </td>
-                      )}
-                      {hasBilling && (
-                      <td className="py-2.5 px-3 font-medium text-[#716a65]">
-                        {row.payment || '—'}
-                      </td>
-                      )}
-                      <td className="py-2.5 px-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setViewMode('monthly')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold text-[#111113] bg-zinc-100 hover:bg-zinc-200 transition cursor-pointer"
-                        >
-                          <span>View Monthly ({row.year})</span>
-                          <ArrowRight className="w-3 h-3" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
       </div>
+      </div>
+      )}
     </div>
   );
 };

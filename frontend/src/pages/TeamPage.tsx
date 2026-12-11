@@ -916,8 +916,8 @@ function PermissionsCheckboxes({
                       onChange={(e) => toggleProjectModule(activeTabProjId, 'instant-call-auto', e.target.checked)}
                       className="w-3.5 h-3.5 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
                     />
-                    <span className="text-xs font-medium text-zinc-800">AUTO</span>
-                    <span className="text-[10px] text-zinc-400">(Website / enquiry form / lead entry)</span>
+                    <span className="text-xs font-medium text-zinc-800">Quick Calls &amp; Enquiry Calls</span>
+                    <span className="text-[10px] text-zinc-400">(Lead entry and website enquiries)</span>
                   </label>
 
                   <label className="flex items-center gap-2 cursor-pointer select-none">

@@ -31,8 +31,10 @@ export const SubmittedFormDetailsCard: React.FC<SubmittedFormDetailsCardProps> =
             <h3 className="text-sm font-bold text-[#111113] tracking-tight">Submitted Form Details</h3>
             <p className="text-[11px] text-[#716a65]">
               {isAuto
-                ? 'Enquiry / contact form that triggered Instant Auto call'
-                : 'Manual dialer form used to place Instant Manual call'}
+                ? 'Enquiry / contact form that triggered this Enquiry Call'
+                : isManualDial && !src.includes('bulk') && !src.includes('excel')
+                  ? 'Contact entered for this Quick Call'
+                  : 'Manual dialer form used to place Instant Manual call'}
             </p>
           </div>
         </div>
@@ -44,7 +46,11 @@ export const SubmittedFormDetailsCard: React.FC<SubmittedFormDetailsCardProps> =
           }`}
         >
           {isAuto ? <Bot className="w-3 h-3" /> : <Zap className="w-3 h-3" />}
-          {isAuto ? 'Instant Auto' : 'Instant Manual'}
+          {isAuto
+            ? 'Enquiry Call'
+            : isManualDial && !src.includes('bulk') && !src.includes('excel')
+              ? 'Quick Call'
+              : 'Instant Manual'}
         </span>
       </div>
 

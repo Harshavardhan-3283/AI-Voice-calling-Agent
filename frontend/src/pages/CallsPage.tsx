@@ -111,6 +111,47 @@ function isInstantCall(c: CallSession) {
   return c.call_source === 'INSTANT_AUTO' || c.call_source === 'INSTANT_MANUAL';
 }
 
+function callKind(call: CallSession, byId: Map<string, CallSession>): 'quick' | 'enquiry' | 'bulk' {
+  let current = call;
+  const seen = new Set<string>();
+  while (current.original_call_id && byId.has(current.original_call_id) && !seen.has(current.id)) {
+    seen.add(current.id);
+    current = byId.get(current.original_call_id)!;
+  }
+  const src = (current.platform_source || '').toLowerCase();
+  const key = (current.idempotency_key || '').toLowerCase();
+  const form = (
+    current.form_submission?.form_name ||
+    current.form_submission?.platform_source ||
+    ''
+  ).toLowerCase();
+  if (
+    src.includes('bulk') ||
+    src.includes('excel') ||
+    key.startsWith('bulk_') ||
+    key.startsWith('bulk_call_') ||
+    (current.call_source || '').toUpperCase() === 'INSTANT_MANUAL'
+  ) {
+    return 'bulk';
+  }
+  if (
+    src.includes('manual') ||
+    src === 'crm lead form' ||
+    key.startsWith('manual_call_') ||
+    key.startsWith('auto_form_') ||
+    form.includes('manual')
+  ) {
+    return 'quick';
+  }
+  return 'enquiry';
+}
+
+function kindCounts(list: CallSession[], byId: Map<string, CallSession>) {
+  const counts = { quick: 0, enquiry: 0, bulk: 0 };
+  for (const call of list) counts[callKind(call, byId)] += 1;
+  return counts;
+}
+
 function paymentBadgeCls(status: PaymentStatus) {
   if (status === 'PAID') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
   if (status === 'OVERDUE') return 'bg-red-50 text-red-800 border-red-200';
@@ -148,6 +189,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
   /** null = None (no month selected) */
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
+  const [monthDetail, setMonthDetail] = useState<'month' | 'days'>('month');
   const [selectedDay, setSelectedDay] = useState(() => localYMD());
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | PlatformCallStatus>('ALL');
@@ -183,18 +225,30 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     setError(null);
     try {
       const projectId = localStorage.getItem('client_project_id') || 'ALL';
+      const pageSize = 200;
+      const collected: CallSession[] = [];
+      const loadPages = async () => {
+        for (let offset = 0; offset < 10000; offset += pageSize) {
+          const data = await api.getCalls({
+            organization_id: orgId,
+            search: searchQuery || undefined,
+            call_source: sourceFilter !== 'ALL' ? sourceFilter : undefined,
+            date_from: fetchRange.from,
+            date_to: fetchRange.to,
+            limit: pageSize,
+            offset,
+          });
+          const chunk = Array.isArray(data) ? data : [];
+          collected.push(...chunk);
+          if (chunk.length < pageSize) break;
+        }
+        return collected;
+      };
       const [data, dash] = await Promise.all([
-        api.getCalls({
-          organization_id: orgId,
-          search: searchQuery || undefined,
-          call_source: sourceFilter !== 'ALL' ? sourceFilter : undefined,
-          date_from: fetchRange.from,
-          date_to: fetchRange.to,
-          limit: 200,
-        }),
+        loadPages(),
         api.getOverallDashboard(projectId).catch(() => null),
       ]);
-      setRawCalls(Array.isArray(data) ? data : []);
+      setRawCalls(data);
       setOfficial(dash);
     } catch (err: any) {
       console.error(err);
@@ -209,6 +263,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
   const handleRefresh = () => {
     // Reset filters to today / default on refresh
     setSelectedMonth(null);
+    setMonthDetail('month');
     setSelectedDay(localYMD());
     loadCalls();
   };
@@ -247,6 +302,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     const n = new Date();
     // Always reset month filter to None when switching Daily / Monthly / Yearly
     setSelectedMonth(null);
+    setMonthDetail('month');
     if (mode === 'daily') setSelectedDay(localYMD(n));
     if (mode === 'monthly' || mode === 'yearly') setSelectedYear(n.getFullYear());
   };
@@ -344,6 +400,52 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
       });
   }, [rawCalls, periodMode, selectedMonth, selectedYear, orgId, paymentTick, statusFilter, outputFilter, official, unfiltered, sourceFilter, searchQuery]);
 
+  const callsById = useMemo(() => {
+    const map = new Map<string, CallSession>();
+    for (const call of rawCalls) map.set(call.id, call);
+    return map;
+  }, [rawCalls]);
+
+  const monthDateRows = useMemo(() => {
+    if (periodMode !== 'monthly' || selectedMonth == null || !selectedMonthKey) return [];
+    const byDay = new Map<string, CallSession[]>();
+    for (const call of rawCalls) {
+      if (!callInstant(call)) continue;
+      if (
+        statusFilter !== 'ALL' &&
+        normalizeCallStatus(call.status, call.outcome, call.duration_seconds) !== statusFilter
+      ) {
+        continue;
+      }
+      if (
+        outputFilter !== 'ALL' &&
+        normalizeCallOutput(call.outcome, call.status, call.duration_seconds) !== outputFilter
+      ) {
+        continue;
+      }
+      const day = callDay(callInstant(call));
+      if (!day.startsWith(selectedMonthKey)) continue;
+      if (!byDay.has(day)) byDay.set(day, []);
+      byDay.get(day)!.push(call);
+    }
+    return Array.from(byDay.keys())
+      .sort()
+      .reverse()
+      .map((day) => {
+        const list = byDay.get(day) || [];
+        const kinds = kindCounts(list, callsById);
+        return {
+          day,
+          allCalls: list.length,
+          quick: kinds.quick,
+          enquiry: kinds.enquiry,
+          bulk: kinds.bulk,
+          durationSeconds: list.reduce((sum, call) => sum + (call.duration_seconds || 0), 0),
+          bill: Math.round(list.reduce((sum, call) => sum + calculateBillAmount(call.duration_seconds), 0) * 100) / 100,
+        };
+      });
+  }, [rawCalls, periodMode, selectedMonth, selectedMonthKey, statusFilter, outputFilter, callsById]);
+
   const monthStats = useMemo(() => {
     void paymentTick;
     const list = scopedCalls;
@@ -429,110 +531,53 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
       });
   }, [rawCalls, orgId, paymentTick, official, unfiltered, sourceFilter, searchQuery, statusFilter, outputFilter]);
 
-  const renderCallRecords = (list: CallSession[], emptyMsg: string) => (
-    <div className="overflow-x-auto">
-      {list.length === 0 ? (
-        <div className="p-12 text-center text-zinc-400 text-xs">{emptyMsg}</div>
-      ) : (
-        <table className="w-full text-left text-xs">
-          <thead className="bg-[#f7efe8]/70 border-b border-[#e6d8ce] text-[#716a65] uppercase tracking-wider text-[11px] font-semibold">
-            <tr>
-              <th className="px-4 py-3 font-semibold">Type</th>
-              <th className="px-4 py-3 font-semibold">Name</th>
-              <th className="px-4 py-3 font-semibold">Num</th>
-              <th className="px-4 py-3 font-semibold">Date &amp; time</th>
-              <th className="px-4 py-3 font-semibold">Duration</th>
-              {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
-              <th className="px-4 py-3 font-semibold">Status</th>
-              <th className="px-4 py-3 font-semibold">Output</th>
-              <th className="px-4 py-3 font-semibold">Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#ede0d5]/60">
-            {list.map((call) => {
-              const number = isNumberCall(call);
-              return (
-                <tr
-                  key={call.id}
-                  className="hover:bg-[#f9f3ee]/80 cursor-pointer transition"
-                  onClick={() => onSelectCall?.(call)}
-                >
-                  <td className="px-4 py-3">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold ${
-                        number
-                          ? 'bg-emerald-50 text-emerald-800'
-                          : call.call_source === 'INSTANT_AUTO'
-                            ? 'bg-violet-50 text-violet-800'
-                            : 'bg-sky-50 text-sky-800'
-                      }`}
-                    >
-                      {number ? <PhoneIncoming className="w-3 h-3" /> : <PhoneOutgoing className="w-3 h-3" />}
-                      {callSourceLabel(call.call_source || (number ? 'NUMBER_CALL' : 'INSTANT_MANUAL'))}
-                    </span>
-              </td>
-                  <td className="px-4 py-3 font-medium">
-                    <div className="flex items-center gap-1.5">
-                      <span>{number ? '—' : call.lead_name || call.lead?.name || '—'}</span>
-                      {call.retry_attempt && call.retry_attempt > 0 ? (
-                        <span
-                          className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200"
-                          title={`Attempt #${call.retry_attempt + 1}`}
-                        >
-                          Attempt {call.retry_attempt + 1}
-                        </span>
-                      ) : null}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 font-mono font-semibold">
-                    {call.lead_phone || call.lead?.phone || '—'}
-                  </td>
-                  <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
-                    {formatDateTime(call.started_at)}
-                  </td>
-                  <td className="px-4 py-3 font-mono">{formatCallDuration(call.duration_seconds)}</td>
-                  {hasBilling && (
-                  <td className="px-4 py-3 font-mono font-medium">
-                    {formatBillAmount(call.duration_seconds)}
-                  </td>
-                  )}
-                  <td className="px-4 py-3">
-                    <CallStatusBadge
-                      status={call.status}
-                      outcome={call.outcome}
-                      duration_seconds={call.duration_seconds}
-                      size="sm"
-                    />
-                  </td>
-                  <td className="px-4 py-3">
-                    <CallOutputBadge
-                      outcome={call.outcome}
-                      status={call.status}
-                      duration_seconds={call.duration_seconds}
-                      size="sm"
-                    />
-                  </td>
-                  <td className="px-4 py-3">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectCall?.(call);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] hover:bg-[#111113] hover:text-white text-[11px] font-medium transition shadow-2xs"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      View
-                    </button>
-                  </td>
-            </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-        </div>
-  );
+  const statusCounts = (list: CallSession[]) => {
+    const counts: Record<PlatformCallStatus, number> = {
+      Answered: 0,
+      Failed: 0,
+      'Not answered': 0,
+      Busy: 0,
+      Calling: 0,
+    };
+    for (const call of list) {
+      counts[normalizeCallStatus(call.status, call.outcome, call.duration_seconds)] += 1;
+    }
+    return counts;
+  };
+
+  const outputCounts = (list: CallSession[]) => {
+    const counts: Record<PlatformCallOutput, number> = {
+      Followup: 0,
+      Appointment: 0,
+      'Not interested': 0,
+    };
+    for (const call of list) {
+      const output = normalizeCallOutput(call.outcome, call.status, call.duration_seconds);
+      if (output) counts[output] += 1;
+    }
+    return counts;
+  };
+
+  const renderStatusStats = (list: CallSession[]) => {
+    const statuses = statusCounts(list);
+    const outputs = outputCounts(list);
+    const cards: { label: string; value: number }[] = [
+      { label: 'Answered', value: statuses.Answered },
+      { label: 'Followup', value: outputs.Followup },
+      { label: 'Appointment', value: outputs.Appointment },
+      { label: 'Not answered', value: statuses['Not answered'] },
+    ];
+    return (
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-4">
+        {cards.map((card) => (
+          <div key={card.label} className="bg-white border border-[#e6d8ce] rounded-2xl px-4 py-3">
+            <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold">{card.label}</div>
+            <div className="mt-1 text-lg font-bold text-[#111113] font-mono">{card.value}</div>
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6 pb-12">
@@ -571,30 +616,6 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
 
           <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
             <CalendarDays className="w-4 h-4 text-zinc-400" />
-            {(['daily', 'monthly', 'yearly'] as PeriodMode[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => handlePeriodModeChange(mode)}
-                className={`px-3 py-1.5 rounded-full text-xs font-semibold capitalize transition shadow-2xs cursor-pointer ${
-                  periodMode === mode
-                    ? 'bg-[#111113] text-white'
-                    : 'bg-[#fdfaf7] border border-[#e6d8ce] text-[#716a65] hover:bg-[#f4ebe3]'
-                }`}
-              >
-                {mode}
-              </button>
-            ))}
-
-            {periodMode === 'daily' && (
-              <input
-                type="date"
-                value={selectedDay}
-                onChange={(e) => setSelectedDay(e.target.value)}
-                className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs"
-              />
-            )}
-
             {periodMode === 'monthly' && (
               <>
                 <select
@@ -602,6 +623,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                   onChange={(e) => {
                     setSelectedYear(Number(e.target.value));
                     setSelectedMonth(null);
+                    setMonthDetail('month');
                   }}
                   className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs font-medium"
                   title="Select year"
@@ -617,6 +639,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                   onChange={(e) => {
                     const v = e.target.value;
                     setSelectedMonth(v === '' ? null : Number(v));
+                    setMonthDetail('month');
                   }}
                   className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs font-medium min-w-[130px]"
                   title="Select month"
@@ -631,57 +654,6 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
               </>
             )}
 
-            {periodMode === 'yearly' && (
-              <span className="text-[11px] text-zinc-500 px-1">
-                Year-wise summary · View opens that year&apos;s months
-                          </span>
-            )}
-
-            {hasBilling && (periodMode === 'daily' || (periodMode === 'monthly' && selectedMonth != null)) && (
-              <div className="flex items-center gap-2 text-xs text-zinc-600">
-                <CreditCard className="w-3.5 h-3.5" />
-                <span className="font-medium">Payment</span>
-                <span className={`px-2.5 py-1 rounded-lg border text-xs font-semibold ${paymentBadgeCls(monthStats.payment)}`}>
-                  {monthStats.payment}
-                </span>
-              </div>
-            )}
-
-            <select
-              value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value)}
-              className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs"
-            >
-              <option value="ALL">All call types</option>
-              <option value="INSTANT_AUTO">Instant Auto</option>
-              <option value="INSTANT_MANUAL">Instant Manual</option>
-            </select>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as 'ALL' | PlatformCallStatus)}
-              className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs"
-              title="Filter by call status"
-            >
-              <option value="ALL">All statuses</option>
-              {CALL_STATUS_FILTER_OPTIONS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-            <select
-              value={outputFilter}
-              onChange={(e) => setOutputFilter(e.target.value as 'ALL' | PlatformCallOutput)}
-              className="px-3 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] text-xs shadow-2xs"
-              title="Filter by call output"
-            >
-              <option value="ALL">All outputs</option>
-              {CALL_OUTPUT_FILTER_OPTIONS.map((o) => (
-                <option key={o} value={o}>
-                  {o}
-                </option>
-              ))}
-            </select>
                             </div>
                         </div>
 
@@ -689,7 +661,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
           {periodMode === 'monthly' && selectedMonth == null && (
             <>
               Month filter: <span className="font-semibold text-zinc-800">None</span>
-              {' · '}Month summary above; each month&apos;s call records appear below ({selectedYear})
+              {' · '}Month stats for {selectedYear}
             </>
           )}
           {periodMode === 'monthly' && selectedMonth != null && (
@@ -701,97 +673,22 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
           )}
           {periodMode === 'daily' && (
             <>
-              Daily records for <span className="font-semibold text-zinc-800">{selectedDay}</span>
+              Daily stats for <span className="font-semibold text-zinc-800">{selectedDay}</span>
             </>
           )}
-          {periodMode === 'yearly' && <>Select a year row and click View to open that year (month resets to None)</>}
         </div>
       </div>
-
-      {/* TOP: selected month / day stats (hidden when month = None) */}
-      {(periodMode === 'daily' || (periodMode === 'monthly' && selectedMonth != null)) && (
-        <div className="space-y-2">
-          <div className="text-xs font-bold text-[#111113] px-0.5">
-            {periodMode === 'monthly' ? 'Month stats' : 'Day stats'} — {monthStats.label}
-                </div>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
-              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold flex items-center gap-1">
-                <PhoneCall className="w-3 h-3" /> All calls
-                </div>
-              <div className="mt-1 text-lg font-bold text-[#111113] font-mono">{monthStats.all}</div>
-              </div>
-            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
-              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold flex items-center gap-1">
-                <PhoneIncoming className="w-3 h-3" /> Number
-            </div>
-              <div className="mt-1 text-lg font-bold text-[#111113] font-mono">{monthStats.number}</div>
-                  </div>
-            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
-              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold flex items-center gap-1">
-                <PhoneOutgoing className="w-3 h-3" /> Instant
-                  </div>
-              <div className="mt-1 text-lg font-bold text-[#111113] font-mono">{monthStats.instant}</div>
-                    </div>
-            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
-              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold flex items-center gap-1">
-                <Clock className="w-3 h-3" /> Duration
-                    </div>
-              <div className="mt-1 text-lg font-bold text-[#111113] font-mono">
-                {formatCallDuration(monthStats.secs)}
-                    </div>
-                    </div>
-            {hasBilling && (
-            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
-              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold flex items-center gap-1">
-                <IndianRupee className="w-3 h-3" /> Bill
-                  </div>
-              <div className="mt-1 text-lg font-bold text-[#111113] font-mono">
-                ₹{monthStats.bill.toFixed(2)}
-                  </div>
-                </div>
-            )}
-            {hasBilling ? (
-            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
-              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold">Payment</div>
-              <div
-                className={`mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-semibold ${paymentBadgeCls(monthStats.payment)}`}
-              >
-                {monthStats.payment === 'PAID' ? (
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                ) : monthStats.payment === 'OVERDUE' ? (
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                ) : (
-                  <CreditCard className="w-3.5 h-3.5" />
-                )}
-                {paymentLabel(monthStats.payment)}
-                    </div>
-                    </div>
-            ) : (
-            <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl p-4 shadow-xs">
-              <div className="text-[10px] uppercase tracking-wider text-[#716a65] font-semibold">Plan</div>
-              <div className="mt-1 text-sm font-bold text-[#111113]">
-                {authUser?.plan_tier || 'Subscription'} · no billing
-              </div>
-              <div className="text-[11px] text-zinc-500 mt-0.5">
-                {(authUser?.minutes_used ?? 0).toFixed(0)} / {authUser?.included_minutes ?? '—'} min used
-              </div>
-            </div>
-            )}
-                    </div>
-                    </div>
-      )}
 
       {/* BOTTOM: records */}
       <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl shadow-xs overflow-hidden">
         <div className="px-4 py-3 border-b border-[#e6d8ce] text-xs font-bold text-[#111113]">
           {periodMode === 'monthly' && selectedMonth == null && (
-            <>Month-wise overview — {selectedYear} (call records listed below each month)</>
+            <>Month-wise stats — {selectedYear}</>
           )}
           {periodMode === 'monthly' && selectedMonth != null && (
-            <>All call records — {monthStats.label}</>
+            <>Month stats — {monthStats.label}</>
           )}
-          {periodMode === 'daily' && <>All call records — {selectedDay}</>}
+          {periodMode === 'daily' && <>Day stats — {selectedDay}</>}
           {periodMode === 'yearly' && <>Year-wise summary</>}
                   </div>
 
@@ -812,7 +709,6 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                 <tr>
                   <th className="px-4 py-3 font-semibold">Year</th>
                   <th className="px-4 py-3 font-semibold">All calls</th>
-                  <th className="px-4 py-3 font-semibold">Number</th>
                   <th className="px-4 py-3 font-semibold">Instant</th>
                   <th className="px-4 py-3 font-semibold">Duration</th>
                   {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
@@ -826,7 +722,6 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                   <tr key={row.key} className="hover:bg-[#f9f3ee]/80 transition">
                     <td className="px-4 py-3 font-semibold">{row.label}</td>
                     <td className="px-4 py-3 font-mono">{row.allCalls}</td>
-                    <td className="px-4 py-3 font-mono">{row.numberCalls}</td>
                     <td className="px-4 py-3 font-mono">{row.instantCalls}</td>
                     <td className="px-4 py-3 font-mono">{formatCallDuration(row.durationSeconds)}</td>
                     {hasBilling && <td className="px-4 py-3 font-mono font-medium">₹{row.bill.toFixed(2)}</td>}
@@ -871,55 +766,46 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                   </div>
                           ) : (
                             <>
+                {renderStatusStats(monthlyOverviewRows.flatMap((row) => row.calls))}
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-[#f7efe8]/70 border-b border-[#e6d8ce] text-[#716a65] uppercase tracking-wider text-[11px] font-semibold">
                       <tr>
                         <th className="px-4 py-3 font-semibold">Month</th>
                         <th className="px-4 py-3 font-semibold">All calls</th>
-                        <th className="px-4 py-3 font-semibold">Number</th>
-                        <th className="px-4 py-3 font-semibold">Instant</th>
-                        <th className="px-4 py-3 font-semibold">Duration</th>
-                        {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
-                        {hasBilling && <th className="px-4 py-3 font-semibold">Status</th>}
-                        {hasBilling && <th className="px-4 py-3 font-semibold">Payment</th>}
-                        <th className="px-4 py-3 font-semibold">Action</th>
+                        <th className="px-4 py-3 font-semibold">Quick</th>
+                        <th className="px-4 py-3 font-semibold">Enquiry</th>
+                        <th className="px-4 py-3 font-semibold">Bulk</th>
+                        <th className="px-4 py-3 font-semibold">Total Duration</th>
+                        <th className="px-4 py-3 font-semibold">Bill</th>
+                        <th className="px-4 py-3 font-semibold">View</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#ede0d5]/60">
                       {monthlyOverviewRows.map((row) => {
                         const mNum = Number(row.key.split('-')[1]);
+                        const kinds = kindCounts(row.calls, callsById);
                         return (
                           <tr key={row.key} className="hover:bg-[#f9f3ee]/80 transition">
                             <td className="px-4 py-3 font-semibold">{row.label}</td>
                             <td className="px-4 py-3 font-mono">{row.allCalls}</td>
-                            <td className="px-4 py-3 font-mono">{row.numberCalls}</td>
-                            <td className="px-4 py-3 font-mono">{row.instantCalls}</td>
+                            <td className="px-4 py-3 font-mono">{kinds.quick}</td>
+                            <td className="px-4 py-3 font-mono">{kinds.enquiry}</td>
+                            <td className="px-4 py-3 font-mono">{kinds.bulk}</td>
                             <td className="px-4 py-3 font-mono">{formatCallDuration(row.durationSeconds)}</td>
-                            {hasBilling && <td className="px-4 py-3 font-mono font-medium">₹{row.bill.toFixed(2)}</td>}
-                            {hasBilling && (
+                            <td className="px-4 py-3 font-mono font-medium">₹{row.bill.toFixed(2)}</td>
                             <td className="px-4 py-3">
-                              <span className={`inline-flex px-2 py-0.5 rounded-md border text-[10px] font-semibold ${paymentBadgeCls(row.payment)}`}>
-                                {paymentLabel(row.payment)}
-                              </span>
-                            </td>
-                            )}
-                            {hasBilling && (
-                            <td className="px-4 py-3">
-                              <span className={`inline-flex px-2 py-0.5 rounded-md border text-[11px] font-semibold ${paymentBadgeCls(row.payment)}`}>
-                                {paymentLabel(row.payment)}
-                              </span>
-                            </td>
-                            )}
-                            <td className="px-4 py-3">
-                          <button
+                              <button
                                 type="button"
-                                onClick={() => setSelectedMonth(mNum)}
+                                onClick={() => {
+                                  setSelectedMonth(mNum);
+                                  setMonthDetail('days');
+                                }}
                                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] hover:bg-[#111113] hover:text-white text-[11px] font-medium transition shadow-2xs"
                               >
                                 <Eye className="w-3.5 h-3.5" />
                                 View
-                          </button>
+                              </button>
                             </td>
                           </tr>
                         );
@@ -928,30 +814,111 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
                   </table>
                       </div>
 
-                {/* Below each month summary: that month's full call list */}
-                {monthlyOverviewRows
-                  .filter((row) => row.calls.length > 0)
-                  .map((row) => (
-                    <div key={`calls-${row.key}`} className="border-t border-zinc-200">
-                      <div className="px-4 py-3 bg-[#f7efe8]/70 text-xs font-bold text-[#111113] border-b border-[#e6d8ce] flex items-center justify-between">
-                        <span>All call records — {row.label}</span>
-                        <span className="text-[10px] font-medium text-zinc-500">
-                          {row.allCalls} call{row.allCalls === 1 ? '' : 's'}
-                        </span>
-                      </div>
-                      {renderCallRecords(row.calls, `No calls in ${row.label}.`)}
-                        </div>
-                  ))}
                         </>
                       )}
                     </div>
+        ) : periodMode === 'monthly' && selectedMonth != null && monthDetail === 'month' ? (
+          <div>
+            {renderStatusStats(scopedCalls)}
+            <div className="px-4 pt-3 pb-2 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedMonth(null);
+                  setMonthDetail('month');
+                }}
+                className="text-[11px] font-semibold text-[#111113] hover:underline cursor-pointer"
+              >
+                All months
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#f7efe8]/70 border-b border-[#e6d8ce] text-[#716a65] uppercase tracking-wider text-[11px] font-semibold">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold">Month</th>
+                    <th className="px-4 py-3 font-semibold">All calls</th>
+                    <th className="px-4 py-3 font-semibold">Quick</th>
+                    <th className="px-4 py-3 font-semibold">Enquiry</th>
+                    <th className="px-4 py-3 font-semibold">Bulk</th>
+                    <th className="px-4 py-3 font-semibold">Total Duration</th>
+                    <th className="px-4 py-3 font-semibold">Bill</th>
+                    <th className="px-4 py-3 font-semibold">View</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="px-4 py-3 font-semibold">{monthStats.label}</td>
+                    <td className="px-4 py-3 font-mono">{scopedCalls.length}</td>
+                    <td className="px-4 py-3 font-mono">{kindCounts(scopedCalls, callsById).quick}</td>
+                    <td className="px-4 py-3 font-mono">{kindCounts(scopedCalls, callsById).enquiry}</td>
+                    <td className="px-4 py-3 font-mono">{kindCounts(scopedCalls, callsById).bulk}</td>
+                    <td className="px-4 py-3 font-mono">{formatCallDuration(scopedCalls.reduce((sum, call) => sum + (call.duration_seconds || 0), 0))}</td>
+                    <td className="px-4 py-3 font-mono font-medium">
+                      ₹{(Math.round(scopedCalls.reduce((sum, call) => sum + calculateBillAmount(call.duration_seconds), 0) * 100) / 100).toFixed(2)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <button
+                        type="button"
+                        onClick={() => setMonthDetail('days')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] hover:bg-[#111113] hover:text-white text-[11px] font-medium transition shadow-2xs"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        View
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : periodMode === 'monthly' && selectedMonth != null ? (
+          <div>
+            {renderStatusStats(scopedCalls)}
+            <div className="px-4 pt-3">
+              <button
+                type="button"
+                onClick={() => setMonthDetail('month')}
+                className="text-[11px] font-semibold text-[#111113] hover:underline cursor-pointer"
+              >
+                Month overview
+              </button>
+            </div>
+            {monthDateRows.length === 0 ? (
+              <div className="p-12 text-center text-zinc-400 text-xs">No calls in {monthStats.label}.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#f7efe8]/70 border-b border-[#e6d8ce] text-[#716a65] uppercase tracking-wider text-[11px] font-semibold">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Date</th>
+                      <th className="px-4 py-3 font-semibold">All calls</th>
+                      <th className="px-4 py-3 font-semibold">Quick</th>
+                      <th className="px-4 py-3 font-semibold">Enquiry</th>
+                      <th className="px-4 py-3 font-semibold">Bulk</th>
+                      <th className="px-4 py-3 font-semibold">Duration</th>
+                      <th className="px-4 py-3 font-semibold">Bill</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#ede0d5]/60">
+                    {monthDateRows.map((row) => (
+                      <tr key={row.day} className="hover:bg-[#f9f3ee]/80 transition">
+                        <td className="px-4 py-3 font-semibold">{row.day}</td>
+                        <td className="px-4 py-3 font-mono">{row.allCalls}</td>
+                        <td className="px-4 py-3 font-mono">{row.quick}</td>
+                        <td className="px-4 py-3 font-mono">{row.enquiry}</td>
+                        <td className="px-4 py-3 font-mono">{row.bulk}</td>
+                        <td className="px-4 py-3 font-mono">{formatCallDuration(row.durationSeconds)}</td>
+                        <td className="px-4 py-3 font-mono font-medium">₹{row.bill.toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         ) : (
-          renderCallRecords(
-            scopedCalls,
-            periodMode === 'monthly'
-              ? `No calls in ${monthStats.label}.`
-              : `No calls on ${selectedDay}.`
-          )
+          renderStatusStats(scopedCalls)
               )}
             </div>
     </div>

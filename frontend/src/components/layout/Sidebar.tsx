@@ -176,7 +176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-2 min-w-0">
                 <Bot className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Auto</span>
+                <span className="truncate">Quick Calls</span>
               </div>
             </button>
 
@@ -191,7 +191,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-2 min-w-0">
                 <FileText className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Form Submission</span>
+                <span className="truncate">Enquiry Calls</span>
               </div>
             </button>
 

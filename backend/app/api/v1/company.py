@@ -1343,6 +1343,108 @@ def get_combined_revision_billing(
 # CLIENT CALLS (admin) + PAYMENT PERIODS
 # ==========================================
 
+def _billing_month_status(saved: Optional[str], index: int) -> str:
+    """Same default as the client portal overall dashboard."""
+    if saved:
+        return saved.upper()
+    if index == 0:
+        return "PENDING"
+    return "PAID"
+
+
+def _billing_months_for_project(db: Session, org: Organization, project: Project) -> List[Dict[str, Any]]:
+    from app.api.v1.overall_dashboard import account_usage_start, iter_months_desc, _call_time, _naive_utc
+    from app.services.duration_utils import format_duration_mmss
+
+    rate = float(org.rate_per_minute or 4.50)
+    now = datetime.now(timezone.utc)
+    usage_start = account_usage_start(org, now=now)
+    payment_periods = (
+        db.query(ClientPaymentPeriod)
+        .filter(
+            ClientPaymentPeriod.organization_id == org.id,
+            ClientPaymentPeriod.period_mode == "monthly",
+        )
+        .all()
+    )
+    period_status_map = {p.period_key: (p.status or "PENDING").upper() for p in payment_periods}
+    rows: List[Dict[str, Any]] = []
+    for index, (m_start, m_end, m_key, period_label) in enumerate(iter_months_desc(now, usage_start)):
+        month_q = db.query(CallSession).filter(
+            CallSession.organization_id == org.id,
+            _call_time() >= _naive_utc(m_start),
+            _call_time() < _naive_utc(m_end),
+        )
+        month_q = scope_calls_to_projects(month_q, db, org.id, project_id=project.id)
+        calls = month_q.all()
+        seconds = sum(call_talk_seconds(c) for c in calls)
+        minutes = round(seconds / 60.0, 1)
+        usage = round(minutes * rate, 2)
+        bill = round(usage + round(usage * 0.18, 2), 2)
+        status = _billing_month_status(period_status_map.get(m_key), index)
+        rows.append({
+            "period": period_label,
+            "period_key": m_key,
+            "all_calls": len(calls),
+            "duration_seconds": seconds,
+            "duration": format_duration_mmss(seconds),
+            "bill": bill,
+            "status": status,
+        })
+    return rows
+
+
+@router.get("/billing-clients")
+def list_billing_clients(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+    """Client groups for Revision & Billing."""
+    orgs = db.query(Organization).order_by(Organization.name.asc()).all()
+    out: List[Dict[str, Any]] = []
+    for org in orgs:
+        project_count = db.query(Project).filter(Project.organization_id == org.id).count()
+        out.append({
+            "id": org.id,
+            "business_name": org.name,
+            "client_name": org.contact_name or org.name,
+            "email": org.contact_email or "",
+            "status": org.status or "ACTIVE",
+            "project_count": project_count,
+        })
+    return out
+
+
+@router.get("/clients/{org_id}/billing")
+def get_client_billing_projects(org_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Projects for one client, each with monthly billing rows."""
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Client not found")
+    from app.api.v1.overall_dashboard import account_usage_start
+
+    usage_start = account_usage_start(org)
+    projects = (
+        db.query(Project)
+        .filter(Project.organization_id == org.id)
+        .order_by(Project.name.asc())
+        .all()
+    )
+    return {
+        "organization_id": org.id,
+        "business_name": org.name,
+        "client_name": org.contact_name or org.name,
+        "records_from_period": usage_start.strftime("%B %Y"),
+        "projects": [
+            {
+                "id": project.id,
+                "name": project.name,
+                "color": project.color or "#059669",
+                "status": project.status or "ACTIVE",
+                "monthly_records": _billing_months_for_project(db, org, project),
+            }
+            for project in projects
+        ],
+    }
+
+
 @router.get("/clients/{org_id}/calls")
 def list_client_calls_admin(
     org_id: str,
