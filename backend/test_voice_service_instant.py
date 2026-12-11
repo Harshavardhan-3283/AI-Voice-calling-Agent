@@ -319,7 +319,7 @@ def test_website_api_lead_is_called_through_instant_call_auto(monkeypatch):
     finally:
         db.close()
 
-    # Auto-call turned off: the lead is saved, no call is queued.
+    # A later API submission still dials immediately as its own first attempt.
     db = SessionLocal()
     try:
         org = db.query(Organization).filter(Organization.id == org_id).first()
@@ -329,10 +329,10 @@ def test_website_api_lead_is_called_through_instant_call_auto(monkeypatch):
         db.close()
     other_phone = f"97{int(run, 16) % 10**8:08d}"
     off = submit({**form, "mobile": other_phone})
-    assert off.status_code == 201 and off.json()["call"]["status"] == "IDLE"
+    assert off.status_code == 201 and off.json()["call"]["status"] == "QUEUED"
     db = SessionLocal()
     try:
-        assert db.query(CallJob).filter(CallJob.organization_id == org_id).count() == 1
+        assert db.query(CallJob).filter(CallJob.organization_id == org_id).count() == 2
     finally:
         db.close()
 

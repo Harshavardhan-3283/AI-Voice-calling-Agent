@@ -37,23 +37,39 @@ def _snapshot_needs_transcript(call: CallSession) -> bool:
 
 
 def _snapshot_needs_recording(call: CallSession) -> bool:
-    """The completion webhook stores recording_url, not recording.available.
+    """Read the voice service once more if a file may still be landing.
 
-    Keep reading the voice service until that flag is present, so a file that
-    was saved a moment later still shows up on the call.
+    A finished call that already reported no recording stays on the saved
+    snapshot. Opening it again must not wait on the voice service.
     """
     if not call.voice_call_id or int(call.duration_seconds or 0) <= 0:
         return False
     snap = call.voice_snapshot if isinstance(call.voice_snapshot, dict) else {}
-    if snap.get("final") is True:
-        return False
+    if "recording" not in snap:
+        return True
     recording = snap.get("recording")
-    return not (isinstance(recording, dict) and "available" in recording)
+    if isinstance(recording, dict) and recording.get("available") is True:
+        return False
+    ended = call.ended_at or call.voice_snapshot_at
+    if ended is None:
+        return True
+    if ended.tzinfo is None:
+        ended = ended.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - ended < timedelta(seconds=20)
 
 
 def _voice_turns(payload: dict) -> list[dict]:
     transcript = payload.get("transcript") or {}
     return transcript.get("turns") if isinstance(transcript, dict) and isinstance(transcript.get("turns"), list) else []
+
+
+def _callback_has_time(callback: dict) -> bool:
+    """A callback with a date and time is a booked appointment."""
+    return bool(
+        callback.get("datetime")
+        or callback.get("requested_for")
+        or (callback.get("date") and callback.get("time"))
+    )
 
 
 def _outcome_from_payload(payload: dict, fallback: Optional[str]) -> str:
@@ -63,7 +79,10 @@ def _outcome_from_payload(payload: dict, fallback: Optional[str]) -> str:
     if isinstance(booking, dict) and booking:
         return "APPOINTMENT_BOOKED"
     if isinstance(callback, dict) and callback:
-        if _caller_intent(_customer_words(payload)) == "appointment_booked":
+        heard = _caller_intent(_customer_words(payload))
+        if heard == "not_interested":
+            return "NOT_INTERESTED"
+        if heard == "appointment_booked" or _callback_has_time(callback):
             return "APPOINTMENT_BOOKED"
         return "CALLBACK_REQUESTED"
     if payload.get("dnc_requested"):
@@ -125,7 +144,7 @@ def _caller_intent(text: str) -> str:
     booked_slot = bool(
         re.search(r"(రేపు|ఎల్లుండి|tomorrow|day after tomorrow)", raw)
         and re.search(
-            r"(\d{1,2}\s*[:.]\s*\d{2}|\d{1,2}\s*(గంట|am|pm)|ఉదయం|సాయంత్రం|మధ్యాహ్నం|morning|evening|afternoon)",
+            r"(\d{1,2}\s*[:.]\s*\d{2}|\d{1,2}\s*(గంట|am|pm)|ఉదయం|పొద్దున|సాయంత్రం|మధ్యాహ్నం|morning|evening|afternoon)",
             raw,
         )
     )
@@ -155,7 +174,7 @@ def _displayed_outcome(call: CallSession) -> Optional[str]:
         if isinstance(callback, dict) and callback:
             if heard == "not_interested":
                 return "NOT_INTERESTED"
-            if heard == "appointment_booked":
+            if heard == "appointment_booked" or _callback_has_time(callback):
                 return "APPOINTMENT_BOOKED"
             return "CALLBACK_REQUESTED"
         if heard == "appointment_booked":
@@ -318,7 +337,7 @@ def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
                     location_or_link=str(callback.get("location") or "Phone Call"),
                 ))
                 call.lead.status = "APPOINTMENT_BOOKED"
-    if call.original_call_id:
+    if call.original_call_id and (call.retry_source or "").upper() != "MANUAL":
         from app.services.lead_orchestrator import lead_orchestrator
         lead_orchestrator.purge_prior_unanswered_attempts(db, call)
     db.commit()
@@ -573,30 +592,38 @@ def get_call_details(
     # WhatsApp follow-up is excluded in Phase 1.
     detail.whatsapp_dispatch = None
 
-    # 4. Fetch chain of retry history (original attempt + all subsequent retries)
+    # Attempts belong to this upload's redials, not every older call to the same number.
     root_id = call.original_call_id or call.id
     chain = (
         db.query(CallSession)
         .filter(
             CallSession.organization_id == org_id,
-            (CallSession.id == root_id) | (CallSession.original_call_id == root_id)
+            (CallSession.id == root_id) | (CallSession.original_call_id == root_id),
         )
-        .order_by(CallSession.started_at.asc())
+        .order_by(CallSession.started_at.asc(), CallSession.created_at.asc())
         .all()
     )
+    ordered = []
+    seen = set()
+    for item in chain:
+        if item.id in seen:
+            continue
+        seen.add(item.id)
+        ordered.append(item)
     detail.retry_history = [
         {
             "id": c.id,
+            "call_id": c.id,
             "call_code": c.call_code,
-            "started_at": c.started_at.isoformat() if c.started_at else None,
+            "started_at": c.started_at.isoformat() if c.started_at else (c.created_at.isoformat() if c.created_at else None),
             "status": c.status,
-            "outcome": c.outcome,
+            "outcome": _displayed_outcome(c) or c.outcome,
             "duration_seconds": c.duration_seconds,
-            "retry_attempt": c.retry_attempt or 0,
+            "retry_attempt": index,
             "retry_source": c.retry_source,
             "retry_status": c.retry_status,
         }
-        for c in chain
+        for index, c in enumerate(ordered)
     ]
 
     return detail

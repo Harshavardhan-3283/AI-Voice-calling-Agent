@@ -226,6 +226,7 @@ def test_caller_words_choose_the_outcome():
     assert caller_intent("రేపు వస్తాను, appointment book చేయండి") == "appointment_booked"
     assert caller_intent("రేపు ఉదయం 10:00 వరకు వెళ్ళండి") == "appointment_booked"
     assert caller_intent("tomorrow morning at 10") == "appointment_booked"
+    assert caller_intent("నాకు రేపు పొద్దున కాల్ చేస్తారా? ఇవాళ బిజీగా ఉంటాను నేను.") == "appointment_booked"
     assert caller_intent("ఇప్పుడు బిజీ, తర్వాత కాల్ చేయండి") == "callback_requested"
     assert caller_intent("price is high, I cannot come today") == "callback_requested"
     assert caller_intent("నాకు అవసరం లేదు, కాల్ చేయకండి") == "not_interested"

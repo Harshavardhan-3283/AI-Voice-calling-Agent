@@ -73,7 +73,8 @@ def _queue_auto_call(db: Session, org: Organization, lead: Lead, consent_text: s
     from app.api.v1.leads import InstantCallPayload, assert_org_can_call
     from app.services.call_queue_service import enqueue_outbound_call
 
-    delay = org.auto_call_delay_seconds if org.auto_call_delay_seconds is not None else 30
+    # A submitted form dials immediately as Attempt 1.
+    delay = 0
     key = f"api_lead_{lead.id}"
     instant = InstantCallPayload(
         name=lead.name,
@@ -415,10 +416,8 @@ async def submit_public_lead(
     db.commit()
     db.refresh(new_lead)
 
-    # 10. Automatic call: queued as an Instant Call → Auto call when the org enabled auto-calling
-    call_info: Dict[str, Any] = {"status": "IDLE", "reason": "Auto-call for website leads is turned off"}
-    if getattr(org, "auto_call_new_leads", False):
-        call_info = _queue_auto_call(db, org, new_lead, consent_text, form_fields)
+    # 10. A new API / form submission dials immediately as Attempt 1.
+    call_info = _queue_auto_call(db, org, new_lead, consent_text, form_fields)
 
     response.status_code = status.HTTP_201_CREATED
     return {

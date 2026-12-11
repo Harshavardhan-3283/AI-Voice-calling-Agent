@@ -282,7 +282,7 @@ def _handle_call_completed(db: Session, payload: Dict[str, Any]) -> Optional[str
         ))
         lead.status = "APPOINTMENT_BOOKED"
 
-    if call_session and call_session.original_call_id:
+    if call_session and call_session.original_call_id and (call_session.retry_source or "").upper() != "MANUAL":
         from app.services.lead_orchestrator import lead_orchestrator
         lead_orchestrator.purge_prior_unanswered_attempts(db, call_session)
 

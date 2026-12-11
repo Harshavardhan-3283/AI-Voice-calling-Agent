@@ -154,6 +154,7 @@ class InstantCallPayload(BaseModel):
     consent_text: Optional[str] = None
     consent_captured_by: Optional[str] = None
     form_fields: Optional[Dict[str, Any]] = None  # extra website-form fields, kept on the form submission
+    previous_call_id: Optional[str] = None  # earlier attempt on the same uploaded row; starts Attempt 2, 3, ...
 
 
 def assert_org_can_call(db: Session, org_id: str) -> None:
@@ -294,6 +295,16 @@ async def _trigger_voice_service_call(
     if call_source not in ("INSTANT_MANUAL", "INSTANT_AUTO"):
         call_source = "INSTANT_MANUAL"
     call_id = f"call_{int(time.time())}_{uuid.uuid4().hex[:8]}"
+    manual_follow_up = False
+    if retry_of is None and (payload.previous_call_id or "").strip():
+        prior = db.query(CallSession).filter(
+            CallSession.id == payload.previous_call_id.strip(),
+            CallSession.organization_id == org_id,
+        ).first()
+        if prior:
+            retry_of = prior
+            retry_attempt = int(prior.retry_attempt or 0) + 1
+            manual_follow_up = True
     app_id = retry_of.form_submission_id if retry_of is not None else f"app_{int(time.time())}_{uuid.uuid4().hex[:6]}"
 
     chosen_lang = payload.preferred_language or payload.language or payload.language_mode or lead.preferred_language
@@ -326,11 +337,12 @@ async def _trigger_voice_service_call(
         call.original_call_id = retry_of.original_call_id or retry_of.id
         call.retry_attempt = retry_attempt
         call.retry_count = retry_attempt
-        call.retry_source = "AUTOMATIC"
+        call.retry_source = "MANUAL" if manual_follow_up else "AUTOMATIC"
         call.retry_status = "NONE"
     db.add(call)
     db.flush()
-    if retry_of is not None or call.original_call_id:
+    # A manual redial keeps every earlier attempt so View can open its recording.
+    if (retry_of is not None or call.original_call_id) and not manual_follow_up:
         from app.services.lead_orchestrator import lead_orchestrator
         lead_orchestrator.purge_prior_unanswered_attempts(db, call)
 
@@ -562,6 +574,9 @@ class BulkImportPayload(BaseModel):
     queue_calls: bool = False  # when true, mark leads for outbound (respect concurrency)
     batch_id: Optional[str] = None
     project_id: Optional[str] = None
+    file_name: Optional[str] = None
+    rows_in_file: Optional[int] = None
+    skipped_count: Optional[int] = None
     language: Optional[str] = None  # Batch language: e.g. "te-IN", "hi-IN", "kn-IN", etc.
 
 @router.post("/bulk-import")
@@ -655,15 +670,46 @@ def bulk_import_leads(
         seen_phones_in_batch.add(phone)
 
         lead_lang = item.get("language") or item.get("preferred_language") or payload.language
+        tail = digits[-10:]
         existing = db.query(Lead).filter(
             Lead.phone == phone, Lead.organization_id == org_id, Lead.project_id == bulk_project_id
         ).first()
+        if existing is None and tail:
+            existing = db.query(Lead).filter(
+                Lead.organization_id == org_id,
+                Lead.project_id == bulk_project_id,
+                Lead.phone.endswith(tail),
+            ).first()
         if existing:
-            if not payload.queue_calls:
-                skipped_dup += 1
-                continue
             reused_existing += 1
             lead_for_queue = existing
+            if not payload.queue_calls:
+                # Already in the database, and this file contains it once: extract it again.
+                fields = dict(lead_for_queue.custom_fields or {})
+                fields.update({
+                    "notes": item.get("notes") or item.get("requirement") or fields.get("notes") or "General Inquiry",
+                    "batch_id": batch_id,
+                    "bulk_row": idx + 1,
+                    "language": lead_lang,
+                    "file_name": payload.file_name,
+                    "rows_in_file": payload.rows_in_file,
+                    "skipped_count": payload.skipped_count,
+                    "uploaded_at": now.isoformat(),
+                })
+                lead_for_queue.custom_fields = fields
+                lead_for_queue.name = name or lead_for_queue.name
+                if item.get("email"):
+                    lead_for_queue.email = item.get("email")
+                if item.get("company"):
+                    lead_for_queue.company = item.get("company")
+                if item.get("requirement") or item.get("notes"):
+                    lead_for_queue.requirement = item.get("requirement") or item.get("notes")
+                if lead_lang:
+                    lead_for_queue.preferred_language = lead_lang
+                lead_for_queue.status = "UPLOADED"
+                lead_for_queue.updated_at = now
+                created_count += 1
+                continue
             if lead_lang and not lead_for_queue.preferred_language:
                 lead_for_queue.preferred_language = lead_lang
         else:
@@ -685,6 +731,9 @@ def bulk_import_leads(
                     "batch_id": batch_id,
                     "bulk_row": idx + 1,
                     "language": lead_lang,
+                    "file_name": payload.file_name,
+                    "rows_in_file": payload.rows_in_file,
+                    "skipped_count": payload.skipped_count,
                 },
                 created_at=now,
                 updated_at=now,
@@ -768,6 +817,174 @@ def bulk_import_leads(
             f"Duplicates skipped: {skipped_dup}. Invalid: {invalid}. "
             f"Jobs queued: {queued_for_call}, failed: {queue_failed} (worker concurrency={concurrency})."
         ),
+    }
+
+
+def _as_naive_utc(value):
+    """Compare upload time and call time without mixing aware and naive datetimes."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    tzinfo = getattr(value, "tzinfo", None)
+    if tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
+@router.get("/bulk-latest")
+def latest_bulk_upload(
+    project_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
+):
+    """Last Excel upload for this client, so a page refresh can restore the sheet."""
+    from app.models.models import CallJob, CallSession
+    from app.services.project_service import resolve_write_project_id
+
+    try:
+        proj_id = resolve_write_project_id(db, org_id, project_id) if project_id else None
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    lead_q = db.query(Lead).filter(Lead.organization_id == org_id)
+    if proj_id:
+        lead_q = lead_q.filter(Lead.project_id == proj_id)
+    leads = lead_q.order_by(Lead.created_at.desc()).limit(1000).all()
+
+    sheet = []
+    seen_tails: set = set()
+    newest_batch = None
+    for lead in leads:
+        fields = lead.custom_fields if isinstance(lead.custom_fields, dict) else {}
+        if not fields.get("batch_id"):
+            continue
+        tail = re.sub(r"\D", "", lead.phone or "")[-10:]
+        if tail and tail in seen_tails:
+            continue
+        if tail:
+            seen_tails.add(tail)
+        if newest_batch is None:
+            newest_batch = str(fields.get("batch_id"))
+        sheet.append(lead)
+    if not sheet:
+        return {"batch_id": None, "rows": [], "confirm": None}
+
+    from sqlalchemy import or_
+
+    phones = [lead.phone for lead in sheet if lead.phone]
+    lead_ids = [lead.id for lead in sheet]
+    job_clauses = []
+    if phones:
+        job_clauses.append(CallJob.phone.in_(phones))
+    if lead_ids:
+        job_clauses.append(CallJob.lead_id.in_(lead_ids))
+    jobs = []
+    if job_clauses:
+        jobs = (
+            db.query(CallJob)
+            .filter(CallJob.organization_id == org_id, or_(*job_clauses))
+            .order_by(CallJob.created_at.desc())
+            .all()
+        )
+    job_by_tail: Dict[str, CallJob] = {}
+    job_by_lead: Dict[str, CallJob] = {}
+    for job in jobs:
+        if job.lead_id and job.lead_id not in job_by_lead:
+            job_by_lead[job.lead_id] = job
+        tail = re.sub(r"\D", "", job.phone or "")[-10:]
+        if tail and tail not in job_by_tail:
+            job_by_tail[tail] = job
+
+    session_ids = [job.call_session_id for job in jobs if job.call_session_id]
+    sessions = {}
+    if session_ids:
+        for session in db.query(CallSession).filter(CallSession.id.in_(session_ids)).all():
+            sessions[session.id] = session
+
+    rows = []
+    placed = 0
+    failed = 0
+    for lead in sheet:
+        fields = lead.custom_fields if isinstance(lead.custom_fields, dict) else {}
+        tail = re.sub(r"\D", "", lead.phone or "")[-10:]
+        uploaded_marker = _as_naive_utc(fields.get("uploaded_at")) or _as_naive_utc(lead.created_at)
+
+        def _job_for_this_upload(candidate):
+            if not candidate or not candidate.created_at or not uploaded_marker:
+                return False
+            return _as_naive_utc(candidate.created_at) >= uploaded_marker
+
+        job = job_by_lead.get(lead.id)
+        if not _job_for_this_upload(job):
+            job = None
+        if job is None:
+            by_phone = job_by_tail.get(tail)
+            # A call placed before this upload is not an attempt on the extracted row.
+            if _job_for_this_upload(by_phone) and (not by_phone.lead_id or by_phone.lead_id == lead.id):
+                job = by_phone
+        session = sessions.get(job.call_session_id) if job and job.call_session_id else None
+        if job and (job.status or "").upper() in {"FAILED", "DEAD", "CANCELLED"}:
+            failed += 1
+            job_status = "FAILED"
+        elif job:
+            placed += 1
+            job_status = job.status or "QUEUED"
+        else:
+            job_status = "UPLOADED"
+        rows.append({
+            "name": lead.name,
+            "phone": lead.phone,
+            "email": lead.email,
+            "city": lead.company,
+            "lead_context": lead.requirement,
+            "language": lead.preferred_language or fields.get("language"),
+            "jobStatus": job_status,
+            "callStatus": session.status if session else None,
+            "outcome": session.outcome if session else (job.last_error if job and job_status == "FAILED" else None),
+            "error": job.last_error if job else None,
+            "callSessionId": job.call_session_id if job else None,
+            "uploadedAt": fields.get("uploaded_at") or (lead.created_at.isoformat() if lead.created_at else None),
+        })
+
+    batch_fields: Dict[str, dict] = {}
+    for lead in sheet:
+        fields = lead.custom_fields if isinstance(lead.custom_fields, dict) else {}
+        bid = str(fields.get("batch_id") or "")
+        if bid and bid not in batch_fields:
+            batch_fields[bid] = fields
+    file_names = [str(fields.get("file_name")) for fields in batch_fields.values() if fields.get("file_name")]
+    if not file_names:
+        file_name = "Excel uploads"
+    elif len(file_names) == 1:
+        file_name = file_names[0]
+    else:
+        file_name = f"{file_names[0]} + {len(file_names) - 1} more"
+    rows_in_file = sum(int(fields.get("rows_in_file") or 0) for fields in batch_fields.values()) or len(rows)
+    skipped = sum(int(fields.get("skipped_count") or 0) for fields in batch_fields.values())
+    status = "Uploaded"
+    if placed and failed:
+        status = "Partial"
+    elif failed and not placed:
+        status = "Failed"
+    elif placed:
+        status = "Queued"
+    return {
+        "batch_id": newest_batch,
+        "rows": rows,
+        "confirm": {
+            "fileName": file_name,
+            "rowsInFile": rows_in_file,
+            "extracted": len(rows),
+            "placed": placed,
+            "failed": failed,
+            "skipped": skipped,
+            "status": status,
+        },
     }
 
 

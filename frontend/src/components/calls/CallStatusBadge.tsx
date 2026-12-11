@@ -33,6 +33,9 @@ export function normalizeCallStatus(
   if (
     s.includes('failed') ||
     s.includes('fail') ||
+    s.includes('blocked') ||
+    o.includes('blocked') ||
+    o.includes('not_allowlisted') ||
     o.includes('failed') ||
     o.includes('call_failed') ||
     o.includes('voice_call_not_found') ||
@@ -98,7 +101,7 @@ export function normalizeCallStatus(
 /**
  * Normalize raw outcome into Call Output.
  * Not interested when the caller refused or asked not to be called.
- * Appointment when they agreed to a visit or a time.
+ * Appointment when they agreed to a visit or a time, including a callback booked for a date and time.
  * Followup when they are busy, want a later call, the price does not fit, or the talk never chose a next step.
  * A missed or failed call stays blank.
  */
@@ -124,7 +127,8 @@ export function normalizeCallOutput(
     blob.includes('appointment') ||
     blob.includes('booked') ||
     blob.includes('site_visit') ||
-    blob.includes('site visit')
+    blob.includes('site visit') ||
+    blob.includes('appointment_booked')
   ) {
     return 'Appointment';
   }

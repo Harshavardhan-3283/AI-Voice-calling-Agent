@@ -457,6 +457,9 @@ export const api = {
     batch_id?: string;
     language?: string;
     project_id?: string;
+    file_name?: string;
+    rows_in_file?: number;
+    skipped_count?: number;
   }) =>
     fetchJson<{
       success: boolean;
@@ -473,6 +476,37 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getLatestBulkUpload: (projectId?: string) => {
+    const params = new URLSearchParams();
+    if (projectId) params.set('project_id', projectId);
+    const q = params.toString();
+    return fetchJson<{
+      batch_id: string | null;
+      rows: Array<{
+        name: string;
+        phone: string;
+        email?: string;
+        city?: string;
+        lead_context?: string;
+        language?: string;
+        jobStatus?: string;
+        callStatus?: string | null;
+        outcome?: string | null;
+        error?: string | null;
+        callSessionId?: string | null;
+        uploadedAt?: string;
+      }>;
+      confirm: {
+        fileName: string;
+        rowsInFile: number;
+        extracted: number;
+        placed: number;
+        failed: number;
+        skipped: number;
+        status: 'Completed' | 'Partial' | 'Failed' | 'Processing' | 'Queued' | 'Uploaded';
+      } | null;
+    }>(`${API_BASE}/leads/bulk-latest${q ? `?${q}` : ''}`);
+  },
   getBulkBatchStatus: (batchId: string) =>
     fetchJson<{
       batch_id: string;
@@ -579,6 +613,7 @@ export const api = {
     consent_given?: boolean;
     consent_text?: string;
     consent_captured_by?: string;
+    previous_call_id?: string;
   }) =>
     fetchJson<any>(`${API_BASE}/leads/instant-call`, {
       method: 'POST',

@@ -209,4 +209,15 @@ class CartesiaTTSProvider(TTSProvider):
         if session is not None:
             kwargs["http_session"] = session
 
-        return cartesia.TTS(**kwargs)
+        from .fallback_tts import wrap_cartesia_with_sarvam
+
+        return wrap_cartesia_with_sarvam(
+            cartesia.TTS(**kwargs),
+            voice=voice,
+            sample_rate=sr,
+            pace=pace,
+            temperature=temperature,
+            language=language,
+            output_audio_codec=output_audio_codec,
+            enable_preprocessing=enable_preprocessing,
+        )

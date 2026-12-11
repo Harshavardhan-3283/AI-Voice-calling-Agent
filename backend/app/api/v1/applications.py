@@ -378,7 +378,8 @@ async def submit_website_form(
 
     call_res: Dict[str, Any] = {}
     calling_blocked: Optional[str] = None
-    if payload.auto_call:
+    # Website form submissions dial immediately as Attempt 1. Simulate keeps auto_call false.
+    if payload.auto_call is not False:
         from app.services.plan_quota_service import assert_org_can_place_calls
         from app.services.project_service import assert_project_callable
         from app.services import voice_service_client as voice_service

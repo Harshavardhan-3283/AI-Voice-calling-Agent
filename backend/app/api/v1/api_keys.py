@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import require_client_org_id, get_current_user
-from app.models.models import ApiKey, Lead, Organization, User
+from app.models.models import ApiKey, Application, CallJob, CallSession, Lead, Organization, User
 from app.services.platform_permissions import assert_website_integrations_enabled
 from app.services.api_key_service import (
     create_api_key,
@@ -130,7 +130,7 @@ def list_recent_api_submissions(
         raise HTTPException(status_code=404, detail="Project not found for this client")
     allowed = allowed_when_unscoped(db, current_user, pid)
 
-    safe_limit = max(1, min(int(limit or 20), 50))
+    safe_limit = max(1, min(int(limit or 20), 200))
     q = db.query(Lead).filter(
         Lead.organization_id == org_id,
         Lead.consent_hash.isnot(None),
@@ -139,10 +139,107 @@ def list_recent_api_submissions(
         q = q.filter(Lead.project_id == pid)
     elif allowed is not None:
         q = q.filter(Lead.project_id.in_(allowed or ["__no_project_access__"]))
+    submitted_count = q.count()
+    apps_count_q = db.query(Application).filter(
+        Application.organization_id == org_id,
+        Application.event_id.isnot(None),
+    )
+    if pid:
+        apps_count_q = apps_count_q.filter(Application.project_id == pid)
+    elif allowed is not None:
+        apps_count_q = apps_count_q.filter(Application.project_id.in_(allowed or ["__no_project_access__"]))
+    submitted_count += apps_count_q.count()
     leads = q.order_by(Lead.created_at.desc()).limit(safe_limit).all()
+
+    from app.api.v1.calls import _displayed_outcome
+
+    def _chain_attempts(seed_ids: set[str]) -> List[CallSession]:
+        if not seed_ids:
+            return []
+        seeds = (
+            db.query(CallSession)
+            .filter(CallSession.organization_id == org_id, CallSession.id.in_(seed_ids))
+            .all()
+        )
+        roots = {call.original_call_id or call.id for call in seeds} | seed_ids
+        chain = (
+            db.query(CallSession)
+            .filter(
+                CallSession.organization_id == org_id,
+                (CallSession.id.in_(roots)) | (CallSession.original_call_id.in_(roots)),
+            )
+            .all()
+        )
+        by_id = {call.id: call for call in seeds}
+        for call in chain:
+            by_id[call.id] = call
+        return sorted(by_id.values(), key=lambda call: (call.started_at or call.created_at or datetime.min))
+
+    def _attempts_for_lead(lead: Lead) -> List[Dict[str, Any]]:
+        form_job = (
+            db.query(CallJob)
+            .filter(
+                CallJob.organization_id == org_id,
+                CallJob.idempotency_key == f"api_lead_{lead.id}",
+            )
+            .first()
+        )
+        lead_calls = (
+            db.query(CallSession)
+            .filter(
+                CallSession.organization_id == org_id,
+                CallSession.lead_id == lead.id,
+            )
+            .all()
+        )
+        seed_ids: set[str] = set()
+        if form_job and form_job.call_session_id:
+            seed_ids.add(form_job.call_session_id)
+        keyed = (
+            db.query(CallSession)
+            .filter(
+                CallSession.organization_id == org_id,
+                (CallSession.idempotency_key == f"api_lead_{lead.id}")
+                | (CallSession.idempotency_key.like(f"form_call_{lead.id}_%")),
+            )
+            .all()
+        )
+        for call in keyed:
+            seed_ids.add(call.id)
+        for call in lead_calls:
+            key = call.idempotency_key or ""
+            if key == f"api_lead_{lead.id}" or key.startswith(f"form_call_{lead.id}_"):
+                seed_ids.add(call.id)
+        calls = _chain_attempts(seed_ids)
+        return [
+            {
+                "id": call.id,
+                "status": call.status,
+                "outcome": _displayed_outcome(call) or call.outcome,
+                "duration_seconds": call.duration_seconds or 0,
+                "started_at": (call.started_at or call.created_at).isoformat()
+                if (call.started_at or call.created_at)
+                else None,
+                "retry_attempt": call.retry_attempt or 0,
+            }
+            for call in calls
+        ]
+
     items: List[Dict[str, Any]] = []
+    seen_calls: set[str] = set()
     for lead in leads:
         custom = lead.custom_fields if isinstance(lead.custom_fields, dict) else {}
+        attempts = _attempts_for_lead(lead)
+        for attempt in attempts:
+            seen_calls.add(attempt["id"])
+        job = (
+            db.query(CallJob)
+            .filter(
+                CallJob.organization_id == org_id,
+                CallJob.idempotency_key == f"api_lead_{lead.id}",
+            )
+            .first()
+        )
         items.append(
             {
                 "id": lead.id,
@@ -158,8 +255,75 @@ def list_recent_api_submissions(
                 "consent_hash": lead.consent_hash,
                 "api_key_name": custom.get("api_key_name"),
                 "created_at": lead.created_at.isoformat() if lead.created_at else None,
+                "attempts": attempts,
+                "job_status": job.status if job else None,
+                "call_session_id": (attempts[-1]["id"] if attempts else (job.call_session_id if job else None)),
+                "submitted_count": submitted_count,
             }
         )
+
+    apps_q = db.query(Application).filter(
+        Application.organization_id == org_id,
+        Application.event_id.isnot(None),
+    )
+    if pid:
+        apps_q = apps_q.filter(Application.project_id == pid)
+    elif allowed is not None:
+        apps_q = apps_q.filter(Application.project_id.in_(allowed or ["__no_project_access__"]))
+    for app in apps_q.order_by(Application.submitted_at.desc()).limit(safe_limit).all():
+        if app.call_session_id and app.call_session_id in seen_calls:
+            continue
+        seed_ids: set[str] = set()
+        if app.call_session_id:
+            seed_ids.add(app.call_session_id)
+        later = (
+            db.query(CallSession)
+            .filter(
+                CallSession.organization_id == org_id,
+                CallSession.idempotency_key.like(f"form_call_{app.id}_%"),
+            )
+            .all()
+        )
+        for call in later:
+            seed_ids.add(call.id)
+        chain = _chain_attempts(seed_ids)
+        attempts = [
+            {
+                "id": call.id,
+                "status": call.status,
+                "outcome": _displayed_outcome(call) or call.outcome,
+                "duration_seconds": call.duration_seconds or 0,
+                "started_at": (call.started_at or call.created_at).isoformat()
+                if (call.started_at or call.created_at)
+                else None,
+                "retry_attempt": call.retry_attempt or 0,
+            }
+            for call in chain
+        ]
+        for attempt in attempts:
+            seen_calls.add(attempt["id"])
+        items.append(
+            {
+                "id": app.id,
+                "project_id": app.project_id,
+                "name": app.customer_name,
+                "phone": app.phone,
+                "email": app.email,
+                "requirement": (app.form_data or {}).get("requirement") or (app.form_data or {}).get("message"),
+                "source": app.platform_source or app.form_name or "Website Form",
+                "preferred_language": None,
+                "call_status": app.ai_call_status or "IDLE",
+                "call_skip_reason": None,
+                "consent_hash": None,
+                "api_key_name": None,
+                "created_at": app.submitted_at.isoformat() if app.submitted_at else None,
+                "attempts": attempts,
+                "job_status": app.ai_call_status,
+                "call_session_id": attempts[-1]["id"] if attempts else app.call_session_id,
+                "submitted_count": submitted_count,
+            }
+        )
+    items.sort(key=lambda row: row.get("created_at") or "", reverse=True)
     return items
 
 

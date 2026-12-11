@@ -211,7 +211,7 @@ start_all() {
   # 5. Start Python Stream Server (Port 8765)
   echo -e "${BOLD}[5/6] Starting Stream Server on port 8765...${RESET}"
   cd "$ROOT"
-  API_BASE_URL="http://127.0.0.1:3000" PYTHONUNBUFFERED=1 nohup "$ROOT/agent/.venv/bin/python" -u -m agent.call_stream --host 127.0.0.1 --port 8765 </dev/null >"$LOGS/stream.log" 2>&1 &
+  RECORD_CALLS=true API_BASE_URL="http://127.0.0.1:3000" PYTHONUNBUFFERED=1 nohup "$ROOT/agent/.venv/bin/python" -u -m agent.call_stream --host 127.0.0.1 --port 8765 </dev/null >"$LOGS/stream.log" 2>&1 &
   echo $! >"$LOGS/stream.pid"
 
   # 6-7. CRM (only if a CRM checkout was found, see CRM_DIR)
