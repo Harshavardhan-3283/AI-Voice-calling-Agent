@@ -6,9 +6,10 @@ const EMPTY: PlatformPermissions = {
   max_projects: 0,
   project_creation_enabled: false,
   whatsapp_integration: false,
+  website_integrations: true,
   auto_call_on: { connection_failed: false, busy: false, not_answered: false },
-  bulk_calling_enabled: false,
-  max_bulk_calling: 0,
+  bulk_calling_enabled: true,
+  max_bulk_calling: 100,
   sub_users_enabled: false,
   max_users: 0,
   max_roles: 0,
@@ -52,6 +53,21 @@ export const PlatformPermissionsPanel: React.FC<PlatformPermissionsPanelProps> =
       value: p.sub_users_enabled
         ? `Enabled · ${p.max_users} users = ${p.max_roles} roles`
         : 'Disabled',
+    },
+    {
+      label: 'Quick Calls',
+      value: p.quick_calls_enabled !== false ? 'Enabled' : 'Disabled',
+    },
+    {
+      label: 'Enquiry Calls & API & Forms',
+      value:
+        p.enquiry_calls_enabled ?? p.website_integrations !== false
+          ? 'Enabled (both linked)'
+          : 'Disabled',
+    },
+    {
+      label: 'Bulk Calls',
+      value: p.bulk_calling_enabled ? 'Enabled' : 'Disabled',
     },
     {
       label: 'Plan & Billing',

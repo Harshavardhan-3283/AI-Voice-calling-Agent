@@ -64,7 +64,7 @@ def list_applications(
     except ValueError:
         raise HTTPException(status_code=404, detail="Project not found for this client")
     allowed = allowed_when_unscoped(db, current_user, pid)
-    if not any(page_allowed_for_project(db, current_user, p, pid) for p in ("instant-call", "instant-call-auto", "api-key")):
+    if not any(page_allowed_for_project(db, current_user, p, pid) for p in ("instant-call-form", "api-key")):
         raise HTTPException(status_code=403, detail="You do not have permission to view form submissions.")
     if pid:
         query = query.filter(Application.project_id == pid)
@@ -297,6 +297,7 @@ async def submit_website_form(
             detail="API key required. Pass X-API-Key header or api_key in the body.",
         )
 
+    key_rec = None
     matched_org = db.query(Organization).filter(Organization.api_key == effective_api_key).first()
     if not matched_org:
         from app.services.api_key_service import verify_api_key
@@ -349,10 +350,20 @@ async def submit_website_form(
 
     from app.services.project_service import resolve_write_project_id
 
+    requested_pid = (payload.project_id or (payload.form_data or {}).get("project_id") or "").strip() or None
+    bound_pid = getattr(key_rec, "project_id", None) if key_rec else None
+    if bound_pid:
+        if requested_pid and requested_pid != bound_pid:
+            raise HTTPException(
+                status_code=403,
+                detail="This API key is scoped to a specific project and cannot submit applications to another project.",
+            )
+        target_pid = bound_pid
+    else:
+        target_pid = requested_pid
+
     try:
-        resolved_project_id = resolve_write_project_id(
-            db, org_id, payload.project_id or (payload.form_data or {}).get("project_id")
-        )
+        resolved_project_id = resolve_write_project_id(db, org_id, target_pid)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -382,11 +393,13 @@ async def submit_website_form(
     if payload.auto_call is not False:
         from app.services.plan_quota_service import assert_org_can_place_calls
         from app.services.project_service import assert_project_callable
+        from app.services.training_context import assert_project_training_complete
         from app.services import voice_service_client as voice_service
 
         # Persist the form lead always; block only the outbound AI dial when expired/exhausted/paused.
         try:
             assert_project_callable(db, org_id, resolved_project_id)
+            assert_project_training_complete(db, matched_org, resolved_project_id)
             assert_org_can_place_calls(db, matched_org)
             lead_notes = f"Submitted {payload.form_name}. " + " ".join(
                 [f"{k}: {v}" for k, v in (payload.form_data or {}).items()]
@@ -407,6 +420,7 @@ async def submit_website_form(
                     call_type="form_submission",
                     platform_source=platform,
                     event_id=f"call_{event_id}",
+                    form_submission_id=app_id,
                     consent_given=True,
                     consent_text="Submitted via website form API integration",
                     consent_captured_by=platform,

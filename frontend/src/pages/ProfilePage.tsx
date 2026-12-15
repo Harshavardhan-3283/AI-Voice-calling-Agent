@@ -192,7 +192,7 @@ export const ProfilePage: React.FC = () => {
         </div>
       )}
 
-      {/* Account Info */}
+      {/* Unified Account & Business Profile */}
       <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs overflow-hidden">
         <div className="px-4 py-3 border-b border-[#ede0d5] flex items-center gap-3">
           <div className="w-9 h-9 rounded-lg bg-zinc-900 text-white flex items-center justify-center text-xs font-bold shrink-0">
@@ -202,34 +202,61 @@ export const ProfilePage: React.FC = () => {
             <h3 className="text-xs font-bold text-[#111113] truncate">{user?.name || '—'}</h3>
             <p className="text-[10px] text-[#716a65] truncate">{user?.email || '—'}</p>
           </div>
-          {user?.role && (
-            <span className="ml-auto shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9px] font-semibold uppercase tracking-wide">
-              <ShieldCheck className="w-3 h-3 text-emerald-600" />
-              {user.role}
-            </span>
-          )}
+          <div className="ml-auto flex items-center gap-1.5 shrink-0">
+            {org?.status && (
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[9px] font-semibold uppercase tracking-wide ${
+                  org.status === 'ACTIVE'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-zinc-100 text-zinc-700 border-zinc-200'
+                }`}
+              >
+                {org.status === 'ACTIVE' ? 'Active' : org.status}
+              </span>
+            )}
+            {(user?.client_role_name || user?.role) && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9px] font-semibold uppercase tracking-wide">
+                <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                {user?.client_role_name || (user?.is_super_admin ? 'Super Admin' : user?.role)}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 mb-0.5">
-              Login email
-            </p>
-            <p className="font-medium text-[#111113] flex items-center gap-1.5 text-xs">
-              <Mail className="w-3.5 h-3.5 text-zinc-400" />
-              {user?.email || '—'}
-            </p>
-          </div>
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 mb-0.5">
-              Organization
-            </p>
-            <p className="font-medium text-[#111113] flex items-center gap-1.5 text-xs">
-              <Building2 className="w-3.5 h-3.5 text-zinc-400" />
-              {user?.organization_name || org?.name || '—'}
-            </p>
-          </div>
-          <div className="sm:col-span-2 pt-1 border-t border-[#ede0d5]">
+          <ProfileField
+            label="Organization"
+            value={org?.name || user?.organization_name}
+            icon={<Building2 className="w-3.5 h-3.5 text-zinc-400 shrink-0 mt-0.5" />}
+          />
+          <ProfileField
+            label="Business type"
+            value={org?.business_type}
+          />
+          <ProfileField
+            label="Contact phone"
+            value={org?.contact_phone}
+            icon={<Phone className="w-3 h-3 text-zinc-400 shrink-0 mt-0.5" />}
+          />
+          <ProfileField
+            label="Address"
+            value={org?.address}
+            icon={<MapPin className="w-3 h-3 text-zinc-400 shrink-0 mt-0.5" />}
+          />
+          {org?.contact_name &&
+            org.contact_name.trim().toLowerCase() !== (user?.name || '').trim().toLowerCase() && (
+              <ProfileField label="Authorized signatory" value={org.contact_name} />
+            )}
+          {org?.contact_email &&
+            org.contact_email.trim().toLowerCase() !== (user?.email || '').trim().toLowerCase() && (
+              <ProfileField
+                label="Contact email"
+                value={org.contact_email}
+                icon={<Mail className="w-3 h-3 text-zinc-400 shrink-0 mt-0.5" />}
+              />
+            )}
+
+          <div className="sm:col-span-2 pt-2 border-t border-[#ede0d5]">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
               Google sign-in
             </p>
@@ -264,54 +291,6 @@ export const ProfilePage: React.FC = () => {
             </p>
           </div>
         </div>
-      </div>
-
-      {/* Business profile */}
-      <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs overflow-hidden">
-        <div className="px-4 py-3 border-b border-[#ede0d5]">
-          <h3 className="text-xs font-bold text-[#111113] flex items-center gap-1.5">
-            <Building2 className="w-3.5 h-3.5 text-emerald-600" />
-            Business profile
-          </h3>
-          <p className="text-[11px] text-[#716a65]">
-            Details from your onboarded client account
-          </p>
-        </div>
-
-        {loading && !org ? (
-          <p className="p-4 text-xs text-zinc-400">Loading…</p>
-        ) : !org ? (
-          <p className="p-4 text-xs text-zinc-400">No business profile linked to this login.</p>
-        ) : (
-          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <ProfileField label="Business name" value={org.name} />
-            <ProfileField
-              label="Authorized signatory"
-              value={org.contact_name}
-            />
-            <ProfileField
-              label="Contact email"
-              value={org.contact_email}
-              icon={<Mail className="w-3 h-3 text-zinc-400" />}
-            />
-            <ProfileField
-              label="Contact phone"
-              value={org.contact_phone}
-              icon={<Phone className="w-3 h-3 text-zinc-400" />}
-            />
-            <div className="sm:col-span-2">
-              <ProfileField
-                label="Address"
-                value={org.address}
-                icon={<MapPin className="w-3 h-3 text-zinc-400" />}
-              />
-            </div>
-            <ProfileField
-              label="Account status"
-              value={org.status === 'ACTIVE' ? 'Active' : org.status || '—'}
-            />
-          </div>
-        )}
       </div>
 
       <PlatformPermissionsPanel

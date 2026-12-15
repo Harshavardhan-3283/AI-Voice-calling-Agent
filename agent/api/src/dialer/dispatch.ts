@@ -84,8 +84,9 @@ export async function dispatchOutboundCall(params: {
   lead: DispatchLead;
   agent: DispatchAgent;
   callbackId?: string;
+  fromNumber?: string | null;
 }): Promise<DispatchResult> {
-  const { provider, callId, lead, agent, callbackId } = params;
+  const { provider, callId, lead, agent, callbackId, fromNumber } = params;
   try {
     const { providerCallId } = await provider.startOutboundCall({
       callId,
@@ -95,6 +96,7 @@ export async function dispatchOutboundCall(params: {
         phone_e164: lead.phone_e164,
         tenant_id: lead.tenant_id,
       },
+      fromNumber,
       agentConfig: {
         id: agent.id,
         name: agent.name,

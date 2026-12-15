@@ -81,7 +81,7 @@ def ensure_default_project(db: Session, org_id: str, *, commit: bool = True) -> 
         organization_id=org_id,
         name=f"{org.name} — Main Project" if org.name else "Main Project",
         code="PRJ-101",
-        description="Default project created automatically. Rename it or add more projects anytime.",
+        description=None,
         status="ACTIVE",
         is_default=True,
         receiving_phone_number=org.receiving_phone_number,
@@ -223,7 +223,9 @@ def scope_calls_to_projects(
 
 def serialize_project(db: Session, p: Project) -> dict:
     from app.services.duration_utils import call_talk_seconds, format_duration_mmss
+    from app.services.training_context import is_project_training_complete
 
+    org = db.query(Organization).filter(Organization.id == p.organization_id).first()
     leads = db.query(Lead).filter(Lead.project_id == p.id).count()
     call_rows = (
         db.query(CallSession)
@@ -245,9 +247,11 @@ def serialize_project(db: Session, p: Project) -> dict:
         "location": p.location or "",
         "status": p.status or "ACTIVE",
         "is_default": bool(p.is_default),
+        "training_complete": is_project_training_complete(db, org, p.id, project=p),
         "receiving_phone_number": p.receiving_phone_number or "",
         "website_url": p.website_url or "",
         "color": p.color or "#059669",
+        "avatar": p.avatar or "",
         "stats": {
             "leads": leads,
             "calls": calls,
@@ -263,7 +267,7 @@ def serialize_project(db: Session, p: Project) -> dict:
 
 
 def create_project(db: Session, org_id: str, *, name: str, description=None, location=None,
-                   receiving_phone_number=None, website_url=None, color=None) -> Project:
+                   receiving_phone_number=None, website_url=None, color=None, avatar=None) -> Project:
     ensure_default_project(db, org_id)
     project = Project(
         id=f"proj_{int(time.time())}_{uuid.uuid4().hex[:8]}",
@@ -277,6 +281,7 @@ def create_project(db: Session, org_id: str, *, name: str, description=None, loc
         receiving_phone_number=(receiving_phone_number or "").strip() or None,
         website_url=(website_url or "").strip() or None,
         color=color or "#059669",
+        avatar=(avatar or "").strip() or None,
     )
     db.add(project)
     db.commit()

@@ -124,11 +124,28 @@ def _user_payload(user: User, org: Optional[Organization] = None, db: Optional[S
         from app.services.team_service import is_super_admin, resolve_permissions
 
         role = user.client_role
+        has_project_number = True
+        if org is not None:
+            from app.models.models import Project
+            from app.services.project_service import ensure_default_project
+
+            ensure_default_project(db, org.id)
+            has_project_number = bool(
+                db.query(Project.id)
+                .filter(
+                    Project.organization_id == org.id,
+                    Project.status != "ARCHIVED",
+                    Project.receiving_phone_number.isnot(None),
+                    Project.receiving_phone_number != "",
+                )
+                .first()
+            )
         payload.update({
             "is_super_admin": is_super_admin(user),
             "client_role_id": user.client_role_id,
             "client_role_name": role.name if role else ("Super Admin" if is_super_admin(user) else None),
             "permissions": resolve_permissions(db, user),
+            "has_project_number": has_project_number,
         })
     return payload
 

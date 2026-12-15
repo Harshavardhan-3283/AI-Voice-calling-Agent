@@ -86,7 +86,9 @@ export function summarizePermissions(p: unknown): string {
   const x = p as Record<string, unknown>;
   return [
     `Projects: ${x.project_creation_enabled ? x.max_projects : 0}`,
-    `Bulk: ${x.bulk_calling_enabled ? x.max_bulk_calling : 'off'}`,
+    `Quick: ${x.quick_calls_enabled !== false ? 'on' : 'off'}`,
+    `Enquiry & API: ${x.enquiry_calls_enabled ?? x.website_integrations ? 'on' : 'off'}`,
+    `Bulk: ${x.bulk_calling_enabled ? 'on' : 'off'}`,
     `Users/Roles: ${x.sub_users_enabled ? `${x.max_users}/${x.max_roles}` : 'off'}`,
     `Billing: ${x.billing_type || 'PAYG'}${
       x.minutes_restriction_enabled ? ` · ${x.calling_minutes_limit}m` : ''

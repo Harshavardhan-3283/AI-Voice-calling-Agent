@@ -85,6 +85,14 @@ export const AdminOverallDashboardPage: React.FC = () => {
 
   const renderStatusBadge = (status: string) => {
     const s = (status || '').toUpperCase();
+    if (s === 'ONGOING') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200">
+          <Clock3 className="w-3.5 h-3.5 text-sky-600" />
+          Ongoing
+        </span>
+      );
+    }
     if (s === 'PAID') {
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -104,7 +112,7 @@ export const AdminOverallDashboardPage: React.FC = () => {
     return (
       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
         <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
-        {status || 'Due'}
+        {s === 'OVERDUE' || s === 'DUE' ? 'Overdue' : status || 'Overdue'}
       </span>
     );
   };
@@ -172,8 +180,10 @@ export const AdminOverallDashboardPage: React.FC = () => {
               className="text-xs font-semibold bg-zinc-50 text-zinc-900 border border-zinc-200 rounded-lg px-3 py-2 focus:outline-hidden focus:ring-2 focus:ring-emerald-600 cursor-pointer"
             >
               <option value="ALL">All</option>
+              <option value="ONGOING">Ongoing</option>
+              <option value="PENDING">Pending</option>
+              <option value="OVERDUE">Overdue</option>
               <option value="PAID">Paid</option>
-              <option value="DUE">Due</option>
             </select>
           </div>
         </div>

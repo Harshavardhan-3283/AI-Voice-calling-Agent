@@ -31,7 +31,19 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { getAuthUser } from '../services/authContext';
-import { canManageSubUsers } from '../services/platformAccess';
+import {
+  canBulkCall,
+  canEnquiryCall,
+  canManageSubUsers,
+  canQuickCall,
+} from '../services/platformAccess';
+import { ProjectAvatar } from '../components/projects/ProjectAvatar';
+import {
+  clampDescription,
+  MAX_DESCRIPTION_LENGTH,
+  validateEmailField,
+  validatePhoneField,
+} from '../utils/validation';
 import type {
   PermissionCatalogItem,
   ProjectItem,
@@ -45,14 +57,15 @@ import type {
 const emptyPermissions = (): TeamPermissions => ({
   pages: {
     projects: false,
+    'buy-number': false,
     'manage-users': false,
     dashboard: false,
     'overall-dashboard': false,
-    recordings: false,
     'training-room': false,
     'number-calls': false,
     'instant-call': false,
     'instant-call-auto': false,
+    'instant-call-form': false,
     'instant-call-manual': false,
     appointments: false,
     'appointments-number': false,
@@ -109,16 +122,23 @@ const roleBadgeClass = (name: string, isSystem: boolean) => {
 const inputCls =
   'w-full px-3.5 py-2.5 rounded-xl bg-white border border-zinc-200 text-xs sm:text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 transition';
 
+const inputErrorCls =
+  'w-full px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-300 text-xs sm:text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-500 transition';
+
 function Modal({
   title,
   subtitle,
   onClose,
+  error,
+  onClearError,
   maxWidth = 'max-w-3xl',
   children,
 }: {
   title: string;
   subtitle?: string;
   onClose: () => void;
+  error?: string;
+  onClearError?: () => void;
   maxWidth?: string;
   children: React.ReactNode;
 }) {
@@ -143,6 +163,23 @@ function Modal({
             <X size={17} />
           </button>
         </div>
+        {error && (
+          <div className="mt-4 flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs sm:text-sm">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle size={15} className="shrink-0" />
+              <span>{error}</span>
+            </div>
+            {onClearError && (
+              <button
+                type="button"
+                onClick={onClearError}
+                className="p-1 hover:text-rose-900 shrink-0"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        )}
         <div className="mt-4">{children}</div>
       </div>
     </div>
@@ -153,55 +190,52 @@ function Modal({
 // PERMISSIONS EDITOR COMPONENT
 // ─────────────────────────────────────────────────────────────────────────────
 // Clean 3-Step Flow matching CRM Theme:
-// 1. Workspace & Projects Administration:
-//    - Manage & Add Projects
-//    - Projects Sidebar
-//    - Manage Users & Roles
+// 1. Global / All-Projects Permissions:
+//    - Overall Dashboard (all-project stats & billing totals)
+//    - Buy Numbers (all projects number purchase & assignment)
+//    - Manage Users & Roles (all team & role administration)
 // 2. Project-wise Selection:
 //    - All Projects vs Selected Projects Only (checkbox grid)
-// 3. Particular Project Permissions:
+// 3. Particular Project Permissions (for the selected project):
 //    - Dashboard
+//    - Projects
 //    - Training Room
-//    - Number Calls
-//    - Instant Calls (AUTO, MANUAL)
-//    - Appointments (Number calls, Instant call)
-//    - API Key
+//    - Instant Call (Quick Calls, Enquiry Calls, Bulk Calls)
+//    - API & Forms (interlinked with Enquiry Calls)
 //    - AI Analytics
-//    * Notice: Manage Users & Roles is ONLY in Step 1 (NO DUPLICATION).
-//    * Project 2+ includes "Copy as first" button and "Apply to all".
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface ProjectModuleConfig {
   [key: string]: boolean;
   dashboard: boolean;
+  projects: boolean;
   'training-room': boolean;
   'number-calls': boolean;
   'instant-call': boolean;
   'instant-call-auto': boolean;
+  'instant-call-form': boolean;
   'instant-call-manual': boolean;
   appointments: boolean;
   'appointments-number': boolean;
   'appointments-instant': boolean;
   'api-key': boolean;
   analytics: boolean;
-  'overall-dashboard': boolean;
-  recordings: boolean;
 }
 
 const defaultProjectModuleConfig: ProjectModuleConfig = {
   dashboard: false,
+  projects: false,
   'training-room': false,
   'number-calls': false,
   'instant-call': false,
   'instant-call-auto': false,
+  'instant-call-form': false,
   'instant-call-manual': false,
   appointments: false,
   'appointments-number': false,
   'appointments-instant': false,
   'api-key': false,
   analytics: false,
-  'overall-dashboard': false,
-  recordings: false,
 };
 
 function PermissionsCheckboxes({
@@ -215,6 +249,10 @@ function PermissionsCheckboxes({
   projects: ProjectItem[] | TeamOverview['projects'];
   isUserOverride?: boolean;
 }) {
+  const authUser = getAuthUser();
+  const planAllowsQuick = canQuickCall(authUser);
+  const planAllowsEnquiry = canEnquiryCall(authUser);
+  const planAllowsBulk = canBulkCall(authUser);
   const selectedProjectIds: string[] = value.projects === 'ALL' ? [] : value.projects;
   const selectedProjectObjects = useMemo(
     () => projects.filter((p) => selectedProjectIds.includes(p.id)),
@@ -244,14 +282,21 @@ function PermissionsCheckboxes({
     window.setTimeout(() => setCopiedMessage(''), 3500);
   };
 
-  // 1. Toggle Global Page Permission (Manage & Add projects, Projects sidebar, Manage Users)
+  // 1. Toggle Global Page Permission (Overall Dashboard, Buy Numbers, Manage Users & Roles)
   const toggleGlobal = (pageId: string, checked: boolean) => {
+    const cleanedProjPerms: Record<string, Record<string, boolean>> = {};
+    for (const [pid, cfg] of Object.entries(value.project_permissions || {})) {
+      const copy = { ...cfg };
+      delete copy[pageId];
+      cleanedProjPerms[pid] = copy;
+    }
     onChange({
       ...value,
       pages: {
         ...value.pages,
         [pageId]: checked,
       },
+      project_permissions: cleanedProjPerms,
     });
   };
 
@@ -326,38 +371,87 @@ function PermissionsCheckboxes({
   // Get current module configuration for a project or for ALL template
   const getProjectConfig = (projId: string): ProjectModuleConfig => {
     if (projId === 'ALL_TEMPLATE') {
+      const enquiryOn = Boolean(value.pages['instant-call-form'] ?? value.pages['api-key']);
       return {
         dashboard: Boolean(value.pages['dashboard']),
+        projects: Boolean(value.pages['projects']),
         'training-room': Boolean(value.pages['training-room']),
         'number-calls': Boolean(value.pages['number-calls']),
         'instant-call': Boolean(value.pages['instant-call']),
         'instant-call-auto': Boolean(value.pages['instant-call-auto']),
+        'instant-call-form': enquiryOn,
         'instant-call-manual': Boolean(value.pages['instant-call-manual']),
         appointments: Boolean(value.pages['appointments']),
         'appointments-number': Boolean(value.pages['appointments-number']),
         'appointments-instant': Boolean(value.pages['appointments-instant']),
-        'api-key': Boolean(value.pages['api-key']),
+        'api-key': enquiryOn,
         analytics: Boolean(value.pages['analytics']),
-        'overall-dashboard': Boolean(value.pages['overall-dashboard']),
-        recordings: Boolean(value.pages['recordings']),
       };
     }
     const current = (value.project_permissions && value.project_permissions[projId]) || {};
+    const enquiryOn = Boolean(current['instant-call-form'] ?? current['api-key']);
     return {
       dashboard: Boolean(current['dashboard']),
+      projects: Boolean(current['projects']),
       'training-room': Boolean(current['training-room']),
       'number-calls': Boolean(current['number-calls']),
       'instant-call': Boolean(current['instant-call']),
       'instant-call-auto': Boolean(current['instant-call-auto']),
+      'instant-call-form': enquiryOn,
       'instant-call-manual': Boolean(current['instant-call-manual']),
       appointments: Boolean(current['appointments']),
       'appointments-number': Boolean(current['appointments-number']),
       'appointments-instant': Boolean(current['appointments-instant']),
-      'api-key': Boolean(current['api-key']),
+      'api-key': enquiryOn,
       analytics: Boolean(current['analytics']),
-      'overall-dashboard': Boolean(current['overall-dashboard']),
-      recordings: Boolean(current['recordings']),
     };
+  };
+
+  const applyModuleToggle = (
+    target: Record<string, boolean>,
+    moduleId: keyof ProjectModuleConfig,
+    checked: boolean
+  ) => {
+    target[moduleId] = checked;
+
+    if (moduleId === 'instant-call') {
+      target['instant-call-auto'] = checked && planAllowsQuick;
+      target['instant-call-form'] = checked && planAllowsEnquiry;
+      target['instant-call-manual'] = checked && planAllowsBulk;
+      target['api-key'] = checked && planAllowsEnquiry;
+    } else if (moduleId === 'instant-call-form') {
+      target['instant-call-form'] = checked && planAllowsEnquiry;
+      target['api-key'] = checked && planAllowsEnquiry;
+    } else if (moduleId === 'api-key') {
+      target['instant-call-form'] = checked && planAllowsEnquiry;
+      target['api-key'] = checked && planAllowsEnquiry;
+    } else if (moduleId === 'instant-call-auto') {
+      target['instant-call-auto'] = checked && planAllowsQuick;
+    } else if (moduleId === 'instant-call-manual') {
+      target['instant-call-manual'] = checked && planAllowsBulk;
+    }
+
+    if (
+      moduleId === 'instant-call-auto' ||
+      moduleId === 'instant-call-form' ||
+      moduleId === 'instant-call-manual' ||
+      moduleId === 'api-key'
+    ) {
+      target['instant-call'] = Boolean(
+        target['instant-call-auto'] ||
+          target['instant-call-form'] ||
+          target['instant-call-manual']
+      );
+    }
+
+    if (moduleId === 'appointments') {
+      target['appointments-number'] = checked;
+      target['appointments-instant'] = checked;
+    } else if (moduleId === 'appointments-number' || moduleId === 'appointments-instant') {
+      target['appointments'] = Boolean(
+        target['appointments-number'] || target['appointments-instant']
+      );
+    }
   };
 
   // Toggle a module for a project (or for ALL template)
@@ -367,47 +461,14 @@ function PermissionsCheckboxes({
     checked: boolean
   ) => {
     if (projId === 'ALL_TEMPLATE') {
-      const nextPages = { ...value.pages, [moduleId]: checked };
-      if (moduleId === 'instant-call') {
-        nextPages['instant-call-auto'] = checked;
-        nextPages['instant-call-manual'] = checked;
-      } else if (moduleId === 'instant-call-auto' || moduleId === 'instant-call-manual') {
-        nextPages['instant-call'] = Boolean(
-          nextPages['instant-call-auto'] || nextPages['instant-call-manual']
-        );
-      }
-      if (moduleId === 'appointments') {
-        nextPages['appointments-number'] = checked;
-        nextPages['appointments-instant'] = checked;
-      } else if (moduleId === 'appointments-number' || moduleId === 'appointments-instant') {
-        nextPages['appointments'] = Boolean(
-          nextPages['appointments-number'] || nextPages['appointments-instant']
-        );
-      }
+      const nextPages = { ...value.pages };
+      applyModuleToggle(nextPages, moduleId, checked);
       onChange({ ...value, pages: nextPages });
       return;
     }
 
-    const currentConfig = getProjectConfig(projId);
-    const updatedConfig: ProjectModuleConfig = { ...currentConfig, [moduleId]: checked };
-
-    if (moduleId === 'instant-call') {
-      updatedConfig['instant-call-auto'] = checked;
-      updatedConfig['instant-call-manual'] = checked;
-    } else if (moduleId === 'instant-call-auto' || moduleId === 'instant-call-manual') {
-      updatedConfig['instant-call'] = Boolean(
-        updatedConfig['instant-call-auto'] || updatedConfig['instant-call-manual']
-      );
-    }
-
-    if (moduleId === 'appointments') {
-      updatedConfig['appointments-number'] = checked;
-      updatedConfig['appointments-instant'] = checked;
-    } else if (moduleId === 'appointments-number' || moduleId === 'appointments-instant') {
-      updatedConfig['appointments'] = Boolean(
-        updatedConfig['appointments-number'] || updatedConfig['appointments-instant']
-      );
-    }
+    const updatedConfig: ProjectModuleConfig = { ...getProjectConfig(projId) };
+    applyModuleToggle(updatedConfig, moduleId, checked);
 
     const nextProjectPerms = {
       ...(value.project_permissions || {}),
@@ -494,21 +555,35 @@ function PermissionsCheckboxes({
     flashCopied(`Applied "${sourceName}" permissions to all ${selectedProjectIds.length} projects!`);
   };
 
+  const applySelectAllFlags = (target: Record<string, boolean>, enableAll: boolean) => {
+    Object.keys(defaultProjectModuleConfig).forEach((k) => {
+      if (!enableAll) {
+        target[k] = false;
+      } else if (k === 'instant-call-auto') {
+        target[k] = planAllowsQuick;
+      } else if (k === 'instant-call-form' || k === 'api-key') {
+        target[k] = planAllowsEnquiry;
+      } else if (k === 'instant-call-manual') {
+        target[k] = planAllowsBulk;
+      } else if (k === 'instant-call') {
+        target[k] = planAllowsQuick || planAllowsEnquiry || planAllowsBulk;
+      } else {
+        target[k] = true;
+      }
+    });
+  };
+
   // Toggle all modules on/off for active project
   const toggleAllForProject = (projId: string, enableAll: boolean) => {
     if (projId === 'ALL_TEMPLATE') {
       const nextPages = { ...value.pages };
-      Object.keys(defaultProjectModuleConfig).forEach((k) => {
-        nextPages[k] = enableAll;
-      });
+      applySelectAllFlags(nextPages, enableAll);
       onChange({ ...value, pages: nextPages });
       return;
     }
 
     const updatedConfig: ProjectModuleConfig = {} as any;
-    Object.keys(defaultProjectModuleConfig).forEach((k) => {
-      (updatedConfig as any)[k] = enableAll;
-    });
+    applySelectAllFlags(updatedConfig, enableAll);
 
     const nextProjectPerms = {
       ...(value.project_permissions || {}),
@@ -536,7 +611,7 @@ function PermissionsCheckboxes({
   return (
     <div className="space-y-4">
       {/* ─────────────────────────────────────────────────────────────
-          STEP 1: WORKSPACE & PROJECTS ADMINISTRATION (Global)
+          STEP 1: ALL-PROJECTS & ADMINISTRATION PERMISSIONS (Global)
       ───────────────────────────────────────────────────────────── */}
       <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 p-4 space-y-3">
         <div className="flex items-center justify-between pb-2 border-b border-zinc-200/60">
@@ -545,30 +620,46 @@ function PermissionsCheckboxes({
               1
             </span>
             <span className="text-xs font-bold text-zinc-900 tracking-tight">
-              Workspace & Administration Permissions
+              All-Projects &amp; Administration Permissions
             </span>
           </div>
           <span className="text-[11px] text-zinc-400 font-medium">Global</span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {/* Projects Sidebar */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {/* Overall Dashboard */}
           <label className="flex items-start gap-2.5 p-3 rounded-xl bg-white border border-zinc-200/90 cursor-pointer hover:border-zinc-300 transition select-none">
             <input
               type="checkbox"
-              checked={Boolean(value.pages['projects'])}
-              onChange={(e) => toggleGlobal('projects', e.target.checked)}
+              checked={Boolean(value.pages['overall-dashboard'])}
+              onChange={(e) => toggleGlobal('overall-dashboard', e.target.checked)}
               className="mt-0.5 w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
             />
             <div>
-              <div className="text-xs font-bold text-zinc-900">Projects Sidebar</div>
+              <div className="text-xs font-bold text-zinc-900">Overall Dashboard</div>
               <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
-                Show Projects link in the left navigation sidebar
+                All-project dashboard status, monthly &amp; yearly call and billing totals
               </div>
             </div>
           </label>
 
-          {/* Manage Users & Roles (ONLY HERE — NO DUPLICATION) */}
+          {/* Buy Numbers */}
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-white border border-zinc-200/90 cursor-pointer hover:border-zinc-300 transition select-none">
+            <input
+              type="checkbox"
+              checked={Boolean(value.pages['buy-number'])}
+              onChange={(e) => toggleGlobal('buy-number', e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
+            />
+            <div>
+              <div className="text-xs font-bold text-zinc-900">Buy Numbers</div>
+              <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                All projects buy &amp; assign Vobiz numbers access
+              </div>
+            </div>
+          </label>
+
+          {/* Manage Users & Roles */}
           <label className="flex items-start gap-2.5 p-3 rounded-xl bg-white border border-zinc-200/90 cursor-pointer hover:border-zinc-300 transition select-none">
             <input
               type="checkbox"
@@ -577,9 +668,9 @@ function PermissionsCheckboxes({
               className="mt-0.5 w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
             />
             <div>
-              <div className="text-xs font-bold text-zinc-900">Manage Users & Roles</div>
+              <div className="text-xs font-bold text-zinc-900">Manage Users &amp; Roles</div>
               <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
-                Access team administration, roles & sub-admins
+                All manage users and roles administration access
               </div>
             </div>
           </label>
@@ -587,7 +678,7 @@ function PermissionsCheckboxes({
 
         <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 pt-1">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-          <span>Project creation and editing is reserved for Super Admins and full-system administrators.</span>
+          <span>These sidebar sections apply across all projects in the workspace. Project creation and editing stays reserved for Super Admins and full-system administrators.</span>
         </div>
       </div>
 
@@ -670,9 +761,12 @@ function PermissionsCheckboxes({
                         onChange={(e) => toggleProjectSelection(p.id, e.target.checked)}
                         className="w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
                       />
-                      <span className="w-4 h-4 rounded bg-zinc-100 text-zinc-600 text-[10px] flex items-center justify-center font-mono font-bold">
-                        {idx + 1}
-                      </span>
+                      <ProjectAvatar
+                        avatar={p.avatar}
+                        name={p.name}
+                        color={p.color}
+                        size="xs"
+                      />
                       <span className="truncate text-xs">{p.name}</span>
                       {p.code && (
                         <span className="text-[10px] text-zinc-400 font-mono ml-auto">
@@ -738,7 +832,7 @@ function PermissionsCheckboxes({
 
             {/* Tab Bar */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              {selectedProjectObjects.map((p, idx) => {
+              {selectedProjectObjects.map((p) => {
                 const isActive = activeTabProjId === p.id;
                 const pConfig = getProjectConfig(p.id);
                 const enabledCount = Object.values(pConfig).filter(Boolean).length;
@@ -754,13 +848,12 @@ function PermissionsCheckboxes({
                         : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-100'
                     }`}
                   >
-                    <span
-                      className={`w-4 h-4 rounded flex items-center justify-center text-[10px] font-mono ${
-                        isActive ? 'bg-zinc-800 text-zinc-200' : 'bg-zinc-100 text-zinc-600'
-                      }`}
-                    >
-                      {idx + 1}
-                    </span>
+                    <ProjectAvatar
+                      avatar={p.avatar}
+                      name={p.name}
+                      color={p.color}
+                      size="xs"
+                    />
                     <span>{p.name}</span>
                     <span
                       className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
@@ -872,12 +965,28 @@ function PermissionsCheckboxes({
                 <div>
                   <div className="text-xs font-bold text-zinc-900">Dashboard</div>
                   <div className="text-[11px] text-zinc-500 mt-0.5">
-                    Main calls, lead feeds and project statistics overview
+                    Individual project calls, lead feeds and stats for the selected project
                   </div>
                 </div>
               </label>
 
-              {/* 2. Training Room */}
+              {/* 2. Projects */}
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 cursor-pointer hover:bg-white hover:border-zinc-300 transition select-none">
+                <input
+                  type="checkbox"
+                  checked={Boolean(activeConfig['projects'])}
+                  onChange={(e) => toggleProjectModule(activeTabProjId, 'projects', e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
+                />
+                <div>
+                  <div className="text-xs font-bold text-zinc-900">Projects</div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    Individual project details and workspace view for the selected project
+                  </div>
+                </div>
+              </label>
+
+              {/* 3. Training Room */}
               <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 cursor-pointer hover:bg-white hover:border-zinc-300 transition select-none">
                 <input
                   type="checkbox"
@@ -893,7 +1002,7 @@ function PermissionsCheckboxes({
                 </div>
               </label>
 
-              {/* 3. Instant Calls (AUTO & BULK) */}
+              {/* 4. Instant Call (AUTO & BULK) */}
               <div className="p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="flex items-center gap-2.5 cursor-pointer select-none">
@@ -903,53 +1012,81 @@ function PermissionsCheckboxes({
                       onChange={(e) => toggleProjectModule(activeTabProjId, 'instant-call', e.target.checked)}
                       className="w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
                     />
-                    <div className="text-xs font-bold text-zinc-900">Instant Calls</div>
+                    <div className="text-xs font-bold text-zinc-900">Instant Call</div>
                   </label>
-                  <span className="text-[10px] text-zinc-400 font-mono">Dialer & Leads</span>
+                  <span className="text-[10px] text-zinc-400 font-mono">Dialer &amp; Leads</span>
                 </div>
 
                 <div className="ml-5 pl-2.5 border-l-2 border-zinc-200 space-y-1.5 pt-0.5">
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <label className={`flex items-center gap-2 select-none ${planAllowsQuick ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
                     <input
                       type="checkbox"
-                      checked={Boolean(activeConfig['instant-call-auto'])}
+                      disabled={!planAllowsQuick}
+                      checked={planAllowsQuick && Boolean(activeConfig['instant-call-auto'])}
                       onChange={(e) => toggleProjectModule(activeTabProjId, 'instant-call-auto', e.target.checked)}
-                      className="w-3.5 h-3.5 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
+                      className="w-3.5 h-3.5 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer disabled:cursor-not-allowed"
                     />
-                    <span className="text-xs font-medium text-zinc-800">Quick Calls &amp; Enquiry Calls</span>
-                    <span className="text-[10px] text-zinc-400">(Lead entry and website enquiries)</span>
+                    <span className="text-xs font-medium text-zinc-800">Quick Calls</span>
+                    <span className="text-[10px] text-zinc-400">
+                      {planAllowsQuick ? '(Manual lead entry)' : '(Not enabled for account)'}
+                    </span>
                   </label>
 
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <label className={`flex items-center gap-2 select-none ${planAllowsEnquiry ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
                     <input
                       type="checkbox"
-                      checked={Boolean(activeConfig['instant-call-manual'])}
-                      onChange={(e) => toggleProjectModule(activeTabProjId, 'instant-call-manual', e.target.checked)}
-                      className="w-3.5 h-3.5 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
+                      disabled={!planAllowsEnquiry}
+                      checked={planAllowsEnquiry && Boolean(activeConfig['instant-call-form'])}
+                      onChange={(e) => toggleProjectModule(activeTabProjId, 'instant-call-form', e.target.checked)}
+                      className="w-3.5 h-3.5 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer disabled:cursor-not-allowed"
                     />
-                    <span className="text-xs font-medium text-zinc-800">BULK</span>
-                    <span className="text-[10px] text-zinc-400">(Excel / CSV upload)</span>
+                    <span className="text-xs font-medium text-zinc-800">Enquiry Calls</span>
+                    <span className="text-[10px] text-zinc-400">
+                      {planAllowsEnquiry ? '(Links API & Forms)' : '(Not enabled for account)'}
+                    </span>
+                  </label>
+
+                  <label className={`flex items-center gap-2 select-none ${planAllowsBulk ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
+                    <input
+                      type="checkbox"
+                      disabled={!planAllowsBulk}
+                      checked={planAllowsBulk && Boolean(activeConfig['instant-call-manual'])}
+                      onChange={(e) => toggleProjectModule(activeTabProjId, 'instant-call-manual', e.target.checked)}
+                      className="w-3.5 h-3.5 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer disabled:cursor-not-allowed"
+                    />
+                    <span className="text-xs font-medium text-zinc-800">Bulk Calls</span>
+                    <span className="text-[10px] text-zinc-400">
+                      {planAllowsBulk ? '(Excel / CSV upload)' : '(Not enabled for account)'}
+                    </span>
                   </label>
                 </div>
               </div>
 
-              {/* 4. API & Forms */}
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 cursor-pointer hover:bg-white hover:border-zinc-300 transition select-none">
+              {/* 5. API & Forms (interlinked with Enquiry Calls) */}
+              <label className={`flex items-start gap-2.5 p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 transition select-none ${planAllowsEnquiry ? 'cursor-pointer hover:bg-white hover:border-zinc-300' : 'opacity-50 cursor-not-allowed'}`}>
                 <input
                   type="checkbox"
-                  checked={Boolean(activeConfig['api-key'])}
+                  disabled={!planAllowsEnquiry}
+                  checked={planAllowsEnquiry && Boolean(activeConfig['api-key'])}
                   onChange={(e) => toggleProjectModule(activeTabProjId, 'api-key', e.target.checked)}
-                  className="mt-0.5 w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
+                  className="mt-0.5 w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer disabled:cursor-not-allowed"
                 />
                 <div>
-                  <div className="text-xs font-bold text-zinc-900">API Key</div>
+                  <div className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
+                    <span>API &amp; Forms</span>
+                    <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-zinc-200/70 text-zinc-700">
+                      Linked with Enquiry Calls
+                    </span>
+                  </div>
                   <div className="text-[11px] text-zinc-500 mt-0.5">
-                    Webhook URLs, integration keys and API credentials
+                    {planAllowsEnquiry
+                      ? 'Auto-enabled when Enquiry Calls is granted (and removed when Enquiry Calls is off)'
+                      : 'Disabled because Enquiry Calls is not enabled for this client account'}
                   </div>
                 </div>
               </label>
 
-              {/* 7. AI Analytics */}
+              {/* 6. AI Analytics */}
               <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 cursor-pointer hover:bg-white hover:border-zinc-300 transition select-none">
                 <input
                   type="checkbox"
@@ -960,37 +1097,7 @@ function PermissionsCheckboxes({
                 <div>
                   <div className="text-xs font-bold text-zinc-900">AI Analytics</div>
                   <div className="text-[11px] text-zinc-500 mt-0.5">
-                    Conversion rates, duration metrics, and agent analytics
-                  </div>
-                </div>
-              </label>
-
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 cursor-pointer hover:bg-white hover:border-zinc-300 transition select-none">
-                <input
-                  type="checkbox"
-                  checked={Boolean(activeConfig['recordings'])}
-                  onChange={(e) => toggleProjectModule(activeTabProjId, 'recordings', e.target.checked)}
-                  className="mt-0.5 w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
-                />
-                <div>
-                  <div className="text-xs font-bold text-zinc-900">Call Recordings</div>
-                  <div className="text-[11px] text-zinc-500 mt-0.5">
-                    Play and download call recordings
-                  </div>
-                </div>
-              </label>
-
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-50/60 border border-zinc-200/80 cursor-pointer hover:bg-white hover:border-zinc-300 transition select-none">
-                <input
-                  type="checkbox"
-                  checked={Boolean(activeConfig['overall-dashboard'])}
-                  onChange={(e) => toggleProjectModule(activeTabProjId, 'overall-dashboard', e.target.checked)}
-                  className="mt-0.5 w-4 h-4 rounded text-zinc-900 accent-zinc-900 border-zinc-300 cursor-pointer"
-                />
-                <div>
-                  <div className="text-xs font-bold text-zinc-900">Overall Dashboard</div>
-                  <div className="text-[11px] text-zinc-500 mt-0.5">
-                    All-project monthly and yearly call and billing totals
+                    Conversion rates, duration metrics, and analytics for the selected project
                   </div>
                 </div>
               </label>
@@ -1023,6 +1130,7 @@ export const TeamPage = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState('');
 
   // Floating action menu state (fixed positioning so it NEVER gets clipped by table/card overflow)
   const [menuAnchor, setMenuAnchor] = useState<{
@@ -1133,6 +1241,7 @@ export const TeamPage = () => {
   // ── Role actions ──
   const openNewRole = () => {
     if (!data) return;
+    setModalError('');
     setRoleModal({});
     setRoleName('');
     setRoleDesc('');
@@ -1140,6 +1249,7 @@ export const TeamPage = () => {
   };
 
   const openEditRole = (role: TeamRole) => {
+    setModalError('');
     setRoleModal({ editing: role });
     setRoleName(role.name);
     setRoleDesc(role.description || '');
@@ -1149,11 +1259,11 @@ export const TeamPage = () => {
 
   const saveRole = async () => {
     if (!roleName.trim()) {
-      setError('Role name is required');
+      setModalError('Role name is required');
       return;
     }
     setSaving(true);
-    setError('');
+    setModalError('');
     try {
       if (roleModal?.editing) {
         await api.updateTeamRole(roleModal.editing.id, {
@@ -1173,7 +1283,7 @@ export const TeamPage = () => {
       setRoleModal(null);
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save role');
+      setModalError(e instanceof Error ? e.message : 'Could not save role');
     } finally {
       setSaving(false);
     }
@@ -1193,6 +1303,7 @@ export const TeamPage = () => {
 
   // ── User actions ──
   const openAddUser = () => {
+    setModalError('');
     setTempPassword(null);
     const initialRoleId = customRoles[0]?.id || '';
     setNewUser({
@@ -1213,15 +1324,21 @@ export const TeamPage = () => {
 
   const createUser = async () => {
     if (!newUser.name.trim() || !newUser.email.trim()) {
-      setError('Name and email are required');
+      setModalError('Name and email are required');
+      return;
+    }
+    const phoneErr = newUser.phone.trim() ? validatePhoneField(newUser.phone, false) : null;
+    const emailErr = validateEmailField(newUser.email, true);
+    if (phoneErr || emailErr) {
+      setModalError(phoneErr || emailErr || 'Please fix invalid fields.');
       return;
     }
     if (!newUser.client_role_id) {
-      setError('Please select a role. If none exists, create a role first.');
+      setModalError('Please select a role. If none exists, create a role first.');
       return;
     }
     setSaving(true);
-    setError('');
+    setModalError('');
     try {
       const res = await api.createTeamUser({
         name: newUser.name.trim(),
@@ -1242,7 +1359,7 @@ export const TeamPage = () => {
       await load();
       setTab('users');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not create sub-admin');
+      setModalError(e instanceof Error ? e.message : 'Could not create sub-admin');
     } finally {
       setSaving(false);
     }
@@ -1277,6 +1394,7 @@ export const TeamPage = () => {
   // Open Edit Permissions modal for specific user
   const openEditPermissions = (user: TeamUser) => {
     setMenuAnchor(null);
+    setModalError('');
     setEditPermsUser(user);
     setEditPermsValue(JSON.parse(JSON.stringify(user.effective_permissions)));
   };
@@ -1284,7 +1402,7 @@ export const TeamPage = () => {
   const saveUserPermissions = async () => {
     if (!editPermsUser) return;
     setSaving(true);
-    setError('');
+    setModalError('');
     try {
       await api.updateTeamUser(editPermsUser.id, {
         permissions: editPermsValue,
@@ -1293,7 +1411,7 @@ export const TeamPage = () => {
       setEditPermsUser(null);
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save permissions');
+      setModalError(e instanceof Error ? e.message : 'Could not save permissions');
     } finally {
       setSaving(false);
     }
@@ -1302,13 +1420,14 @@ export const TeamPage = () => {
   const clearUserOverrides = async () => {
     if (!editPermsUser) return;
     setSaving(true);
+    setModalError('');
     try {
       await api.updateTeamUser(editPermsUser.id, { clear_permission_overrides: true });
       flash(`${editPermsUser.name}'s permissions reset to base role defaults.`);
       setEditPermsUser(null);
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not reset permissions');
+      setModalError(e instanceof Error ? e.message : 'Could not reset permissions');
     } finally {
       setSaving(false);
     }
@@ -1317,6 +1436,7 @@ export const TeamPage = () => {
   // Open Edit User Details modal
   const openEditDetails = (user: TeamUser) => {
     setMenuAnchor(null);
+    setModalError('');
     setEditDetailsUser(user);
     setEditDetailsBasics({
       name: user.name,
@@ -1327,8 +1447,15 @@ export const TeamPage = () => {
 
   const saveUserDetails = async () => {
     if (!editDetailsUser) return;
+    const phoneErr = editDetailsBasics.phone.trim()
+      ? validatePhoneField(editDetailsBasics.phone, false)
+      : null;
+    if (phoneErr) {
+      setModalError(phoneErr);
+      return;
+    }
     setSaving(true);
-    setError('');
+    setModalError('');
     try {
       await api.updateTeamUser(editDetailsUser.id, {
         name: editDetailsBasics.name.trim(),
@@ -1339,7 +1466,7 @@ export const TeamPage = () => {
       setEditDetailsUser(null);
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not update user');
+      setModalError(e instanceof Error ? e.message : 'Could not update user');
     } finally {
       setSaving(false);
     }
@@ -1997,7 +2124,12 @@ export const TeamPage = () => {
         <Modal
           title="Add Sub Admin"
           subtitle="Create a sub-admin account and assign or customize permissions for this user."
-          onClose={() => setUserModal(false)}
+          error={modalError}
+          onClearError={() => setModalError('')}
+          onClose={() => {
+            setModalError('');
+            setUserModal(false);
+          }}
           maxWidth="max-w-3xl"
         >
           <div className="space-y-3.5">
@@ -2016,26 +2148,47 @@ export const TeamPage = () => {
 
             {/* Mobile & Email */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">Mobile number</label>
-                <input
-                  value={newUser.phone}
-                  onChange={(e) => setNewUser({ ...newUser, phone: e.target.value })}
-                  placeholder="+91 98765 43210"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">
-                  Email <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  value={newUser.email}
-                  onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
-                  placeholder="name@company.com"
-                  className={inputCls}
-                />
-              </div>
+              {(() => {
+                const phoneErr = newUser.phone.trim()
+                  ? validatePhoneField(newUser.phone, false)
+                  : null;
+                const emailErr = newUser.email.trim()
+                  ? validateEmailField(newUser.email, true)
+                  : null;
+                return (
+                  <>
+                    <div>
+                      <label className="block text-xs font-bold text-zinc-700 mb-1">
+                        Mobile number
+                      </label>
+                      <input
+                        value={newUser.phone}
+                        onChange={(e) => setNewUser({ ...newUser, phone: e.target.value })}
+                        placeholder="+91 98765 43210"
+                        className={phoneErr ? inputErrorCls : inputCls}
+                      />
+                      {phoneErr && (
+                        <p className="text-[11px] text-rose-600 mt-1">{phoneErr}</p>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-zinc-700 mb-1">
+                        Email <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="email"
+                        value={newUser.email}
+                        onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
+                        placeholder="name@company.com"
+                        className={emailErr ? inputErrorCls : inputCls}
+                      />
+                      {emailErr && (
+                        <p className="text-[11px] text-rose-600 mt-1">{emailErr}</p>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
             </div>
 
             {/* Password (Optional) */}
@@ -2192,7 +2345,12 @@ export const TeamPage = () => {
         <Modal
           title={roleModal.editing ? `Edit Role — ${roleModal.editing.name}` : 'New Role'}
           subtitle="Configure role details and grant access to sidebar features and projects."
-          onClose={() => setRoleModal(null)}
+          error={modalError}
+          onClearError={() => setModalError('')}
+          onClose={() => {
+            setModalError('');
+            setRoleModal(null);
+          }}
           maxWidth="max-w-3xl"
         >
           <div className="space-y-3.5">
@@ -2211,10 +2369,16 @@ export const TeamPage = () => {
 
             {/* Description */}
             <div>
-              <label className="block text-xs font-bold text-zinc-700 mb-1">Description</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-bold text-zinc-700">Description</label>
+                <span className="text-[10px] font-mono text-zinc-400">
+                  {roleDesc.length}/{MAX_DESCRIPTION_LENGTH}
+                </span>
+              </div>
               <textarea
                 value={roleDesc}
-                onChange={(e) => setRoleDesc(e.target.value)}
+                onChange={(e) => setRoleDesc(clampDescription(e.target.value))}
+                maxLength={MAX_DESCRIPTION_LENGTH}
                 rows={2}
                 placeholder="Describe The Responsibilities Of This Role..."
                 className={`${inputCls} resize-y`}
@@ -2258,7 +2422,12 @@ export const TeamPage = () => {
         <Modal
           title={`Edit Permissions — ${editPermsUser.name}`}
           subtitle={`Customizing permissions for ${editPermsUser.email}. The base role remains unchanged.`}
-          onClose={() => setEditPermsUser(null)}
+          error={modalError}
+          onClearError={() => setModalError('')}
+          onClose={() => {
+            setModalError('');
+            setEditPermsUser(null);
+          }}
           maxWidth="max-w-3xl"
         >
           <div className="space-y-3.5">
@@ -2314,7 +2483,12 @@ export const TeamPage = () => {
         <Modal
           title={`Edit User — ${editDetailsUser.name}`}
           subtitle="Update user profile details and role assignment."
-          onClose={() => setEditDetailsUser(null)}
+          error={modalError}
+          onClearError={() => setModalError('')}
+          onClose={() => {
+            setModalError('');
+            setEditDetailsUser(null);
+          }}
           maxWidth="max-w-md"
         >
           <div className="space-y-3.5">
@@ -2329,16 +2503,26 @@ export const TeamPage = () => {
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-zinc-700 mb-1">Mobile number</label>
-              <input
-                value={editDetailsBasics.phone}
-                onChange={(e) =>
-                  setEditDetailsBasics({ ...editDetailsBasics, phone: e.target.value })
-                }
-                className={inputCls}
-              />
-            </div>
+            {(() => {
+              const editPhoneErr = editDetailsBasics.phone.trim()
+                ? validatePhoneField(editDetailsBasics.phone, false)
+                : null;
+              return (
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">Mobile number</label>
+                  <input
+                    value={editDetailsBasics.phone}
+                    onChange={(e) =>
+                      setEditDetailsBasics({ ...editDetailsBasics, phone: e.target.value })
+                    }
+                    className={editPhoneErr ? inputErrorCls : inputCls}
+                  />
+                  {editPhoneErr && (
+                    <p className="text-[11px] text-rose-600 mt-1">{editPhoneErr}</p>
+                  )}
+                </div>
+              );
+            })()}
 
             <div>
               <label className="block text-xs font-bold text-zinc-700 mb-1">Role</label>

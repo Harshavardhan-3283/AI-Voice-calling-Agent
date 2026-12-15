@@ -8,10 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.models import AdminUser, Organization, User
 
-EMAIL_TAKEN_DETAIL = (
-    "An account with this email already exists. "
-    "Each email may only have one client account. Please sign in instead."
-)
+EMAIL_TAKEN_DETAIL = "An account with this email already exists."
 
 # Plan upgrade / renew / activate / reject must never delete these tenant datasets.
 TENANT_DATA_PRESERVED_ON_PLAN_CHANGE = (

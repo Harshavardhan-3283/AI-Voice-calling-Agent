@@ -158,10 +158,12 @@ CREATE TABLE IF NOT EXISTS webhook_events (
 CREATE TABLE IF NOT EXISTS api_keys (
 	id VARCHAR(64) NOT NULL, 
 	organization_id VARCHAR(64) NOT NULL, 
+	project_id VARCHAR(64), 
 	name VARCHAR(128) NOT NULL, 
 	key_type VARCHAR(32), 
 	key_prefix VARCHAR(32) NOT NULL, 
 	key_hash VARCHAR(128) NOT NULL, 
+	encrypted_raw_key TEXT, 
 	scopes JSON, 
 	allowed_origins JSON, 
 	active BOOLEAN, 
@@ -171,11 +173,13 @@ CREATE TABLE IF NOT EXISTS api_keys (
 	revoked_at TIMESTAMP WITHOUT TIME ZONE, 
 	expires_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(organization_id) REFERENCES organizations (id)
+	FOREIGN KEY(organization_id) REFERENCES organizations (id), 
+	FOREIGN KEY(project_id) REFERENCES projects (id)
 );
 
 CREATE INDEX IF NOT EXISTS ix_api_keys_key_prefix ON api_keys (key_prefix);
 CREATE INDEX IF NOT EXISTS ix_api_keys_organization_id ON api_keys (organization_id);
+CREATE INDEX IF NOT EXISTS ix_api_keys_project_id ON api_keys (project_id);
 
 -- ------------------------------------------------------------------------------
 -- TABLE: business_profiles
@@ -369,6 +373,7 @@ CREATE TABLE IF NOT EXISTS projects (
 	receiving_phone_number VARCHAR(32), 
 	website_url VARCHAR(512), 
 	color VARCHAR(16), 
+	avatar VARCHAR(64), 
 	training_profile JSON, 
 	industry_vertical VARCHAR(64) DEFAULT 'REAL_ESTATE', 
 	offering_metadata JSON, 

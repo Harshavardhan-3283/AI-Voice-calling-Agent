@@ -14,6 +14,34 @@ from app.services.team_service import allowed_project_ids, page_allowed_for_proj
 router = APIRouter()
 
 
+def resolve_period_status(saved: Optional[str], periods_ago: int, bill: float = 0.0) -> str:
+    """
+    Strictly resolve billing period status across client and admin dashboards:
+    - Current active period (periods_ago == 0): defaults to ONGOING.
+    - Closed period with zero bill (bill <= 0): always PAID (No Dues).
+    - Closed immediately prior period (periods_ago == 1, bill > 0): defaults to PENDING.
+    - Closed older period (periods_ago >= 2, bill > 0): defaults to OVERDUE.
+    Explicit overrides (PAID, PENDING, OVERDUE, or ONGOING on current period) are
+    honored strictly within those lifecycle constraints.
+    """
+    saved_norm = (saved or "").strip().upper()
+    if saved_norm == "DUE":
+        saved_norm = "OVERDUE"
+
+    if periods_ago == 0:
+        if saved_norm in ("PAID", "PENDING", "OVERDUE") and (bill > 0 or saved_norm == "PAID"):
+            return saved_norm
+        return "ONGOING"
+
+    if bill <= 0:
+        return "PAID"
+
+    if saved_norm in ("PAID", "PENDING", "OVERDUE"):
+        return saved_norm
+
+    return "PENDING" if periods_ago == 1 else "OVERDUE"
+
+
 def _naive_utc(dt: datetime) -> datetime:
     if dt.tzinfo is not None:
         return dt.astimezone(timezone.utc).replace(tzinfo=None)
@@ -119,6 +147,7 @@ def get_overall_dashboard(
             "name": p.name,
             "is_default": bool(p.is_default),
             "color": p.color or "#059669",
+            "avatar": p.avatar or "",
             "code": p.code or "",
         })
 
@@ -203,16 +232,16 @@ def get_overall_dashboard(
         m_usage = round(m_mins * rate, 2)
         m_bill = round(m_usage + round(m_usage * 0.18, 2), 2)
 
-        st = period_status_map.get(f"monthly:{m_key}")
-        if not st:
-            if i == 0:
-                st = "PENDING"
-            elif m_bill > 0:
-                st = "PAID"
-            else:
-                st = "PAID"
+        st = resolve_period_status(period_status_map.get(f"monthly:{m_key}"), i, m_bill)
 
-        payment_text = "Paid (Bank Transfer)" if st == "PAID" else ("Invoice Due" if st in ("DUE", "OVERDUE") else "Pending Settlement")
+        if st == "ONGOING":
+            payment_text = "Ongoing Cycle"
+        elif st == "PAID":
+            payment_text = "No Dues" if m_bill <= 0 else "Paid (Bank Transfer)"
+        elif st == "OVERDUE":
+            payment_text = "Overdue"
+        else:
+            payment_text = "Pending Settlement"
 
         row_obj = {
             "period": period_label,
@@ -230,9 +259,13 @@ def get_overall_dashboard(
 
         status_filter = (status or "ALL").upper()
         if status_filter != "ALL":
-            if status_filter in ("DUE", "OVERDUE", "PENDING") and st not in ("DUE", "OVERDUE", "PENDING"):
+            if status_filter == "PENDING" and st != "PENDING":
+                continue
+            elif status_filter in ("DUE", "OVERDUE") and st != "OVERDUE":
                 continue
             elif status_filter == "PAID" and st != "PAID":
+                continue
+            elif status_filter == "ONGOING" and st != "ONGOING":
                 continue
 
         monthly_rows.append(row_obj)
@@ -273,22 +306,26 @@ def get_overall_dashboard(
         y_usage = round(y_mins * rate, 2)
         y_bill = round(y_usage + round(y_usage * 0.18, 2), 2)
 
-        st = period_status_map.get(f"yearly:{y_key}")
-        if not st:
-            if year == current_year:
-                st = "PENDING"
-            elif y_bill > 0:
-                st = "PAID"
-            else:
-                st = "PAID"
+        st = resolve_period_status(period_status_map.get(f"yearly:{y_key}"), current_year - year, y_bill)
 
-        payment_text = "Settled (Annual)" if st == "PAID" else ("Balance Due" if st in ("DUE", "OVERDUE") else "Current Cycle")
+        if st == "ONGOING":
+            payment_text = "Ongoing Cycle"
+        elif st == "PAID":
+            payment_text = "No Dues" if y_bill <= 0 else "Settled (Annual)"
+        elif st == "OVERDUE":
+            payment_text = "Overdue"
+        else:
+            payment_text = "Pending Settlement"
 
         status_filter = (status or "ALL").upper()
         if status_filter != "ALL":
-            if status_filter in ("DUE", "OVERDUE", "PENDING") and st not in ("DUE", "OVERDUE", "PENDING"):
+            if status_filter == "PENDING" and st != "PENDING":
+                continue
+            elif status_filter in ("DUE", "OVERDUE") and st != "OVERDUE":
                 continue
             elif status_filter == "PAID" and st != "PAID":
+                continue
+            elif status_filter == "ONGOING" and st != "ONGOING":
                 continue
 
         yearly_rows.append({
@@ -307,7 +344,7 @@ def get_overall_dashboard(
 
     # Calculate paid vs pending totals from ALL monthly records (before status filter)
     total_paid_inr = sum(r["bill"] for r in all_monthly_rows if r["status"] == "PAID")
-    total_pending_inr = sum(r["bill"] for r in all_monthly_rows if r["status"] != "PAID")
+    total_pending_inr = sum(r["bill"] for r in all_monthly_rows if r["status"] in ("PENDING", "DUE", "OVERDUE"))
 
     selected_project_obj = next((p for p in projects_list if p["id"] == active_project_id), None)
 

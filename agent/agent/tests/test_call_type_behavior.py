@@ -15,7 +15,7 @@ def test_manual_entry_speaks_direct_services_intro_ignoring_stock_form_welcome_t
         "call_type": "manual_entry",
         "direction": "outbound",
         "language_mode": "te-IN",
-        "company_name": "డెవ్ డస్",
+        "company_name": "అరుణ్య",
         "agent_name": "తారా",
         "project": "వాయిస్ ఏజెంట్ సేవలు",
         "greeting_templates": {
@@ -25,7 +25,7 @@ def test_manual_entry_speaks_direct_services_intro_ignoring_stock_form_welcome_t
     greeting = get_greeting_text(ctx)
     assert "ఎంక్వైరీ చేశారు" not in greeting
     assert "recent inquiry" not in greeting.lower()
-    assert "డెవ్ డస్" in greeting
+    assert "అరుణ్య" in greeting
     assert "వాయిస్ ఏజెంట్ సేవలు" in greeting
     assert "doubts" in greeting or "వివరాలు" in greeting
 
@@ -41,7 +41,7 @@ def test_bulk_call_speaks_direct_services_intro_english():
         "call_type": "bulk_call",
         "direction": "outbound",
         "language_mode": "en-IN",
-        "company_name": "DevDoes",
+        "company_name": "Arunya Developers",
         "agent_name": "Tara",
         "project": "AI Voice Automation",
         "greeting_templates": {
@@ -50,7 +50,7 @@ def test_bulk_call_speaks_direct_services_intro_english():
     }
     greeting = get_greeting_text(ctx)
     assert "recent inquiry" not in greeting.lower()
-    assert "DevDoes" in greeting
+    assert "Arunya Developers" in greeting
     assert "AI Voice Automation" in greeting
     assert "details" in greeting.lower()
     assert "Tara" in greeting
@@ -68,7 +68,7 @@ def test_form_submission_telugu_does_not_speak_english_stock_welcome():
         "call_type": "form_submission",
         "direction": "outbound",
         "language_mode": "te-IN",
-        "company_name": "డెవ్ డస్",
+        "company_name": "అరుణ్య",
         "agent_name": "తారా",
         "project": "హెల్త్‌కేర్ సేవలు",
         "greeting_templates": {
@@ -78,10 +78,10 @@ def test_form_submission_telugu_does_not_speak_english_stock_welcome():
     greeting = get_greeting_text(ctx)
     assert "recent inquiry" not in greeting.lower()
     assert "ఎంక్వైరీ" in greeting
-    assert "డెవ్ డస్" in greeting
+    assert "అరుణ్య" in greeting
 
 
-def test_training_room_names_replace_devdoes_in_the_greeting_and_prompt():
+def test_training_room_names_are_spoken_in_the_greeting_and_prompt():
     facts = (
         "Company Name: Arunya Developers\n"
         "Project Name: Vennela Heights\n"
@@ -94,24 +94,22 @@ def test_training_room_names_replace_devdoes_in_the_greeting_and_prompt():
         "call_type": "manual_entry",
         "direction": "outbound",
         "language_mode": "en-IN",
-        "company_name": "DevDoes",
+        "company_name": "Enquiry",
         "agent_name": "Tara",
-        "project": "DevDoes — Main Project",
+        "project": "Main Project",
         "project_facts": facts,
-        "system_prompt": "You are {agent_name} from {company_name} about {project_name}. From DevDoes.",
+        "system_prompt": "You are {agent_name} from {company_name} about {project_name}.",
         "greeting_templates": {
-            "manual_entry": "Hello {lead_name}, I am {agent_name} from DevDoes. We provide {project_name}.",
+            "manual_entry": "Hello {lead_name}, I am {agent_name} from {company_name}. We provide {project_name}.",
         },
     }
     greeting = get_greeting_text(ctx)
     assert "Arunya Developers" in greeting
     assert "Vennela Heights" in greeting
-    assert "DevDoes" not in greeting
 
     prompt = format_system_prompt(ctx)
     assert "Arunya Developers" in prompt
     assert "Vennela Heights" in prompt
-    assert "DevDoes" not in prompt
 
 
 def test_format_system_prompt_adds_direct_outreach_guidance_when_missing():
@@ -120,7 +118,7 @@ def test_format_system_prompt_adds_direct_outreach_guidance_when_missing():
         "lead_source": "Manual Lead Entry",
         "call_type": "manual_entry",
         "language_mode": "en-IN",
-        "company_name": "DevDoes",
+        "company_name": "Arunya Developers",
         "agent_name": "Tara",
         "project": "AI Voice Agent",
         "system_prompt": "You are {agent_name} from {company_name} helping with {project_name}.",

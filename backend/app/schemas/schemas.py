@@ -35,6 +35,7 @@ class ProjectCreate(BaseModel):
     receiving_phone_number: Optional[str] = None
     website_url: Optional[str] = None
     color: Optional[str] = None
+    avatar: Optional[str] = None
 
 
 class ProjectUpdate(BaseModel):
@@ -45,6 +46,7 @@ class ProjectUpdate(BaseModel):
     receiving_phone_number: Optional[str] = None
     website_url: Optional[str] = None
     color: Optional[str] = None
+    avatar: Optional[str] = None
     is_default: Optional[bool] = None
 
 
@@ -60,6 +62,7 @@ class ProjectOut(BaseSchema):
     receiving_phone_number: Optional[str] = None
     website_url: Optional[str] = None
     color: Optional[str] = None
+    avatar: Optional[str] = None
     stats: Dict[str, Any] = Field(default_factory=dict)
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None

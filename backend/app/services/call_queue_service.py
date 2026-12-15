@@ -99,11 +99,15 @@ def enqueue_outbound_call(
         return {"success": False, "error": "Client account is deactivated — outbound queue rejected"}
 
     from app.services.project_service import resolve_write_project_id
+    from app.services.training_context import TRAINING_REQUIRED_MESSAGE, is_project_training_complete
 
     try:
         resolved_pid = resolve_write_project_id(db, organization_id, project_id or (payload or {}).get("project_id"))
     except ValueError:
         resolved_pid = None
+
+    if not is_project_training_complete(db, org, resolved_pid):
+        return {"success": False, "error": TRAINING_REQUIRED_MESSAGE}
 
     job = CallJob(
         id=f"job_{int(time.time())}_{uuid.uuid4().hex[:8]}",
@@ -415,6 +419,7 @@ async def _place_voice_retry(db: Session, job: CallJob, payload: Dict[str, Any],
         lead_context=custom.get("inquiry") or (lead.requirement if lead else None) or payload.get("lead_context"),
         target_goal=custom.get("target_goal") or payload.get("target_goal"),
         project_id=job.project_id or getattr(original, "project_id", None),
+        lead_id=job.lead_id or getattr(original, "lead_id", None),
         call_source=job.call_source or original.call_source or "INSTANT_MANUAL",
         platform_source="Auto Retry",
         event_id=job.idempotency_key,
@@ -576,6 +581,7 @@ async def process_job(job_id: str) -> None:
                     "name": job.name,
                     "phone": job.phone,
                     "project_id": job.project_id or payload.get("project_id"),
+                    "lead_id": job.lead_id,
                     "email": payload.get("email"),
                     "city": payload.get("city", "Hyderabad"),
                     "lead_context": payload.get("lead_context", "Bulk import inquiry"),
@@ -640,6 +646,7 @@ async def process_job(job_id: str) -> None:
                     name=job.name or "Customer",
                     phone=job.phone,
                     project_id=job.project_id or payload.get("project_id"),
+                    lead_id=job.lead_id,
                     email=payload.get("email"),
                     city=payload.get("city"),
                     lead_context=payload.get("lead_context") or "Queued outbound call",

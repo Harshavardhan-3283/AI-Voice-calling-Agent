@@ -37,6 +37,7 @@ class Project(Base):
     receiving_phone_number = Column(String(32), nullable=True)
     website_url = Column(String(512), nullable=True)
     color = Column(String(16), default="#059669")
+    avatar = Column(String(64), nullable=True)
     # Structured Training Room profile: {details: {...}, collect_fields: [{key,label,enabled,required,hint}]}
     training_profile = Column(JSON, default=dict)
     # Multi-Industry Polymorphic Offering fields
@@ -817,10 +818,12 @@ class ApiKey(Base):
 
     id = Column(String(64), primary_key=True, default=generate_uuid)
     organization_id = Column(String(64), ForeignKey("organizations.id"), nullable=False, index=True)
+    project_id = Column(String(64), ForeignKey("projects.id"), nullable=True, index=True)
     name = Column(String(128), nullable=False)
     key_type = Column(String(32), default="publishable")  # secret | publishable
     key_prefix = Column(String(32), nullable=False, index=True)
     key_hash = Column(String(128), nullable=False)
+    encrypted_raw_key = Column(Text, nullable=True)  # Stored only for publishable keys so they stay copyable
     scopes = Column(JSON, default=list)
     allowed_origins = Column(JSON, default=list)
     active = Column(Boolean, default=True)

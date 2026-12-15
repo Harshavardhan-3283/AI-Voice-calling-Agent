@@ -18,6 +18,8 @@ export interface StartOutboundCallParams {
   callId: string;
   lead: OutboundCallLead;
   agentConfig: OutboundCallAgentConfig;
+  /** Optional E.164 caller ID overriding the global VOBIZ_FROM_NUMBER default. */
+  fromNumber?: string | null;
 }
 
 export interface ProviderCallDetails {

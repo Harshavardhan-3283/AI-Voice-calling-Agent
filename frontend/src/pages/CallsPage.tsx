@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   PhoneCall,
   PhoneIncoming,
@@ -26,6 +26,7 @@ import {
   PlatformCallStatus,
   PlatformCallOutput,
 } from '../components/calls/CallStatusBadge';
+import { CALL_RECORD_UPDATED_EVENT, CallRecordUpdate } from '../components/calls/CallDetailDrawer';
 import {
   getClientOrganizationId,
   callSourceLabel,
@@ -45,7 +46,7 @@ interface CallsPageProps {
 }
 
 type PeriodMode = 'daily' | 'monthly' | 'yearly';
-type PaymentStatus = 'PAID' | 'PENDING' | 'OVERDUE';
+type PaymentStatus = 'ONGOING' | 'PAID' | 'PENDING' | 'OVERDUE';
 
 interface PeriodAggregate {
   key: string;
@@ -76,16 +77,46 @@ function paymentMapKey(orgId: string, mode: PeriodMode, key: string) {
   return `${orgId}|${mode}|${key}`;
 }
 
+function periodAgeCount(mode: PeriodMode, key: string): number {
+  const now = new Date();
+  if (mode === 'daily') {
+    const today = localYMD(now);
+    if (!key || key >= today) return 0;
+    const diffMs = new Date(`${today}T00:00:00`).getTime() - new Date(`${key}T00:00:00`).getTime();
+    return Math.max(1, Math.round(diffMs / 86400000));
+  }
+  if (mode === 'yearly') {
+    const yr = Number(key);
+    if (!Number.isFinite(yr) || yr >= now.getFullYear()) return 0;
+    return now.getFullYear() - yr;
+  }
+  const [yStr, mStr] = key.split('-');
+  const yr = Number(yStr);
+  const mo = Number(mStr);
+  if (!Number.isFinite(yr) || !Number.isFinite(mo) || mo < 1 || mo > 12) return 0;
+  const age = (now.getFullYear() - yr) * 12 + (now.getMonth() + 1 - mo);
+  return Math.max(0, age);
+}
+
 function readPaymentFromMap(
   map: Record<string, PaymentStatus>,
   orgId: string,
   mode: PeriodMode,
   key: string,
-  isCurrent: boolean
+  isCurrent: boolean,
+  bill = 0
 ): PaymentStatus {
   const saved = map[paymentMapKey(orgId, mode, key)];
+  const age = isCurrent ? 0 : periodAgeCount(mode, key);
+  if (age === 0) {
+    if (saved === 'PAID' || (bill > 0 && (saved === 'PENDING' || saved === 'OVERDUE'))) {
+      return saved;
+    }
+    return 'ONGOING';
+  }
+  if (bill <= 0) return 'PAID';
   if (saved === 'PAID' || saved === 'PENDING' || saved === 'OVERDUE') return saved;
-  return isCurrent ? 'PENDING' : 'PENDING';
+  return age === 1 ? 'PENDING' : 'OVERDUE';
 }
 
 function callDay(iso?: string): string {
@@ -153,12 +184,14 @@ function kindCounts(list: CallSession[], byId: Map<string, CallSession>) {
 }
 
 function paymentBadgeCls(status: PaymentStatus) {
+  if (status === 'ONGOING') return 'bg-sky-50 text-sky-700 border-sky-200';
   if (status === 'PAID') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
   if (status === 'OVERDUE') return 'bg-red-50 text-red-800 border-red-200';
   return 'bg-amber-50 text-amber-800 border-amber-200';
 }
 
 function paymentLabel(status: PaymentStatus) {
+  if (status === 'ONGOING') return 'Ongoing';
   if (status === 'PAID') return 'Paid';
   if (status === 'OVERDUE') return 'Overdue';
   return 'Pending';
@@ -180,6 +213,8 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
   // Subscription plan clients: no ₹ bill / Paid-Pending-Overdue — only minute quotas
   const hasBilling = clientHasBilling(authUser);
   const [rawCalls, setRawCalls] = useState<CallSession[]>([]);
+  const rawCallsRef = useRef(rawCalls);
+  rawCallsRef.current = rawCalls;
   const [official, setOfficial] = useState<OverallDashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -273,6 +308,77 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
     return () => clearTimeout(t);
   }, [loadCalls]);
 
+  const applyLiveCall = useCallback((update: CallRecordUpdate) => {
+    if (!update?.id || !update.status) return;
+    setRawCalls((prev) => {
+      let changed = false;
+      const next = prev.map((call) => {
+        if (call.id !== update.id) return call;
+        if (
+          call.status === update.status &&
+          (call.outcome || '') === (update.outcome || '') &&
+          (call.duration_seconds || 0) === (update.duration_seconds || 0)
+        ) {
+          return call;
+        }
+        changed = true;
+        return {
+          ...call,
+          status: update.status || call.status,
+          outcome: update.outcome ?? call.outcome,
+          duration_seconds: update.duration_seconds ?? call.duration_seconds,
+          retry_status: update.retry_status ?? call.retry_status,
+        };
+      });
+      return changed ? next : prev;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<CallRecordUpdate>).detail;
+      if (detail?.id) applyLiveCall(detail);
+    };
+    window.addEventListener(CALL_RECORD_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(CALL_RECORD_UPDATED_EVENT, onUpdated);
+  }, [applyLiveCall]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const tick = async () => {
+      const pending = rawCallsRef.current
+        .filter((call) => normalizeCallStatus(call.status, call.outcome, call.duration_seconds) === 'Calling')
+        .slice(0, 8);
+      if (!pending.length) return;
+      const updates = await Promise.all(
+        pending.map(async (call) => {
+          try {
+            const data = await api.getCallDetails(call.id);
+            return {
+              id: data.id,
+              status: data.status,
+              outcome: data.outcome,
+              duration_seconds: data.duration_seconds,
+              retry_status: data.retry_status,
+            } satisfies CallRecordUpdate;
+          } catch {
+            return null;
+          }
+        })
+      );
+      if (cancelled) return;
+      for (const update of updates) {
+        if (update?.id) applyLiveCall(update);
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [applyLiveCall]);
+
 
   useEffect(() => {
     let cancelled = false;
@@ -283,7 +389,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
         const next: Record<string, PaymentStatus> = {};
         for (const r of rows || []) {
           const st = (r.status || '').toUpperCase();
-          if (st === 'PAID' || st === 'PENDING' || st === 'OVERDUE') {
+          if (st === 'ONGOING' || st === 'PAID' || st === 'PENDING' || st === 'OVERDUE') {
             next[paymentMapKey(orgId, r.period_mode as PeriodMode, r.period_key)] = st;
           }
         }
@@ -394,7 +500,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
           instantCalls: list.filter(isInstantCall).length,
           durationSeconds,
           bill,
-          payment: readPaymentFromMap(paymentMap, orgId, 'monthly', key, key === currentKey),
+          payment: readPaymentFromMap(paymentMap, orgId, 'monthly', key, key === currentKey, bill),
           calls: list,
         };
       });
@@ -472,7 +578,8 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
         orgId,
         periodMode === 'daily' ? 'daily' : 'monthly',
         paymentKey,
-        periodMode === 'daily' ? isCurrentDay : isCurrentMonth
+        periodMode === 'daily' ? isCurrentDay : isCurrentMonth,
+        bill
       ),
       label:
         periodMode === 'daily'
@@ -525,7 +632,7 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
           instantCalls: list.filter(isInstantCall).length,
           durationSeconds,
           bill,
-          payment: readPaymentFromMap(paymentMap, orgId, 'yearly', key, key === String(nowY)),
+          payment: readPaymentFromMap(paymentMap, orgId, 'yearly', key, key === String(nowY), bill),
           calls: list,
         };
       });

@@ -27,8 +27,17 @@ def normalize_phone(value: Optional[str], *, required: bool = True) -> Optional[
             raise ValueError("Phone number is required")
         return None
     digits = re.sub(r"\D", "", phone)
-    if len(digits) < 10 or len(digits) > 15:
-        raise ValueError("Enter a valid phone number (10–15 digits)")
+    if phone.startswith("+"):
+        if digits.startswith("91") and len(digits) != 12:
+            raise ValueError("Indian number with +91 must have 10 digits after +91")
+        if len(digits) < 10 or len(digits) > 15:
+            raise ValueError("Enter a valid phone number (10–15 digits)")
+    elif not (
+        len(digits) == 10
+        or (len(digits) == 11 and digits.startswith("0"))
+        or (len(digits) == 12 and digits.startswith("91"))
+    ):
+        raise ValueError("Enter a 10-digit mobile number or include +country code")
     if not PHONE_RE.match(phone):
         raise ValueError("Enter a valid phone number")
     return phone

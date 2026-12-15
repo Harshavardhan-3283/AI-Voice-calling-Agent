@@ -10,6 +10,7 @@ import {
   FileText,
   Key,
   Briefcase,
+  PhoneCall,
   GraduationCap,
   Users,
   LayoutGrid,
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { getAuthUser } from '../../services/authContext';
-import { canUseWebsiteIntegrations } from '../../services/platformAccess';
+import { getFirstAllowedInstantCallPage, isPageAllowed } from '../../services/clientAccess';
 
 interface SidebarProps {
   currentPage: string;
@@ -40,6 +41,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const generalNavItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'projects', label: 'Projects', icon: Briefcase },
+    { id: 'buy-number', label: 'Buy Number', icon: PhoneCall },
     { id: 'training-room', label: 'Training Room', icon: GraduationCap },
     { id: 'overall-dashboard', label: 'Overall Dashboard', icon: LayoutGrid },
   ];
@@ -75,33 +77,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return () => window.removeEventListener('client_project_changed', onProjectChanged);
   }, []);
 
-  const effectivePages = React.useMemo(() => {
-    if (sessionUser?.is_super_admin) return null;
-    const base = sessionUser?.permissions?.pages;
-    if (!base) return null;
-    if (
-      currentProjectId !== 'ALL' &&
-      sessionUser?.permissions?.project_permissions &&
-      sessionUser.permissions.project_permissions[currentProjectId]
-    ) {
-      return { ...base, ...sessionUser.permissions.project_permissions[currentProjectId] };
-    }
-    return base;
-  }, [sessionUser, currentProjectId]);
-
   const filterItem = (item: { id: string }) => {
-    const p = sessionUser?.platform_permissions;
-    if (item.id === 'manage-users') {
-      if (!p || p.sub_users_enabled !== true) return false;
-    }
-    if (item.id === 'api-key') {
-      if (!canUseWebsiteIntegrations(sessionUser)) return false;
-    }
-    if (sessionUser?.is_super_admin || !effectivePages) {
-      return true;
-    }
-    return effectivePages[item.id] !== false;
+    return isPageAllowed(item.id, sessionUser, currentProjectId);
   };
+
+  const showQuickCalls = isPageAllowed('instant-call-auto', sessionUser, currentProjectId);
+  const showEnquiryCalls = isPageAllowed('instant-call-form', sessionUser, currentProjectId);
+  const showBulkCalls = isPageAllowed('instant-call-manual', sessionUser, currentProjectId);
 
   const visibleGeneralItems = generalNavItems.filter(filterItem);
   const showInstantCall = filterItem(instantCallItem);
@@ -129,9 +111,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           onClick={() => {
             if (isInstantCall) {
-              onSelectPage(
-                currentPage === 'instant-call-manual' ? 'instant-call-manual' : 'instant-call-auto'
-              );
+              if (
+                (currentPage === 'instant-call-auto' ||
+                  currentPage === 'instant-call-form' ||
+                  currentPage === 'instant-call-manual') &&
+                isPageAllowed(currentPage, sessionUser, currentProjectId)
+              ) {
+                onSelectPage(currentPage);
+              } else {
+                onSelectPage(getFirstAllowedInstantCallPage(sessionUser, currentProjectId));
+              }
             } else {
               onSelectPage(item.id);
             }
@@ -165,53 +154,59 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Sub-items for Instant Call */}
         {isInstantCall && !isCollapsed && (
           <div className="ml-5 pl-2.5 my-1 space-y-1 border-l border-neutral-800">
-            <button
-              type="button"
-              onClick={() => onSelectPage('instant-call-auto')}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
-                currentPage === 'instant-call' || currentPage === 'instant-call-auto'
-                  ? 'bg-neutral-800 text-pink-300 font-semibold'
-                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Bot className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Quick Calls</span>
-              </div>
-            </button>
+            {showQuickCalls && (
+              <button
+                type="button"
+                onClick={() => onSelectPage('instant-call-auto')}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
+                  currentPage === 'instant-call' || currentPage === 'instant-call-auto'
+                    ? 'bg-neutral-800 text-pink-300 font-semibold'
+                    : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Bot className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Quick Calls</span>
+                </div>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => onSelectPage('instant-call-form')}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
-                currentPage === 'instant-call-form'
-                  ? 'bg-neutral-800 text-pink-300 font-semibold'
-                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <FileText className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Enquiry Calls</span>
-              </div>
-            </button>
+            {showEnquiryCalls && (
+              <button
+                type="button"
+                onClick={() => onSelectPage('instant-call-form')}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
+                  currentPage === 'instant-call-form'
+                    ? 'bg-neutral-800 text-pink-300 font-semibold'
+                    : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Enquiry Calls</span>
+                </div>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => onSelectPage('instant-call-manual')}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
-                currentPage === 'instant-call-manual'
-                  ? 'bg-neutral-800 text-pink-300 font-semibold'
-                  : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Bulk</span>
-              </div>
-              <span className="text-[9px] font-mono px-1 rounded bg-neutral-900 text-neutral-400">
-                Excel
-              </span>
-            </button>
+            {showBulkCalls && (
+              <button
+                type="button"
+                onClick={() => onSelectPage('instant-call-manual')}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer relative ${
+                  currentPage === 'instant-call-manual'
+                    ? 'bg-neutral-800 text-pink-300 font-semibold'
+                    : 'text-neutral-400 hover:text-white hover:bg-neutral-900/60'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Bulk</span>
+                </div>
+                <span className="text-[9px] font-mono px-1 rounded bg-neutral-900 text-neutral-400">
+                  Excel
+                </span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -272,15 +267,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         />
       </div>
 
-      {/* Navigation Groups — General & Tools */}
+      {/* Navigation Groups */}
       <div className="flex-1 py-3 px-3 space-y-4 overflow-y-auto">
-        {/* General Group */}
         <div>
-          {!isCollapsed && (
-            <div className="px-3 pb-1.5 text-[10px] font-semibold text-neutral-500 uppercase tracking-wider">
-              General
-            </div>
-          )}
           <div className="space-y-0.5">
             {visibleGeneralItems.map(renderNavItem)}
           </div>

@@ -13,13 +13,14 @@ import {
   Package,
   PhoneCall,
   Plus,
-  Save,
   Sparkles,
   Target,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { ProjectAvatar } from '../components/projects/ProjectAvatar';
+import { ClockTimePicker } from '../components/ui/ClockTimePicker';
 import {
   PROJECTS_LIST_CHANGED_EVENT,
   getSelectedProjectId,
@@ -30,11 +31,34 @@ import {
   allowedTrainingSteps,
   firstAllowedTrainingTab,
 } from '../services/platformAccess';
+import { MAX_DESCRIPTION_LENGTH } from '../utils/validation';
+import { BUSINESS_TYPES as INDUSTRIES } from '../utils/industries';
 import type {
   KnowledgeDocument,
   ProjectItem,
-  TrainingRoomCompany,
 } from '../types';
+
+const MAX_SHORT_TEXT_LENGTH = 100;
+const MAX_LONG_TEXT_LENGTH = MAX_DESCRIPTION_LENGTH; // 500 chars
+const MAX_BUSINESS_DESC_WORDS = 1000;
+const AUTO_DEFAULT_DESC =
+  'Default project created automatically. Rename it or add more projects anytime.';
+
+const clampChars = (value: string, max: number): string => value.slice(0, max);
+
+const countWords = (value: string): number => {
+  const trimmed = value.trim();
+  return trimmed ? trimmed.split(/\s+/).length : 0;
+};
+
+const clampWords = (value: string, maxWords: number): string => {
+  if (countWords(value) <= maxWords) return value;
+  const tokens = value.trim().split(/\s+/).slice(0, maxWords);
+  return tokens.join(' ');
+};
+
+const sanitizeProjectDescription = (desc?: string | null): string =>
+  desc && desc.trim() === AUTO_DEFAULT_DESC ? '' : desc || '';
 
 interface OfferingItem {
   id: string;
@@ -111,19 +135,6 @@ const DEFAULT_COLLECT_FIELDS = [
   'Specific Requirement / Unit Type',
 ];
 
-const INDUSTRIES = [
-  'Real Estate & Property Development',
-  'Construction & Architecture',
-  'Financial Services & Loans',
-  'Healthcare & Clinics',
-  'Automotive Sales & Service',
-  'Education & Training',
-  'Hospitality & Travel',
-  'Legal & Consulting',
-  'E-commerce & Retail',
-  'Other Services',
-];
-
 const PRIMARY_OBJECTIVES = [
   'Qualify lead and book on-site site visit / appointment',
   'Collect customer requirements and schedule consultation callback',
@@ -140,7 +151,7 @@ function isPlatformBrand(name: string): boolean {
   if (['healthcare', 'healthcareclinics', 'healthcareandclinics', 'realestate', 'realestatebuilders'].includes(folded)) {
     return true;
   }
-  return folded === 'devdoes' || folded === 'enquiry' || folded === 'default' || folded.includes('devdoes');
+  return folded === 'enquiry' || folded === 'default';
 }
 
 const TEST_SCENARIOS = [
@@ -228,7 +239,10 @@ export const TrainingRoomPage: React.FC = () => {
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [publishing, setPublishing] = useState(false);
+  const [showValidation, setShowValidation] = useState(false);
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const markTouched = (field: string) =>
+    setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [agentLanguage, setAgentLanguage] = useState<string>('Telugu');
   const [knowledgeDocs, setKnowledgeDocs] = useState<KnowledgeDocument[]>([]);
@@ -295,6 +309,8 @@ export const TrainingRoomPage: React.FC = () => {
     try {
       setLoadingDetails(true);
       setStatusMessage(null);
+      setShowValidation(false);
+      setTouched({});
 
       const [res, docs] = await Promise.all([
         api.getMyTrainingConcept(targetProjectId),
@@ -313,14 +329,15 @@ export const TrainingRoomPage: React.FC = () => {
 
         if (rawData.step1) {
           Object.assign(next1, rawData.step1, {
+            description: clampWords(sanitizeProjectDescription(rawData.step1.description), MAX_BUSINESS_DESC_WORDS),
             working_hours: { ...next1.working_hours, ...(rawData.step1.working_hours || {}) },
             links: { ...next1.links, ...(rawData.step1.links || {}) },
           });
         } else if (prof) {
-          next1.business_name = prof.name || res.business_name || '';
-          next1.address_locations = prof.location || '';
-          next1.description = prof.description || '';
-          next1.links.website = prof.website_url || '';
+          next1.business_name = clampChars(prof.name || res.business_name || '', MAX_SHORT_TEXT_LENGTH);
+          next1.address_locations = clampChars(prof.location || '', MAX_SHORT_TEXT_LENGTH);
+          next1.description = clampWords(sanitizeProjectDescription(prof.description), MAX_BUSINESS_DESC_WORDS);
+          next1.links.website = clampChars(prof.website_url || '', MAX_LONG_TEXT_LENGTH);
         }
 
         if (rawData.step2) {
@@ -477,13 +494,139 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
 `;
   }, [projects, selectedProjectId, step1, step2, step3, knowledgeDocs]);
 
-  const validateTraining = (): string | null => {
-    if (!step1.business_name.trim()) {
-      return 'Business / Brand Name in Step 01 is required before saving.';
+  const isMissingError = (fieldKey: string, val: string): string | null => {
+    if (!(showValidation || touched[fieldKey])) return null;
+    return val.trim() ? null : 'This field is required.';
+  };
+
+  const validateTraining = (): { message: string; step: 1 | 2 | 3 } | null => {
+    if (allowedSteps.includes('step1')) {
+      if (!step1.business_name.trim()) {
+        return { message: 'Business Name in Step 01 is required.', step: 1 };
+      }
+      if (!step1.industry.trim()) {
+        return { message: 'Industry in Step 01 is required.', step: 1 };
+      }
+      if (!step1.description.trim()) {
+        return { message: 'Business Description in Step 01 is required.', step: 1 };
+      }
+      if (countWords(step1.description) > MAX_BUSINESS_DESC_WORDS) {
+        return { message: `Business Description cannot exceed ${MAX_BUSINESS_DESC_WORDS} words.`, step: 1 };
+      }
+      if (!step1.address_locations.trim()) {
+        return { message: 'Business Address & Locations in Step 01 is required.', step: 1 };
+      }
+      if (
+        !step1.working_hours.days.trim() ||
+        !step1.working_hours.start_time.trim() ||
+        !step1.working_hours.end_time.trim() ||
+        !step1.working_hours.timezone.trim()
+      ) {
+        return {
+          message: 'All Working Hours fields (Days, Start Time, End Time, Timezone) in Step 01 are required.',
+          step: 1,
+        };
+      }
+      if (step1.offerings.length === 0) {
+        return { message: 'At least one Offering in Step 01 is required.', step: 1 };
+      }
+      for (let i = 0; i < step1.offerings.length; i += 1) {
+        const off = step1.offerings[i];
+        const featuresText = off.features.map((f) => f.trim()).filter(Boolean).join(', ');
+        if (!off.name.trim() || !off.price.trim() || !off.description.trim() || !featuresText) {
+          return {
+            message: `Offering #${i + 1} in Step 01 requires Name, Price, Description, and Features.`,
+            step: 1,
+          };
+        }
+      }
+      if (!step1.benefits.trim()) {
+        return { message: 'Benefits to Customers in Step 01 is required.', step: 1 };
+      }
+      if (!step1.terms_conditions.trim()) {
+        return { message: 'Terms and Conditions / Disclaimers in Step 01 is required.', step: 1 };
+      }
+      if (step1.faqs.length === 0) {
+        return { message: 'At least one FAQ in Step 01 is required.', step: 1 };
+      }
+      for (let i = 0; i < step1.faqs.length; i += 1) {
+        const faq = step1.faqs[i];
+        if (!faq.question.trim() || !faq.answer.trim()) {
+          return {
+            message: `FAQ #${i + 1} in Step 01 requires both a Question and an Approved Answer.`,
+            step: 1,
+          };
+        }
+      }
+      if (
+        !step1.links.website.trim() ||
+        !step1.links.brochure.trim() ||
+        !step1.links.service_links.trim()
+      ) {
+        return {
+          message: 'All Reference Links (Website URL, Brochure PDF URL, Additional service links) in Step 01 are required.',
+          step: 1,
+        };
+      }
     }
-    if (!step2.agent_name.trim()) {
-      return 'AI Agent Name in Step 02 is required before saving.';
+
+    if (allowedSteps.includes('step2')) {
+      if (!step2.agent_name.trim()) {
+        return { message: 'AI Agent Name in Step 02 is required.', step: 2 };
+      }
+      if (!step2.agent_role.trim()) {
+        return { message: 'Agent Role / Title in Step 02 is required.', step: 2 };
+      }
+      if (!agentLanguage.trim()) {
+        return { message: 'Primary Voice Language in Step 02 is required.', step: 2 };
+      }
+      if (!step2.primary_objective.trim()) {
+        return { message: 'Primary Calling Objective in Step 02 is required.', step: 2 };
+      }
+      if (!step2.welcome_message.trim()) {
+        return { message: 'Welcome / Introduction Message in Step 02 is required.', step: 2 };
+      }
+      if (step2.questions_to_ask.length === 0 || step2.questions_to_ask.some((q) => !q.trim())) {
+        return { message: 'Every Question AI Must Ask in Step 02 is required.', step: 2 };
+      }
+      if (step2.collected_fields.length === 0) {
+        return { message: 'Select at least one Customer Information field to collect in Step 02.', step: 2 };
+      }
+      if (!step2.rules.trim()) {
+        return { message: 'Rules AI Must Follow in Step 02 is required.', step: 2 };
+      }
+      if (!step2.never_say_or_do.trim()) {
+        return { message: 'Things AI Must NEVER Say or Do in Step 02 is required.', step: 2 };
+      }
+      if (!step2.unknown_response.trim()) {
+        return { message: 'Unknown-Question Response in Step 02 is required.', step: 2 };
+      }
+      if (!step2.objection_handling.trim()) {
+        return { message: 'Objection Handling Instructions in Step 02 is required.', step: 2 };
+      }
     }
+
+    if (allowedSteps.includes('step3')) {
+      if (!step3.opening_instructions.trim()) {
+        return { message: 'Call Opening Instructions in Step 03 is required.', step: 3 };
+      }
+      if (step3.stages.length === 0) {
+        return { message: 'At least one Conversation Stage in Step 03 is required.', step: 3 };
+      }
+      for (let i = 0; i < step3.stages.length; i += 1) {
+        const stg = step3.stages[i];
+        if (!stg.name.trim() || !stg.instruction.trim()) {
+          return {
+            message: `Conversation Stage #${i + 1} in Step 03 requires both a Name and Instructions.`,
+            step: 3,
+          };
+        }
+      }
+      if (!step3.closing_instructions.trim()) {
+        return { message: 'Call Closing Instructions in Step 03 is required.', step: 3 };
+      }
+    }
+
     return null;
   };
 
@@ -496,39 +639,47 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
       hint: '',
     }));
 
-  const saveTraining = async (mode: 'save' | 'publish') => {
+  const handleSaveAndPublish = async () => {
+    setShowValidation(true);
     const validationError = validateTraining();
     if (validationError) {
-      setStatusMessage({ type: 'error', text: validationError });
+      setActiveStep(validationError.step);
+      setStatusMessage({ type: 'error', text: validationError.message });
       return;
     }
     try {
-      if (mode === 'save') setSaving(true);
-      else setPublishing(true);
+      setSaving(true);
       setStatusMessage(null);
 
+      const cleanedStep1: Step1State = {
+        ...step1,
+        offerings: step1.offerings.map((o) => ({
+          ...o,
+          features: o.features.map((f) => f.trim()).filter(Boolean),
+        })),
+      };
       const payloadTrainingData = {
-        step1,
+        step1: cleanedStep1,
         step2,
         step3,
       };
       const concept = buildConceptText();
-      const firstOff = step1.offerings.find((o) => o.name.trim());
+      const firstOff = cleanedStep1.offerings.find((o) => o.name.trim());
 
       const res = await api.saveMyTrainingConcept(
         allowedSteps.includes('step3') ? concept : undefined,
         {
           agent_name: step2.agent_name.trim(),
           language: agentLanguage,
-          project_description: step1.description,
-          project_location: step1.address_locations,
-          project_website_url: step1.links.website,
+          project_description: cleanedStep1.description,
+          project_location: cleanedStep1.address_locations,
+          project_website_url: cleanedStep1.links.website,
           details: {
-            category: step1.industry,
+            category: cleanedStep1.industry,
             price_range: firstOff?.price || '',
-            highlights: step1.benefits,
-            site_address: step1.address_locations,
-            brochure_url: step1.links.brochure,
+            highlights: cleanedStep1.benefits,
+            site_address: cleanedStep1.address_locations,
+            brochure_url: cleanedStep1.links.brochure,
           },
           collect_fields: buildCollectFieldsPayload(),
           training_data: payloadTrainingData,
@@ -536,43 +687,32 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
         selectedProjectId || undefined
       );
 
-      if (mode === 'publish') {
-        if (res.voice_sync_error) {
-          setStatusMessage({
-            type: 'error',
-            text: `Saved in CRM, but voice sync reported: ${res.voice_sync_error}`,
-          });
-        } else if (res.synced_with_voice_platform) {
-          setStatusMessage({
-            type: 'success',
-            text: 'Training configuration published and synchronized with the AI voice platform!',
-          });
-        } else {
-          setStatusMessage({
-            type: 'success',
-            text: 'Training configuration saved for this project (voice platform sync skipped or disabled).',
-          });
-        }
+      if (res.voice_sync_error) {
+        setStatusMessage({
+          type: 'error',
+          text: `Saved in CRM, but voice sync reported: ${res.voice_sync_error}`,
+        });
+      } else if (res.synced_with_voice_platform) {
+        setStatusMessage({
+          type: 'success',
+          text: 'Training configuration saved and published to the AI voice platform!',
+        });
       } else {
-        setStatusMessage({ type: 'success', text: 'Training configuration saved as draft.' });
+        setStatusMessage({
+          type: 'success',
+          text: 'Training configuration saved for this project (voice platform sync skipped or disabled).',
+        });
       }
     } catch (err: any) {
-      console.error(`Failed to ${mode} configuration:`, err);
+      console.error('Failed to save and publish configuration:', err);
       setStatusMessage({
         type: 'error',
-        text: err?.message || `Failed to ${mode} configuration.`,
+        text: err?.message || 'Failed to save and publish configuration.',
       });
     } finally {
       setSaving(false);
-      setPublishing(false);
     }
   };
-
-  // Handle Save Configuration
-  const handleSave = () => saveTraining('save');
-
-  // Handle Publish Training
-  const handlePublish = () => saveTraining('publish');
 
   const handleAddKnowledgeDoc = async () => {
     if (!newDocTitle.trim() || !newDocContent.trim() || !selectedProjectId) return;
@@ -735,6 +875,8 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
     }));
   };
 
+  const activeSelectedProject = projects.find((item) => item.id === selectedProjectId);
+
   return (
     <div className="space-y-6 pb-16 max-w-7xl mx-auto">
       {/* Header Bar — Soft Cream Canvas with Black Pill Actions */}
@@ -756,8 +898,17 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
         {/* Project Selector & Actions */}
         <div className="flex flex-wrap items-center gap-2.5">
           {projects.length > 0 && (
-            <div className="flex items-center gap-2 bg-[#fdfaf7] border border-[#e6d8ce] rounded-full px-4 py-2 shadow-xs">
-              <Building2 className="w-4 h-4 text-[#8b827b]" />
+            <div className="flex items-center gap-2 bg-[#fdfaf7] border border-[#e6d8ce] rounded-full pl-2.5 pr-4 py-1.5 shadow-xs">
+              {activeSelectedProject ? (
+                <ProjectAvatar
+                  avatar={activeSelectedProject.avatar}
+                  name={activeSelectedProject.name}
+                  color={activeSelectedProject.color}
+                  size="xs"
+                />
+              ) : (
+                <Building2 className="w-4 h-4 text-[#8b827b]" />
+              )}
               <select
                 value={selectedProjectId || ''}
                 onChange={(e) => {
@@ -777,21 +928,12 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
           )}
 
           <button
-            onClick={handleSave}
-            disabled={saving || publishing}
-            className="flex items-center gap-2 px-5 py-2.5 bg-[#fdfaf7] hover:bg-[#f5ece4] disabled:opacity-50 text-[#111113] text-xs font-bold rounded-full border border-[#e6d8ce] shadow-xs transition"
+            onClick={handleSaveAndPublish}
+            disabled={saving}
+            className="flex items-center gap-2 px-5 py-2.5 bg-[#111113] hover:bg-neutral-800 disabled:opacity-50 text-white text-xs font-bold rounded-full shadow-xs transition cursor-pointer"
           >
-            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#111113]" /> : <Save className="w-3.5 h-3.5" />}
-            <span>Save Configuration</span>
-          </button>
-
-          <button
-            onClick={handlePublish}
-            disabled={saving || publishing}
-            className="flex items-center gap-2 px-5 py-2.5 bg-[#111113] hover:bg-neutral-800 disabled:opacity-50 text-white text-xs font-bold rounded-full shadow-xs transition"
-          >
-            {publishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5 text-[#f7d6e0]" />}
-            <span>Publish Training</span>
+            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5 text-[#f7d6e0]" />}
+            <span>{saving ? 'Saving & Publishing...' : 'Save & Publish'}</span>
           </button>
         </div>
       </div>
@@ -925,18 +1067,43 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">Business Name</label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-[#38332f]">
+                        Business Name <span className="text-rose-600">*</span>
+                      </label>
+                      <span className="text-[10px] font-mono text-[#8b827b]">
+                        {step1.business_name.length}/{MAX_SHORT_TEXT_LENGTH}
+                      </span>
+                    </div>
                     <input
                       type="text"
                       value={step1.business_name}
-                      onChange={(e) => setStep1({ ...step1, business_name: e.target.value })}
+                      onChange={(e) =>
+                        setStep1({
+                          ...step1,
+                          business_name: clampChars(e.target.value, MAX_SHORT_TEXT_LENGTH),
+                        })
+                      }
+                      onBlur={() => markTouched('s1.business_name')}
+                      maxLength={MAX_SHORT_TEXT_LENGTH}
                       placeholder="e.g. Skyline Heights Luxury Homes"
-                      className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-sm text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none transition font-medium"
+                      className={`w-full px-4 py-3 rounded-2xl border text-sm text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none transition font-medium ${
+                        isMissingError('s1.business_name', step1.business_name)
+                          ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                          : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                      }`}
                     />
+                    {isMissingError('s1.business_name', step1.business_name) && (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1">
+                        {isMissingError('s1.business_name', step1.business_name)}
+                      </p>
+                    )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">Industry</label>
+                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">
+                      Industry <span className="text-rose-600">*</span>
+                    </label>
                     <select
                       value={step1.industry}
                       onChange={(e) => setStep1({ ...step1, industry: e.target.value })}
@@ -952,95 +1119,192 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#38332f] mb-1.5">Business Description</label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold text-[#38332f]">
+                      Business Description <span className="text-rose-600">*</span>
+                    </label>
+                    <span className="text-[10px] font-mono text-[#8b827b]">
+                      {countWords(step1.description)}/{MAX_BUSINESS_DESC_WORDS} words
+                    </span>
+                  </div>
                   <textarea
-                    rows={3}
+                    rows={4}
                     value={step1.description}
-                    onChange={(e) => setStep1({ ...step1, description: e.target.value })}
-                    placeholder="Describe your business background, reputation, key strengths and what you deliver..."
-                    className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-sm text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none resize-none transition font-medium"
+                    onChange={(e) =>
+                      setStep1({
+                        ...step1,
+                        description: clampWords(e.target.value, MAX_BUSINESS_DESC_WORDS),
+                      })
+                    }
+                    onBlur={() => markTouched('s1.description')}
+                    placeholder="Describe your business background, reputation, key strengths and what you deliver (up to 1,000 words)..."
+                    className={`w-full px-4 py-3 rounded-2xl border text-sm text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none resize-y transition font-medium ${
+                      isMissingError('s1.description', step1.description)
+                        ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                        : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                    }`}
                   />
+                  {isMissingError('s1.description', step1.description) && (
+                    <p className="text-[11px] text-rose-600 font-medium mt-1">
+                      {isMissingError('s1.description', step1.description)}
+                    </p>
+                  )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#38332f] mb-1.5">
-                    Business Address & Locations
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold text-[#38332f]">
+                      Business Address &amp; Locations <span className="text-rose-600">*</span>
+                    </label>
+                    <span className="text-[10px] font-mono text-[#8b827b]">
+                      {step1.address_locations.length}/{MAX_SHORT_TEXT_LENGTH}
+                    </span>
+                  </div>
                   <input
                     type="text"
                     value={step1.address_locations}
-                    onChange={(e) => setStep1({ ...step1, address_locations: e.target.value })}
+                    onChange={(e) =>
+                      setStep1({
+                        ...step1,
+                        address_locations: clampChars(e.target.value, MAX_SHORT_TEXT_LENGTH),
+                      })
+                    }
+                    onBlur={() => markTouched('s1.address_locations')}
+                    maxLength={MAX_SHORT_TEXT_LENGTH}
                     placeholder="e.g. Financial District, Gachibowli, Hyderabad, Telangana 500032"
-                    className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-sm text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none transition font-medium"
+                    className={`w-full px-4 py-3 rounded-2xl border text-sm text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none transition font-medium ${
+                      isMissingError('s1.address_locations', step1.address_locations)
+                        ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                        : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                    }`}
                   />
+                  {isMissingError('s1.address_locations', step1.address_locations) && (
+                    <p className="text-[11px] text-rose-600 font-medium mt-1">
+                      {isMissingError('s1.address_locations', step1.address_locations)}
+                    </p>
+                  )}
                 </div>
 
                 {/* Working Hours Schedule */}
                 <div className="pt-3 border-t border-[#eadfd8]">
                   <label className="block text-xs font-bold text-[#111113] mb-2.5 flex items-center gap-2">
                     <Clock className="w-4 h-4 text-[#716a65]" />
-                    <span>Working Hours / Availability Schedule</span>
+                    <span>Working Hours / Availability Schedule <span className="text-rose-600">*</span></span>
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                     <div>
-                      <span className="text-[11px] font-semibold text-[#716a65] mb-1 block">Operating Days</span>
+                      <span className="text-[11px] font-semibold text-[#716a65] mb-1 block">
+                        Operating Days <span className="text-rose-600">*</span>
+                      </span>
                       <input
                         type="text"
                         value={step1.working_hours.days}
                         onChange={(e) =>
                           setStep1({
                             ...step1,
-                            working_hours: { ...step1.working_hours, days: e.target.value },
+                            working_hours: {
+                              ...step1.working_hours,
+                              days: clampChars(e.target.value, MAX_SHORT_TEXT_LENGTH),
+                            },
                           })
                         }
+                        onBlur={() => markTouched('s1.wh.days')}
+                        maxLength={MAX_SHORT_TEXT_LENGTH}
                         placeholder="Mon - Sat"
-                        className="w-full px-3.5 py-2.5 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] focus:bg-white focus:border-[#111113] focus:outline-none font-medium"
+                        className={`w-full px-3.5 py-2.5 rounded-2xl border text-xs text-[#111113] focus:bg-white focus:outline-none font-medium ${
+                          isMissingError('s1.wh.days', step1.working_hours.days)
+                            ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                            : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                        }`}
                       />
+                      {isMissingError('s1.wh.days', step1.working_hours.days) && (
+                        <p className="text-[10px] text-rose-600 font-medium mt-1">
+                          {isMissingError('s1.wh.days', step1.working_hours.days)}
+                        </p>
+                      )}
                     </div>
                     <div>
-                      <span className="text-[11px] font-semibold text-[#716a65] mb-1 block">Start Time</span>
-                      <input
-                        type="text"
+                      <span className="text-[11px] font-semibold text-[#716a65] mb-1 block">
+                        Start Time <span className="text-rose-600">*</span>
+                      </span>
+                      <ClockTimePicker
                         value={step1.working_hours.start_time}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setStep1({
                             ...step1,
-                            working_hours: { ...step1.working_hours, start_time: e.target.value },
+                            working_hours: {
+                              ...step1.working_hours,
+                              start_time: clampChars(val, MAX_SHORT_TEXT_LENGTH),
+                            },
                           })
                         }
+                        onBlur={() => markTouched('s1.wh.start')}
                         placeholder="09:30 AM"
-                        className="w-full px-3.5 py-2.5 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] focus:bg-white focus:border-[#111113] focus:outline-none font-medium"
+                        hasError={Boolean(isMissingError('s1.wh.start', step1.working_hours.start_time))}
+                        ariaLabel="Start Time"
                       />
+                      {isMissingError('s1.wh.start', step1.working_hours.start_time) && (
+                        <p className="text-[10px] text-rose-600 font-medium mt-1">
+                          {isMissingError('s1.wh.start', step1.working_hours.start_time)}
+                        </p>
+                      )}
                     </div>
                     <div>
-                      <span className="text-[11px] font-semibold text-[#716a65] mb-1 block">End Time</span>
-                      <input
-                        type="text"
+                      <span className="text-[11px] font-semibold text-[#716a65] mb-1 block">
+                        End Time <span className="text-rose-600">*</span>
+                      </span>
+                      <ClockTimePicker
                         value={step1.working_hours.end_time}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setStep1({
                             ...step1,
-                            working_hours: { ...step1.working_hours, end_time: e.target.value },
+                            working_hours: {
+                              ...step1.working_hours,
+                              end_time: clampChars(val, MAX_SHORT_TEXT_LENGTH),
+                            },
                           })
                         }
+                        onBlur={() => markTouched('s1.wh.end')}
                         placeholder="07:00 PM"
-                        className="w-full px-3.5 py-2.5 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] focus:bg-white focus:border-[#111113] focus:outline-none font-medium"
+                        hasError={Boolean(isMissingError('s1.wh.end', step1.working_hours.end_time))}
+                        ariaLabel="End Time"
                       />
+                      {isMissingError('s1.wh.end', step1.working_hours.end_time) && (
+                        <p className="text-[10px] text-rose-600 font-medium mt-1">
+                          {isMissingError('s1.wh.end', step1.working_hours.end_time)}
+                        </p>
+                      )}
                     </div>
                     <div>
-                      <span className="text-[11px] font-semibold text-[#716a65] mb-1 block">Timezone</span>
+                      <span className="text-[11px] font-semibold text-[#716a65] mb-1 block">
+                        Timezone <span className="text-rose-600">*</span>
+                      </span>
                       <input
                         type="text"
                         value={step1.working_hours.timezone}
                         onChange={(e) =>
                           setStep1({
                             ...step1,
-                            working_hours: { ...step1.working_hours, timezone: e.target.value },
+                            working_hours: {
+                              ...step1.working_hours,
+                              timezone: clampChars(e.target.value, MAX_SHORT_TEXT_LENGTH),
+                            },
                           })
                         }
+                        onBlur={() => markTouched('s1.wh.tz')}
+                        maxLength={MAX_SHORT_TEXT_LENGTH}
                         placeholder="IST (UTC+5:30)"
-                        className="w-full px-3.5 py-2.5 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] focus:bg-white focus:border-[#111113] focus:outline-none font-medium"
+                        className={`w-full px-3.5 py-2.5 rounded-2xl border text-xs text-[#111113] focus:bg-white focus:outline-none font-medium ${
+                          isMissingError('s1.wh.tz', step1.working_hours.timezone)
+                            ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                            : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                        }`}
                       />
+                      {isMissingError('s1.wh.tz', step1.working_hours.timezone) && (
+                        <p className="text-[10px] text-rose-600 font-medium mt-1">
+                          {isMissingError('s1.wh.tz', step1.working_hours.timezone)}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1100,53 +1364,137 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                         <div>
-                          <label className="block text-[11px] font-bold text-[#554f4b] mb-1">Offering Name</label>
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="block text-[11px] font-bold text-[#554f4b]">
+                              Offering Name <span className="text-rose-600">*</span>
+                            </label>
+                            <span className="text-[10px] font-mono text-[#8b827b]">
+                              {offering.name.length}/{MAX_SHORT_TEXT_LENGTH}
+                            </span>
+                          </div>
                           <input
                             type="text"
                             value={offering.name}
-                            onChange={(e) => updateOffering(index, { name: e.target.value })}
+                            onChange={(e) =>
+                              updateOffering(index, {
+                                name: clampChars(e.target.value, MAX_SHORT_TEXT_LENGTH),
+                              })
+                            }
+                            onBlur={() => markTouched(`s1.off.${index}.name`)}
+                            maxLength={MAX_SHORT_TEXT_LENGTH}
                             placeholder="e.g. 3 BHK Luxury Sky Villa / Premium Advisory"
-                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#e6d8ce] text-xs text-[#111113] placeholder:text-[#9c9189] focus:border-[#111113] focus:outline-none font-medium"
+                            className={`w-full px-3.5 py-2.5 rounded-xl bg-white border text-xs text-[#111113] placeholder:text-[#9c9189] focus:outline-none font-medium ${
+                              isMissingError(`s1.off.${index}.name`, offering.name)
+                                ? 'border-rose-500 focus:border-rose-600'
+                                : 'border-[#e6d8ce] focus:border-[#111113]'
+                            }`}
                           />
+                          {isMissingError(`s1.off.${index}.name`, offering.name) && (
+                            <p className="text-[10px] text-rose-600 font-medium mt-1">
+                              {isMissingError(`s1.off.${index}.name`, offering.name)}
+                            </p>
+                          )}
                         </div>
                         <div>
-                          <label className="block text-[11px] font-bold text-[#554f4b] mb-1">Price / Starting Price</label>
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="block text-[11px] font-bold text-[#554f4b]">
+                              Price / Starting Price <span className="text-rose-600">*</span>
+                            </label>
+                            <span className="text-[10px] font-mono text-[#8b827b]">
+                              {offering.price.length}/{MAX_SHORT_TEXT_LENGTH}
+                            </span>
+                          </div>
                           <input
                             type="text"
                             value={offering.price}
-                            onChange={(e) => updateOffering(index, { price: e.target.value })}
+                            onChange={(e) =>
+                              updateOffering(index, {
+                                price: clampChars(e.target.value, MAX_SHORT_TEXT_LENGTH),
+                              })
+                            }
+                            onBlur={() => markTouched(`s1.off.${index}.price`)}
+                            maxLength={MAX_SHORT_TEXT_LENGTH}
                             placeholder="e.g. Starting at ₹1.45 Cr or ₹50,000 / month"
-                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#e6d8ce] text-xs text-[#111113] placeholder:text-[#9c9189] focus:border-[#111113] focus:outline-none font-medium"
+                            className={`w-full px-3.5 py-2.5 rounded-xl bg-white border text-xs text-[#111113] placeholder:text-[#9c9189] focus:outline-none font-medium ${
+                              isMissingError(`s1.off.${index}.price`, offering.price)
+                                ? 'border-rose-500 focus:border-rose-600'
+                                : 'border-[#e6d8ce] focus:border-[#111113]'
+                            }`}
                           />
+                          {isMissingError(`s1.off.${index}.price`, offering.price) && (
+                            <p className="text-[10px] text-rose-600 font-medium mt-1">
+                              {isMissingError(`s1.off.${index}.price`, offering.price)}
+                            </p>
+                          )}
                         </div>
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-bold text-[#554f4b] mb-1">Offering Description</label>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-[11px] font-bold text-[#554f4b]">
+                            Offering Description <span className="text-rose-600">*</span>
+                          </label>
+                          <span className="text-[10px] font-mono text-[#8b827b]">
+                            {offering.description.length}/{MAX_LONG_TEXT_LENGTH}
+                          </span>
+                        </div>
                         <textarea
                           rows={2}
                           value={offering.description}
-                          onChange={(e) => updateOffering(index, { description: e.target.value })}
+                          onChange={(e) =>
+                            updateOffering(index, {
+                              description: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                            })
+                          }
+                          onBlur={() => markTouched(`s1.off.${index}.desc`)}
+                          maxLength={MAX_LONG_TEXT_LENGTH}
                           placeholder="Key specifications, carpet area, inclusions, scope of service..."
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#e6d8ce] text-xs text-[#111113] placeholder:text-[#9c9189] focus:border-[#111113] focus:outline-none resize-none font-medium"
+                          className={`w-full px-3.5 py-2.5 rounded-xl bg-white border text-xs text-[#111113] placeholder:text-[#9c9189] focus:outline-none resize-none font-medium ${
+                            isMissingError(`s1.off.${index}.desc`, offering.description)
+                              ? 'border-rose-500 focus:border-rose-600'
+                              : 'border-[#e6d8ce] focus:border-[#111113]'
+                          }`}
                         />
+                        {isMissingError(`s1.off.${index}.desc`, offering.description) && (
+                          <p className="text-[10px] text-rose-600 font-medium mt-1">
+                            {isMissingError(`s1.off.${index}.desc`, offering.description)}
+                          </p>
+                        )}
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-bold text-[#554f4b] mb-1">
-                          Features / Scope of Service (comma separated)
-                        </label>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-[11px] font-bold text-[#554f4b]">
+                            Features / Scope of Service (comma separated) <span className="text-rose-600">*</span>
+                          </label>
+                          <span className="text-[10px] font-mono text-[#8b827b]">
+                            {offering.features.join(', ').length}/{MAX_LONG_TEXT_LENGTH}
+                          </span>
+                        </div>
                         <input
                           type="text"
                           value={offering.features.join(', ')}
                           onChange={(e) =>
                             updateOffering(index, {
-                              features: e.target.value.split(',').map((s) => s.trim()),
+                              features: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH)
+                                .split(',')
+                                .map((s) => s.trimStart()),
                             })
                           }
+                          onBlur={() => markTouched(`s1.off.${index}.feat`)}
+                          maxLength={MAX_LONG_TEXT_LENGTH}
                           placeholder="e.g. 100% Vastu, Clubhouse access, EV Charging, Italian Marble"
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#e6d8ce] text-xs text-[#111113] placeholder:text-[#9c9189] focus:border-[#111113] focus:outline-none font-medium"
+                          className={`w-full px-3.5 py-2.5 rounded-xl bg-white border text-xs text-[#111113] placeholder:text-[#9c9189] focus:outline-none font-medium ${
+                            isMissingError(`s1.off.${index}.feat`, offering.features.join(' ').trim())
+                              ? 'border-rose-500 focus:border-rose-600'
+                              : 'border-[#e6d8ce] focus:border-[#111113]'
+                          }`}
                         />
+                        {isMissingError(`s1.off.${index}.feat`, offering.features.join(' ').trim()) && (
+                          <p className="text-[10px] text-rose-600 font-medium mt-1">
+                            {isMissingError(`s1.off.${index}.feat`, offering.features.join(' ').trim())}
+                          </p>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1173,67 +1521,159 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">
-                      Benefits to Customers
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-[#38332f]">
+                        Benefits to Customers <span className="text-rose-600">*</span>
+                      </label>
+                      <span className="text-[10px] font-mono text-[#8b827b]">
+                        {step1.benefits.length}/{MAX_LONG_TEXT_LENGTH}
+                      </span>
+                    </div>
                     <textarea
                       rows={3}
                       value={step1.benefits}
-                      onChange={(e) => setStep1({ ...step1, benefits: e.target.value })}
+                      onChange={(e) =>
+                        setStep1({
+                          ...step1,
+                          benefits: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                        })
+                      }
+                      onBlur={() => markTouched('s1.benefits')}
+                      maxLength={MAX_LONG_TEXT_LENGTH}
                       placeholder="Why should customers choose your company? Prime location, high appreciation, zero brokerage, guaranteed ROI..."
-                      className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none resize-none transition font-medium"
+                      className={`w-full px-4 py-3 rounded-2xl border text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none resize-none transition font-medium ${
+                        isMissingError('s1.benefits', step1.benefits)
+                          ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                          : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                      }`}
                     />
+                    {isMissingError('s1.benefits', step1.benefits) && (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1">
+                        {isMissingError('s1.benefits', step1.benefits)}
+                      </p>
+                    )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">
-                      Terms and Conditions / Disclaimers
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-[#38332f]">
+                        Terms and Conditions / Disclaimers <span className="text-rose-600">*</span>
+                      </label>
+                      <span className="text-[10px] font-mono text-[#8b827b]">
+                        {step1.terms_conditions.length}/{MAX_LONG_TEXT_LENGTH}
+                      </span>
+                    </div>
                     <textarea
                       rows={3}
                       value={step1.terms_conditions}
-                      onChange={(e) => setStep1({ ...step1, terms_conditions: e.target.value })}
+                      onChange={(e) =>
+                        setStep1({
+                          ...step1,
+                          terms_conditions: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                        })
+                      }
+                      onBlur={() => markTouched('s1.terms')}
+                      maxLength={MAX_LONG_TEXT_LENGTH}
                       placeholder="e.g. Registration and GST extra. Prices subject to change without prior notice. Bank loan subject to eligibility..."
-                      className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none resize-none transition font-medium"
+                      className={`w-full px-4 py-3 rounded-2xl border text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none resize-none transition font-medium ${
+                        isMissingError('s1.terms', step1.terms_conditions)
+                          ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                          : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                      }`}
                     />
+                    {isMissingError('s1.terms', step1.terms_conditions) && (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1">
+                        {isMissingError('s1.terms', step1.terms_conditions)}
+                      </p>
+                    )}
                   </div>
                 </div>
 
                 {/* Repeatable FAQs */}
                 <div className="space-y-3 pt-2">
                   <label className="block text-xs font-bold text-[#111113]">
-                    FAQs and Approved Answers
+                    FAQs and Approved Answers <span className="text-rose-600">*</span>
                   </label>
                   {step1.faqs.map((faq, index) => (
                     <div
                       key={faq.id || index}
                       className="p-4 rounded-2xl bg-[#f6eee7] border border-[#e6d8ce] space-y-2.5"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <input
-                          type="text"
-                          value={faq.question}
-                          onChange={(e) => updateFaq(index, { question: e.target.value })}
-                          placeholder={`Question ${index + 1}: e.g. Is the project approved by HMDA/RERA?`}
-                          className="w-full px-3.5 py-2 rounded-xl bg-white border border-[#e6d8ce] text-xs text-[#111113] placeholder:text-[#9c9189] focus:border-[#111113] focus:outline-none font-bold"
-                        />
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex-1">
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="text-[10px] font-bold text-[#554f4b]">
+                              Question #{index + 1} <span className="text-rose-600">*</span>
+                            </span>
+                            <span className="text-[10px] font-mono text-[#8b827b]">
+                              {faq.question.length}/{MAX_LONG_TEXT_LENGTH}
+                            </span>
+                          </div>
+                          <input
+                            type="text"
+                            value={faq.question}
+                            onChange={(e) =>
+                              updateFaq(index, {
+                                question: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                              })
+                            }
+                            onBlur={() => markTouched(`s1.faq.${index}.q`)}
+                            maxLength={MAX_LONG_TEXT_LENGTH}
+                            placeholder={`Question ${index + 1}: e.g. Is the project approved by HMDA/RERA?`}
+                            className={`w-full px-3.5 py-2 rounded-xl bg-white border text-xs text-[#111113] placeholder:text-[#9c9189] focus:outline-none font-bold ${
+                              isMissingError(`s1.faq.${index}.q`, faq.question)
+                                ? 'border-rose-500 focus:border-rose-600'
+                                : 'border-[#e6d8ce] focus:border-[#111113]'
+                            }`}
+                          />
+                          {isMissingError(`s1.faq.${index}.q`, faq.question) && (
+                            <p className="text-[10px] text-rose-600 font-medium mt-1">
+                              {isMissingError(`s1.faq.${index}.q`, faq.question)}
+                            </p>
+                          )}
+                        </div>
                         {step1.faqs.length > 1 && (
                           <button
                             type="button"
                             onClick={() => removeFaq(index)}
-                            className="text-[#8b827b] hover:text-rose-600 p-1"
+                            className="text-[#8b827b] hover:text-rose-600 p-1 mt-5"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
-                      <textarea
-                        rows={2}
-                        value={faq.answer}
-                        onChange={(e) => updateFaq(index, { answer: e.target.value })}
-                        placeholder="Approved answer for AI agent to provide..."
-                        className="w-full px-3.5 py-2 rounded-xl bg-white border border-[#e6d8ce] text-xs text-[#111113] placeholder:text-[#9c9189] focus:border-[#111113] focus:outline-none resize-none font-medium"
-                      />
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[10px] font-bold text-[#554f4b]">
+                            Approved Answer <span className="text-rose-600">*</span>
+                          </span>
+                          <span className="text-[10px] font-mono text-[#8b827b]">
+                            {faq.answer.length}/{MAX_LONG_TEXT_LENGTH}
+                          </span>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={faq.answer}
+                          onChange={(e) =>
+                            updateFaq(index, {
+                              answer: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                            })
+                          }
+                          onBlur={() => markTouched(`s1.faq.${index}.a`)}
+                          maxLength={MAX_LONG_TEXT_LENGTH}
+                          placeholder="Approved answer for AI agent to provide..."
+                          className={`w-full px-3.5 py-2 rounded-xl bg-white border text-xs text-[#111113] placeholder:text-[#9c9189] focus:outline-none resize-none font-medium ${
+                            isMissingError(`s1.faq.${index}.a`, faq.answer)
+                              ? 'border-rose-500 focus:border-rose-600'
+                              : 'border-[#e6d8ce] focus:border-[#111113]'
+                          }`}
+                        />
+                        {isMissingError(`s1.faq.${index}.a`, faq.answer) && (
+                          <p className="text-[10px] text-rose-600 font-medium mt-1">
+                            {isMissingError(`s1.faq.${index}.a`, faq.answer)}
+                          </p>
+                        )}
+                      </div>
                     </div>
                   ))}
 
@@ -1251,30 +1691,102 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                 <div className="space-y-4 pt-4 border-t border-[#eadfd8]">
                   <div className="flex items-center gap-2 text-[#111113] font-bold text-xs">
                     <Link2 className="w-4 h-4" />
-                    <span>Reference Links & Extra Knowledge Notes</span>
+                    <span>Reference Links <span className="text-rose-600">*</span> &amp; Extra Knowledge Notes</span>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <input
-                      type="url"
-                      value={step1.links.website}
-                      onChange={(e) => setStep1({ ...step1, links: { ...step1.links, website: e.target.value } })}
-                      placeholder="Website URL (https://...)"
-                      className="px-3.5 py-2.5 rounded-xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none font-medium"
-                    />
-                    <input
-                      type="url"
-                      value={step1.links.brochure}
-                      onChange={(e) => setStep1({ ...step1, links: { ...step1.links, brochure: e.target.value } })}
-                      placeholder="Brochure PDF URL"
-                      className="px-3.5 py-2.5 rounded-xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none font-medium"
-                    />
-                    <input
-                      type="text"
-                      value={step1.links.service_links}
-                      onChange={(e) => setStep1({ ...step1, links: { ...step1.links, service_links: e.target.value } })}
-                      placeholder="Additional service links"
-                      className="px-3.5 py-2.5 rounded-xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none font-medium"
-                    />
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#554f4b] mb-1">
+                        Website URL <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        type="url"
+                        value={step1.links.website}
+                        onChange={(e) =>
+                          setStep1({
+                            ...step1,
+                            links: {
+                              ...step1.links,
+                              website: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                            },
+                          })
+                        }
+                        onBlur={() => markTouched('s1.links.website')}
+                        maxLength={MAX_LONG_TEXT_LENGTH}
+                        placeholder="Website URL (https://...)"
+                        className={`w-full px-3.5 py-2.5 rounded-xl border text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none font-medium ${
+                          isMissingError('s1.links.website', step1.links.website)
+                            ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                            : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                        }`}
+                      />
+                      {isMissingError('s1.links.website', step1.links.website) && (
+                        <p className="text-[10px] text-rose-600 font-medium mt-1">
+                          {isMissingError('s1.links.website', step1.links.website)}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#554f4b] mb-1">
+                        Brochure PDF URL <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        type="url"
+                        value={step1.links.brochure}
+                        onChange={(e) =>
+                          setStep1({
+                            ...step1,
+                            links: {
+                              ...step1.links,
+                              brochure: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                            },
+                          })
+                        }
+                        onBlur={() => markTouched('s1.links.brochure')}
+                        maxLength={MAX_LONG_TEXT_LENGTH}
+                        placeholder="Brochure PDF URL"
+                        className={`w-full px-3.5 py-2.5 rounded-xl border text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none font-medium ${
+                          isMissingError('s1.links.brochure', step1.links.brochure)
+                            ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                            : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                        }`}
+                      />
+                      {isMissingError('s1.links.brochure', step1.links.brochure) && (
+                        <p className="text-[10px] text-rose-600 font-medium mt-1">
+                          {isMissingError('s1.links.brochure', step1.links.brochure)}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#554f4b] mb-1">
+                        Additional Service Links <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={step1.links.service_links}
+                        onChange={(e) =>
+                          setStep1({
+                            ...step1,
+                            links: {
+                              ...step1.links,
+                              service_links: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                            },
+                          })
+                        }
+                        onBlur={() => markTouched('s1.links.service')}
+                        maxLength={MAX_LONG_TEXT_LENGTH}
+                        placeholder="Additional service links"
+                        className={`w-full px-3.5 py-2.5 rounded-xl border text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none font-medium ${
+                          isMissingError('s1.links.service', step1.links.service_links)
+                            ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                            : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                        }`}
+                      />
+                      {isMissingError('s1.links.service', step1.links.service_links) && (
+                        <p className="text-[10px] text-rose-600 font-medium mt-1">
+                          {isMissingError('s1.links.service', step1.links.service_links)}
+                        </p>
+                      )}
+                    </div>
                   </div>
 
                   <div className="p-4 rounded-2xl bg-[#f6eee7] border border-[#e6d8ce] space-y-2.5">
@@ -1283,15 +1795,17 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                       <input
                         type="text"
                         value={newDocTitle}
-                        onChange={(e) => setNewDocTitle(e.target.value)}
-                        placeholder="Note title (e.g. Price Sheet Q4)"
+                        onChange={(e) => setNewDocTitle(clampChars(e.target.value, MAX_SHORT_TEXT_LENGTH))}
+                        maxLength={MAX_SHORT_TEXT_LENGTH}
+                        placeholder="Note title (max 100 chars)"
                         className="px-3 py-2 rounded-xl bg-white border border-[#e6d8ce] text-xs text-[#111113]"
                       />
                       <input
                         type="text"
                         value={newDocContent}
-                        onChange={(e) => setNewDocContent(e.target.value)}
-                        placeholder="Key facts for the voice agent..."
+                        onChange={(e) => setNewDocContent(clampChars(e.target.value, MAX_LONG_TEXT_LENGTH))}
+                        maxLength={MAX_LONG_TEXT_LENGTH}
+                        placeholder="Key facts for the voice agent (max 500 chars)..."
                         className="md:col-span-2 px-3 py-2 rounded-xl bg-white border border-[#e6d8ce] text-xs text-[#111113]"
                       />
                     </div>
@@ -1346,29 +1860,77 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">AI Agent Name</label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-[#38332f]">
+                        AI Agent Name <span className="text-rose-600">*</span>
+                      </label>
+                      <span className="text-[10px] font-mono text-[#8b827b]">
+                        {step2.agent_name.length}/{MAX_SHORT_TEXT_LENGTH}
+                      </span>
+                    </div>
                     <input
                       type="text"
                       value={step2.agent_name}
-                      onChange={(e) => setStep2({ ...step2, agent_name: e.target.value })}
+                      onChange={(e) =>
+                        setStep2({
+                          ...step2,
+                          agent_name: clampChars(e.target.value, MAX_SHORT_TEXT_LENGTH),
+                        })
+                      }
+                      onBlur={() => markTouched('s2.agent_name')}
+                      maxLength={MAX_SHORT_TEXT_LENGTH}
                       placeholder="e.g. Tara / Priya / Rajesh"
-                      className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-sm text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none transition font-medium"
+                      className={`w-full px-4 py-3 rounded-2xl border text-sm text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none transition font-medium ${
+                        isMissingError('s2.agent_name', step2.agent_name)
+                          ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                          : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                      }`}
                     />
+                    {isMissingError('s2.agent_name', step2.agent_name) && (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1">
+                        {isMissingError('s2.agent_name', step2.agent_name)}
+                      </p>
+                    )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">Agent Role / Title</label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-[#38332f]">
+                        Agent Role / Title <span className="text-rose-600">*</span>
+                      </label>
+                      <span className="text-[10px] font-mono text-[#8b827b]">
+                        {step2.agent_role.length}/{MAX_SHORT_TEXT_LENGTH}
+                      </span>
+                    </div>
                     <input
                       type="text"
                       value={step2.agent_role}
-                      onChange={(e) => setStep2({ ...step2, agent_role: e.target.value })}
+                      onChange={(e) =>
+                        setStep2({
+                          ...step2,
+                          agent_role: clampChars(e.target.value, MAX_SHORT_TEXT_LENGTH),
+                        })
+                      }
+                      onBlur={() => markTouched('s2.agent_role')}
+                      maxLength={MAX_SHORT_TEXT_LENGTH}
                       placeholder="e.g. Senior Property Advisor / Relationship Manager"
-                      className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-sm text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none transition font-medium"
+                      className={`w-full px-4 py-3 rounded-2xl border text-sm text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none transition font-medium ${
+                        isMissingError('s2.agent_role', step2.agent_role)
+                          ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                          : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                      }`}
                     />
+                    {isMissingError('s2.agent_role', step2.agent_role) && (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1">
+                        {isMissingError('s2.agent_role', step2.agent_role)}
+                      </p>
+                    )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">Primary Voice Language</label>
+                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">
+                      Primary Voice Language <span className="text-rose-600">*</span>
+                    </label>
                     <select
                       value={agentLanguage}
                       onChange={(e) => setAgentLanguage(e.target.value)}
@@ -1385,7 +1947,7 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
 
                 <div>
                   <label className="block text-xs font-bold text-[#38332f] mb-1.5">
-                    Primary Calling Objective
+                    Primary Calling Objective <span className="text-rose-600">*</span>
                   </label>
                   <select
                     value={step2.primary_objective}
@@ -1401,16 +1963,37 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#38332f] mb-1.5">
-                    Welcome / Introduction Message
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold text-[#38332f]">
+                      Welcome / Introduction Message <span className="text-rose-600">*</span>
+                    </label>
+                    <span className="text-[10px] font-mono text-[#8b827b]">
+                      {step2.welcome_message.length}/{MAX_LONG_TEXT_LENGTH}
+                    </span>
+                  </div>
                   <textarea
                     rows={2}
                     value={step2.welcome_message}
-                    onChange={(e) => setStep2({ ...step2, welcome_message: e.target.value })}
+                    onChange={(e) =>
+                      setStep2({
+                        ...step2,
+                        welcome_message: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                      })
+                    }
+                    onBlur={() => markTouched('s2.welcome')}
+                    maxLength={MAX_LONG_TEXT_LENGTH}
                     placeholder="Hello! This is [Agent Name] calling from [Business Name] regarding your recent inquiry..."
-                    className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none resize-none transition font-medium"
+                    className={`w-full px-4 py-3 rounded-2xl border text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none resize-none transition font-medium ${
+                      isMissingError('s2.welcome', step2.welcome_message)
+                        ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                        : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                    }`}
                   />
+                  {isMissingError('s2.welcome', step2.welcome_message) && (
+                    <p className="text-[11px] text-rose-600 font-medium mt-1">
+                      {isMissingError('s2.welcome', step2.welcome_message)}
+                    </p>
+                  )}
                   <span className="text-[11px] text-[#716a65] mt-1 block">
                     Use placeholders like [Business Name] and [Customer Name] to automatically format greetings.
                   </span>
@@ -1429,26 +2012,44 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                 {/* Repeatable Questions AI Must Ask */}
                 <div className="space-y-2.5">
                   <label className="block text-xs font-bold text-[#111113]">
-                    Questions AI Must Ask During Call
+                    Questions AI Must Ask During Call <span className="text-rose-600">*</span>
                   </label>
                   {step2.questions_to_ask.map((q, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                      <span className="text-xs text-[#716a65] font-mono font-bold w-5">{idx + 1}.</span>
-                      <input
-                        type="text"
-                        value={q}
-                        onChange={(e) => updateQuestion(idx, e.target.value)}
-                        placeholder={`Question ${idx + 1}...`}
-                        className="flex-1 px-4 py-2.5 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none font-medium"
-                      />
-                      {step2.questions_to_ask.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeQuestion(idx)}
-                          className="text-[#8b827b] hover:text-rose-600 p-1"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                    <div key={idx}>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-[#716a65] font-mono font-bold w-5">{idx + 1}.</span>
+                        <input
+                          type="text"
+                          value={q}
+                          onChange={(e) =>
+                            updateQuestion(idx, clampChars(e.target.value, MAX_LONG_TEXT_LENGTH))
+                          }
+                          onBlur={() => markTouched(`s2.q.${idx}`)}
+                          maxLength={MAX_LONG_TEXT_LENGTH}
+                          placeholder={`Question ${idx + 1}...`}
+                          className={`flex-1 px-4 py-2.5 rounded-2xl border text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none font-medium ${
+                            isMissingError(`s2.q.${idx}`, q)
+                              ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                              : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                          }`}
+                        />
+                        <span className="text-[10px] font-mono text-[#8b827b] shrink-0">
+                          {q.length}/{MAX_LONG_TEXT_LENGTH}
+                        </span>
+                        {step2.questions_to_ask.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removeQuestion(idx)}
+                            className="text-[#8b827b] hover:text-rose-600 p-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      {isMissingError(`s2.q.${idx}`, q) && (
+                        <p className="text-[10px] text-rose-600 font-medium mt-1 ml-7">
+                          {isMissingError(`s2.q.${idx}`, q)}
+                        </p>
                       )}
                     </div>
                   ))}
@@ -1465,7 +2066,7 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                 {/* Customer Information to Collect (Tags) — Pills */}
                 <div className="pt-3 border-t border-[#eadfd8]">
                   <label className="block text-xs font-bold text-[#111113] mb-2.5">
-                    Customer Information to Collect & Log
+                    Customer Information to Collect &amp; Log <span className="text-rose-600">*</span>
                   </label>
                   <div className="flex flex-wrap gap-2">
                     {DEFAULT_COLLECT_FIELDS.map((field) => {
@@ -1499,6 +2100,11 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                       );
                     })}
                   </div>
+                  {showValidation && step2.collected_fields.length === 0 && (
+                    <p className="text-[11px] text-rose-600 font-medium mt-1.5">
+                      Select at least one customer field to collect.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1513,57 +2119,138 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">
-                      Rules AI Must Follow
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-[#38332f]">
+                        Rules AI Must Follow <span className="text-rose-600">*</span>
+                      </label>
+                      <span className="text-[10px] font-mono text-[#8b827b]">
+                        {step2.rules.length}/{MAX_LONG_TEXT_LENGTH}
+                      </span>
+                    </div>
                     <textarea
                       rows={4}
                       value={step2.rules}
-                      onChange={(e) => setStep2({ ...step2, rules: e.target.value })}
+                      onChange={(e) =>
+                        setStep2({ ...step2, rules: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH) })
+                      }
+                      onBlur={() => markTouched('s2.rules')}
+                      maxLength={MAX_LONG_TEXT_LENGTH}
                       placeholder="e.g. Speak Telugu/English naturally. Be courteous. Always verify lead name..."
-                      className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none resize-none leading-relaxed transition font-medium"
+                      className={`w-full px-4 py-3 rounded-2xl border text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none resize-none leading-relaxed transition font-medium ${
+                        isMissingError('s2.rules', step2.rules)
+                          ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                          : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                      }`}
                     />
+                    {isMissingError('s2.rules', step2.rules) && (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1">
+                        {isMissingError('s2.rules', step2.rules)}
+                      </p>
+                    )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-rose-800 mb-1.5">
-                      Things AI Must NEVER Say or Do
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-rose-800">
+                        Things AI Must NEVER Say or Do <span className="text-rose-600">*</span>
+                      </label>
+                      <span className="text-[10px] font-mono text-rose-600">
+                        {step2.never_say_or_do.length}/{MAX_LONG_TEXT_LENGTH}
+                      </span>
+                    </div>
                     <textarea
                       rows={4}
                       value={step2.never_say_or_do}
-                      onChange={(e) => setStep2({ ...step2, never_say_or_do: e.target.value })}
+                      onChange={(e) =>
+                        setStep2({
+                          ...step2,
+                          never_say_or_do: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                        })
+                      }
+                      onBlur={() => markTouched('s2.never')}
+                      maxLength={MAX_LONG_TEXT_LENGTH}
                       placeholder="e.g. Never promise discounts not confirmed in knowledge base. Never discuss competitor flaws..."
-                      className="w-full px-4 py-3 rounded-2xl bg-[#ffe4e6] border border-[#fecdd3] text-xs text-rose-950 placeholder:text-rose-400 focus:bg-white focus:border-rose-600 focus:outline-none resize-none leading-relaxed transition font-medium"
+                      className={`w-full px-4 py-3 rounded-2xl bg-[#ffe4e6] border text-xs text-rose-950 placeholder:text-rose-400 focus:bg-white focus:border-rose-600 focus:outline-none resize-none leading-relaxed transition font-medium ${
+                        isMissingError('s2.never', step2.never_say_or_do)
+                          ? 'border-rose-600'
+                          : 'border-[#fecdd3]'
+                      }`}
                     />
+                    {isMissingError('s2.never', step2.never_say_or_do) && (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1">
+                        {isMissingError('s2.never', step2.never_say_or_do)}
+                      </p>
+                    )}
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">
-                      Unknown-Question Response
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-[#38332f]">
+                        Unknown-Question Response <span className="text-rose-600">*</span>
+                      </label>
+                      <span className="text-[10px] font-mono text-[#8b827b]">
+                        {step2.unknown_response.length}/{MAX_LONG_TEXT_LENGTH}
+                      </span>
+                    </div>
                     <textarea
                       rows={3}
                       value={step2.unknown_response}
-                      onChange={(e) => setStep2({ ...step2, unknown_response: e.target.value })}
+                      onChange={(e) =>
+                        setStep2({
+                          ...step2,
+                          unknown_response: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                        })
+                      }
+                      onBlur={() => markTouched('s2.unknown')}
+                      maxLength={MAX_LONG_TEXT_LENGTH}
                       placeholder="What should the AI say if asked something outside the training data?"
-                      className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none resize-none leading-relaxed transition font-medium"
+                      className={`w-full px-4 py-3 rounded-2xl border text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none resize-none leading-relaxed transition font-medium ${
+                        isMissingError('s2.unknown', step2.unknown_response)
+                          ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                          : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                      }`}
                     />
+                    {isMissingError('s2.unknown', step2.unknown_response) && (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1">
+                        {isMissingError('s2.unknown', step2.unknown_response)}
+                      </p>
+                    )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-[#38332f] mb-1.5">
-                      Objection Handling Instructions
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-[#38332f]">
+                        Objection Handling Instructions <span className="text-rose-600">*</span>
+                      </label>
+                      <span className="text-[10px] font-mono text-[#8b827b]">
+                        {step2.objection_handling.length}/{MAX_LONG_TEXT_LENGTH}
+                      </span>
+                    </div>
                     <textarea
                       rows={3}
                       value={step2.objection_handling}
-                      onChange={(e) => setStep2({ ...step2, objection_handling: e.target.value })}
+                      onChange={(e) =>
+                        setStep2({
+                          ...step2,
+                          objection_handling: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                        })
+                      }
+                      onBlur={() => markTouched('s2.objection')}
+                      maxLength={MAX_LONG_TEXT_LENGTH}
                       placeholder="How to respond to: 'Price is too high', 'I am busy right now', 'I am just looking'..."
-                      className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none resize-none leading-relaxed transition font-medium"
+                      className={`w-full px-4 py-3 rounded-2xl border text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none resize-none leading-relaxed transition font-medium ${
+                        isMissingError('s2.objection', step2.objection_handling)
+                          ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                          : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                      }`}
                     />
+                    {isMissingError('s2.objection', step2.objection_handling) && (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1">
+                        {isMissingError('s2.objection', step2.objection_handling)}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1583,55 +2270,104 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#38332f] mb-1.5">
-                    Call Opening Instructions
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold text-[#38332f]">
+                      Call Opening Instructions <span className="text-rose-600">*</span>
+                    </label>
+                    <span className="text-[10px] font-mono text-[#8b827b]">
+                      {step3.opening_instructions.length}/{MAX_LONG_TEXT_LENGTH}
+                    </span>
+                  </div>
                   <textarea
                     rows={2}
                     value={step3.opening_instructions}
-                    onChange={(e) => setStep3({ ...step3, opening_instructions: e.target.value })}
+                    onChange={(e) =>
+                      setStep3({
+                        ...step3,
+                        opening_instructions: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                      })
+                    }
+                    onBlur={() => markTouched('s3.opening')}
+                    maxLength={MAX_LONG_TEXT_LENGTH}
                     placeholder="Instructions for initial 15-30 seconds of call..."
-                    className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none resize-none transition font-medium"
+                    className={`w-full px-4 py-3 rounded-2xl border text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none resize-none transition font-medium ${
+                      isMissingError('s3.opening', step3.opening_instructions)
+                        ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                        : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                    }`}
                   />
+                  {isMissingError('s3.opening', step3.opening_instructions) && (
+                    <p className="text-[11px] text-rose-600 font-medium mt-1">
+                      {isMissingError('s3.opening', step3.opening_instructions)}
+                    </p>
+                  )}
                 </div>
 
                 {/* Ordered Stages */}
                 <div className="space-y-3 pt-2">
                   <label className="block text-xs font-bold text-[#111113]">
-                    Conversation Stages (Ordered Flow)
+                    Conversation Stages (Ordered Flow) <span className="text-rose-600">*</span>
                   </label>
                   {step3.stages.map((stg, idx) => (
                     <div
                       key={stg.id || idx}
-                      className="p-4 rounded-2xl bg-[#f6eee7] border border-[#e6d8ce] flex flex-col md:flex-row md:items-center gap-3"
+                      className="p-4 rounded-2xl bg-[#f6eee7] border border-[#e6d8ce] space-y-2"
                     >
-                      <div className="flex items-center gap-2 w-full md:w-1/3">
-                        <span className="text-xs font-mono font-bold text-[#111113] px-2.5 py-1 bg-[#fdfaf7] border border-[#e6d8ce] rounded-full">
-                          {idx + 1}
-                        </span>
+                      <div className="flex flex-col md:flex-row md:items-center gap-3">
+                        <div className="flex items-center gap-2 w-full md:w-1/3">
+                          <span className="text-xs font-mono font-bold text-[#111113] px-2.5 py-1 bg-[#fdfaf7] border border-[#e6d8ce] rounded-full">
+                            {idx + 1}
+                          </span>
+                          <input
+                            type="text"
+                            value={stg.name}
+                            onChange={(e) =>
+                              updateStage(idx, {
+                                name: clampChars(e.target.value, MAX_SHORT_TEXT_LENGTH),
+                              })
+                            }
+                            onBlur={() => markTouched(`s3.stg.${idx}.name`)}
+                            maxLength={MAX_SHORT_TEXT_LENGTH}
+                            placeholder="Stage Name"
+                            className={`w-full px-3 py-2 rounded-xl bg-white border text-xs text-[#111113] font-bold focus:outline-none ${
+                              isMissingError(`s3.stg.${idx}.name`, stg.name)
+                                ? 'border-rose-500 focus:border-rose-600'
+                                : 'border-[#e6d8ce] focus:border-[#111113]'
+                            }`}
+                          />
+                        </div>
                         <input
                           type="text"
-                          value={stg.name}
-                          onChange={(e) => updateStage(idx, { name: e.target.value })}
-                          placeholder="Stage Name"
-                          className="w-full px-3 py-2 rounded-xl bg-white border border-[#e6d8ce] text-xs text-[#111113] font-bold focus:border-[#111113] focus:outline-none"
+                          value={stg.instruction}
+                          onChange={(e) =>
+                            updateStage(idx, {
+                              instruction: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                            })
+                          }
+                          onBlur={() => markTouched(`s3.stg.${idx}.inst`)}
+                          maxLength={MAX_LONG_TEXT_LENGTH}
+                          placeholder="Key goal and instructions for this conversation stage..."
+                          className={`flex-1 px-3.5 py-2 rounded-xl bg-white border text-xs text-[#111113] placeholder:text-[#9c9189] focus:outline-none font-medium ${
+                            isMissingError(`s3.stg.${idx}.inst`, stg.instruction)
+                              ? 'border-rose-500 focus:border-rose-600'
+                              : 'border-[#e6d8ce] focus:border-[#111113]'
+                          }`}
                         />
+                        {step3.stages.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removeStage(idx)}
+                            className="text-[#8b827b] hover:text-rose-600 p-1 self-end md:self-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
-                      <input
-                        type="text"
-                        value={stg.instruction}
-                        onChange={(e) => updateStage(idx, { instruction: e.target.value })}
-                        placeholder="Key goal and instructions for this conversation stage..."
-                        className="flex-1 px-3.5 py-2 rounded-xl bg-white border border-[#e6d8ce] text-xs text-[#111113] placeholder:text-[#9c9189] focus:border-[#111113] focus:outline-none font-medium"
-                      />
-                      {step3.stages.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeStage(idx)}
-                          className="text-[#8b827b] hover:text-rose-600 p-1 self-end md:self-auto"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      {(isMissingError(`s3.stg.${idx}.name`, stg.name) ||
+                        isMissingError(`s3.stg.${idx}.inst`, stg.instruction)) && (
+                        <p className="text-[10px] text-rose-600 font-medium">
+                          Both Stage Name (max 100 chars) and Instructions (max 500 chars) are required.
+                        </p>
                       )}
                     </div>
                   ))}
@@ -1674,16 +2410,37 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#38332f] mb-1.5">
-                    Call Closing Instructions
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold text-[#38332f]">
+                      Call Closing Instructions <span className="text-rose-600">*</span>
+                    </label>
+                    <span className="text-[10px] font-mono text-[#8b827b]">
+                      {step3.closing_instructions.length}/{MAX_LONG_TEXT_LENGTH}
+                    </span>
+                  </div>
                   <textarea
                     rows={2}
                     value={step3.closing_instructions}
-                    onChange={(e) => setStep3({ ...step3, closing_instructions: e.target.value })}
+                    onChange={(e) =>
+                      setStep3({
+                        ...step3,
+                        closing_instructions: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                      })
+                    }
+                    onBlur={() => markTouched('s3.closing')}
+                    maxLength={MAX_LONG_TEXT_LENGTH}
                     placeholder="Instructions for wrapping up conversation, confirmations, and polite sign-off..."
-                    className="w-full px-4 py-3 rounded-2xl bg-[#f4ebe3] border border-transparent text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:border-[#111113] focus:outline-none resize-none transition font-medium"
+                    className={`w-full px-4 py-3 rounded-2xl border text-xs text-[#111113] placeholder:text-[#9c9189] focus:bg-white focus:outline-none resize-none transition font-medium ${
+                      isMissingError('s3.closing', step3.closing_instructions)
+                        ? 'bg-rose-50/40 border-rose-500 focus:border-rose-600'
+                        : 'bg-[#f4ebe3] border-transparent focus:border-[#111113]'
+                    }`}
                   />
+                  {isMissingError('s3.closing', step3.closing_instructions) && (
+                    <p className="text-[11px] text-rose-600 font-medium mt-1">
+                      {isMissingError('s3.closing', step3.closing_instructions)}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1709,11 +2466,11 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                 <div className="pt-2 flex items-center justify-between text-xs text-[#716a65]">
                   <span className="font-medium">Synthesized from 3 steps</span>
                   <button
-                    onClick={handlePublish}
-                    disabled={publishing || saving}
+                    onClick={handleSaveAndPublish}
+                    disabled={saving}
                     className="text-[#111113] hover:underline font-bold flex items-center gap-1 transition cursor-pointer"
                   >
-                    Publish to Voice Agent &rarr;
+                    {saving ? 'Saving & Publishing...' : 'Save & Publish Training →'}
                   </button>
                 </div>
               </div></div>

@@ -41,6 +41,22 @@ export function maxProjectsAllowed(user: AuthUser | null = getAuthUser()): numbe
 /** Excel / CSV bulk upload & calling limit on Instant Call. */
 const DEFAULT_BULK_LIMIT = 100;
 
+export function canQuickCall(user: AuthUser | null = getAuthUser()): boolean {
+  const p = getPlatformPermissions(user);
+  if (p && Object.prototype.hasOwnProperty.call(p, 'quick_calls_enabled')) {
+    return p.quick_calls_enabled === true;
+  }
+  return true;
+}
+
+export function canEnquiryCall(user: AuthUser | null = getAuthUser()): boolean {
+  const p = getPlatformPermissions(user);
+  if (p && Object.prototype.hasOwnProperty.call(p, 'enquiry_calls_enabled')) {
+    return p.enquiry_calls_enabled === true;
+  }
+  return canUseWebsiteIntegrations(user);
+}
+
 export function canBulkCall(user: AuthUser | null = getAuthUser()): boolean {
   const p = getPlatformPermissions(user);
   if (!p) return false;
@@ -63,9 +79,12 @@ export function canUseWhatsApp(_user: AuthUser | null = getAuthUser()): boolean 
   return false;
 }
 
-/** Website form API keys — enabled for Pay as you go unless explicitly disabled. */
+/** Website form API keys — linked with Enquiry Calls. */
 export function canUseWebsiteIntegrations(user: AuthUser | null = getAuthUser()): boolean {
   const p = getPlatformPermissions(user);
+  if (p && Object.prototype.hasOwnProperty.call(p, 'enquiry_calls_enabled')) {
+    return p.enquiry_calls_enabled === true;
+  }
   if (p && Object.prototype.hasOwnProperty.call(p, 'website_integrations')) {
     return p.website_integrations === true;
   }

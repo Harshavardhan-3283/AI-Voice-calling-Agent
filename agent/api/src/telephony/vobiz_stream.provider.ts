@@ -103,6 +103,7 @@ export class VobizStreamProvider implements TelephonyProvider {
 
   public async startOutboundCall(params: StartOutboundCallParams): Promise<{ providerCallId: string }> {
     const { callId, lead } = params;
+    const fromNumber = params.fromNumber?.trim() || this.cfg.fromNumber;
 
     // Allowlist and DNC are also checked here (defence in depth; the dial gate checks them first).
     if (!config.isProduction && !config.dialAllowlist.includes(lead.phone_e164)) {
@@ -114,7 +115,7 @@ export class VobizStreamProvider implements TelephonyProvider {
 
     const statusUrl = this.webhookUrl("status", callId);
     const payload: Record<string, any> = {
-      from: this.cfg.fromNumber,
+      from: fromNumber,
       to: lead.phone_e164,
       answer_url: this.webhookUrl("answer", callId),
       answer_method: "POST",
@@ -168,7 +169,7 @@ export class VobizStreamProvider implements TelephonyProvider {
         provider: "vobiz_stream",
         provider_call_id: uuid,
         to_last4: last4(lead.phone_e164),
-        from_last4: last4(this.cfg.fromNumber),
+        from_last4: last4(fromNumber),
       }),
     ]);
     return { providerCallId: uuid };

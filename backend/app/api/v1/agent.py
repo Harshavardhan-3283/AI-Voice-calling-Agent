@@ -225,6 +225,7 @@ def _project_profile_view(project: Optional[Project]) -> dict:
         "receiving_phone_number": project.receiving_phone_number or "",
         "status": project.status or "ACTIVE",
         "color": project.color or "#059669",
+        "avatar": project.avatar or "",
         "is_default": bool(project.is_default),
         "details": {
             "category": details.get("category") or "",
@@ -239,9 +240,14 @@ def _project_profile_view(project: Optional[Project]) -> dict:
 
 
 def _training_view(db: Session, org_id: str, pid: Optional[str], config: Optional[AgentConfig]) -> dict:
+    from app.services.training_context import project_training_missing_fields
+
     org = db.query(Organization).filter(Organization.id == org_id).first()
     project = _profile_project(db, org_id, pid)
     concept = (config.system_instructions if config else "") or ""
+    missing_fields = project_training_missing_fields(
+        org, project, language=(config.language if config else "") or ""
+    )
     return {
         "id": org_id,
         "organization_id": org_id,
@@ -256,6 +262,8 @@ def _training_view(db: Session, org_id: str, pid: Optional[str], config: Optiona
         "agent_name": config.name if config else None,
         "concept": concept,
         "has_concept": bool(concept.strip()),
+        "training_complete": len(missing_fields) == 0,
+        "missing_fields": missing_fields,
         "updated_at": config.updated_at.isoformat() if config and config.updated_at else None,
         "project": _project_profile_view(project),
     }
@@ -481,6 +489,11 @@ async def save_my_training_concept(
     if profile_project is not None and profile_project.receiving_phone_number and voice_service_client.is_enabled():
         from app.services.training_context import resolve_call_training
 
+        voice_service_client.upsert_phone_number(
+            profile_project.receiving_phone_number,
+            label=profile_project.name,
+            org_id=org_id,
+        )
         inbound = resolve_call_training(db, org_id, profile_project.id)
         number_sync = voice_service_client.sync_inbound_training(
             profile_project.receiving_phone_number,

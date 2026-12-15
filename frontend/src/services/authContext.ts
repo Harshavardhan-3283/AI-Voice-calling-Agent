@@ -33,6 +33,7 @@ export interface AuthUser {
   client_role_id?: string | null;
   client_role_name?: string | null;
   permissions?: import('../types').TeamPermissions;
+  has_project_number?: boolean;
   is_access_approved?: boolean;
   subscription_status?: string;
   plan_tier?: string;

@@ -7,6 +7,7 @@ import { InstantDialerPage } from './pages/InstantDialerPage';
 import { ApiKeyPage } from './pages/ApiKeyPage';
 import { AIAnalyticsPage } from './pages/AIAnalyticsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
+import { BuyNumberPage } from './pages/BuyNumberPage';
 import { TrainingRoomPage } from './pages/TrainingRoomPage';
 import { OverallDashboardPage } from './pages/OverallDashboardPage';
 import { TeamPage } from './pages/TeamPage';
@@ -26,109 +27,13 @@ import {
   type AuthUser,
 } from './services/authContext';
 import {
-  canManageSubUsers,
-  canUseWebsiteIntegrations,
-} from './services/platformAccess';
+  getFirstAllowedPage,
+  isPageAllowed,
+  VALID_CLIENT_PAGES,
+} from './services/clientAccess';
 import { api } from './services/api';
+import { PROJECTS_LIST_CHANGED_EVENT } from './services/clientContext';
 import { useVisitEpoch } from './hooks/useVisitEpoch';
-
-const VALID_CLIENT_PAGES = [
-  'dashboard',
-  'projects',
-  'training-room',
-  'overall-dashboard',
-  'instant-call',
-  'instant-call-auto',
-  'instant-call-form',
-  'instant-call-manual',
-  'api-key',
-  'analytics',
-  'manage-users',
-  'profile',
-];
-
-export function isPageAllowed(
-  pageId: string,
-  user: AuthUser | null,
-  projectId: string = 'ALL'
-): boolean {
-  if (!user || !VALID_CLIENT_PAGES.includes(pageId)) return false;
-  if (user.is_super_admin) return true;
-  if (pageId === 'profile') return true;
-
-  const perms = user.permissions;
-  if (!perms) return true;
-
-  const basePages = perms.pages || {};
-  let currentPages = { ...basePages };
-
-  if (
-    projectId !== 'ALL' &&
-    perms.project_permissions &&
-    perms.project_permissions[projectId]
-  ) {
-    currentPages = { ...currentPages, ...perms.project_permissions[projectId] };
-  }
-
-  switch (pageId) {
-    case 'manage-users':
-      // Platform plan gate wins over role pages / super-admin
-      return canManageSubUsers(user) && Boolean(user.is_super_admin || basePages['manage-users']);
-
-    case 'api-key':
-      return canUseWebsiteIntegrations(user) && Boolean(currentPages['api-key']);
-
-    case 'projects':
-      return Boolean(basePages['projects']);
-
-    case 'dashboard':
-      return Boolean(currentPages['dashboard']);
-
-    case 'overall-dashboard':
-      return Boolean(user.is_super_admin || currentPages['overall-dashboard']);
-
-    case 'training-room':
-      // Full Training Room access for every client account
-      return Boolean(currentPages['training-room']);
-
-    case 'instant-call':
-    case 'instant-call-auto':
-    case 'instant-call-form':
-      return Boolean(currentPages['instant-call'] || currentPages['instant-call-auto']);
-
-    case 'instant-call-manual':
-      return Boolean(currentPages['instant-call'] || currentPages['instant-call-manual']);
-
-    case 'analytics':
-      return Boolean(currentPages['analytics']);
-
-    default:
-      return false;
-  }
-}
-
-export function getFirstAllowedPage(user: AuthUser | null, projectId: string = 'ALL'): string {
-  if (!user || user.is_super_admin) return 'dashboard';
-
-  const candidatePages = [
-    'dashboard',
-    'projects',
-    'training-room',
-    'overall-dashboard',
-    'instant-call',
-    'api-key',
-    'analytics',
-    'manage-users',
-  ];
-
-  for (const page of candidatePages) {
-    if (isPageAllowed(page, user, projectId)) {
-      return page;
-    }
-  }
-
-  return 'profile';
-}
 
 export function App() {
   const visitEpoch = useVisitEpoch();
@@ -287,6 +192,22 @@ export function App() {
     };
   }, []);
 
+  // Refresh session user when projects change (keeps has_project_number current)
+  useEffect(() => {
+    if (!loggedIn) return;
+    const onProjectsChanged = () => {
+      api
+        .getMe()
+        .then((u) => {
+          updateAuthUser(u);
+          setSessionUser(u);
+        })
+        .catch(() => {});
+    };
+    window.addEventListener(PROJECTS_LIST_CHANGED_EVENT, onProjectsChanged);
+    return () => window.removeEventListener(PROJECTS_LIST_CHANGED_EVENT, onProjectsChanged);
+  }, [loggedIn]);
+
   // Refresh the session user so role/permission changes apply without re-login
   useEffect(() => {
     if (!loggedIn) return;
@@ -413,6 +334,8 @@ export function App() {
     switch (currentPage) {
       case 'projects':
         return <ProjectsPage onEnterWorkspace={() => setCurrentPage('dashboard')} />;
+      case 'buy-number':
+        return <BuyNumberPage onNavigateToProjects={() => setCurrentPage('projects')} />;
       case 'training-room':
         return <TrainingRoomPage />;
       case 'overall-dashboard':

@@ -12,6 +12,7 @@ import {
 import { api } from '../../services/api';
 import { MasterClientCreatePayload, PlatformPermissions } from '../../types';
 import { validateEmailField, validatePhoneField, requireTrimmed } from '../../utils/validation';
+import { BUSINESS_TYPES } from '../../utils/industries';
 import {
   DEFAULT_PLATFORM_PERMISSIONS,
   PlatformPermissionsEditor,
@@ -27,6 +28,7 @@ const DEFAULT_PERMISSIONS: PlatformPermissions = { ...DEFAULT_PLATFORM_PERMISSIO
 
 const DEFAULT_FORM: MasterClientCreatePayload = {
   business_name: '',
+  business_type: '',
   phone: '',
   address: '',
   name: '',
@@ -39,6 +41,9 @@ const DEFAULT_FORM: MasterClientCreatePayload = {
 const inputClass =
   'w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900';
 
+const inputErrorClass =
+  'w-full px-3.5 py-2.5 bg-rose-50 border border-rose-300 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-rose-500';
+
 export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
   onClientCreated,
   onNavigateToClients,
@@ -49,6 +54,15 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
   const [ratePerMinute, setRatePerMinute] = useState<number | ''>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [touched, setTouched] = useState<{
+    business_name?: boolean;
+    business_type?: boolean;
+    address?: boolean;
+    name?: boolean;
+    phone?: boolean;
+    email?: boolean;
+  }>({});
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [successResult, setSuccessResult] = useState<{
     client_id: string;
     client_name: string;
@@ -60,6 +74,7 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
   const validateStep1 = (): string | null => {
     return (
       requireTrimmed(formData.business_name, 'Business name') ||
+      requireTrimmed(formData.business_type || '', 'Business type') ||
       requireTrimmed(formData.address || '', 'Business address') ||
       requireTrimmed(formData.name, 'Authorized signatory name') ||
       validatePhoneField(formData.phone, true) ||
@@ -67,7 +82,43 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
     );
   };
 
+  const businessNameError =
+    formData.business_name.trim()
+      ? null
+      : touched.business_name || submitAttempted
+        ? 'Business name is required.'
+        : null;
+  const businessTypeError =
+    (formData.business_type || '').trim()
+      ? null
+      : touched.business_type || submitAttempted
+        ? 'Business type is required.'
+        : null;
+  const addressError =
+    (formData.address || '').trim()
+      ? null
+      : touched.address || submitAttempted
+        ? 'Business address is required.'
+        : null;
+  const nameError =
+    formData.name.trim()
+      ? null
+      : touched.name || submitAttempted
+        ? 'Authorized signatory name is required.'
+        : null;
+  const phoneError = formData.phone.trim()
+    ? validatePhoneField(formData.phone, true)
+    : touched.phone || submitAttempted
+      ? 'Phone number is required.'
+      : null;
+  const emailError = formData.email.trim()
+    ? validateEmailField(formData.email, true)
+    : touched.email || submitAttempted
+      ? 'Email is required.'
+      : null;
+
   const goNext = () => {
+    setSubmitAttempted(true);
     const err = validateStep1();
     if (err) {
       setError(err);
@@ -93,6 +144,7 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
       const payload: MasterClientCreatePayload = {
         ...formData,
         business_name: formData.business_name.trim(),
+        business_type: (formData.business_type || '').trim() || undefined,
         name: formData.name.trim(),
         email: formData.email.trim().toLowerCase(),
         phone: formData.phone.trim(),
@@ -103,6 +155,7 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
         billing_type: 'PAYG',
         platform_permissions: {
           ...perms,
+          website_integrations: Boolean(perms.enquiry_calls_enabled),
           billing_type: 'PAYG',
           whatsapp_integration: false,
           auto_call_on: {
@@ -159,6 +212,8 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
               setFormData({ ...DEFAULT_FORM });
               setPerms({ ...DEFAULT_PERMISSIONS });
               setRatePerMinute('');
+              setTouched({});
+              setSubmitAttempted(false);
               setStep(1);
             }}
             className="flex-1 py-2.5 px-4 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-semibold rounded-xl text-xs"
@@ -220,16 +275,40 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
               <span>Business details</span>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div className="md:col-span-2">
+              <div>
                 <label className="block text-zinc-700 font-semibold mb-1">Business name *</label>
                 <input
                   type="text"
                   value={formData.business_name}
                   onChange={(e) => setFormData({ ...formData, business_name: e.target.value })}
-                  className={inputClass}
+                  onBlur={() => setTouched((prev) => ({ ...prev, business_name: true }))}
+                  className={businessNameError ? inputErrorClass : inputClass}
                   placeholder="e.g. Acme Healthcare Pvt Ltd"
                   required
                 />
+                {businessNameError && (
+                  <p className="text-[11px] text-rose-600 mt-1">{businessNameError}</p>
+                )}
+              </div>
+              <div>
+                <label className="block text-zinc-700 font-semibold mb-1">Business type *</label>
+                <select
+                  value={formData.business_type || ''}
+                  onChange={(e) => setFormData({ ...formData, business_type: e.target.value })}
+                  onBlur={() => setTouched((prev) => ({ ...prev, business_type: true }))}
+                  className={businessTypeError ? inputErrorClass : inputClass}
+                  required
+                >
+                  <option value="">Select business type…</option>
+                  {BUSINESS_TYPES.map((bt) => (
+                    <option key={bt} value={bt}>
+                      {bt}
+                    </option>
+                  ))}
+                </select>
+                {businessTypeError && (
+                  <p className="text-[11px] text-rose-600 mt-1">{businessTypeError}</p>
+                )}
               </div>
               <div className="md:col-span-2">
                 <label className="block text-zinc-700 font-semibold mb-1">Business address *</label>
@@ -237,10 +316,14 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
                   type="text"
                   value={formData.address || ''}
                   onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                  className={inputClass}
+                  onBlur={() => setTouched((prev) => ({ ...prev, address: true }))}
+                  className={addressError ? inputErrorClass : inputClass}
                   placeholder="Street, city, pincode"
                   required
                 />
+                {addressError && (
+                  <p className="text-[11px] text-rose-600 mt-1">{addressError}</p>
+                )}
               </div>
               <div>
                 <label className="block text-zinc-700 font-semibold mb-1">
@@ -250,10 +333,14 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
                   type="text"
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className={inputClass}
+                  onBlur={() => setTouched((prev) => ({ ...prev, name: true }))}
+                  className={nameError ? inputErrorClass : inputClass}
                   placeholder="Full name"
                   required
                 />
+                {nameError && (
+                  <p className="text-[11px] text-rose-600 mt-1">{nameError}</p>
+                )}
               </div>
               <div>
                 <label className="block text-zinc-700 font-semibold mb-1">Phone *</label>
@@ -261,10 +348,14 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
                   type="tel"
                   value={formData.phone}
                   onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  className={inputClass}
+                  onBlur={() => setTouched((prev) => ({ ...prev, phone: true }))}
+                  className={phoneError ? inputErrorClass : inputClass}
                   placeholder="+91 …"
                   required
                 />
+                {phoneError && (
+                  <p className="text-[11px] text-rose-600 mt-1">{phoneError}</p>
+                )}
               </div>
               <div className="md:col-span-2">
                 <label className="block text-zinc-700 font-semibold mb-1">Email *</label>
@@ -272,15 +363,20 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
                   type="email"
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  className={inputClass}
+                  onBlur={() => setTouched((prev) => ({ ...prev, email: true }))}
+                  className={emailError ? inputErrorClass : inputClass}
                   placeholder="name@company.com"
                   pattern="[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"
                   title="Enter a valid email like name@company.com"
                   required
                 />
-                <p className="text-[10px] text-zinc-400 mt-1">
-                  This email is the Client Portal login. Must be a valid email format.
-                </p>
+                {emailError ? (
+                  <p className="text-[11px] text-rose-600 mt-1">{emailError}</p>
+                ) : (
+                  <p className="text-[10px] text-zinc-400 mt-1">
+                    This email is the Client Portal login. Must be a valid email format.
+                  </p>
+                )}
               </div>
             </div>
           </div>

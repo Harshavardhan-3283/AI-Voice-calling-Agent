@@ -114,6 +114,39 @@ export const SubmittedFormDetailsCard: React.FC<SubmittedFormDetailsCardProps> =
             </div>
           </div>
 
+          {(() => {
+            const hidden = new Set([
+              'lead_name',
+              'customer_name',
+              'phone',
+              'email',
+              'city',
+              'requirement',
+              'inquiry',
+              'notes',
+              'target_goal',
+              'messaging_consent',
+              'consent_text',
+              'intake_channel',
+              'api_key_id',
+              'api_key_name',
+            ]);
+            const extras = Object.entries(form.form_data || {}).filter(
+              ([key, value]) => !hidden.has(key) && value !== null && value !== undefined && String(value).trim() !== ''
+            );
+            if (!extras.length) return null;
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                {extras.map(([key, value]) => (
+                  <div key={key} className="p-3 rounded-2xl border border-[#e6d8ce] bg-[#f4ebe3]/50">
+                    <div className="text-[11px] text-[#716a65] mb-1 capitalize">{key.replace(/_/g, ' ')}</div>
+                    <div className="font-semibold text-[#111113] break-words">{String(value)}</div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+
           {form.source_url && (
             <div className="flex items-start gap-2 text-xs text-zinc-600">
               <Link2 className="w-3.5 h-3.5 mt-0.5 shrink-0" />

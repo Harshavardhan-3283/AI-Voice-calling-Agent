@@ -4,7 +4,6 @@ import {
   RefreshCw,
   AlertCircle,
   Building2,
-  FolderKanban,
   ArrowLeft,
   Calendar,
   CheckCircle2,
@@ -12,8 +11,9 @@ import {
   PhoneCall,
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { ProjectAvatar } from '../../components/projects/ProjectAvatar';
 
-type PaymentStatus = 'PAID' | 'PENDING' | 'OVERDUE';
+type PaymentStatus = 'ONGOING' | 'PAID' | 'PENDING' | 'OVERDUE';
 
 interface BillingClient {
   id: string;
@@ -38,6 +38,7 @@ interface BillingProject {
   id: string;
   name: string;
   color: string;
+  avatar?: string;
   status: string;
   monthly_records: MonthRow[];
 }
@@ -56,8 +57,24 @@ function formatCurrency(amount: number) {
   }).format(amount || 0);
 }
 
-function statusBadge(status: string) {
+function statusBadge(status: string, bill = 0) {
   const value = (status || '').toUpperCase();
+  if (value === 'ONGOING') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200">
+        <Clock3 className="w-3 h-3 text-sky-600" />
+        Ongoing
+      </span>
+    );
+  }
+  if (value === 'PAID' && bill <= 0) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-100 text-zinc-700 border border-zinc-200">
+        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+        No Dues
+      </span>
+    );
+  }
   if (value === 'PAID') {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -318,9 +335,13 @@ export const RevisionBillingPage: React.FC = () => {
                     }}
                     className="text-left bg-white rounded-xl border border-zinc-200/80 p-3.5 shadow-sm hover:border-zinc-300 transition cursor-pointer"
                   >
-                    <div className="flex items-center gap-2 mb-3">
-                      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: project.color }} />
-                      <FolderKanban className="w-3.5 h-3.5 text-zinc-400" />
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <ProjectAvatar
+                        avatar={project.avatar}
+                        name={project.name}
+                        color={project.color}
+                        size="sm"
+                      />
                       <span className="text-sm font-bold text-[#111113]">{project.name}</span>
                     </div>
                     <div className="grid grid-cols-2 gap-2 text-xs">
@@ -435,14 +456,17 @@ export const RevisionBillingPage: React.FC = () => {
                         <td className="py-2.5 px-3 text-right font-bold text-[#111113] font-mono">{formatCurrency(row.bill)}</td>
                         <td className="py-2.5 px-3">
                           <div className="flex items-center justify-center gap-2">
-                            {statusBadge(row.status)}
+                            {statusBadge(row.status, row.bill)}
                             <select
-                              value={(row.status || 'PENDING').toUpperCase()}
+                              value={(row.status || 'ONGOING').toUpperCase()}
                               disabled={savingKey === row.period_key}
                               onChange={(e) => changePayment(row, e.target.value as PaymentStatus)}
                               className="px-2 py-1 rounded-md border border-zinc-200 bg-zinc-50 text-[11px] font-medium"
                               title="Change payment status for this month"
                             >
+                              {row.period_key >= `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}` && (
+                                <option value="ONGOING">Ongoing</option>
+                              )}
                               <option value="PENDING">Pending</option>
                               <option value="PAID">Paid</option>
                               <option value="OVERDUE">Overdue</option>

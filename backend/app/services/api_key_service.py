@@ -1,12 +1,33 @@
+import base64
 import hashlib
 import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple
+from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.models import ApiKey, Organization
+from app.models.models import ApiKey, Organization, Project
+
+
+def _publishable_fernet() -> Fernet:
+    secret = (settings.SECRET_KEY or "fallback-secret-for-hashing").encode("utf-8")
+    digest = hashlib.sha256(b"pub-key-vault:" + secret).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_publishable_key(raw_key: str) -> str:
+    return _publishable_fernet().encrypt(raw_key.encode("utf-8")).decode("ascii")
+
+
+def decrypt_publishable_key(token: Optional[str]) -> Optional[str]:
+    if not token:
+        return None
+    try:
+        return _publishable_fernet().decrypt(token.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError, TypeError):
+        return None
 
 
 def _now() -> datetime:
@@ -37,10 +58,25 @@ def create_api_key(
     allowed_origins: Optional[List[str]] = None,
     scopes: Optional[List[str]] = None,
     created_by: Optional[str] = None,
+    project_id: Optional[str] = None,
 ) -> Tuple[ApiKey, str]:
-    """Create a new API key. Returns (ApiKey model, raw_key string).
+    """Create a new API key bound to an active project. Returns (ApiKey model, raw_key string).
     Enforces maximum 10 active keys per organization.
     """
+    clean_project_id = (project_id or "").strip() or None
+    if not clean_project_id:
+        raise ValueError("Please select an active project for this API key.")
+
+    project = (
+        db.query(Project)
+        .filter(Project.id == clean_project_id, Project.organization_id == org_id)
+        .first()
+    )
+    if not project:
+        raise ValueError("Selected project not found for this organization.")
+    if (project.status or "ACTIVE").upper() != "ACTIVE":
+        raise ValueError("API keys can only be created for active projects.")
+
     active_count = (
         db.query(ApiKey)
         .filter(ApiKey.organization_id == org_id, ApiKey.active.is_(True))
@@ -52,13 +88,16 @@ def create_api_key(
     raw_key = generate_raw_key(key_type)
     key_prefix = raw_key[:16]
     key_h = hash_key(raw_key)
+    final_name = (name or "").strip() or project.name
 
     record = ApiKey(
         organization_id=org_id,
-        name=name.strip(),
+        project_id=project.id,
+        name=final_name[:128],
         key_type=key_type,
         key_prefix=key_prefix,
         key_hash=key_h,
+        encrypted_raw_key=encrypt_publishable_key(raw_key) if key_type == "publishable" else None,
         scopes=scopes or ["leads:write"],
         allowed_origins=[o.strip() for o in (allowed_origins or []) if o.strip()],
         active=True,
@@ -72,13 +111,16 @@ def create_api_key(
 
 
 def _origin_permitted(origin_clean: str, allowed_origins: Optional[List[str]]) -> bool:
-    """Empty allowed_origins or '*' permits all origins; supports exact and '*.domain' patterns."""
+    """Empty allowed_origins or '*' permits all origins; supports exact, host[:port], and '*.domain' patterns."""
     normalized = [a.strip().rstrip("/") for a in (allowed_origins or []) if a and a.strip()]
     if not normalized or "*" in normalized:
         return True
     if origin_clean in normalized:
         return True
+    origin_host = origin_clean.split("://", 1)[1] if "://" in origin_clean else origin_clean
     for pattern in normalized:
+        if "://" not in pattern and not pattern.startswith("*.") and origin_host == pattern:
+            return True
         if "*." in pattern:
             scheme_sep = "://"
             if scheme_sep in pattern and scheme_sep in origin_clean:
@@ -202,6 +244,9 @@ def rotate_api_key(
     if active_count >= 10:
         raise ValueError("Maximum of 10 active API keys per organization. Revoke an unused key before rotating.")
 
+    if not old_key.project_id:
+        raise ValueError("Legacy keys without a bound project cannot be rotated. Generate a new project-scoped API key instead.")
+
     # Grace period: 24 hours (only applied after capacity check passes)
     old_key.expires_at = _now() + timedelta(hours=24)
 
@@ -214,6 +259,7 @@ def rotate_api_key(
         allowed_origins=old_key.allowed_origins,
         scopes=old_key.scopes,
         created_by=created_by,
+        project_id=old_key.project_id,
     )
     return new_key, raw_key
 

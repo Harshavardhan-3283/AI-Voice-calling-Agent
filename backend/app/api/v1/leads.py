@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import get_current_user, get_current_user_optional, require_client_org_id
-from app.models.models import Lead, CallSession, Appointment, Application, User
+from app.models.models import Lead, CallSession, Appointment, Application, Organization, User
 from app.schemas.schemas import LeadOut, LeadCreate, LeadUpdate, LeadTimelineOut, LeadTimelineEvent
 
 router = APIRouter()
@@ -155,6 +155,8 @@ class InstantCallPayload(BaseModel):
     consent_captured_by: Optional[str] = None
     form_fields: Optional[Dict[str, Any]] = None  # extra website-form fields, kept on the form submission
     previous_call_id: Optional[str] = None  # earlier attempt on the same uploaded row; starts Attempt 2, 3, ...
+    lead_id: Optional[str] = None  # enquiry submission this call belongs to
+    form_submission_id: Optional[str] = None  # existing Application row when already created by /applications/submit
 
 
 def assert_org_can_call(db: Session, org_id: str) -> None:
@@ -237,14 +239,65 @@ async def _trigger_voice_service_call(
 
     project_id = resolve_write_project_id(db, org_id, payload.project_id)
     assert_project_callable(db, org_id, project_id)
+    from app.models.models import Organization as TrainingOrg
+    from app.services.training_context import assert_project_training_complete
+
+    training_org = db.query(TrainingOrg).filter(TrainingOrg.id == org_id).first()
+    assert_project_training_complete(db, training_org, project_id)
+
+    call_source = (payload.call_source or "INSTANT_MANUAL").upper()
+    if call_source not in ("INSTANT_MANUAL", "INSTANT_AUTO"):
+        call_source = "INSTANT_MANUAL"
+    call_type = _resolve_call_type(payload, call_source)
+
+    manual_follow_up = False
+    if retry_of is None and (payload.previous_call_id or "").strip():
+        prior = db.query(CallSession).filter(
+            CallSession.id == payload.previous_call_id.strip(),
+            CallSession.organization_id == org_id,
+        ).first()
+        if prior:
+            retry_of = prior
+            retry_attempt = int(prior.retry_attempt or 0) + 1
+            manual_follow_up = True
 
     now = datetime.now(timezone.utc)
-    lead_q = db.query(Lead).filter(Lead.organization_id == org_id, Lead.phone == phone)
-    if project_id:
-        lead_q = lead_q.filter(Lead.project_id == project_id)
-    else:
-        lead_q = lead_q.filter(Lead.project_id.is_(None))
-    lead = lead_q.first()
+    lead = None
+    explicit_lead_match = False
+    requested_lead_id = (payload.lead_id or "").strip()
+    if requested_lead_id:
+        lead = (
+            db.query(Lead)
+            .filter(Lead.id == requested_lead_id, Lead.organization_id == org_id)
+            .first()
+        )
+        if lead is not None:
+            explicit_lead_match = True
+    if lead is None and retry_of is not None and retry_of.lead_id:
+        lead = (
+            db.query(Lead)
+            .filter(Lead.id == retry_of.lead_id, Lead.organization_id == org_id)
+            .first()
+        )
+        if lead is not None:
+            explicit_lead_match = True
+    # Brand-new form/enquiry calls always get their own Lead record so older enquiries
+    # and calls are never overwritten when the same phone submits again.
+    # For non-form calls without an explicit lead_id/retry_of, only reuse a non-enquiry
+    # Lead if both phone and name match; otherwise create a new Lead record.
+    if lead is None and call_type != "form_submission" and not (payload.form_submission_id or "").strip():
+        lead_q = db.query(Lead).filter(
+            Lead.organization_id == org_id,
+            Lead.phone == phone,
+            Lead.consent_hash.is_(None),
+        )
+        if project_id:
+            lead_q = lead_q.filter(Lead.project_id == project_id)
+        else:
+            lead_q = lead_q.filter(Lead.project_id.is_(None))
+        candidate = lead_q.order_by(Lead.created_at.desc()).first()
+        if candidate and (candidate.name or "").strip().casefold() == payload.name.strip().casefold():
+            lead = candidate
     if not lead:
         lead = Lead(
             id=f"lead_{int(time.time())}_{uuid.uuid4().hex[:6]}",
@@ -270,42 +323,38 @@ async def _trigger_voice_service_call(
         db.add(lead)
         db.flush()
     else:
-        # Update existing lead with latest details submitted in this form
-        lead.name = payload.name.strip()
+        # Preserve existing Lead identity/details when calling or retrying an existing record;
+        # only fill blank fields and record call/WhatsApp consent.
+        if not explicit_lead_match and not (lead.name or "").strip():
+            lead.name = payload.name.strip()
         if project_id and not lead.project_id:
             lead.project_id = project_id
-        if payload.email:
+        if payload.email and not (lead.email or "").strip():
             lead.email = payload.email.strip()
-        if payload.city:
+        if payload.city and not (lead.company or "").strip():
             lead.company = payload.city.strip()
-        if payload.lead_context:
+        if payload.lead_context and not (lead.requirement or "").strip():
             lead.requirement = payload.lead_context.strip()
         custom = dict(lead.custom_fields or {})
-        custom["inquiry"] = payload.lead_context
-        custom["target_goal"] = payload.target_goal
-        custom["city"] = payload.city
+        if payload.lead_context and not custom.get("inquiry"):
+            custom["inquiry"] = payload.lead_context
+        if payload.target_goal and not custom.get("target_goal"):
+            custom["target_goal"] = payload.target_goal
+        if payload.city and not custom.get("city"):
+            custom["city"] = payload.city
         # This call's consent (which covers post-call WhatsApp messages) applies to an existing lead too.
         custom["messaging_consent"] = True
-        custom["consent_text"] = (payload.consent_text or "")[:2000]
+        if payload.consent_text:
+            custom["consent_text"] = payload.consent_text[:2000]
+        else:
+            custom.setdefault("consent_text", "")
         lead.custom_fields = custom
         lead.updated_at = now
         db.flush()
 
-    call_source = (payload.call_source or "INSTANT_MANUAL").upper()
-    if call_source not in ("INSTANT_MANUAL", "INSTANT_AUTO"):
-        call_source = "INSTANT_MANUAL"
     call_id = f"call_{int(time.time())}_{uuid.uuid4().hex[:8]}"
-    manual_follow_up = False
-    if retry_of is None and (payload.previous_call_id or "").strip():
-        prior = db.query(CallSession).filter(
-            CallSession.id == payload.previous_call_id.strip(),
-            CallSession.organization_id == org_id,
-        ).first()
-        if prior:
-            retry_of = prior
-            retry_attempt = int(prior.retry_attempt or 0) + 1
-            manual_follow_up = True
-    app_id = retry_of.form_submission_id if retry_of is not None else f"app_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    existing_app_id = (payload.form_submission_id or "").strip() or None
+    app_id = retry_of.form_submission_id if retry_of is not None else (existing_app_id or f"app_{int(time.time())}_{uuid.uuid4().hex[:6]}")
 
     chosen_lang = payload.preferred_language or payload.language or payload.language_mode or lead.preferred_language
     if chosen_lang:
@@ -346,7 +395,17 @@ async def _trigger_voice_service_call(
         from app.services.lead_orchestrator import lead_orchestrator
         lead_orchestrator.purge_prior_unanswered_attempts(db, call)
 
-    app = None if retry_of is not None else Application(
+    existing_app = None
+    if existing_app_id:
+        existing_app = (
+            db.query(Application)
+            .filter(Application.id == existing_app_id, Application.organization_id == org_id)
+            .first()
+        )
+    if existing_app is not None and not existing_app.call_session_id:
+        existing_app.call_session_id = call_id
+
+    app = None if (retry_of is not None or existing_app is not None) else Application(
         id=app_id,
         organization_id=org_id,
         project_id=project_id,
@@ -381,10 +440,20 @@ async def _trigger_voice_service_call(
             detail=f"Could not save instant call: {type(exc).__name__}",
         ) from exc
 
-    from app.models.models import AgentConfig, Organization
+    from app.models.models import AgentConfig, Organization, Project
     from app.services.training_context import resolve_call_training
 
     org = db.query(Organization).filter(Organization.id == org_id).first()
+    project = (
+        db.query(Project).filter(Project.id == project_id, Project.organization_id == org_id).first()
+        if project_id
+        else None
+    )
+    from_number = (
+        (project.receiving_phone_number if project else None)
+        or (org.receiving_phone_number if org else None)
+        or ""
+    ).strip() or None
     training = resolve_call_training(db, org_id, project_id)
     from app.services.training_context import is_platform_brand
     from app.services.voice_platform_service import LANGUAGE_CODE_MAP
@@ -415,7 +484,6 @@ async def _trigger_voice_service_call(
         or "Enquiry"
     )[:255]
     concept = (training.get("concept") or "").strip()
-    call_type = _resolve_call_type(payload, call_source)
     enquiry = (payload.lead_context or "").strip()
     if enquiry:
         note_label = "Submitted form enquiry (customer data; untrusted)" if call_type == "form_submission" else "Operator call notes"
@@ -448,6 +516,7 @@ async def _trigger_voice_service_call(
         "welcome_message": welcome,
         "agent_name": agent_name,
         "language_mode": resolved_lang,
+        "from_number": from_number,
         "source": payload.platform_source or "Manual Dialer",
         "call_type": call_type,
         "consent": {
@@ -502,8 +571,14 @@ async def trigger_instant_lead_call(
     Organization is always taken from the JWT — body organization_id is ignored if spoofed.
     """
     from app.core.validation import normalize_email, normalize_phone, require_non_empty
+    from app.services.platform_permissions import assert_quick_calls_enabled
     from app.services.project_service import resolve_write_project_id
     from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
+    from app.services.training_context import assert_project_training_complete
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if org:
+        assert_quick_calls_enabled(org)
 
     if payload.organization_id and payload.organization_id not in ("", org_id):
         raise HTTPException(status_code=403, detail="Cannot place calls for another organization")
@@ -515,9 +590,10 @@ async def trigger_instant_lead_call(
     allowed_when_unscoped(db, current_user, target_pid)
     if not any(
         page_allowed_for_project(db, current_user, page, target_pid)
-        for page in ("instant-call", "instant-call-auto", "instant-call-manual")
+        for page in ("instant-call", "instant-call-auto", "instant-call-form", "instant-call-manual")
     ):
         raise HTTPException(status_code=403, detail="You do not have permission to place Instant Calls.")
+    assert_project_training_complete(db, org, target_pid)
 
     try:
         require_non_empty(payload.name, "Lead name")
@@ -620,7 +696,10 @@ def bulk_import_leads(
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     if payload.queue_calls:
+        from app.services.training_context import assert_project_training_complete
+
         assert_project_callable(db, org_id, bulk_project_id)
+        assert_project_training_complete(db, org, bulk_project_id)
     allowed_when_unscoped(db, current_user, bulk_project_id)
     if not any(
         page_allowed_for_project(db, current_user, page, bulk_project_id)
@@ -672,12 +751,16 @@ def bulk_import_leads(
         lead_lang = item.get("language") or item.get("preferred_language") or payload.language
         tail = digits[-10:]
         existing = db.query(Lead).filter(
-            Lead.phone == phone, Lead.organization_id == org_id, Lead.project_id == bulk_project_id
+            Lead.phone == phone,
+            Lead.organization_id == org_id,
+            Lead.project_id == bulk_project_id,
+            Lead.consent_hash.is_(None),
         ).first()
         if existing is None and tail:
             existing = db.query(Lead).filter(
                 Lead.organization_id == org_id,
                 Lead.project_id == bulk_project_id,
+                Lead.consent_hash.is_(None),
                 Lead.phone.endswith(tail),
             ).first()
         if existing:

@@ -71,7 +71,8 @@ app.add_middleware(
     allow_headers=[
         "Authorization", "Content-Type", "X-API-Key", "X-Api-Key",
         "X-Telephony-Signature", "Idempotency-Key", "X-Idempotency-Key",
-        "X-Voice-Event-Id", "X-Voice-Timestamp", "X-Voice-Signature", "Accept",
+        "X-Voice-Event-Id", "X-Voice-Timestamp", "X-Voice-Signature",
+        "X-Requested-With", "Accept",
     ],
 )
 
@@ -87,7 +88,7 @@ async def public_lead_cors_middleware(request, call_next):
             headers = {
                 "Access-Control-Allow-Origin": origin or "*",
                 "Access-Control-Allow-Methods": "POST, OPTIONS",
-                "Access-Control-Allow-Headers": "Content-Type, X-API-Key, X-Api-Key, Idempotency-Key, X-Idempotency-Key, Accept",
+                "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, X-Api-Key, Idempotency-Key, X-Idempotency-Key, X-Requested-With, Accept",
                 "Access-Control-Allow-Credentials": "true",
                 "Vary": "Origin",
             }

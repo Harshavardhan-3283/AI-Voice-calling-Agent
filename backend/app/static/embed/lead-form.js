@@ -159,7 +159,6 @@
         requirement: req || null,
         project_id: projectId || null,
         project_name: proj || null,
-        preferred_language: lang || null,
         platform_source: (form.getAttribute("data-platform-source") || (scriptTag ? scriptTag.getAttribute("data-platform-source") : null) || "Embed Widget"),
         hp: hp,
         consent_given: true,

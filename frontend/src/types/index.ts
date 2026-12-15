@@ -53,7 +53,7 @@ export interface TeamOverview {
   organization_id: string;
   me: TeamUser;
   permission_catalog: PermissionCatalogItem[];
-  projects: { id: string; name: string; code?: string; status?: string }[];
+  projects: { id: string; name: string; code?: string; status?: string; color?: string; avatar?: string }[];
   roles: TeamRole[];
   users: TeamUser[];
 }
@@ -71,6 +71,7 @@ export interface ProjectItem {
   receiving_phone_number?: string;
   website_url?: string;
   color?: string;
+  avatar?: string;
   stats?: {
     leads: number;
     calls: number;
@@ -91,6 +92,47 @@ export interface ProjectCreatePayload {
   receiving_phone_number?: string;
   website_url?: string;
   color?: string;
+  avatar?: string;
+}
+
+export interface VobizInventoryNumber {
+  id: string;
+  e164: string;
+  country: string;
+  region: string;
+  status: string;
+  setup_fee: number | string | null;
+  monthly_fee: number | string | null;
+  currency: string;
+  voice_enabled: boolean;
+}
+
+export interface VobizOwnedNumber {
+  id: string;
+  e164: string;
+  country: string;
+  region: string;
+  status: string;
+  voice_enabled: boolean;
+  application_id: string | null;
+  assigned_project_id?: string | null;
+  assigned_project_name?: string | null;
+  assigned_elsewhere?: boolean;
+}
+
+export interface VobizInventoryResponse {
+  items: VobizInventoryNumber[];
+  page: number;
+  per_page: number;
+  total: number;
+  balance?: { balance: number | string | null; currency: string } | null;
+}
+
+export interface VobizOwnedResponse {
+  items: VobizOwnedNumber[];
+  page: number;
+  per_page: number;
+  total: number;
 }
 
 export interface User {
@@ -289,6 +331,9 @@ export interface Lead {
 export interface ApiKeyItem {
   id: string;
   organization_id: string;
+  project_id?: string | null;
+  project_name?: string | null;
+  project_code?: string | null;
   name: string;
   key_type: 'secret' | 'publishable';
   key_prefix: string;
@@ -319,6 +364,9 @@ export interface RecentApiSubmissionAttempt {
 
 export interface RecentApiSubmissionItem {
   id: string;
+  record_type?: 'lead' | 'application';
+  lead_id?: string | null;
+  application_id?: string | null;
   project_id?: string | null;
   name: string;
   phone: string;
@@ -779,6 +827,7 @@ export interface ProjectProfileView {
   receiving_phone_number?: string;
   status?: string;
   color?: string;
+  avatar?: string;
   is_default?: boolean;
   details?: ProjectTrainingDetails;
   collect_fields?: LeadCollectField[];
@@ -802,6 +851,8 @@ export interface TrainingRoomCompany {
   agent_name?: string | null;
   concept: string;
   has_concept: boolean;
+  training_complete?: boolean;
+  missing_fields?: string[];
   updated_at?: string | null;
   allowed_steps?: {
     step1: boolean;
@@ -820,6 +871,8 @@ export interface PlatformPermissions {
   unlimited_projects?: boolean;
   whatsapp_integration: boolean;
   website_integrations?: boolean;
+  quick_calls_enabled?: boolean;
+  enquiry_calls_enabled?: boolean;
   auto_call_on: {
     connection_failed: boolean;
     busy: boolean;
@@ -1226,6 +1279,7 @@ export interface OverallDashboardProject {
   name: string;
   is_default: boolean;
   color: string;
+  avatar?: string;
   code?: string;
 }
 
@@ -1249,7 +1303,7 @@ export interface MonthlyBillingRecord {
   duration_seconds: number;
   duration: string;
   bill: number;
-  status: 'PAID' | 'PENDING' | 'DUE' | 'OVERDUE' | string;
+  status: 'ONGOING' | 'PAID' | 'PENDING' | 'DUE' | 'OVERDUE' | string;
   payment: string;
 }
 
@@ -1262,7 +1316,7 @@ export interface YearlyBillingRecord {
   duration_seconds: number;
   duration: string;
   bill: number;
-  status: 'PAID' | 'PENDING' | 'DUE' | 'OVERDUE' | string;
+  status: 'ONGOING' | 'PAID' | 'PENDING' | 'DUE' | 'OVERDUE' | string;
   payment: string;
   action: string;
 }

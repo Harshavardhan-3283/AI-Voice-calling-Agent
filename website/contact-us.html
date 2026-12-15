@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Contact us form">
-  <meta name="crm-api-base-url" content="https://YOUR_CRM_HOST">
-  <meta name="crm-publishable-key" content="plk_pub_REPLACE_WITH_ORIGIN_RESTRICTED_KEY">
+  <meta name="crm-api-base-url" content="http://localhost:8000">
+  <meta name="crm-publishable-key" content="plk_pub_p2PIoyhpP2-ndzvt_Ddh6cLUejMxzNHU">
   <title>Contact Us</title>
   <style>
     :root {
@@ -222,7 +222,7 @@
 
       if (!form.reportValidity()) return;
 
-      if (!apiBaseUrl || apiBaseUrl.includes("YOUR_CRM_HOST") || !publishableKey.startsWith("plk_pub_") || publishableKey.includes("REPLACE_WITH")) {
+      if (!apiBaseUrl || !publishableKey.startsWith("plk_pub_")) {
         message.textContent = "This form is not connected yet. Please contact the team directly.";
         return;
       }
@@ -240,7 +240,7 @@
       message.textContent = "Saving your details...";
 
       try {
-        const response = await fetch(`${apiBaseUrl}/api/v1/public/leads`, {
+        const response = await fetch("http://localhost:8000/api/v1/public/leads", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -252,14 +252,15 @@
             age: Number(formData.get("age")),
             phone,
             requirement: String(formData.get("query")).trim(),
-            consent_given: document.getElementById("callConsent").checked,
-            consent_text: consentText,
             platform_source: "Contact Us Website",
-            hp: String(formData.get("hp") || "")
+            preferred_language: "te",
+            hp: String(formData.get("hp") || ""),
+            consent_given: document.getElementById("callConsent").checked,
+            consent_text: consentText
           })
         });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.detail || "We could not save your details. Please try again.");
+        if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "We could not save your details. Please try again.");
 
         const call = data.call || {};
         const delaySeconds = Number(call.delay_seconds);
@@ -269,7 +270,9 @@
           ? "Thank you, we are calling you now."
           : doNotCall
             ? "Your details were saved, but we cannot call this number."
-            : savedMessage;
+            : call.status === "BLOCKED"
+              ? `Your details were saved, but the call was not placed. ${call.reason || ""}`.trim()
+              : savedMessage;
         form.reset();
       } catch (error) {
         message.textContent = error.message || "We could not save your details. Please try again.";

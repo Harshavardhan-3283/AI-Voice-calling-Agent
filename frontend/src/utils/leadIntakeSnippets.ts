@@ -16,7 +16,6 @@ export interface SnippetOptions {
   baseUrl: string;
   apiKey: string;
   projectId?: string;
-  language?: string;
   platformSource?: string;
 }
 
@@ -46,9 +45,6 @@ function buildPayloadObject(opts: SnippetOptions): Record<string, unknown> {
   if (opts.projectId) {
     payload.project_id = opts.projectId;
   }
-  if (opts.language) {
-    payload.preferred_language = opts.language;
-  }
   if (opts.platformSource) {
     payload.platform_source = opts.platformSource;
   }
@@ -76,7 +72,8 @@ export function buildAllLanguageSnippets(opts: SnippetOptions): LanguageSnippetM
   const prettyJson = JSON.stringify(payload, null, 2);
   const compactJson = JSON.stringify(payload);
   const projectAttr = opts.projectId ? `\n  data-project-id="${opts.projectId}"` : '';
-  const langAttr = opts.language || 'te';
+  const sourceAttr = opts.platformSource ? `\n  data-platform-source="${opts.platformSource}"` : '';
+  const sourceLabel = opts.platformSource || 'Website Form';
 
   return [
     {
@@ -121,10 +118,8 @@ document.getElementById('va-lead-form').addEventListener('submit', async functio
       phone: fd.get('phone'),
       email: fd.get('email') || undefined,
       requirement: fd.get('requirement') || undefined,
-      platform_source: ${JSON.stringify(opts.platformSource || 'Website HTML Form')},
-      ${opts.projectId ? `project_id: ${JSON.stringify(opts.projectId)},` : ''}
-      ${opts.language ? `preferred_language: ${JSON.stringify(opts.language)},` : ''}
-      hp: fd.get('hp') || '',
+      platform_source: ${JSON.stringify(sourceLabel)},
+      ${opts.projectId ? `project_id: ${JSON.stringify(opts.projectId)},\n      ` : ''}hp: fd.get('hp') || '',
       consent_given: !!fd.get('consent_given'),
       consent_text: 'I agree to receive a call from the AI voice agent regarding property details.'
     })
@@ -144,8 +139,7 @@ document.getElementById('va-lead-form').addEventListener('submit', async functio
 <script
   src="${base}/embed/lead-form.js"
   data-api-key="${pubKey}"
-  data-api-url="${base}"
-  data-lang="${langAttr}"${projectAttr}
+  data-api-url="${base}"${projectAttr}${sourceAttr}
   defer>
 </script>
 
@@ -180,7 +174,7 @@ form.addEventListener('submit', async (event) => {
     phone: String(formData.get('phone') || ''),
     email: String(formData.get('email') || ''),
     requirement: String(formData.get('requirement') || ''),
-    ${opts.projectId ? `project_id: '${opts.projectId}',\n    ` : ''}${opts.language ? `preferred_language: '${opts.language}',\n    ` : ''}platform_source: '${opts.platformSource || 'Website JS'}',
+    ${opts.projectId ? `project_id: '${opts.projectId}',\n    ` : ''}platform_source: ${JSON.stringify(sourceLabel)},
     consent_given: true,
     consent_text: 'I agree to receive a call from the AI voice agent.',
   };
@@ -235,7 +229,7 @@ export function LeadCaptureForm() {
         phone: fd.get('phone'),
         email: fd.get('email'),
         requirement: fd.get('requirement'),
-        ${opts.projectId ? `project_id: '${opts.projectId}',\n        ` : ''}${opts.language ? `preferred_language: '${opts.language}',\n        ` : ''}platform_source: 'React Web App',
+        ${opts.projectId ? `project_id: '${opts.projectId}',\n        ` : ''}platform_source: ${JSON.stringify(sourceLabel)},
         consent_given: Boolean(fd.get('consent_given')),
         consent_text: 'I agree to receive a call from the AI voice agent.',
       }),
@@ -284,7 +278,7 @@ export async function submitLeadToVoiceAgent(lead) {
       email: lead.email,
       requirement: lead.requirement,
       budget: lead.budget,
-      ${opts.projectId ? `project_id: '${opts.projectId}',\n      ` : ''}${opts.language ? `preferred_language: '${opts.language}',\n      ` : ''}platform_source: lead.source || 'Node.js Backend',
+      ${opts.projectId ? `project_id: '${opts.projectId}',\n      ` : ''}platform_source: lead.source || ${JSON.stringify(sourceLabel)},
       consent_given: true,
       consent_text: 'I agree to receive a call from the AI voice agent.',
     }),
@@ -345,7 +339,7 @@ $payload = [
     'phone' => $_POST['phone'] ?? '+919848012345',
     'email' => $_POST['email'] ?? 'ravi@example.com',
     'requirement' => $_POST['requirement'] ?? '3BHK, east facing',
-    ${opts.projectId ? `'project_id' => '${opts.projectId}',\n    ` : ''}${opts.language ? `'preferred_language' => '${opts.language}',\n    ` : ''}'platform_source' => 'PHP Website',
+    ${opts.projectId ? `'project_id' => '${opts.projectId}',\n    ` : ''}'platform_source' => '${sourceLabel.replace(/'/g, "\\'")}',
     'consent_given' => true,
     'consent_text' => 'I agree to receive a call from the AI voice agent.',
 ];
@@ -399,7 +393,7 @@ func main() {
 		"phone":           "+919848012345",
 		"email":           "ravi@example.com",
 		"requirement":     "3BHK East facing",
-		${opts.projectId ? `"project_id":      "${opts.projectId}",\n\t\t` : ''}${opts.language ? `"preferred_language": "${opts.language}",\n\t\t` : ''}"platform_source": "Go Service",
+		${opts.projectId ? `"project_id":      "${opts.projectId}",\n\t\t` : ''}"platform_source": ${JSON.stringify(sourceLabel)},
 		"consent_given":   true,
 		"consent_text":    "I agree to receive a call from the AI voice agent.",
 	}
@@ -476,7 +470,7 @@ var payload = new
     phone = "+919848012345",
     email = "ravi@example.com",
     requirement = "3BHK East facing",
-    ${opts.projectId ? `project_id = "${opts.projectId}",\n    ` : ''}${opts.language ? `preferred_language = "${opts.language}",\n    ` : ''}platform_source = "DotNet Backend",
+    ${opts.projectId ? `project_id = "${opts.projectId}",\n    ` : ''}platform_source = ${JSON.stringify(sourceLabel)},
     consent_given = true,
     consent_text = "I agree to receive a call from the AI voice agent."
 };

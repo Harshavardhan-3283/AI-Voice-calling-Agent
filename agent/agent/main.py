@@ -1784,22 +1784,16 @@ def _infer_call_type(context: dict) -> str:
     return "form_submission"
 
 
-_PLATFORM_BRAND_RE = re.compile(
-    r"(?:డెవ్\s*డస్|डेव\s*डस|ಡೆವ್\s*ಡಸ್|டெவ்\s*டஸ்|dev[\s_\-]*does)"
-    r"(?:\s*[—–-]\s*main\s+project)?",
-    re.IGNORECASE,
-)
-
 
 def _is_platform_brand(name: Optional[str]) -> bool:
-    """True for the product account name and other labels that must not be spoken as the client."""
+    """True for labels that must not be spoken as the client company or project."""
     raw = (name or "").strip()
     if not raw:
         return True
     folded = re.sub(r"[\s_\-—–]+", "", raw).lower()
-    if folded in {"devdoes", "enquiry", "enquir", "default", "mainproject"}:
+    if folded in {"enquiry", "enquir", "default", "mainproject"}:
         return True
-    if "devdoes" in folded or folded.endswith("mainproject") or folded.endswith("workspace"):
+    if folded.endswith("mainproject") or folded.endswith("workspace"):
         return True
     if folded in {
         "healthcare",
@@ -1808,8 +1802,6 @@ def _is_platform_brand(name: Optional[str]) -> bool:
         "realestate",
         "realestatebuilders",
     }:
-        return True
-    if re.fullmatch(r"డెవ్\s*డస్|डेव\s*डस|ಡೆವ್\s*ಡಸ್|டெவ்\s*டஸ்", raw, re.IGNORECASE):
         return True
     return False
 
@@ -2079,7 +2071,7 @@ def is_clinical_business(facts: str) -> bool:
 
 
 def prefer_training_names(company: str, project: str, facts: str) -> tuple[str, str]:
-    """Training Room company and project win over the CRM account name (DevDoes)."""
+    """Training Room company and project win over a placeholder CRM account label."""
     fact_company = _label_from_facts(facts, "Company Name", "Business Name")
     fact_project = _label_from_facts(facts, "Project Name")
     if not fact_project:
@@ -2094,21 +2086,6 @@ def prefer_training_names(company: str, project: str, facts: str) -> tuple[str, 
     else:
         spoken_project = project
     return spoken_company, spoken_project or spoken_company
-
-
-def _swap_platform_brand(text: str, company: str, project: str) -> str:
-    """Replaces a baked-in DevDoes with the Training Room names."""
-    if not text or not company or _is_platform_brand(company):
-        return text
-    project_name = project if project and not _is_platform_brand(project) else company
-
-    def _pick(match: re.Match) -> str:
-        token = match.group(0)
-        if re.search(r"main\s+project", token, re.IGNORECASE):
-            return project_name
-        return company
-
-    return _PLATFORM_BRAND_RE.sub(_pick, text)
 
 
 def get_greeting_text(context: dict) -> str:
@@ -2272,7 +2249,7 @@ def get_greeting_text(context: dict) -> str:
                 spoken_project,
                 _first_offer(context.get("project_facts") or ""),
             )
-        return _swap_platform_brand(spoken, company_name, project_name)
+        return spoken
     except Exception as err:
         logger.warning("[Greeting] Error formatting template: %s. Using default fallback.", err)
         if lang.startswith("kn"):
@@ -2387,21 +2364,17 @@ def format_system_prompt(context: dict, now: Optional[datetime] = None) -> str:
     # Dynamic values are placed at the END so the static rules & project facts
     # prefix remains byte-identical across calls for LLM prompt caching.
     try:
-        formatted_prompt = _swap_platform_brand(
-            system_prompt_template.format(
-                lead_name=lead_name,
-                lead_source=lead_source,
-                project_name=project_name,
-                company_name=company_name,
-                agent_name=agent_name,
-                project_facts=project_facts,
-                current_datetime_header=current_datetime_header,
-                current_date=today_str,
-                current_weekday=f"{weekday_en} ({weekday_te})",
-                current_time=current_time_str,
-            ),
-            company_name,
-            project_name,
+        formatted_prompt = system_prompt_template.format(
+            lead_name=lead_name,
+            lead_source=lead_source,
+            project_name=project_name,
+            company_name=company_name,
+            agent_name=agent_name,
+            project_facts=project_facts,
+            current_datetime_header=current_datetime_header,
+            current_date=today_str,
+            current_weekday=f"{weekday_en} ({weekday_te})",
+            current_time=current_time_str,
         )
     except Exception as e:
         logger.warning("[Worker] Prompt template format error: %s. Using raw template.", e)

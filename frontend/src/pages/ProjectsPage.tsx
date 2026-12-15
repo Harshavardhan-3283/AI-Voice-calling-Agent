@@ -3,12 +3,8 @@ import {
   Briefcase,
   Plus,
   PhoneCall,
-  Users,
-  CalendarCheck,
-  Clock,
   Star,
   ArchiveRestore,
-  Trash2,
   Pause,
   Play,
   Pencil,
@@ -35,18 +31,33 @@ import {
   maxProjectsAllowed,
   DENIED_PROJECT_CREATE,
 } from '../services/platformAccess';
+import {
+  PROJECT_AVATAR_OPTIONS,
+  ProjectAvatar,
+  ProjectAvatarId,
+  resolveProjectAvatarId,
+  suggestProjectAvatars,
+} from '../components/projects/ProjectAvatar';
+import { ProjectNumberModal } from '../components/projects/ProjectNumberModal';
+import { clampDescription, MAX_DESCRIPTION_LENGTH } from '../utils/validation';
 
 interface ProjectsPageProps {
   onEnterWorkspace?: () => void;
 }
 
+const AUTO_DEFAULT_DESC =
+  'Default project created automatically. Rename it or add more projects anytime.';
+
+const sanitizeDescription = (desc?: string | null) =>
+  desc && desc.trim() === AUTO_DEFAULT_DESC ? '' : desc || '';
+
 const emptyForm = {
   name: '',
   description: '',
   location: '',
-  receiving_phone_number: '',
   website_url: '',
   color: '#059669',
+  avatar: '',
 };
 
 export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) => {
@@ -56,20 +67,26 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
   const [selected, setSelected] = useState<string>(() => getSelectedProjectId());
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState(emptyForm);
+  const [createAvatarPicked, setCreateAvatarPicked] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState(emptyForm);
 
   const [pendingConfirm, setPendingConfirm] = useState<{
-    type: 'DELETE' | 'SOFT_ARCHIVE' | 'UNARCHIVE' | 'PAUSE' | 'ACTIVATE' | 'DEFAULT';
+    type: 'SOFT_ARCHIVE' | 'UNARCHIVE' | 'PAUSE' | 'ACTIVATE' | 'DEFAULT';
     project: ProjectItem;
   } | null>(null);
+  const [numberModalProject, setNumberModalProject] = useState<ProjectItem | null>(null);
+  const [mandatoryNumberModal, setMandatoryNumberModal] = useState(false);
+  const [cancelingCreateNumber, setCancelingCreateNumber] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'PAUSED' | 'ARCHIVED'>('ACTIVE');
   const [searchQuery, setSearchQuery] = useState('');
 
   const authUser = getAuthUser();
   const canManageProjects = canUserManageProjects(authUser);
+  const canManageNumbers =
+    canManageProjects || Boolean(authUser?.permissions?.pages?.['buy-number']);
   const platformAllowsCreate = canCreateProjects(authUser);
   const maxAllowed = maxProjectsAllowed(authUser);
   const activeOrPausedCount = projects.filter((p) => (p.status || 'ACTIVE').toUpperCase() !== 'ARCHIVED').length;
@@ -112,23 +129,49 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
     setSaving(true);
     setError(null);
     try {
+      const activeCreateAvatar = createAvatarPicked && form.avatar
+        ? form.avatar
+        : suggestProjectAvatars(form.name)[0].id;
       const created = await api.createProject({
         name: form.name.trim(),
         description: form.description.trim() || undefined,
         location: form.location.trim() || undefined,
-        receiving_phone_number: form.receiving_phone_number.trim() || undefined,
         website_url: form.website_url.trim() || undefined,
         color: form.color,
+        avatar: activeCreateAvatar,
       });
       setForm(emptyForm);
+      setCreateAvatarPicked(false);
       setShowCreate(false);
       await load();
       notifyListChanged();
       choose(created.id);
+      setMandatoryNumberModal(true);
+      setNumberModalProject(created);
     } catch (err: any) {
       setError(err?.message || 'Failed to create project');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleCancelCreateNumberSetup = async (project: ProjectItem) => {
+    setCancelingCreateNumber(true);
+    setError(null);
+    try {
+      await api.archiveProject(project.id);
+      setNumberModalProject(null);
+      setMandatoryNumberModal(false);
+      await load();
+      notifyListChanged();
+      if (selected === project.id) {
+        const remaining = projects.filter((x) => x.id !== project.id && x.status !== 'ARCHIVED');
+        choose((remaining.find((x) => x.is_default) || remaining[0])?.id || 'ALL');
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to cancel project creation');
+    } finally {
+      setCancelingCreateNumber(false);
     }
   };
 
@@ -140,11 +183,11 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
     setEditingId(p.id);
     setEditForm({
       name: p.name || '',
-      description: p.description || '',
+      description: sanitizeDescription(p.description),
       location: p.location || '',
-      receiving_phone_number: p.receiving_phone_number || '',
       website_url: p.website_url || '',
       color: p.color || '#059669',
+      avatar: resolveProjectAvatarId(p.avatar, p.name),
     });
   };
 
@@ -161,9 +204,9 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
         name: cleanName,
         description: editForm.description.trim() || undefined,
         location: editForm.location.trim() || undefined,
-        receiving_phone_number: editForm.receiving_phone_number.trim() || undefined,
         website_url: editForm.website_url.trim() || undefined,
         color: editForm.color,
+        avatar: editForm.avatar || resolveProjectAvatarId(undefined, cleanName),
       } as any);
       setEditingId(null);
       await load();
@@ -181,10 +224,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
     setActionLoading(true);
     setError(null);
     try {
-      if (type === 'DELETE') {
-        await api.archiveProject(p.id);
-        if (selected === p.id) choose(ALL_PROJECTS_ID);
-      } else if (type === 'SOFT_ARCHIVE') {
+      if (type === 'SOFT_ARCHIVE') {
         await api.softArchiveProject(p.id);
         if (selected === p.id) choose(ALL_PROJECTS_ID);
       } else if (type === 'UNARCHIVE') {
@@ -222,7 +262,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
       const matchName = (p.name || '').toLowerCase().includes(q);
       const matchCode = (p.code || '').toLowerCase().includes(q);
       const matchLoc = (p.location || '').toLowerCase().includes(q);
-      const matchDesc = (p.description || '').toLowerCase().includes(q);
+      const matchDesc = sanitizeDescription(p.description).toLowerCase().includes(q);
       const matchPhone = (p.receiving_phone_number || '').toLowerCase().includes(q);
       if (!matchName && !matchCode && !matchLoc && !matchDesc && !matchPhone) {
         return false;
@@ -278,34 +318,93 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
         </div>
       )}
 
-      {canCreate && showCreate && (
+      {canCreate && showCreate && (() => {
+        const createSuggestions = suggestProjectAvatars(form.name);
+        const activeCreateAvatar = createAvatarPicked && form.avatar
+          ? (form.avatar as ProjectAvatarId)
+          : createSuggestions[0].id;
+        return (
         <form onSubmit={handleCreate} className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-3xl p-6 shadow-xs space-y-4">
           <div className="text-sm font-semibold text-[#111113]">Create project</div>
           <div className="grid sm:grid-cols-2 gap-3">
             <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="Project name * (e.g. Skyline Towers, Kokapet)" className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full" />
+              placeholder="Project name * (e.g. Skyline Towers, Kokapet)" className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full bg-white" />
             <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })}
-              placeholder="Location (optional)" className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full" />
-            <input value={form.receiving_phone_number} onChange={(e) => setForm({ ...form, receiving_phone_number: e.target.value })}
-              placeholder="Receiving number for this project (optional DID)" className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full" />
+              placeholder="Location (optional)" className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full bg-white" />
             <input value={form.website_url} onChange={(e) => setForm({ ...form, website_url: e.target.value })}
-              placeholder="Website URL (optional)" className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full" />
+              placeholder="Website URL (optional)" className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full bg-white sm:col-span-2" />
           </div>
-          <textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })}
-            placeholder="Description — what this project sells / who the AI should talk about" rows={2}
-            className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full" />
+          <div className="space-y-1">
+            <textarea
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: clampDescription(e.target.value) })}
+              maxLength={MAX_DESCRIPTION_LENGTH}
+              placeholder="Description — what this project sells / who the AI should talk about"
+              rows={2}
+              className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full bg-white"
+            />
+            <div className="text-right text-[10px] font-mono text-zinc-400">
+              {form.description.length}/{MAX_DESCRIPTION_LENGTH}
+            </div>
+          </div>
+
+          {/* Suggested 5 Project Avatars based on Project Name */}
+          <div className="rounded-2xl border border-[#e6d8ce] bg-white p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-[#111113]">Project logo</div>
+                <div className="text-[11px] text-[#716a65]">
+                  {form.name.trim()
+                    ? `5 avatars suggested for "${form.name.trim()}"`
+                    : 'Enter a project name to tailor 5 suggested avatars'}
+                </div>
+              </div>
+              <label className="text-[11px] text-[#716a65] flex items-center gap-2">
+                Colour <input type="color" value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} className="w-8 h-7 rounded border border-zinc-200 cursor-pointer" />
+              </label>
+            </div>
+            <div className="grid grid-cols-5 gap-2">
+              {createSuggestions.map((opt) => {
+                const isPicked = activeCreateAvatar === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setCreateAvatarPicked(true);
+                      setForm((prev) => ({ ...prev, avatar: opt.id }));
+                    }}
+                    className={`flex flex-col items-center gap-1.5 rounded-xl border p-2.5 transition cursor-pointer ${
+                      isPicked
+                        ? 'border-[#111113] bg-[#fdfaf7] ring-2 ring-[#111113]/15'
+                        : 'border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50'
+                    }`}
+                  >
+                    <ProjectAvatar
+                      avatar={opt.id}
+                      name={form.name || 'Project'}
+                      color={form.color}
+                      size="md"
+                    />
+                    <span className={`text-[10px] font-medium truncate max-w-full ${isPicked ? 'text-[#111113] font-semibold' : 'text-[#716a65]'}`}>
+                      {opt.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="flex items-center gap-3">
-            <label className="text-[11px] text-[#716a65] flex items-center gap-2">
-              Colour <input type="color" value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} className="w-8 h-7 rounded border border-zinc-200" />
-            </label>
             <div className="flex-1" />
-            <button type="button" onClick={() => setShowCreate(false)} className="text-xs px-3 py-2 rounded-lg border border-zinc-200">Cancel</button>
-            <button disabled={saving} className="text-xs font-semibold px-4 py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50">
-              {saving ? 'Creating…' : 'Create & open project'}
+            <button type="button" onClick={() => { setShowCreate(false); setCreateAvatarPicked(false); }} className="text-xs px-3 py-2 rounded-lg border border-zinc-200 cursor-pointer">Cancel</button>
+            <button disabled={saving} className="text-xs font-semibold px-4 py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer">
+              {saving ? 'Creating…' : 'Create & assign number'}
             </button>
           </div>
         </form>
-      )}
+        );
+      })()}
 
       {/* Search & Status Filter Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
@@ -357,7 +456,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
             {searchQuery
               ? `No projects found matching "${searchQuery}"`
               : statusFilter === 'ARCHIVED'
-              ? 'No archived projects found. When you archive a project, you can review and unarchive it here anytime.'
+              ? 'No archived projects found.'
               : statusFilter === 'PAUSED'
               ? 'No paused projects found.'
               : statusFilter === 'ACTIVE'
@@ -405,28 +504,66 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                         placeholder="Location"
                       />
                       <input
-                        value={editForm.receiving_phone_number}
-                        onChange={(e) => setEditForm({ ...editForm, receiving_phone_number: e.target.value })}
-                        className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full"
-                        placeholder="Receiving number (DID)"
-                      />
-                      <input
                         value={editForm.website_url}
                         onChange={(e) => setEditForm({ ...editForm, website_url: e.target.value })}
                         className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full"
                         placeholder="Website URL"
                       />
-                      <textarea
-                        value={editForm.description}
-                        onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
-                        rows={2}
-                        className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full"
-                        placeholder="Description"
-                      />
-                      <div className="flex items-center gap-2">
+                      <div className="space-y-1">
+                        <textarea
+                          value={editForm.description}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, description: clampDescription(e.target.value) })
+                          }
+                          maxLength={MAX_DESCRIPTION_LENGTH}
+                          rows={2}
+                          className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full"
+                          placeholder="Description"
+                        />
+                        <div className="text-right text-[10px] font-mono text-zinc-400">
+                          {editForm.description.length}/{MAX_DESCRIPTION_LENGTH}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
                         <label className="text-[11px] text-[#716a65] flex items-center gap-2">
-                          Colour <input type="color" value={editForm.color} onChange={(e) => setEditForm({ ...editForm, color: e.target.value })} className="w-7 h-6 rounded border border-zinc-200" />
+                          Colour <input type="color" value={editForm.color} onChange={(e) => setEditForm({ ...editForm, color: e.target.value })} className="w-7 h-6 rounded border border-zinc-200 cursor-pointer" />
                         </label>
+                        <span className="text-[10px] text-[#716a65]">Suggested logos</span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {(() => {
+                          const suggestions = suggestProjectAvatars(editForm.name);
+                          const currentId = editForm.avatar as ProjectAvatarId;
+                          const options =
+                            currentId &&
+                            currentId in PROJECT_AVATAR_OPTIONS &&
+                            !suggestions.some((s) => s.id === currentId)
+                              ? [PROJECT_AVATAR_OPTIONS[currentId], ...suggestions.slice(0, 4)]
+                              : suggestions;
+                          return options.map((opt) => {
+                            const isPicked = editForm.avatar === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setEditForm((prev) => ({ ...prev, avatar: opt.id }))}
+                                className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 transition cursor-pointer ${
+                                  isPicked
+                                    ? 'border-[#111113] bg-white ring-1 ring-[#111113]/20'
+                                    : 'border-zinc-200 bg-white/60 hover:border-zinc-300'
+                                }`}
+                              >
+                                <ProjectAvatar
+                                  avatar={opt.id}
+                                  name={editForm.name || p.name}
+                                  color={editForm.color}
+                                  size="sm"
+                                />
+                                <span className="text-[9px] text-[#716a65] truncate max-w-full">{opt.label}</span>
+                              </button>
+                            );
+                          });
+                        })()}
                       </div>
                       <div className="flex gap-2 justify-end">
                         <button
@@ -450,12 +587,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                     <>
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
-                            style={{ background: p.color || '#059669' }}
-                          >
-                            <Briefcase className="w-4 h-4" />
-                          </span>
+                          <ProjectAvatar avatar={p.avatar} name={p.name} color={p.color} size="md" />
                           <div className="min-w-0">
                             <div className="text-sm font-semibold text-[#111113] truncate flex items-center gap-1.5">
                               {p.name}
@@ -493,28 +625,20 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                         </div>
                       </div>
 
-                      {p.description && (
-                        <p className="text-[11px] text-[#716a65] mt-2 line-clamp-2">{p.description}</p>
+                      {sanitizeDescription(p.description) && (
+                        <p className="text-[11px] text-[#716a65] mt-2 line-clamp-2">
+                          {sanitizeDescription(p.description)}
+                        </p>
                       )}
 
-                      <div className="grid grid-cols-4 gap-2 mt-4 text-center">
-                        {[
-                          { icon: Users, label: 'Leads', v: p.stats?.leads ?? 0 },
-                          { icon: PhoneCall, label: 'Calls', v: p.stats?.calls ?? 0 },
-                          { icon: CalendarCheck, label: 'Appts', v: p.stats?.appointments ?? 0 },
-                          {
-                            icon: Clock,
-                            label: 'Calling',
-                            v: p.stats?.duration_label || '0m 00s',
-                          },
-                        ].map((s) => (
-                          <div key={s.label} className="rounded-lg bg-zinc-50 border border-zinc-100 py-2">
-                            <s.icon className="w-3.5 h-3.5 mx-auto text-zinc-400" />
-                            <div className="text-sm font-semibold text-[#111113]">{s.v}</div>
-                            <div className="text-[10px] text-zinc-400">{s.label}</div>
-                          </div>
-                        ))}
-                      </div>
+                      {p.receiving_phone_number && (
+                        <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="inline-flex items-center gap-1.5 font-mono font-medium px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                            <PhoneCall className="w-3 h-3" />
+                            {p.receiving_phone_number}
+                          </span>
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap gap-1.5 mt-4">
                         <button
@@ -536,6 +660,23 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                             >
                               <Pencil className="w-3 h-3" /> Edit
                             </button>
+                          </>
+                        )}
+                        {canManageNumbers && !archived && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMandatoryNumberModal(false);
+                              setNumberModalProject(p);
+                            }}
+                            className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-emerald-200 text-emerald-700 bg-emerald-50/50 hover:bg-emerald-50 transition cursor-pointer"
+                            title="Buy or assign a Vobiz phone number for this project"
+                          >
+                            <PhoneCall className="w-3 h-3" /> {p.receiving_phone_number ? 'Number' : 'Buy Number'}
+                          </button>
+                        )}
+                        {canManageProjects && (
+                          <>
                             {!p.is_default && !archived && (
                               <button
                                 type="button"
@@ -566,33 +707,13 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                               </button>
                             ) : null}
                             {!p.is_default && !archived && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setPendingConfirm({ type: 'SOFT_ARCHIVE', project: p })}
-                                  className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-zinc-200 text-[#716a65] hover:bg-zinc-50 transition cursor-pointer"
-                                  title="Archive project (can be restored later)"
-                                >
-                                  <Archive className="w-3 h-3" /> Archive
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setPendingConfirm({ type: 'DELETE', project: p })}
-                                  className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                  title="Permanently delete project"
-                                >
-                                  <Trash2 className="w-3 h-3" /> Delete
-                                </button>
-                              </>
-                            )}
-                            {!p.is_default && archived && (
                               <button
                                 type="button"
-                                onClick={() => setPendingConfirm({ type: 'DELETE', project: p })}
-                                className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                title="Permanently delete archived project"
+                                onClick={() => setPendingConfirm({ type: 'SOFT_ARCHIVE', project: p })}
+                                className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-zinc-200 text-[#716a65] hover:bg-zinc-50 transition cursor-pointer"
+                                title="Archive project (can be restored later)"
                               >
-                                <Trash2 className="w-3 h-3" /> Delete
+                                <Archive className="w-3 h-3" /> Archive
                               </button>
                             )}
                             {archived && (
@@ -623,16 +744,13 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
             <div className="flex items-start gap-3.5">
               <div
                 className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                  pendingConfirm.type === 'DELETE'
-                    ? 'bg-rose-50 text-rose-600 border border-rose-200'
-                    : pendingConfirm.type === 'UNARCHIVE' || pendingConfirm.type === 'ACTIVATE'
+                  pendingConfirm.type === 'UNARCHIVE' || pendingConfirm.type === 'ACTIVATE'
                     ? 'bg-emerald-50 text-emerald-600 border border-emerald-200'
                     : pendingConfirm.type === 'PAUSE' || pendingConfirm.type === 'SOFT_ARCHIVE'
                     ? 'bg-amber-50 text-amber-600 border border-amber-200'
                     : 'bg-zinc-100 text-[#111113] border border-zinc-200'
                 }`}
               >
-                {pendingConfirm.type === 'DELETE' && <Trash2 className="w-5 h-5" />}
                 {pendingConfirm.type === 'SOFT_ARCHIVE' && <Archive className="w-5 h-5" />}
                 {pendingConfirm.type === 'UNARCHIVE' && <ArchiveRestore className="w-5 h-5" />}
                 {pendingConfirm.type === 'PAUSE' && <Pause className="w-5 h-5" />}
@@ -642,7 +760,6 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
 
               <div className="min-w-0 flex-1">
                 <h3 className="text-base font-bold text-[#111113]">
-                  {pendingConfirm.type === 'DELETE' && 'Delete Project'}
                   {pendingConfirm.type === 'SOFT_ARCHIVE' && 'Archive Project'}
                   {pendingConfirm.type === 'UNARCHIVE' && 'Unarchive Project'}
                   {pendingConfirm.type === 'PAUSE' && 'Pause Project'}
@@ -652,7 +769,6 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                 <p className="text-xs text-[#716a65] mt-1">
                   Are you sure you want to{' '}
                   <span className="font-semibold text-[#111113]">
-                    {pendingConfirm.type === 'DELETE' && 'permanently delete'}
                     {pendingConfirm.type === 'SOFT_ARCHIVE' && 'archive'}
                     {pendingConfirm.type === 'UNARCHIVE' && 'unarchive'}
                     {pendingConfirm.type === 'PAUSE' && 'pause'}
@@ -665,11 +781,6 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
             </div>
 
             <div className="bg-zinc-50 rounded-xl p-3 text-xs text-[#716a65] border border-zinc-200/80 leading-relaxed">
-              {pendingConfirm.type === 'DELETE' && (
-                <p>
-                  This permanently deletes the project and its calls, uploads, and Training Room config. This action cannot be undone.
-                </p>
-              )}
               {pendingConfirm.type === 'SOFT_ARCHIVE' && (
                 <p>
                   This hides the project from active calling lists while preserving all its historical calls and training configuration. You can unarchive it later.
@@ -692,7 +803,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
               )}
               {pendingConfirm.type === 'DEFAULT' && (
                 <p>
-                  The Default project acts as the primary fallback workspace for unassigned inbound calls and website inquiries. Set another project as the default before deleting this one.
+                  The Default project acts as the primary fallback workspace for unassigned inbound calls and website inquiries. You can switch the default project anytime.
                 </p>
               )}
             </div>
@@ -711,9 +822,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                 onClick={executeAction}
                 disabled={actionLoading}
                 className={`px-4 py-2 rounded-xl text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shadow-xs ${
-                  pendingConfirm.type === 'DELETE'
-                    ? 'bg-rose-600 hover:bg-rose-700'
-                    : pendingConfirm.type === 'UNARCHIVE' || pendingConfirm.type === 'ACTIVATE'
+                  pendingConfirm.type === 'UNARCHIVE' || pendingConfirm.type === 'ACTIVATE'
                     ? 'bg-emerald-600 hover:bg-emerald-700'
                     : pendingConfirm.type === 'PAUSE' || pendingConfirm.type === 'SOFT_ARCHIVE'
                     ? 'bg-amber-600 hover:bg-amber-700'
@@ -724,8 +833,6 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                 <span>
                   {actionLoading
                     ? 'Processing…'
-                    : pendingConfirm.type === 'DELETE'
-                    ? 'Yes, Delete'
                     : pendingConfirm.type === 'SOFT_ARCHIVE'
                     ? 'Yes, Archive'
                     : pendingConfirm.type === 'UNARCHIVE'
@@ -741,6 +848,25 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
           </div>
         </div>
       )}
+
+      <ProjectNumberModal
+        project={
+          numberModalProject
+            ? projects.find((x) => x.id === numberModalProject.id) || numberModalProject
+            : null
+        }
+        mandatory={mandatoryNumberModal}
+        cancelingCreate={cancelingCreateNumber}
+        onCancelCreate={handleCancelCreateNumberSetup}
+        onClose={() => {
+          setNumberModalProject(null);
+          setMandatoryNumberModal(false);
+        }}
+        onUpdated={async () => {
+          await load();
+          notifyListChanged();
+        }}
+      />
     </div>
   );
 };

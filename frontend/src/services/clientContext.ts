@@ -113,6 +113,19 @@ export function formatBillAmount(durationSeconds?: number, ratePerMinute?: numbe
   return `₹${amount.toFixed(2)}`;
 }
 
+/**
+ * Order a call was placed. The id starts with call_<unix>, which stays in
+ * place order even when one saved time is UTC and another is local.
+ */
+export function callAttemptSequence(id?: string | null, startedAt?: string | null, createdAt?: string | null): number {
+  const match = /call_(\d+)/.exec(id || '');
+  if (match) {
+    const n = Number(match[1]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return callSortTime(createdAt || startedAt);
+}
+
 /** Milliseconds for a call timestamp. Missing values sort last when newest-first. */
 export function callSortTime(iso?: string | null): number {
   if (!iso) return 0;

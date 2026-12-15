@@ -9,8 +9,9 @@ import { last4 } from "../utils/phone";
 /**
  * CRM instant calls (POST /service/instant-calls): one call placed now for one CRM lead.
  * The full gate (allowlist outside production, DNC, calling window, concurrency) runs before
- * any provider request. Idempotent on crm_call_id; a second request for the same phone within
- * DUPLICATE_WINDOW_SECONDS returns the existing call with reason 'duplicate'.
+ * any provider request. Idempotent on crm_call_id. Quick, Enquiry, and Bulk are
+ * entered by hand, so a new request for the same phone places another call.
+ * Callback and inbound still return the existing call within DUPLICATE_WINDOW_SECONDS.
  */
 export const DUPLICATE_WINDOW_SECONDS = 120;
 
@@ -38,6 +39,7 @@ export const InstantCallSchema = z.object({
   welcome_message: z.string().trim().max(2000).optional().nullable(),
   agent_name: z.string().trim().max(255).optional().nullable(),
   language_mode: z.string().trim().max(50).optional().nullable(),
+  from_number: z.string().trim().max(32).optional().nullable(),
   consent: z.object({
     given: z.boolean(),
     text: z.string().trim().max(2000).optional().default(""),
@@ -140,6 +142,7 @@ export async function placeInstantCall(
   const trainingConcept = input.concept?.trim() || null;
   const trainingWelcome = input.welcome_message?.trim() || null;
   const trainingAgentName = input.agent_name?.trim() || null;
+  const fromNumber = input.from_number?.trim() ? normalizeInstantCallPhone(input.from_number) : null;
   const resolvedCallType = resolveCallType(input.call_type, input.source);
   if (input.company_name?.trim()) agent.company_name = input.company_name.trim();
   if (input.project_name?.trim()) agent.project_name = input.project_name.trim();
@@ -171,9 +174,13 @@ export async function placeInstantCall(
     );
     if (again.rows.length > 0) return { result: replay(again.rows[0]) };
 
-    // Duplicate check: the same phone within DUPLICATE_WINDOW_SECONDS returns the existing call
-    // (off with ENFORCE_DUPLICATE_CHECKS=false, for the owner's repeated test calls)
-    if (config.enforceDuplicateChecks) {
+    // Quick, Enquiry, and Bulk are typed in by the operator. Each new request calls again.
+    // The same crm_call_id is replayed above, so one submit is not placed twice.
+    const handPlaced =
+      resolvedCallType === "manual_entry" ||
+      resolvedCallType === "bulk_call" ||
+      resolvedCallType === "form_submission";
+    if (config.enforceDuplicateChecks && !handPlaced) {
       const dup = await client.query<{ id: string; status: string }>(
         `SELECT c.id, c.status FROM calls c JOIN leads l ON l.id = c.lead_id
          WHERE c.tenant_id = $1 AND l.phone_e164 = $2 AND c.source = 'crm_instant' AND c.status <> 'blocked'
@@ -223,20 +230,20 @@ export async function placeInstantCall(
     );
     if (!gate.allowed && gate.action === "retry_10s") {
       const callRes = await client.query<{ id: string }>(
-        `INSERT INTO calls (tenant_id, lead_id, agent_id, status, source, call_type, crm_call_id, language_mode,
+        `INSERT INTO calls (tenant_id, lead_id, agent_id, status, source, call_type, crm_call_id, language_mode, from_number,
                             training_concept, training_welcome, training_agent_name)
-         VALUES ($1, $2, $3, 'scheduled', 'crm_instant', $4, $5, $6, $7, $8, $9) RETURNING id`,
-        [tenantId, leadId, agent.id, resolvedCallType, input.crm_call_id, input.language_mode || null, trainingConcept, trainingWelcome, trainingAgentName]
+         VALUES ($1, $2, $3, 'scheduled', 'crm_instant', $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        [tenantId, leadId, agent.id, resolvedCallType, input.crm_call_id, input.language_mode || null, fromNumber, trainingConcept, trainingWelcome, trainingAgentName]
       );
       return { callId: callRes.rows[0].id, leadId, deferred: true };
     }
     if (!gate.allowed) {
       const reason = GATE_REASON_MAP[gate.reason] || "not_allowlisted";
       const callRes = await client.query<{ id: string }>(
-        `INSERT INTO calls (tenant_id, lead_id, agent_id, status, outcome, source, call_type, crm_call_id, language_mode, ended_at,
+        `INSERT INTO calls (tenant_id, lead_id, agent_id, status, outcome, source, call_type, crm_call_id, language_mode, from_number, ended_at,
                             training_concept, training_welcome, training_agent_name)
-         VALUES ($1, $2, $3, 'blocked', $4, 'crm_instant', $5, $6, $7, NOW(), $8, $9, $10) RETURNING id`,
-        [tenantId, leadId, agent.id, `blocked_${reason}`, resolvedCallType, input.crm_call_id, input.language_mode || null, trainingConcept, trainingWelcome, trainingAgentName]
+         VALUES ($1, $2, $3, 'blocked', $4, 'crm_instant', $5, $6, $7, $8, NOW(), $9, $10, $11) RETURNING id`,
+        [tenantId, leadId, agent.id, `blocked_${reason}`, resolvedCallType, input.crm_call_id, input.language_mode || null, fromNumber, trainingConcept, trainingWelcome, trainingAgentName]
       );
       await client.query(
         `INSERT INTO call_events (call_id, type, payload_json) VALUES ($1, 'dial_gate_blocked', $2)`,
@@ -247,10 +254,10 @@ export async function placeInstantCall(
 
     await client.query("UPDATE leads SET status = 'calling', attempts = attempts + 1 WHERE id = $1", [leadId]);
     const callRes = await client.query<{ id: string }>(
-      `INSERT INTO calls (tenant_id, lead_id, agent_id, status, started_at, source, call_type, crm_call_id, language_mode,
+      `INSERT INTO calls (tenant_id, lead_id, agent_id, status, started_at, source, call_type, crm_call_id, language_mode, from_number,
                           training_concept, training_welcome, training_agent_name)
-       VALUES ($1, $2, $3, 'queued', NOW(), 'crm_instant', $4, $5, $6, $7, $8, $9) RETURNING id`,
-      [tenantId, leadId, agent.id, resolvedCallType, input.crm_call_id, input.language_mode || null, trainingConcept, trainingWelcome, trainingAgentName]
+       VALUES ($1, $2, $3, 'queued', NOW(), 'crm_instant', $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+      [tenantId, leadId, agent.id, resolvedCallType, input.crm_call_id, input.language_mode || null, fromNumber, trainingConcept, trainingWelcome, trainingAgentName]
     );
     const callId = callRes.rows[0].id;
     await client.query(
@@ -279,6 +286,7 @@ export async function placeInstantCall(
     callId,
     lead: { id: leadId, name: input.name, phone_e164: phone, tenant_id: tenantId },
     agent,
+    fromNumber,
   }).catch((err) => {
     console.error(`[InstantCall] call=${callId} dispatch error to ${last4(phone)}: ${err?.message || err}`);
   });
@@ -317,6 +325,7 @@ export async function resumeScheduledInstantCall(
       lead_id: string;
       agent_id: string;
       status: string;
+      from_number: string | null;
       training_concept: string | null;
       name: string;
       phone_e164: string;
@@ -328,7 +337,7 @@ export async function resumeScheduledInstantCall(
       project_name: string;
       company_name: string;
     }>(
-      `SELECT c.id, c.lead_id, c.agent_id, c.status, c.training_concept,
+      `SELECT c.id, c.lead_id, c.agent_id, c.status, c.from_number, c.training_concept,
               l.name, l.phone_e164, l.attempts AS lead_attempts, l.status AS lead_status,
               a.name AS agent_name, a.voice, a.system_prompt, a.project_name, a.company_name
        FROM calls c
@@ -405,6 +414,7 @@ export async function resumeScheduledInstantCall(
     provider,
     callId,
     lead: { id: call.lead_id, name: call.name, phone_e164: call.phone_e164, tenant_id: tenantId },
+    fromNumber: call.from_number || null,
     agent: {
       id: call.agent_id,
       name: call.agent_name,

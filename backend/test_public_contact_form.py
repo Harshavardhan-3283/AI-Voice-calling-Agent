@@ -15,7 +15,8 @@ def test_contact_page_uses_unchecked_consent_and_no_secret_key():
     assert "required" in consent_input.group(0)
     assert "checked" not in consent_input.group(0)
     assert "I agree to receive a call about my enquiry." in page
-    assert "plk_pub_REPLACE_WITH_ORIGIN_RESTRICTED_KEY" in page
+    assert "http://localhost:8000/api/v1/public/leads" in page
+    assert "plk_pub_" in page
     assert "plk_live_" not in page
 
 

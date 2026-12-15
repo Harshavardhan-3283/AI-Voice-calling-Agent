@@ -10,19 +10,15 @@ import {
   CheckCircle2,
   PhoneCall,
   CalendarCheck,
-  PhoneOff,
   Clock,
   Calendar,
   IndianRupee,
   User,
   Mail,
   Phone,
-  PhoneIncoming,
   MapPin,
-  ShieldCheck,
   Tag,
   Settings,
-  Bot,
   Save,
   Sparkles,
   Send,
@@ -51,7 +47,21 @@ import {
   BillingHistoryRow,
   PermissionHistoryRow,
 } from '../../types';
-import { SUPPORTED_LANGUAGES, findLanguage } from '../../utils/languages';
+
+function hydrateEditablePermissions(raw?: Partial<PlatformPermissions> | null): PlatformPermissions {
+  const src = raw || {};
+  const enquiryOn =
+    src.enquiry_calls_enabled !== undefined
+      ? Boolean(src.enquiry_calls_enabled)
+      : src.website_integrations !== false;
+  return {
+    ...DEFAULT_PLATFORM_PERMISSIONS,
+    ...src,
+    quick_calls_enabled: src.quick_calls_enabled !== false,
+    enquiry_calls_enabled: enquiryOn,
+    website_integrations: enquiryOn,
+  };
+}
 
 interface MasterClientsPageProps {
   onNavigateToRevision?: (clientId: string) => void;
@@ -82,7 +92,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
     name: '',
     email: '',
     phone: '',
-    business_type: 'Technology & Software Development',
+    business_type: '',
     address: '',
     rate_per_minute: 4.5 as number | '',
     ai_language: 'Telugu (తెలుగు)',
@@ -162,12 +172,11 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
           ai_greeting_te: (data as any).customization_config?.ai_greeting_te || '',
           crm_webhook_url: (data as any).customization_config?.crm_webhook_url || '',
         });
-        setEditPerms({
-          ...DEFAULT_PLATFORM_PERMISSIONS,
-          ...(data.platform_permissions ||
-            data.client_info.platform_permissions ||
-            {}),
-        });
+        setEditPerms(
+          hydrateEditablePermissions(
+            data.platform_permissions || data.client_info.platform_permissions
+          )
+        );
       } else {
         setClientDetails({
           client_info: {
@@ -245,6 +254,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
         rate_per_minute: rate,
         platform_permissions: {
           ...editPerms,
+          website_integrations: Boolean(editPerms.enquiry_calls_enabled),
           billing_type: 'PAYG',
           whatsapp_integration: false,
         },
@@ -256,12 +266,11 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
       const refreshed = await api.getClientFullDetails(rawId);
       if (refreshed?.client_info) {
         setClientDetails(refreshed);
-        setEditPerms({
-          ...DEFAULT_PLATFORM_PERMISSIONS,
-          ...(refreshed.platform_permissions ||
-            refreshed.client_info.platform_permissions ||
-            {}),
-        });
+        setEditPerms(
+          hydrateEditablePermissions(
+            refreshed.platform_permissions || refreshed.client_info.platform_permissions
+          )
+        );
       }
     } catch (err: any) {
       alert('Error saving configuration: ' + (err.message || 'Error'));
@@ -434,7 +443,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
                       {/* Business Type */}
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <span className="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-700 text-[11px] font-medium border border-zinc-200/60">
-                          {client.business_type || 'Luxury Real Estate'}
+                          {client.business_type || '—'}
                         </span>
                       </td>
 
@@ -513,12 +522,18 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
         </div>
       </div>
 
-      {/* VIEW DRAWER: Contact Info (Name, Email, Phone) + Business Profile + 4 Usage Metrics + Billing Summary */}
+      {/* VIEW POPUP MODAL: Contact Info + Platform Permissions + Usage Metrics + Billing Summary */}
       {selectedClientId && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex justify-end animate-in fade-in duration-150">
-          <div className="bg-white w-full max-w-xl h-full flex flex-col shadow-2xl animate-in slide-in-from-right duration-200">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-150"
+          onClick={() => setSelectedClientId(null)}
+        >
+          <div
+            className="bg-white w-full max-w-4xl max-h-[90vh] rounded-2xl border border-zinc-200/90 flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
             {/* Header */}
-            <div className="p-5 border-b border-zinc-200 flex items-center justify-between bg-zinc-50">
+            <div className="px-6 py-4 border-b border-zinc-200 flex items-center justify-between bg-zinc-50 shrink-0">
               <div>
                 <div className="flex items-center gap-2 mb-1">
                   <span
@@ -537,8 +552,10 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
               </div>
 
               <button
+                type="button"
                 onClick={() => setSelectedClientId(null)}
-                className="p-1.5 text-zinc-400 hover:text-zinc-700 rounded-lg hover:bg-zinc-200 transition"
+                className="p-1.5 text-zinc-400 hover:text-zinc-700 rounded-lg hover:bg-zinc-200 transition cursor-pointer"
+                title="Close"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -581,7 +598,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
                           <span>Business Type</span>
                         </div>
                         <div className="font-semibold text-zinc-900">
-                          {clientDetails.client_info.business_type || 'Luxury Real Estate'}
+                          {clientDetails.client_info.business_type || '—'}
                         </div>
                       </div>
 
@@ -607,17 +624,6 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
                         </div>
                       </div>
 
-                      {/* Company AI Calling Number */}
-                      <div className="p-3 bg-white rounded-xl border border-zinc-200/80 shadow-2xs">
-                        <div className="flex items-center gap-1.5 text-zinc-500 text-[11px] mb-1">
-                          <PhoneIncoming className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Company AI Calling Number</span>
-                        </div>
-                        <div className="font-mono text-emerald-800 font-bold text-xs">
-                          {clientDetails.client_info.ai_calling_number || clientDetails.client_info.phone}
-                        </div>
-                      </div>
-
                       {/* Address */}
                       <div className="p-3 bg-white rounded-xl border border-zinc-200/80 shadow-2xs md:col-span-2">
                         <div className="flex items-center gap-1.5 text-zinc-500 text-[11px] mb-1">
@@ -625,7 +631,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
                           <span>Registered Office Address</span>
                         </div>
                         <div className="text-zinc-800 font-medium text-xs">
-                          {clientDetails.client_info.address || 'HiTech City, Hyderabad, Telangana'}
+                          {clientDetails.client_info.address || '—'}
                         </div>
                       </div>
 
@@ -753,85 +759,13 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
                       },
                     ]}
                   />
-                  {/* 1B. AI AGENT LANGUAGE & VOICE CONFIGURATION */}
-                  <div className="bg-zinc-50 rounded-2xl border border-zinc-200 p-5 space-y-4">
-                    <div className="flex items-center justify-between border-b border-zinc-200/80 pb-2.5">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-800 flex items-center gap-1.5">
-                        <Bot className="w-4 h-4 text-purple-600" />
-                        <span>AI Agent Language & Speech Model</span>
-                      </h3>
-                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                        Multilingual Switching Active
-                      </span>
-                    </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
-                      <div>
-                        <label className="text-zinc-600 font-semibold block mb-1">Spoken Language</label>
-                        <select
-                          value={configForm.ai_language || 'Telugu (తెలుగు)'}
-                          onChange={(e) => {
-                            const selected = findLanguage(e.target.value);
-                            setConfigForm({
-                              ...configForm,
-                              ai_language: selected.label,
-                              ai_voice: selected.defaultVoice,
-                            });
-                          }}
-                          className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-xl text-zinc-900 font-medium focus:outline-none focus:border-zinc-900"
-                        >
-                          {SUPPORTED_LANGUAGES.map((lang) => (
-                            <option key={lang.code} value={lang.label}>
-                              {lang.label}
-                            </option>
-                          ))}
-                        </select>
-                        <p className="text-[10px] text-zinc-500 mt-1">
-                          Default agent language. Seamlessly code-mixes and auto-switches if customer speaks another language during call.
-                        </p>
-                      </div>
-
-                      <div>
-                        <label className="text-zinc-600 font-semibold block mb-1">
-                          {findLanguage(configForm.ai_language).name} Voice Persona
-                        </label>
-                        <select
-                          value={configForm.ai_voice || findLanguage(configForm.ai_language).defaultVoice}
-                          onChange={(e) => setConfigForm({ ...configForm, ai_voice: e.target.value })}
-                          className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-xl text-zinc-900 font-medium focus:outline-none focus:border-zinc-900"
-                        >
-                          {findLanguage(configForm.ai_language).availableVoices.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              {v.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-2 border-t border-zinc-200/80">
-                      {saveSuccess && (
-                        <span className="text-xs font-semibold text-emerald-700 animate-in fade-in">
-                          {saveSuccess}
-                        </span>
-                      )}
-                      <button
-                        onClick={handleSaveConfiguration}
-                        disabled={saveLoading}
-                        className="ml-auto px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition disabled:opacity-50"
-                      >
-                        <Save className="w-3.5 h-3.5" />
-                        <span>{saveLoading ? 'Saving...' : 'Save Agent Language Settings'}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* 2. 4 VOICE AI USAGE METRICS */}
+                  {/* 2. VOICE AI USAGE METRICS */}
                   <div className="space-y-3">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-700">
                       Voice AI Usage Statistics
                     </h3>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       {/* Metric 1: Total AI Calls */}
                       <div className="p-4 bg-emerald-50/60 border border-emerald-200 rounded-xl">
                         <div className="flex items-center justify-between text-emerald-700 mb-1">
@@ -856,19 +790,7 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
                         <div className="text-[10px] text-amber-700 mt-0.5 font-medium">Confirmed appointments</div>
                       </div>
 
-                      {/* Metric 3: Missed Calls */}
-                      <div className="p-4 bg-rose-50/60 border border-rose-200 rounded-xl">
-                        <div className="flex items-center justify-between text-rose-700 mb-1">
-                          <span className="text-[11px] font-semibold">Missed Calls</span>
-                          <PhoneOff className="w-4 h-4" />
-                        </div>
-                        <div className="text-2xl font-bold text-zinc-900 font-mono mt-1">
-                          {clientDetails.usage_metrics?.missed_calls ?? 0}
-                        </div>
-                        <div className="text-[10px] text-rose-700 mt-0.5 font-medium">No answer / unreachable</div>
-                      </div>
-
-                      {/* Metric 4: Calling Minutes */}
+                      {/* Metric 3: Calling Minutes */}
                       <div className="p-4 bg-purple-50/60 border border-purple-200 rounded-xl">
                         <div className="flex items-center justify-between text-purple-700 mb-1">
                           <span className="text-[11px] font-semibold">Calling Minutes</span>
@@ -899,6 +821,17 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
                   )}
                 </>
               ) : null}
+            </div>
+
+            {/* Footer */}
+            <div className="px-6 py-3.5 border-t border-zinc-200 bg-zinc-50 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectedClientId(null)}
+                className="px-4 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-xs font-semibold text-zinc-700 transition cursor-pointer"
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

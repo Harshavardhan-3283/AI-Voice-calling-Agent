@@ -4,8 +4,8 @@ The selected project's AgentConfig is the concept. An empty or stock default
 falls back to the organization-level config (project_id IS NULL), never to
 another project's training. The spoken opening is step 2's welcome message.
 
-The name the agent says is the Training Room company and project, not the
-CRM account name (often the product name DevDoes).
+The name the agent says is the Training Room company and project, not a
+placeholder CRM account label.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 STOCK_INSTRUCTIONS = "You are an empathetic, intelligent Telugu-speaking AI sales assistant."
 STOCK_GREETING = "నమస్కారం! నేను Agent నుండి"
 STOCK_AGENT_NAME = "Telugu Sales Agent"
+TRAINING_REQUIRED_MESSAGE = "Please fill the training room details"
 
 
 def is_platform_brand(name: Optional[str]) -> bool:
@@ -25,9 +26,9 @@ def is_platform_brand(name: Optional[str]) -> bool:
     if not raw:
         return True
     folded = re.sub(r"[\s_\-—–]+", "", raw).lower()
-    if folded in {"devdoes", "enquiry", "default", "mainproject"}:
+    if folded in {"enquiry", "default", "mainproject"}:
         return True
-    if "devdoes" in folded or folded.endswith("mainproject") or folded.endswith("workspace"):
+    if folded.endswith("mainproject") or folded.endswith("workspace"):
         return True
     return folded in {
         "healthcare",
@@ -195,3 +196,192 @@ def resolve_call_training(db: Session, org_id: str, project_id: Optional[str]) -
         "project_name": spoken_project,
         "company_name": company_name,
     }
+
+
+def _non_empty(val: Any) -> bool:
+    return bool(str(val or "").strip())
+
+
+def project_training_missing_fields(
+    org: Any,
+    project: Any,
+    *,
+    language: Optional[str] = None,
+) -> list[str]:
+    """Return missing mandatory Training Room field labels for a project's enabled steps."""
+    if project is None:
+        return ["Training Room"]
+
+    if org is not None:
+        from app.services.platform_permissions import training_steps_allowed
+
+        s1, s2, s3 = training_steps_allowed(org)
+    else:
+        s1, s2, s3 = (True, True, True)
+
+    profile = project.training_profile if isinstance(getattr(project, "training_profile", None), dict) else {}
+    data = profile.get("training_data") if isinstance(profile.get("training_data"), dict) else {}
+    if not data:
+        return ["Training Room"]
+
+    missing: list[str] = []
+
+    if s1:
+        step1 = data.get("step1") if isinstance(data.get("step1"), dict) else {}
+        for key, label in (
+            ("business_name", "Business Name (Step 1)"),
+            ("industry", "Industry (Step 1)"),
+            ("description", "Business Description (Step 1)"),
+            ("address_locations", "Business Address & Locations (Step 1)"),
+            ("benefits", "Benefits to Customers (Step 1)"),
+            ("terms_conditions", "Terms & Conditions (Step 1)"),
+        ):
+            if not _non_empty(step1.get(key)):
+                missing.append(label)
+
+        wh = step1.get("working_hours") if isinstance(step1.get("working_hours"), dict) else {}
+        if not all(_non_empty(wh.get(k)) for k in ("days", "start_time", "end_time", "timezone")):
+            missing.append("Working Hours (Step 1)")
+
+        offerings = step1.get("offerings") if isinstance(step1.get("offerings"), list) else []
+        if not offerings:
+            missing.append("Offerings (Step 1)")
+        else:
+            for item in offerings:
+                if not isinstance(item, dict):
+                    missing.append("Offerings (Step 1)")
+                    break
+                feats = item.get("features") if isinstance(item.get("features"), list) else []
+                has_feat = any(_non_empty(f) for f in feats)
+                if not (
+                    _non_empty(item.get("name"))
+                    and _non_empty(item.get("price"))
+                    and _non_empty(item.get("description"))
+                    and has_feat
+                ):
+                    missing.append("Offering Details & Features (Step 1)")
+                    break
+
+        faqs = step1.get("faqs") if isinstance(step1.get("faqs"), list) else []
+        if not faqs or any(
+            not isinstance(f, dict) or not (_non_empty(f.get("question")) and _non_empty(f.get("answer")))
+            for f in faqs
+        ):
+            missing.append("FAQs (Step 1)")
+
+        links = step1.get("links") if isinstance(step1.get("links"), dict) else {}
+        if not all(_non_empty(links.get(k)) for k in ("website", "brochure", "service_links")):
+            missing.append("Reference Links (Step 1)")
+
+    if s2:
+        step2 = data.get("step2") if isinstance(data.get("step2"), dict) else {}
+        for key, label in (
+            ("agent_name", "AI Agent Name (Step 2)"),
+            ("agent_role", "Agent Role / Title (Step 2)"),
+            ("primary_objective", "Primary Calling Objective (Step 2)"),
+            ("welcome_message", "Welcome Message (Step 2)"),
+            ("rules", "Rules AI Must Follow (Step 2)"),
+            ("never_say_or_do", "Things AI Must NEVER Say or Do (Step 2)"),
+            ("unknown_response", "Unknown-Question Response (Step 2)"),
+            ("objection_handling", "Objection Handling (Step 2)"),
+        ):
+            if not _non_empty(step2.get(key)):
+                missing.append(label)
+
+        questions = step2.get("questions_to_ask") if isinstance(step2.get("questions_to_ask"), list) else []
+        if not questions or any(not _non_empty(q) for q in questions):
+            missing.append("Questions AI Must Ask (Step 2)")
+
+        collected = step2.get("collected_fields") if isinstance(step2.get("collected_fields"), list) else []
+        if not any(_non_empty(c) for c in collected):
+            missing.append("Customer Information Fields (Step 2)")
+        if not _non_empty(language) and not _non_empty(step2.get("language")):
+            missing.append("Primary Voice Language (Step 2)")
+
+    if s3:
+        step3 = data.get("step3") if isinstance(data.get("step3"), dict) else {}
+        if not _non_empty(step3.get("opening_instructions")):
+            missing.append("Call Opening Instructions (Step 3)")
+        stages = step3.get("stages") if isinstance(step3.get("stages"), list) else []
+        if not stages or any(
+            not isinstance(st, dict) or not (_non_empty(st.get("name")) and _non_empty(st.get("instruction")))
+            for st in stages
+        ):
+            missing.append("Conversation Stages (Step 3)")
+        if not _non_empty(step3.get("closing_instructions")):
+            missing.append("Call Closing Instructions (Step 3)")
+
+    return missing
+
+
+def resolve_training_project(
+    db: Session,
+    org_id: Optional[str],
+    project_id: Optional[str] = None,
+) -> Any:
+    from app.models.models import Project as ProjectModel
+
+    if not org_id:
+        return None
+    if project_id and str(project_id).strip().upper() != "ALL":
+        return (
+            db.query(ProjectModel)
+            .filter(ProjectModel.id == project_id, ProjectModel.organization_id == org_id)
+            .first()
+        )
+    default_proj = (
+        db.query(ProjectModel)
+        .filter(ProjectModel.organization_id == org_id, ProjectModel.is_default.is_(True))
+        .first()
+    )
+    if default_proj:
+        return default_proj
+    return (
+        db.query(ProjectModel)
+        .filter(ProjectModel.organization_id == org_id, ProjectModel.status != "ARCHIVED")
+        .order_by(ProjectModel.created_at.asc())
+        .first()
+    )
+
+
+def is_project_training_complete(
+    db: Session,
+    org: Any,
+    project_id: Optional[str] = None,
+    *,
+    project: Any = None,
+) -> bool:
+    org_id = getattr(org, "id", None) or getattr(project, "organization_id", None)
+    target = project if project is not None else resolve_training_project(db, org_id, project_id)
+    from app.models.models import AgentConfig
+
+    language = ""
+    if org_id and target is not None:
+        cfg = (
+            db.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id == target.id)
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        )
+        if cfg is None or not (cfg.language or "").strip():
+            cfg = (
+                db.query(AgentConfig)
+                .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id.is_(None))
+                .order_by(AgentConfig.updated_at.desc())
+                .first()
+            )
+        language = (cfg.language or "").strip() if cfg else ""
+    return len(project_training_missing_fields(org, target, language=language)) == 0
+
+
+def assert_project_training_complete(
+    db: Session,
+    org: Any,
+    project_id: Optional[str] = None,
+    *,
+    project: Any = None,
+) -> None:
+    from fastapi import HTTPException
+
+    if not is_project_training_complete(db, org, project_id, project=project):
+        raise HTTPException(status_code=400, detail=TRAINING_REQUIRED_MESSAGE)

@@ -8,11 +8,13 @@ Supports:
 """
 from __future__ import annotations
 
+import html as html_lib
 import logging
 import smtplib
 import ssl
 from datetime import datetime, timezone
 from email.message import EmailMessage
+from email.utils import formataddr
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -22,6 +24,7 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+PLATFORM_NAME = "Go Calling"
 _OUTBOX_DIR = Path(__file__).resolve().parent.parent.parent / "email_outbox"
 
 
@@ -98,276 +101,241 @@ def _build_email_bodies(
     is_client_admin: bool = False,
 ) -> Tuple[str, str]:
     """
-    Renders professional plain text and HTML emails modeled directly on the
-    Office 365 credential template (sendUserLoginTemp).
+    Renders professional plain-text and HTML onboarding emails for Go Calling.
+    Uses light-surface-first inline styling so dark-mode email clients invert
+    contrast cleanly without producing dark text on a dark header.
     """
     support_email = getattr(settings, "SUPPORT_EMAIL", "support@karncy.com")
     current_year = datetime.now().year
-    project_name = settings.PROJECT_NAME
+    platform_name = PLATFORM_NAME
+    safe_org = (organization_name or "").strip() or "Your Workspace"
+    safe_recipient = (recipient_name or "").strip() or "there"
+    role_label = (role_name or "").strip() or ("Client Super Admin" if is_client_admin else "Sub-Admin")
 
-    # Intro phrasing based on user context
+    esc_platform = html_lib.escape(platform_name, quote=True)
+    esc_recipient = html_lib.escape(safe_recipient, quote=True)
+    esc_org = html_lib.escape(safe_org, quote=True)
+    esc_email = html_lib.escape((to_email or "").strip(), quote=True)
+    esc_password = html_lib.escape(password or "", quote=True)
+    esc_login_url = html_lib.escape((login_url or "").strip(), quote=True)
+    esc_role = html_lib.escape(role_label, quote=True)
+    esc_support = html_lib.escape((support_email or "").strip(), quote=True)
+
     if is_client_admin:
-        account_type = "Client Super Admin"
-        intro_text = (
-            f"Welcome to <strong>{organization_name}</strong>! Your client portal administrator account "
-            f"has been set up on the {project_name}. Use the credentials below to access your workspace:"
+        header_eyebrow = "Client Admin Account"
+        header_title = f"Welcome to {platform_name}"
+        header_subtitle = f"Your administrator workspace for {safe_org} is ready"
+        intro_html = (
+            f"Welcome to <strong>{esc_platform}</strong>. Your Client Super Admin account for "
+            f"<strong>{esc_org}</strong> has been provisioned. Use the credentials below to "
+            f"sign in and access your workspace."
         )
         plain_intro = (
-            f"Welcome to {organization_name}! Your client portal administrator account has been set up "
-            f"on the {project_name}. Use the credentials below to access your workspace:"
+            f"Welcome to {platform_name}. Your Client Super Admin account for {safe_org} "
+            f"has been provisioned. Use the credentials below to sign in and access your workspace."
         )
     else:
-        role_label = role_name or "Sub-Admin"
-        account_type = f"Sub-Admin ({role_label})"
-        intro_text = (
-            f"Welcome to <strong>{organization_name}</strong>! Your team account has been created with the "
-            f"<strong>{role_label}</strong> role. Use the credentials below to access your workspace:"
+        header_eyebrow = "Team Account Invitation"
+        header_title = f"Welcome to {platform_name}"
+        header_subtitle = f"You have been added to {safe_org}"
+        intro_html = (
+            f"Welcome to <strong>{esc_platform}</strong>. Your team account for workspace "
+            f"<strong>{esc_org}</strong> has been created with the <strong>{esc_role}</strong> "
+            f"role. Use the credentials below to sign in."
         )
         plain_intro = (
-            f"Welcome to {organization_name}! Your team account has been created with the {role_label} role. "
-            f"Use the credentials below to access your workspace:"
+            f"Welcome to {platform_name}. Your team account for workspace {safe_org} "
+            f"has been created with the {role_label} role. Use the credentials below to sign in."
         )
 
+    esc_eyebrow = html_lib.escape(header_eyebrow, quote=True)
+    esc_title = html_lib.escape(header_title, quote=True)
+    esc_subtitle = html_lib.escape(header_subtitle, quote=True)
+
     # Plain text version
-    text = f"""Hello {recipient_name},
+    text = f"""Hello {safe_recipient},
 
 {plain_intro}
 
 --------------------------------------------------
-LOGIN CREDENTIALS
+ACCOUNT CREDENTIALS
 --------------------------------------------------
+Platform     : {platform_name}
+Workspace    : {safe_org}
+Role         : {role_label}
 Login Portal : {login_url}
 Email (User) : {to_email}
 Password     : {password}
-Workspace    : {organization_name}
-Role         : {role_name or ('Super Admin' if is_client_admin else 'Sub-Admin')}
 --------------------------------------------------
 
-IMPORTANT SECURITY NOTICE:
-1. Change your password immediately after logging in.
-2. Never share your credentials with anyone.
+SECURITY RECOMMENDATIONS:
+1. Change your temporary password immediately after your first sign-in.
+2. Never share your login credentials with anyone.
 3. Use a strong, unique password for your account.
-4. Save this email for future reference.
 
 Sign in now: {login_url}
 
-Questions? Email our support team at {support_email}
-© {current_year} {project_name}. All rights reserved.
+Need help? Contact support at {support_email}
+© {current_year} {platform_name}. All rights reserved.
 """
 
-    # HTML template with modern styling matching CRM theme
+    # Clean, responsive, dark-mode-safe corporate HTML template
     html = f"""<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Login Credentials</title>
+    <meta name="color-scheme" content="light dark" />
+    <meta name="supported-color-schemes" content="light dark" />
+    <title>{esc_title} - Account Credentials</title>
     <style>
       body {{
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
         background-color: #f4f4f5;
         margin: 0;
-        padding: 24px 12px;
+        padding: 28px 12px;
         color: #18181b;
       }}
       .container {{
-        max-width: 600px;
+        max-width: 580px;
         margin: 0 auto;
-        background: #ffffff;
+        background-color: #ffffff;
         border-radius: 14px;
         overflow: hidden;
         border: 1px solid #e4e4e7;
-        box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01);
       }}
-      .header {{
-        background: linear-gradient(135deg, #09090b 0%, #18181b 60%, #27272a 100%);
-        color: #ffffff;
-        padding: 30px 28px;
-        text-align: center;
-      }}
-      .header-title {{
-        font-size: 22px;
-        font-weight: 700;
-        margin: 0;
-        letter-spacing: -0.02em;
-      }}
-      .header-subtitle {{
-        font-size: 13px;
-        margin: 8px 0 0 0;
-        color: #a1a1aa;
-      }}
-      .content {{
-        padding: 28px 28px 32px;
-        line-height: 1.6;
-      }}
-      .greeting {{
-        font-size: 15px;
-        margin-bottom: 14px;
-        color: #09090b;
-      }}
-      .card {{
-        background: #fafafa;
-        border: 1px solid #e4e4e7;
-        border-radius: 10px;
-        padding: 14px 16px;
-        margin: 10px 0;
-      }}
-      .card-label {{
-        font-size: 10px;
-        color: #71717a;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        margin-bottom: 5px;
-        font-weight: 700;
-      }}
-      .card-value {{
-        font-size: 14px;
-        font-weight: 600;
-        color: #09090b;
-        word-break: break-all;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        background: #ffffff;
-        padding: 8px 12px;
-        border-radius: 6px;
-        border: 1px solid #e4e4e7;
-      }}
-      .card-value.password {{
-        background: #fffbeb;
-        color: #92400e;
-        border-color: #fde68a;
-        font-size: 15px;
-      }}
-      .card-value.link {{
-        color: #059669;
-        font-family: inherit;
-        font-size: 13px;
-      }}
-      .card-value.link a {{
-        color: #059669;
-        text-decoration: none;
-        font-weight: 600;
-      }}
-      .card-value.link a:hover {{
-        text-decoration: underline;
-      }}
-      .cta {{
-        display: inline-block;
-        margin-top: 18px;
-        padding: 12px 28px;
-        background: #09090b;
-        color: #ffffff !important;
-        text-decoration: none;
-        border-radius: 8px;
-        font-weight: 600;
-        font-size: 13px;
-        text-align: center;
-      }}
-      .info-section {{
-        background: #f0fdf4;
-        border-left: 4px solid #059669;
-        padding: 14px 16px;
-        margin-top: 22px;
-        border-radius: 6px;
-        font-size: 12px;
-        color: #14532d;
-      }}
-      .info-section strong {{
-        display: block;
-        margin-bottom: 6px;
-        color: #064e3b;
-        font-size: 13px;
-      }}
-      .footer {{
-        padding: 20px 28px 24px;
-        font-size: 12px;
-        color: #71717a;
-        border-top: 1px solid #f4f4f5;
-        background: #fafafa;
-        text-align: center;
-      }}
-      .footer-link {{
-        color: #059669;
-        text-decoration: none;
-      }}
-      .badge {{
-        display: inline-block;
-        font-size: 11px;
-        font-weight: 600;
-        padding: 2px 8px;
-        border-radius: 9999px;
-        background: #f4f4f5;
-        color: #3f3f46;
-        border: 1px solid #e4e4e7;
+      .cta:hover {{
+        background-color: #047857 !important;
       }}
     </style>
   </head>
-  <body>
-    <div class="container">
-      <div class="header">
-        <h1 class="header-title">🔐 Ready to Get Started!</h1>
-        <p class="header-subtitle">Your login credentials are here</p>
-      </div>
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f4f4f5; margin: 0; padding: 28px 12px; color: #18181b;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 580px; margin: 0 auto; background-color: #ffffff; border-radius: 14px; border: 1px solid #e4e4e7; overflow: hidden;">
+      <!-- Top Emerald Accent Bar -->
+      <tr>
+        <td style="height: 4px; background-color: #059669; font-size: 0; line-height: 0;">&nbsp;</td>
+      </tr>
 
-      <div class="content">
-        <p class="greeting">Hi <strong>{recipient_name}</strong>,</p>
+      <!-- Header (Light surface for clean rendering in both Light & Dark Mode) -->
+      <tr>
+        <td style="padding: 28px 28px 20px 28px; border-bottom: 1px solid #f4f4f5; background-color: #ffffff;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+            <tr>
+              <td style="font-size: 16px; font-weight: 700; letter-spacing: -0.02em; color: #09090b;">
+                {esc_platform}
+              </td>
+              <td align="right">
+                <span style="display: inline-block; padding: 3px 10px; border-radius: 9999px; background-color: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 11px; font-weight: 600; letter-spacing: 0.02em;">
+                  {esc_eyebrow}
+                </span>
+              </td>
+            </tr>
+          </table>
+          <h1 style="margin: 18px 0 6px 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; color: #09090b; line-height: 1.25;">
+            {esc_title}
+          </h1>
+          <p style="margin: 0; font-size: 14px; color: #52525b; line-height: 1.5;">
+            {esc_subtitle}
+          </p>
+        </td>
+      </tr>
 
-        <p style="font-size: 13px; color: #3f3f46; margin-top: 0;">
-          {intro_text}
-        </p>
+      <!-- Main Body -->
+      <tr>
+        <td style="padding: 24px 28px 28px 28px; background-color: #ffffff;">
+          <p style="margin: 0 0 12px 0; font-size: 15px; color: #09090b; line-height: 1.5;">
+            Hello <strong>{esc_recipient}</strong>,
+          </p>
+          <p style="margin: 0 0 22px 0; font-size: 14px; color: #3f3f46; line-height: 1.6;">
+            {intro_html}
+          </p>
 
-        <div class="card">
-          <div class="card-label">Login Link</div>
-          <div class="card-value link">
-            <a href="{login_url}" target="_blank">{login_url}</a>
-          </div>
-        </div>
+          <!-- Credentials Card -->
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fafafa; border: 1px solid #e4e4e7; border-radius: 10px;">
+            <tr>
+              <td style="padding: 14px 16px; border-bottom: 1px solid #e4e4e7;">
+                <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #71717a; margin-bottom: 4px;">
+                  Workspace &amp; Role
+                </div>
+                <div style="font-size: 14px; font-weight: 600; color: #09090b;">
+                  {esc_org} &middot; <span style="color: #059669;">{esc_role}</span>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding: 14px 16px; border-bottom: 1px solid #e4e4e7;">
+                <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #71717a; margin-bottom: 4px;">
+                  Portal URL
+                </div>
+                <div style="font-size: 13px; font-weight: 600; word-break: break-all;">
+                  <a href="{esc_login_url}" target="_blank" style="color: #059669; text-decoration: none;">{esc_login_url}</a>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding: 14px 16px; border-bottom: 1px solid #e4e4e7;">
+                <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #71717a; margin-bottom: 4px;">
+                  Email (Username)
+                </div>
+                <div style="font-size: 14px; font-weight: 600; color: #09090b; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; word-break: break-all;">
+                  {esc_email}
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding: 14px 16px;">
+                <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #71717a; margin-bottom: 6px;">
+                  Temporary Password
+                </div>
+                <div style="display: inline-block; background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 6px 12px; font-size: 15px; font-weight: 700; color: #92400e; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; letter-spacing: 0.02em; word-break: break-all;">
+                  {esc_password}
+                </div>
+              </td>
+            </tr>
+          </table>
 
-        <div class="card">
-          <div class="card-label">Email (Username)</div>
-          <div class="card-value">{to_email}</div>
-        </div>
+          <!-- Primary CTA -->
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0 22px 0;">
+            <tr>
+              <td align="center">
+                <a class="cta" href="{esc_login_url}" target="_blank" style="display: inline-block; padding: 12px 28px; background-color: #059669; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 14px; letter-spacing: 0.01em;">
+                  Sign in to {esc_platform}
+                </a>
+              </td>
+            </tr>
+          </table>
 
-        <div class="card">
-          <div class="card-label">Temporary Password</div>
-          <div class="card-value password">{password}</div>
-        </div>
+          <!-- Security Notice -->
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #f8fafc; border-left: 3px solid #059669; border-radius: 6px;">
+            <tr>
+              <td style="padding: 14px 16px; font-size: 12px; color: #334155; line-height: 1.55;">
+                <div style="font-weight: 700; color: #0f172a; font-size: 12px; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.04em;">
+                  Security Recommendations
+                </div>
+                <ul style="margin: 4px 0 0 0; padding-left: 16px;">
+                  <li>Change your temporary password immediately after your first sign-in.</li>
+                  <li>Never share these credentials with anyone.</li>
+                  <li>Use a strong, unique password for your account.</li>
+                </ul>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
 
-        <div class="card">
-          <div class="card-label">Assigned Role & Workspace</div>
-          <div class="card-value" style="font-family: inherit; font-size: 13px;">
-            <span class="badge">{account_type}</span> &nbsp;·&nbsp; {organization_name}
-          </div>
-        </div>
-
-        <div style="text-align: center; margin-top: 24px; margin-bottom: 8px;">
-          <a class="cta" href="{login_url}" target="_blank">📱 Login to Your Account</a>
-        </div>
-
-        <div class="info-section">
-          <strong>Important Security Notice:</strong>
-          <ul style="margin: 4px 0 0 0; padding-left: 18px; line-height: 1.5;">
-            <li>Change your password immediately after logging in.</li>
-            <li>Never share your credentials with anyone.</li>
-            <li>Use a strong, unique password for your account.</li>
-            <li>Save this email for future reference.</li>
-          </ul>
-        </div>
-
-        <p style="margin-top: 20px; font-size: 12px; color: #71717a;">
-          If you have any questions or need assistance, please reach out to our support team.
-        </p>
-      </div>
-
-      <div class="footer">
-        <p style="margin: 0 0 6px 0;">
-          Questions? Email us at 
-          <a href="mailto:{support_email}" class="footer-link">{support_email}</a>
-        </p>
-        <p style="margin: 0; font-size: 11px; color: #a1a1aa;">
-          &copy; {current_year} {project_name}. All rights reserved.
-        </p>
-      </div>
-    </div>
+      <!-- Footer -->
+      <tr>
+        <td style="padding: 18px 28px 22px 28px; border-top: 1px solid #f4f4f5; background-color: #fafafa; text-align: center; font-size: 12px; color: #71717a;">
+          <p style="margin: 0 0 6px 0;">
+            Questions? Contact support at
+            <a href="mailto:{esc_support}" style="color: #059669; text-decoration: none; font-weight: 600;">{esc_support}</a>
+          </p>
+          <p style="margin: 0; font-size: 11px; color: #a1a1aa;">
+            &copy; {current_year} {esc_platform}. All rights reserved.
+          </p>
+        </td>
+      </tr>
+    </table>
   </body>
 </html>"""
 
@@ -377,7 +345,7 @@ Questions? Email our support team at {support_email}
 def _send_via_resend(*, to_email: str, subject: str, text: str, html: str) -> Tuple[bool, str]:
     """Fallback outbound delivery via Resend HTTP API."""
     api_key = settings.RESEND_API_KEY
-    from_addr = settings.SMTP_FROM or settings.RESEND_FROM or "Agent CRM <onboarding@resend.dev>"
+    from_addr = settings.SMTP_FROM or settings.RESEND_FROM or f"{PLATFORM_NAME} <onboarding@resend.dev>"
     try:
         resp = httpx.post(
             "https://api.resend.com/emails",
@@ -415,10 +383,11 @@ def _send_via_smtp(*, to_email: str, subject: str, text: str, html: str) -> Tupl
     Standard SMTP delivery (e.g. Microsoft Office 365 on smtp.office365.com:587).
     Works with STARTTLS (Port 587) or SSL (Port 465).
     """
-    # Office 365 requires the From header to match the authenticated user mailbox
-    from_addr = settings.SMTP_FROM or settings.SMTP_USER
-    if not from_addr:
+    # Office 365 requires the From email address to match the authenticated mailbox
+    raw_from = (settings.SMTP_FROM or settings.SMTP_USER or "").strip()
+    if not raw_from:
         return False, "SMTP sender (SMTP_FROM or SMTP_USER) is not configured"
+    from_addr = raw_from if ("<" in raw_from and ">" in raw_from) else formataddr((PLATFORM_NAME, raw_from))
 
     msg = EmailMessage()
     msg["Subject"] = subject
@@ -509,7 +478,7 @@ def send_client_onboarding_email(
     Send onboarding credentials when a Client organization is onboarded by Admin.
     """
     portal_url = login_url or settings.FRONTEND_CLIENT_URL or "http://localhost:3002/login"
-    subject = f"🔐 Your {business_name} Portal Login Credentials"
+    subject = f"Welcome to {PLATFORM_NAME} — Your Client Admin Credentials"
     text, html = _build_email_bodies(
         recipient_name=client_name,
         to_email=to_email,
@@ -534,7 +503,7 @@ def send_user_onboarding_email(
     Send onboarding credentials when a Client Super Admin creates a Sub-Admin user in the portal.
     """
     portal_url = login_url or settings.FRONTEND_CLIENT_URL or "http://localhost:3002/login"
-    subject = f"🔐 Your {organization_name} Sub-Admin Login Credentials"
+    subject = f"Welcome to {PLATFORM_NAME} — Your {organization_name} Account Credentials"
     text, html = _build_email_bodies(
         recipient_name=user_name,
         to_email=to_email,
@@ -552,7 +521,7 @@ def send_test_email(to_email: str) -> Tuple[bool, str]:
     return send_user_onboarding_email(
         to_email=to_email.strip(),
         user_name="Administrator",
-        organization_name=settings.PROJECT_NAME,
+        organization_name=PLATFORM_NAME,
         role_name="System Admin",
         temp_password="DemoPass123!@",
         login_url=settings.FRONTEND_CLIENT_URL,

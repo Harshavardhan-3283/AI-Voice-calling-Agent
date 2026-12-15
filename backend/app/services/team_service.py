@@ -17,23 +17,25 @@ from app.models.models import ClientRole, Project, User
 
 # Sidebar pages of the client portal (ids match frontend Sidebar/App routes)
 PAGE_CATALOG: List[Dict[str, str]] = [
-    {"id": "projects", "label": "Projects Sidebar", "group": "Workspace"},
+    {"id": "overall-dashboard", "label": "Overall Dashboard", "group": "Workspace"},
+    {"id": "buy-number", "label": "Buy Numbers", "group": "Workspace"},
     {"id": "manage-users", "label": "Manage Users & Roles", "group": "Administration"},
     {"id": "dashboard", "label": "Dashboard", "group": "AI Operations"},
+    {"id": "projects", "label": "Projects", "group": "AI Operations"},
     {"id": "training-room", "label": "Training Room", "group": "AI Operations"},
     {"id": "number-calls", "label": "Number Calls", "group": "AI Operations"},
     {"id": "instant-call", "label": "Instant Call", "group": "AI Operations"},
-    {"id": "instant-call-auto", "label": "Instant Call — Auto", "group": "AI Operations"},
-    {"id": "instant-call-manual", "label": "Instant Call — Manual", "group": "AI Operations"},
+    {"id": "instant-call-auto", "label": "Instant Call — Quick Calls", "group": "AI Operations"},
+    {"id": "instant-call-form", "label": "Instant Call — Enquiry Calls", "group": "AI Operations"},
+    {"id": "instant-call-manual", "label": "Instant Call — Bulk Calls", "group": "AI Operations"},
     {"id": "appointments", "label": "Appointments", "group": "AI Operations"},
     {"id": "appointments-number", "label": "Appointments — Number Calls", "group": "AI Operations"},
     {"id": "appointments-instant", "label": "Appointments — Instant Call", "group": "AI Operations"},
-    {"id": "api-key", "label": "API Key", "group": "AI Operations"},
+    {"id": "api-key", "label": "API & Forms", "group": "AI Operations"},
     {"id": "analytics", "label": "AI Analytics", "group": "AI Operations"},
-    {"id": "overall-dashboard", "label": "Overall Dashboard", "group": "AI Operations"},
-    {"id": "recordings", "label": "Call Recordings", "group": "AI Operations"},
 ]
 PAGE_IDS = [p["id"] for p in PAGE_CATALOG]
+GLOBAL_ONLY_PAGES = {"overall-dashboard", "buy-number", "manage-users"}
 
 
 def all_pages_true() -> Dict[str, bool]:
@@ -65,18 +67,45 @@ def can_create_projects(db: Session, user: User) -> bool:
     return is_super_admin(user) or has_all_permissions(db, user)
 
 
+def can_manage_project_numbers(db: Session, user: User, project_id: Optional[str] = None) -> bool:
+    """Super Admins, full-system admins, or users with the 'buy-number' permission may manage numbers."""
+    if can_create_projects(db, user):
+        return True
+    perms = resolve_permissions(db, user)
+    if not bool((perms.get("pages") or {}).get("buy-number")):
+        return False
+    if project_id:
+        allowed = allowed_project_ids(db, user)
+        if allowed is not None and project_id not in allowed:
+            return False
+    return True
+
+
+def _normalize_page_flags(raw_pages: Dict[str, Any], clean_pages: Dict[str, bool]) -> Dict[str, bool]:
+    # Enquiry Calls and API & Forms are strictly interlinked.
+    if "instant-call-form" in raw_pages:
+        clean_pages["api-key"] = bool(clean_pages.get("instant-call-form"))
+    elif "api-key" in raw_pages:
+        clean_pages["instant-call-form"] = bool(clean_pages.get("api-key"))
+
+    if (
+        clean_pages.get("instant-call-auto")
+        or clean_pages.get("instant-call-form")
+        or clean_pages.get("instant-call-manual")
+    ):
+        clean_pages["instant-call"] = True
+    if clean_pages.get("appointments-number") or clean_pages.get("appointments-instant"):
+        clean_pages["appointments"] = True
+    return clean_pages
+
+
 def sanitize_permissions(raw: Any, valid_project_ids: Optional[set] = None) -> Dict[str, Any]:
     raw = raw or {}
     pages_in = raw.get("pages") or {}
-    pages = {pid: bool(pages_in.get(pid, False)) for pid in PAGE_IDS}
-    # Roles saved before recordings existed keep playback when they can already open calls.
-    if "recordings" not in pages_in and (pages.get("instant-call") or pages.get("number-calls")):
-        pages["recordings"] = True
-    # Auto-infer parent page if sub-item is true
-    if pages.get("instant-call-auto") or pages.get("instant-call-manual"):
-        pages["instant-call"] = True
-    if pages.get("appointments-number") or pages.get("appointments-instant"):
-        pages["appointments"] = True
+    pages = _normalize_page_flags(
+        pages_in,
+        {pid: bool(pages_in.get(pid, False)) for pid in PAGE_IDS},
+    )
 
     projects = raw.get("projects", "ALL")
     if projects != "ALL":
@@ -93,11 +122,10 @@ def sanitize_permissions(raw: Any, valid_project_ids: Optional[set] = None) -> D
             if valid_project_ids is not None and pid not in valid_project_ids:
                 continue
             if isinstance(p_pages, dict):
-                clean_p_pages = {k: bool(v) for k, v in p_pages.items() if k in PAGE_IDS}
-                if clean_p_pages.get("instant-call-auto") or clean_p_pages.get("instant-call-manual"):
-                    clean_p_pages["instant-call"] = True
-                if clean_p_pages.get("appointments-number") or clean_p_pages.get("appointments-instant"):
-                    clean_p_pages["appointments"] = True
+                clean_p_pages = _normalize_page_flags(
+                    p_pages,
+                    {k: bool(v) for k, v in p_pages.items() if k in PAGE_IDS},
+                )
                 clean_proj_perms[pid] = clean_p_pages
 
     return {"pages": pages, "projects": projects, "project_permissions": clean_proj_perms}
@@ -172,7 +200,14 @@ def page_allowed_for_project(db: Session, user: User, page_id: str, project_id: 
     """Sidebar flags are also the API rule, including a per-project override."""
     if is_super_admin(user):
         return True
+    if page_id == "recordings":
+        return any(
+            page_allowed_for_project(db, user, p, project_id)
+            for p in ("instant-call", "instant-call-auto", "instant-call-form", "instant-call-manual", "number-calls")
+        )
     perms = resolve_permissions(db, user)
+    if page_id in GLOBAL_ONLY_PAGES:
+        return bool((perms.get("pages") or {}).get(page_id))
     override = (perms.get("project_permissions") or {}).get(project_id or "") or {}
     if project_id and page_id in override:
         return bool(override[page_id])
@@ -242,4 +277,6 @@ def serialize_project_option(project: Project) -> Dict[str, Any]:
         "name": project.name,
         "code": project.code or "",
         "status": project.status or "ACTIVE",
+        "color": project.color or "#059669",
+        "avatar": project.avatar or "",
     }

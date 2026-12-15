@@ -177,12 +177,31 @@ describe("CRM service API /service", () => {
     expect(provider.calls.length).toBe(before + 1);
   });
 
-  it("returns the existing call with reason 'duplicate' for the same phone within 120 s", async () => {
+  it("places another Quick, Enquiry, or Bulk call to the same number right away", async () => {
     const phone = newPhone();
-    const first = await svc(request(app).post("/service/instant-calls")).send(body(phone));
+    for (const call_type of ["manual_entry", "form_submission", "bulk_call"] as const) {
+      const first = await svc(request(app).post("/service/instant-calls")).send(
+        body(phone, { call_type, source: call_type })
+      );
+      expect(first.status).toBe(202);
+      const again = await svc(request(app).post("/service/instant-calls")).send(
+        body(phone, { call_type, source: call_type })
+      );
+      expect(again.status).toBe(202);
+      expect(again.body.voice_call_id).not.toBe(first.body.voice_call_id);
+    }
+  });
+
+  it("returns the existing callback with reason 'duplicate' for the same phone within 120 s", async () => {
+    const phone = newPhone();
+    const first = await svc(request(app).post("/service/instant-calls")).send(
+      body(phone, { call_type: "callback", source: "callback" })
+    );
     expect(first.status).toBe(202);
     const before = provider.calls.length;
-    const dup = await svc(request(app).post("/service/instant-calls")).send(body(phone));
+    const dup = await svc(request(app).post("/service/instant-calls")).send(
+      body(phone, { call_type: "callback", source: "callback" })
+    );
     expect(dup.status).toBe(409);
     expect(dup.body).toMatchObject({ reason: "duplicate", voice_call_id: first.body.voice_call_id });
     expect(provider.calls.length).toBe(before);
@@ -190,7 +209,9 @@ describe("CRM service API /service", () => {
     await query("UPDATE calls SET created_at = NOW() - INTERVAL '121 seconds', status = 'completed' WHERE id = $1", [
       first.body.voice_call_id,
     ]);
-    const later = await svc(request(app).post("/service/instant-calls")).send(body(phone));
+    const later = await svc(request(app).post("/service/instant-calls")).send(
+      body(phone, { call_type: "callback", source: "callback" })
+    );
     expect(later.status).toBe(202);
     expect(later.body.voice_call_id).not.toBe(first.body.voice_call_id);
   });

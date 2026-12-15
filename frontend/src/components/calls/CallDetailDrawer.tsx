@@ -15,8 +15,18 @@ import { ConversationTranscript } from './ConversationTranscript';
 import { SubmittedFormDetailsCard } from './SubmittedFormDetailsCard';
 import { InboundCallDetailsCard } from './InboundCallDetailsCard';
 import { api } from '../../services/api';
+import { callAttemptSequence } from '../../services/clientContext';
 
 export const ATTEMPT_DEFAULT_EVENT = 'instant-attempt-default';
+export const CALL_RECORD_UPDATED_EVENT = 'call-record-updated';
+
+export interface CallRecordUpdate {
+  id: string;
+  status?: string;
+  outcome?: string | null;
+  duration_seconds?: number;
+  retry_status?: string | null;
+}
 
 export interface AttemptDefaultDetail {
   callId: string;
@@ -131,6 +141,15 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
         failures = 0;
         setReconnecting(false);
         setCall(data);
+        window.dispatchEvent(new CustomEvent<CallRecordUpdate>(CALL_RECORD_UPDATED_EVENT, {
+          detail: {
+            id: data.id,
+            status: data.status,
+            outcome: data.outcome,
+            duration_seconds: data.duration_seconds,
+            retry_status: data.retry_status,
+          },
+        }));
         await loadRecording(data);
         const waitingForFile = hasRecording(data) && loadedRecordingCallIdRef.current !== data.id;
         if (!isFinal(data.status) || (waitingForFile && recordingTries < 1)) {
@@ -375,7 +394,9 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                       },
                     ]
               ).sort(
-                (a, b) => Date.parse(a.started_at || '') - Date.parse(b.started_at || '')
+                (a, b) =>
+                  callAttemptSequence(a.call_id || a.id, a.started_at) -
+                  callAttemptSequence(b.call_id || b.id, b.started_at)
               );
 
               return (

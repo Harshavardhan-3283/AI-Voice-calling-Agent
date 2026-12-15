@@ -140,12 +140,23 @@ class LeadOrchestrator:
         org_display_name = org_check.name if org_check else "our team"
 
         # 1. Lead Record (PostgreSQL)
-        # Project-scoped lead lookup — same phone can exist in multiple projects
-        lead = (
-            db_sql.query(Lead)
-            .filter(Lead.phone == clean_phone, Lead.organization_id == org_id, Lead.project_id == resolved_project_id)
-            .first()
-        )
+        # Brand-new form/auto enquiries always get their own Lead record so older enquiries
+        # are never overwritten when the same phone submits again.
+        lead = None
+        if not form_submission_id and resolved_call_source != "INSTANT_AUTO":
+            candidate = (
+                db_sql.query(Lead)
+                .filter(
+                    Lead.phone == clean_phone,
+                    Lead.organization_id == org_id,
+                    Lead.project_id == resolved_project_id,
+                    Lead.consent_hash.is_(None),
+                )
+                .order_by(Lead.created_at.desc())
+                .first()
+            )
+            if candidate and (candidate.name or "").strip().casefold() == name.strip().casefold():
+                lead = candidate
         if not lead:
             lead = Lead(
                 id=lead_id,
@@ -173,15 +184,19 @@ class LeadOrchestrator:
             db_sql.add(lead)
         else:
             lead.status = "QUALIFIED"
-            lead.name = name
-            lead.requirement = lead_context
-            if city:
+            if not (lead.name or "").strip():
+                lead.name = name
+            if lead_context and not (lead.requirement or "").strip():
+                lead.requirement = lead_context
+            if city and not (lead.company or "").strip():
                 lead.company = city
-            if email:
+            if email and not (lead.email or "").strip():
                 lead.email = email
             custom = dict(lead.custom_fields or {})
-            custom["inquiry"] = lead_context
-            custom["target_goal"] = target_goal
+            if lead_context and not custom.get("inquiry"):
+                custom["inquiry"] = lead_context
+            if target_goal and not custom.get("target_goal"):
+                custom["target_goal"] = target_goal
             lead.custom_fields = custom
             lead.updated_at = now
             lead_id = lead.id

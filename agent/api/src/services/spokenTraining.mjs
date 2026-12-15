@@ -4,8 +4,8 @@ export function isPlatformBrand(name) {
     .toLowerCase()
     .replace(/[\s_\-—–]+/g, "");
   if (!folded) return true;
-  if (folded === "devdoes" || folded === "enquiry" || folded === "default" || folded === "mainproject") return true;
-  return folded.includes("devdoes");
+  if (folded === "enquiry" || folded === "default" || folded === "mainproject") return true;
+  return folded.endsWith("mainproject") || folded.endsWith("workspace");
 }
 
 function labelFromFacts(facts, labels) {

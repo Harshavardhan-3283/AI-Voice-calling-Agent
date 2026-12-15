@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-  Zap,
   User,
   Phone,
   Bot,
@@ -28,18 +27,23 @@ import {
   normalizeCallOutput,
   normalizeCallStatus,
 } from '../components/calls/CallStatusBadge';
-import { ATTEMPT_DEFAULT_EVENT, AttemptDefaultDetail } from '../components/calls/CallDetailDrawer';
+import { ATTEMPT_DEFAULT_EVENT, AttemptDefaultDetail, CALL_RECORD_UPDATED_EVENT, CallRecordUpdate } from '../components/calls/CallDetailDrawer';
 import { useCallingSettings, CALLING_SETTINGS_UPDATED_EVENT } from '../context/CallingSettingsContext';
 import {
   getApiProjectId,
   getClientOrganizationId,
+  getSelectedProjectId,
+  PROJECT_CHANGED_EVENT,
   formatCallDuration,
   formatDateTime,
   formatBillAmount,
+  callAttemptSequence,
   compareCallsByTime,
 } from '../services/clientContext';
 import { clientHasBilling, getAuthUser } from '../services/authContext';
+import { isPageAllowed } from '../services/clientAccess';
 import { maxBulkCalling, canBulkCall } from '../services/platformAccess';
+import { validateEmailField, validatePhoneField } from '../utils/validation';
 import {
   downloadExcel,
   downloadExcelTemplate,
@@ -63,6 +67,17 @@ function pad2(n: number) {
 
 function localYMD(d = new Date()) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function shiftYMD(ymd: string, deltaDays: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  if (!y || !m || !d) return ymd;
+  return localYMD(new Date(y, m - 1, d + deltaDays));
+}
+
+function matchesSearch(q: string, ...fields: Array<string | null | undefined>): boolean {
+  if (!q) return true;
+  return fields.some((f) => (f || '').toLowerCase().includes(q));
 }
 
 function callDay(iso?: string): string {
@@ -179,8 +194,20 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [outputFilter, setOutputFilter] = useState('ALL');
   const [dateSort, setDateSort] = useState<'desc' | 'asc'>('desc');
-  /** YYYY-MM-DD or 'ALL'. All days so a refresh does not hide older calls. */
-  const [dayFilter, setDayFilter] = useState<string>('ALL');
+  /** YYYY-MM-DD or 'ALL'. Defaults to today across Quick Calls, Enquiry Calls, and Bulk. */
+  const [dayFilter, setDayFilter] = useState<string>(() => localYMD());
+  const prevModuleRef = useRef(`${activeOption}:${autoSubMode}`);
+
+  useEffect(() => {
+    const key = `${activeOption}:${autoSubMode}`;
+    if (prevModuleRef.current !== key) {
+      prevModuleRef.current = key;
+      setDayFilter(localYMD());
+      setStatusFilter('ALL');
+      setOutputFilter('ALL');
+      setSearchQuery('');
+    }
+  }, [activeOption, autoSubMode]);
   const [banner, setBanner] = useState<string | null>(null);
   /** Last bulk upload confirmation (rows / extracted / placed / failed) */
   const [bulkConfirm, setBulkConfirm] = useState<{
@@ -227,10 +254,14 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const [recordError, setRecordError] = useState<string | null>(null);
   const [callingRowIds, setCallingRowIds] = useState<Set<string>>(new Set());
   const bulkRowsRef = useRef(bulkRows);
+  const callsRef = useRef(calls);
+  callsRef.current = calls;
   bulkRowsRef.current = bulkRows;
   const [isCallingUploads, setIsCallingUploads] = useState(false);
   const [bulkBatchId, setBulkBatchId] = useState<string | null>(null);
   const [recentFormLeads, setRecentFormLeads] = useState<import('../types').RecentApiSubmissionItem[]>([]);
+  const formLeadsRef = useRef(recentFormLeads);
+  formLeadsRef.current = recentFormLeads;
   const [loadingFormLeads, setLoadingFormLeads] = useState(false);
   const [callingFormLeadId, setCallingFormLeadId] = useState<string | null>(null);
   const [formDefaults, setFormDefaults] = useState<Record<string, string>>({});
@@ -321,8 +352,8 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         call_source: callSource,
         direction: 'OUTBOUND',
         search: searchQuery || undefined,
-        date_from: dayFilter !== 'ALL' ? dayFilter : undefined,
-        date_to: dayFilter !== 'ALL' ? dayFilter : undefined,
+        date_from: dayFilter !== 'ALL' ? shiftYMD(dayFilter, -1) : undefined,
+        date_to: dayFilter !== 'ALL' ? shiftYMD(dayFilter, 1) : undefined,
         limit: 200,
       });
       setCalls(Array.isArray(data) ? data : []);
@@ -475,10 +506,45 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     }
   }, [activeOption, autoSubMode, loadFormSubmissions, loadCalls]);
 
+  const trainingRequiredMessage = 'Please fill the training room details';
+  const [trainingGap, setTrainingGap] = useState<string | null>(null);
+
+  const refreshTrainingGap = useCallback(async () => {
+    try {
+      const training = await api.getMyTrainingConcept(getApiProjectId() || undefined);
+      setTrainingGap(training.training_complete === false ? trainingRequiredMessage : null);
+    } catch {
+      setTrainingGap(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshTrainingGap();
+    const onProject = () => void refreshTrainingGap();
+    window.addEventListener(PROJECT_CHANGED_EVENT, onProject);
+    return () => window.removeEventListener(PROJECT_CHANGED_EVENT, onProject);
+  }, [refreshTrainingGap]);
+
+  const trainingBlockMessage = async (projectId?: string | null): Promise<string | null> => {
+    try {
+      const training = await api.getMyTrainingConcept(projectId || getApiProjectId() || undefined);
+      if (training.training_complete === false) return trainingRequiredMessage;
+    } catch {
+      /* The call API still rejects an incomplete Training Room. */
+    }
+    return null;
+  };
+
   const handleCallFormSubmissionLead = async (item: import('../types').RecentApiSubmissionItem) => {
     setCallingFormLeadId(item.id);
     setBanner(null);
     setFormError(null);
+    const trainingError = await trainingBlockMessage(item.project_id || getApiProjectId());
+    if (trainingError) {
+      setFormError(trainingError);
+      setCallingFormLeadId(null);
+      return;
+    }
     const attempts = item.attempts || [];
     const previous = attempts.length ? attempts[attempts.length - 1].id : undefined;
     try {
@@ -486,6 +552,9 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         name: item.name,
         phone: item.phone,
         project_id: item.project_id || getApiProjectId(),
+        lead_id: item.lead_id || (item.record_type === 'application' ? undefined : item.id),
+        form_submission_id:
+          item.application_id || (item.record_type === 'application' ? item.id : undefined),
         lead_context: item.requirement || `Website enquiry (${item.source || 'Form'})`,
         call_source: 'INSTANT_AUTO',
         call_type: 'form_submission',
@@ -536,6 +605,131 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       return changed ? next : prev;
     });
   }, [calls]);
+
+  const applyLiveCall = useCallback((update: CallRecordUpdate) => {
+    if (!update?.id || !update.status) return;
+    setCalls((prev) => {
+      let changed = false;
+      const next = prev.map((call) => {
+        if (call.id !== update.id) return call;
+        if (
+          call.status === update.status &&
+          (call.outcome || '') === (update.outcome || '') &&
+          (call.duration_seconds || 0) === (update.duration_seconds || 0) &&
+          (call.retry_status || '') === (update.retry_status || call.retry_status || '')
+        ) {
+          return call;
+        }
+        changed = true;
+        return {
+          ...call,
+          status: update.status || call.status,
+          outcome: update.outcome ?? call.outcome,
+          duration_seconds: update.duration_seconds ?? call.duration_seconds,
+          retry_status: update.retry_status ?? call.retry_status,
+        };
+      });
+      return changed ? next : prev;
+    });
+    setRecentFormLeads((prev) => {
+      let changed = false;
+      const next = prev.map((item) => {
+        const attempts = item.attempts || [];
+        if (!attempts.some((attempt) => attempt.id === update.id)) return item;
+        const patched = attempts.map((attempt) => {
+          if (attempt.id !== update.id) return attempt;
+          if (
+            (attempt.status || '') === (update.status || '') &&
+            (attempt.outcome || '') === (update.outcome || '') &&
+            (attempt.duration_seconds || 0) === (update.duration_seconds || 0)
+          ) {
+            return attempt;
+          }
+          changed = true;
+          return {
+            ...attempt,
+            status: update.status ?? attempt.status,
+            outcome: update.outcome ?? attempt.outcome,
+            duration_seconds: update.duration_seconds ?? attempt.duration_seconds,
+          };
+        });
+        return changed ? { ...item, attempts: patched } : item;
+      });
+      return changed ? next : prev;
+    });
+    setBulkRows((prev) => {
+      if (!prev) return prev;
+      let changed = false;
+      const next = prev.map((row) => {
+        const ids = rowAttemptIds(row);
+        const latest = ids[ids.length - 1] || row.callSessionId;
+        if (update.id !== latest && update.id !== row.callSessionId) return row;
+        if ((row.callStatus || '') === (update.status || '') && (row.outcome || '') === (update.outcome || '')) return row;
+        changed = true;
+        return {
+          ...row,
+          jobStatus: update.status || row.jobStatus,
+          callStatus: update.status || row.callStatus,
+          outcome: update.outcome ?? row.outcome,
+        };
+      });
+      return changed ? next : prev;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<CallRecordUpdate>).detail;
+      if (detail?.id) applyLiveCall(detail);
+    };
+    window.addEventListener(CALL_RECORD_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(CALL_RECORD_UPDATED_EVENT, onUpdated);
+  }, [applyLiveCall]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const tick = async () => {
+      const ids = new Set<string>();
+      for (const call of callsRef.current) {
+        if (normalizeCallStatus(call.status, call.outcome, call.duration_seconds) === 'Calling') ids.add(call.id);
+      }
+      for (const item of formLeadsRef.current) {
+        for (const attempt of item.attempts || []) {
+          if (normalizeCallStatus(attempt.status || undefined, attempt.outcome || undefined, attempt.duration_seconds) === 'Calling') {
+            ids.add(attempt.id);
+          }
+        }
+      }
+      const pending = Array.from(ids).slice(0, 8);
+      if (!pending.length) return;
+      const updates = await Promise.all(
+        pending.map(async (id) => {
+          try {
+            const data = await api.getCallDetails(id);
+            return {
+              id: data.id,
+              status: data.status,
+              outcome: data.outcome,
+              duration_seconds: data.duration_seconds,
+              retry_status: data.retry_status,
+            } satisfies CallRecordUpdate;
+          } catch {
+            return null;
+          }
+        })
+      );
+      if (cancelled) return;
+      for (const update of updates) {
+        if (update?.id) applyLiveCall(update);
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [applyLiveCall]);
 
   useEffect(() => {
     const onDefault = (event: Event) => {
@@ -640,7 +834,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         });
         if (!linked.length) return row;
         linked.sort(
-          (a, b) => Date.parse(a.started_at || a.created_at || '') - Date.parse(b.started_at || b.created_at || '')
+          (a, b) => callAttemptSequence(a.id, a.started_at, a.created_at) - callAttemptSequence(b.id, b.started_at, b.created_at)
         );
         const attemptIds = linked.map((call) => call.id);
         ids.forEach((id) => {
@@ -735,7 +929,23 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   }, [bulkRows, calls, callingRowIds, loadCalls]);
 
   const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     const rows = calls.filter((c) => {
+      if (
+        !matchesSearch(
+          q,
+          c.lead_name,
+          c.lead?.name,
+          c.lead_phone,
+          c.lead?.phone,
+          c.called_number,
+          c.lead?.email,
+          c.lead_requirement,
+          c.lead?.requirement
+        )
+      ) {
+        return false;
+      }
       if (dayFilter !== 'ALL' && callDay(c.started_at || c.created_at) !== dayFilter) return false;
       // Bulk tab: only Excel/CSV upload records
       if (activeOption === 'manual' && !isBulkUploadRecord(c)) return false;
@@ -759,7 +969,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       return true;
     });
     return [...rows].sort((a, b) => compareCallsByTime(a, b, dateSort));
-  }, [calls, statusFilter, outputFilter, dayFilter, activeOption, autoSubMode, dateSort]);
+  }, [calls, searchQuery, statusFilter, outputFilter, dayFilter, activeOption, autoSubMode, dateSort]);
 
   const manualAttemptMode = activeOption === 'auto' && autoSubMode === 'manual_entry';
 
@@ -782,7 +992,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     }[] = [];
     groups.forEach((list, rootId) => {
       const attempts = [...list].sort(
-        (a, b) => Date.parse(a.started_at || a.created_at || '') - Date.parse(b.started_at || b.created_at || '')
+        (a, b) => callAttemptSequence(a.id, a.started_at, a.created_at) - callAttemptSequence(b.id, b.started_at, b.created_at)
       );
       const latest = attempts[attempts.length - 1];
       const display = attempts.find((item) => item.id === manualDefaults[rootId]) || latest;
@@ -798,7 +1008,23 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   }, [manualAttemptMode, calls, manualDefaults, dateSort]);
 
   const visibleManualRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return manualEntryRows.filter(({ display }) => {
+      if (
+        !matchesSearch(
+          q,
+          display.lead_name,
+          display.lead?.name,
+          display.lead_phone,
+          display.lead?.phone,
+          display.called_number,
+          display.lead?.email,
+          display.lead_requirement,
+          display.lead?.requirement
+        )
+      ) {
+        return false;
+      }
       if (dayFilter !== 'ALL' && callDay(display.started_at || display.created_at) !== dayFilter) return false;
       if (
         statusFilter !== 'ALL' &&
@@ -814,7 +1040,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       }
       return true;
     });
-  }, [manualEntryRows, dayFilter, statusFilter, outputFilter]);
+  }, [manualEntryRows, searchQuery, dayFilter, statusFilter, outputFilter]);
 
   const listedRows = useMemo(() => {
     if (manualAttemptMode) {
@@ -837,15 +1063,180 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     }));
   }, [manualAttemptMode, visibleManualRows, filtered]);
 
+  const getFormLeadDisplay = useCallback(
+    (item: import('../types').RecentApiSubmissionItem) => {
+      const attempts = item.attempts || [];
+      const display =
+        attempts.find((attempt) => attempt.id === formDefaults[item.id]) ||
+        attempts[attempts.length - 1];
+      const attemptNo = display
+        ? attempts.findIndex((attempt) => attempt.id === display.id) + 1
+        : 0;
+      const live = ['QUEUED', 'PENDING', 'RINGING', 'IN_PROGRESS', 'CALLING', 'RUNNING'].includes(
+        (display?.status || item.job_status || item.call_status || '').toUpperCase()
+      );
+      const calling = callingFormLeadId === item.id || (Boolean(display) && live);
+      return { attempts, display, attemptNo, calling };
+    },
+    [formDefaults, callingFormLeadId]
+  );
+
+  const filteredFormLeads = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const rows = recentFormLeads.filter((item) => {
+      if (q) {
+        const haystack = `${item.name || ''} ${item.phone || ''} ${item.email || ''} ${item.source || ''} ${item.requirement || ''}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      const { display, calling } = getFormLeadDisplay(item);
+      const ts = display?.started_at || item.created_at || undefined;
+      if (dayFilter !== 'ALL' && callDay(ts) !== dayFilter) return false;
+
+      if (statusFilter !== 'ALL') {
+        if (calling) return false;
+        if (display) {
+          if (normalizeCallStatus(display.status || '', display.outcome || undefined, display.duration_seconds) !== statusFilter) {
+            return false;
+          }
+        } else {
+          const rawCallStatus = (item.call_status || '').toUpperCase();
+          const fallbackStatus = rawCallStatus === 'BLOCKED' || rawCallStatus === 'FAILED' ? 'Failed' : null;
+          if (fallbackStatus !== statusFilter) return false;
+        }
+      }
+
+      if (outputFilter !== 'ALL') {
+        if (!display) return false;
+        if (normalizeCallOutput(display.outcome || undefined, display.status || undefined, display.duration_seconds) !== outputFilter) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+
+    return [...rows].sort((a, b) => {
+      const aDisplay = getFormLeadDisplay(a).display;
+      const bDisplay = getFormLeadDisplay(b).display;
+      const aTime = Date.parse(aDisplay?.started_at || a.created_at || '') || 0;
+      const bTime = Date.parse(bDisplay?.started_at || b.created_at || '') || 0;
+      return dateSort === 'desc' ? bTime - aTime : aTime - bTime;
+    });
+  }, [recentFormLeads, searchQuery, dayFilter, statusFilter, outputFilter, dateSort, getFormLeadDisplay]);
+
+  // —— Manual form ——
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [city, setCity] = useState('Hyderabad');
+  const [targetGoal, setTargetGoal] = useState<string>('Book Site Visit');
+  const [selectedLanguage, setSelectedLanguage] = useState('');
+  const [bulkLanguage, setBulkLanguage] = useState('');
+  const [callConsent, setCallConsent] = useState(false);
+  const [isCalling, setIsCalling] = useState(false);
+  const [retryingCallId, setRetryingCallId] = useState<string | null>(null);
+  const [selectedCallIds, setSelectedCallIds] = useState<Set<string>>(new Set());
+  const [isBulkCalling, setIsBulkCalling] = useState(false);
+  const [bulkCallProgress, setBulkCallProgress] = useState<{ current: number; total: number } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [bulkUploading, setBulkUploading] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<string | null>(null);
+  const [duplicatePhones, setDuplicatePhones] = useState<string[] | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   const showingSheet = activeOption === 'manual' && (bulkRows?.length || 0) > 0;
+
+  const resolveSheetRow = useCallback(
+    (row: NonNullable<typeof bulkRows>[number], index = 0) => {
+      const rowKey = sheetRowId(row, index);
+      const ids = rowAttemptIds(row);
+      const displayId =
+        row.defaultCallId && ids.includes(row.defaultCallId)
+          ? row.defaultCallId
+          : ids[ids.length - 1] || null;
+      const matched = displayId
+        ? callCache[displayId] || calls.find((call) => call.id === displayId)
+        : undefined;
+      const rawStatus = (matched?.status || '').toUpperCase();
+      const inFlight = ['QUEUED', 'PENDING', 'RINGING', 'IN_PROGRESS', 'CALLING'].includes(rawStatus);
+      const startedMs = Date.parse(row.calledAt || matched?.started_at || matched?.created_at || '');
+      const queuedTooLong = inFlight && !Number.isNaN(startedMs) && Date.now() - startedMs > 120000;
+      const waitingForSession =
+        !matched &&
+        Boolean(displayId) &&
+        displayId === row.callSessionId &&
+        ['QUEUED', 'PENDING', 'RINGING', 'IN_PROGRESS', 'CALLING', 'RUNNING'].includes(
+          (row.jobStatus || '').toUpperCase()
+        ) &&
+        !Number.isNaN(Date.parse(row.calledAt || '')) &&
+        Date.now() - Date.parse(row.calledAt || '') < 120000;
+      const stillUploaded =
+        (row.jobStatus || 'UPLOADED').toUpperCase() === 'UPLOADED' && !matched && !displayId;
+      const attemptIndex = displayId ? ids.indexOf(displayId) : -1;
+      const attemptNo = attemptIndex >= 0 ? attemptIndex + 1 : 0;
+      const failedRow = !matched && ((row.jobStatus || '').toUpperCase() === 'FAILED' || Boolean(row.error));
+      const isCalling = Boolean(
+        callingRowIds.has(rowKey) ||
+          waitingForSession ||
+          (matched && (retryingCallId === matched.id || (inFlight && !queuedTooLong)))
+      );
+      const timestamp = matched
+        ? matched.started_at || matched.created_at || row.calledAt || row.uploadedAt
+        : row.calledAt || row.uploadedAt;
+      const statusLabel: string = isCalling
+        ? 'Calling'
+        : stillUploaded
+          ? 'Uploaded'
+          : matched
+            ? normalizeCallStatus(
+                queuedTooLong ? 'NO_ANSWER' : matched.status,
+                matched.outcome,
+                matched.duration_seconds
+              )
+            : failedRow
+              ? 'Failed'
+              : 'Uploaded';
+      const outputLabel =
+        stillUploaded || !matched
+          ? null
+          : normalizeCallOutput(matched.outcome, matched.status, matched.duration_seconds);
+
+      return {
+        rowKey,
+        displayId,
+        matched,
+        queuedTooLong,
+        stillUploaded,
+        attemptNo,
+        failedRow,
+        isCalling,
+        timestamp,
+        statusLabel,
+        outputLabel,
+      };
+    },
+    [callCache, calls, callingRowIds, retryingCallId]
+  );
+
   const visibleSheetRows = useMemo(() => {
     if (!showingSheet || !bulkRows) return [];
     const q = searchQuery.trim().toLowerCase();
-    return bulkRows.filter((row) => {
-      if (!q) return true;
-      return `${row.name} ${row.phone}`.toLowerCase().includes(q);
+    const rows = bulkRows.filter((row, index) => {
+      if (!matchesSearch(q, row.name, row.phone, row.email, row.city, row.lead_context)) {
+        return false;
+      }
+      const info = resolveSheetRow(row, index);
+      if (dayFilter !== 'ALL' && callDay(info.timestamp) !== dayFilter) return false;
+      if (statusFilter !== 'ALL' && info.statusLabel !== statusFilter) return false;
+      if (outputFilter !== 'ALL' && info.outputLabel !== outputFilter) return false;
+      return true;
     });
-  }, [showingSheet, bulkRows, searchQuery]);
+    return [...rows].sort((a, b) => {
+      const aTs = Date.parse(resolveSheetRow(a).timestamp || '') || 0;
+      const bTs = Date.parse(resolveSheetRow(b).timestamp || '') || 0;
+      return dateSort === 'desc' ? bTs - aTs : aTs - bTs;
+    });
+  }, [showingSheet, bulkRows, searchQuery, dayFilter, statusFilter, outputFilter, dateSort, resolveSheetRow]);
 
   const historyCalls = useMemo(() => {
     // A call on an uploaded number stays on that row. It must not appear as a new table row.
@@ -858,9 +1249,25 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       const tail = phoneTail(row.phone);
       if (tail) sheetPhones.add(tail);
     });
+    const q = searchQuery.trim().toLowerCase();
     const rows = calls.filter((call) => {
       if (shownIds.has(call.id)) return false;
       if (sheetPhones.has(phoneTail(call.lead_phone || call.lead?.phone || call.called_number))) return false;
+      if (
+        !matchesSearch(
+          q,
+          call.lead_name,
+          call.lead?.name,
+          call.lead_phone,
+          call.lead?.phone,
+          call.called_number,
+          call.lead?.email,
+          call.lead_requirement,
+          call.lead?.requirement
+        )
+      ) {
+        return false;
+      }
       if (dayFilter !== 'ALL' && callDay(call.started_at || call.created_at) !== dayFilter) return false;
       if (
         statusFilter !== 'ALL' &&
@@ -877,32 +1284,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       return isBulkUploadRecord(call);
     });
     return [...rows].sort((a, b) => compareCallsByTime(a, b, dateSort));
-  }, [bulkRows, calls, dayFilter, statusFilter, outputFilter, dateSort, showingSheet]);
-
-  // —— Manual form ——
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
-  const [city, setCity] = useState('Hyderabad');
-  const [leadContext, setLeadContext] = useState('');
-  const [targetGoal, setTargetGoal] = useState<string>('Book Site Visit');
-  const [selectedLanguage, setSelectedLanguage] = useState('');
-  const [bulkLanguage, setBulkLanguage] = useState('');
-  const [callConsent, setCallConsent] = useState(false);
-  const [isCalling, setIsCalling] = useState(false);
-  const [retryingCallId, setRetryingCallId] = useState<string | null>(null);
-  const [selectedCallIds, setSelectedCallIds] = useState<Set<string>>(new Set());
-  const [isBulkCalling, setIsBulkCalling] = useState(false);
-  const [bulkCallProgress, setBulkCallProgress] = useState<{ current: number; total: number } | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [bulkUploading, setBulkUploading] = useState(false);
-  const [bulkProgress, setBulkProgress] = useState<string | null>(null);
-  const [duplicatePhones, setDuplicatePhones] = useState<string[] | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  }, [bulkRows, calls, searchQuery, dayFilter, statusFilter, outputFilter, dateSort, showingSheet]);
 
   // Automatically clear row selections whenever status, output, day, tab, sub-mode, or search filter changes
   useEffect(() => {
     setSelectedCallIds(new Set());
+    setSelectedUploadIds(new Set());
   }, [statusFilter, outputFilter, dayFilter, activeOption, autoSubMode, searchQuery]);
 
   const isAllSelected = useMemo(() => {
@@ -952,6 +1339,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       consent_given: true,
       consent_text: 'I confirm this person agreed to receive a call, including from an AI voice agent.',
       consent_captured_by: 'CRM user',
+      lead_id: latest.lead_id || undefined,
       previous_call_id: latest.id,
     });
     const root = latest.original_call_id || latest.id;
@@ -964,6 +1352,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const handleManualRetry = async (call: CallSession) => {
     setRetryingCallId(call.id);
     setBanner(null);
+    const trainingError = await trainingBlockMessage(call.project_id);
+    if (trainingError) {
+      setFormError(trainingError);
+      setRetryingCallId(null);
+      return;
+    }
     try {
       if (manualAttemptMode) {
         await placeManualFollowUp(call);
@@ -1000,6 +1394,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const handleManualCallSelected = async () => {
     const chosen = visibleManualRows.filter((row) => selectedCallIds.has(row.rootId));
     if (chosen.length === 0) return;
+    const trainingError = await trainingBlockMessage();
+    if (trainingError) {
+      setFormError(trainingError);
+      setBanner(trainingError);
+      return;
+    }
     setIsBulkCalling(true);
     setBulkCallProgress({ current: 0, total: chosen.length });
     setBanner(null);
@@ -1011,8 +1411,11 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         try {
           await placeManualFollowUp(row.latest);
           placed += 1;
-        } catch {
+        } catch (err: any) {
           failed += 1;
+          const message = err?.message || trainingRequiredMessage;
+          setFormError(message);
+          if (/training room/i.test(message)) break;
         }
       }
       setBanner(
@@ -1031,6 +1434,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
   const handleBulkCallSelected = async () => {
     if (selectedCallIds.size === 0) return;
+    const trainingError = await trainingBlockMessage();
+    if (trainingError) {
+      setFormError(trainingError);
+      setBanner(trainingError);
+      return;
+    }
     const ids = Array.from(selectedCallIds);
     setIsBulkCalling(true);
     setBulkCallProgress({ current: 0, total: ids.length });
@@ -1046,7 +1455,9 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         setBanner(`Could not initiate calls: all ${res.failed} attempts failed.`);
       }
     } catch (err: any) {
-      setBanner(`Batch call error: ${err?.message || 'Unable to place batch calls'}`);
+      const message = err?.message || 'Unable to place batch calls';
+      setFormError(message);
+      setBanner(/training room/i.test(message) ? message : `Batch call error: ${message}`);
     } finally {
       setIsBulkCalling(false);
       setBulkCallProgress(null);
@@ -1057,6 +1468,61 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   };
 
   const exportInstantCalls = () => {
+    if (activeOption === 'auto' && autoSubMode === 'form') {
+      const rows = filteredFormLeads.map((item) => {
+        const { display, calling } = getFormLeadDisplay(item);
+        const rawCallStatus = (item.call_status || '').toUpperCase();
+        const status = calling
+          ? 'Calling'
+          : display
+            ? normalizeCallStatus(display.status || '', display.outcome || undefined, display.duration_seconds)
+            : rawCallStatus === 'BLOCKED' || rawCallStatus === 'FAILED'
+              ? 'Failed'
+              : item.call_status || 'Submitted';
+        const output = display
+          ? normalizeCallOutput(display.outcome || undefined, display.status || undefined, display.duration_seconds) || ''
+          : '';
+        return {
+          Name: item.name || '',
+          Num: item.phone || '',
+          'Date & time': formatDateTime((display?.started_at || item.created_at) ?? undefined),
+          Duration: display ? formatCallDuration(display.duration_seconds) : '—',
+          Status: status,
+          Output: output,
+          Source: item.source || 'Website Form',
+        };
+      });
+      downloadExcel(
+        `Instant_Enquiry_Calls_${new Date().toISOString().slice(0, 10)}`,
+        rows,
+        'Enquiry Calls'
+      );
+      return;
+    }
+
+    if (showingSheet) {
+      const rows = visibleSheetRows.map((row, index) => {
+        const { matched, timestamp, statusLabel, outputLabel } = resolveSheetRow(row, index);
+        const base: Record<string, string> = {
+          Name: row.name || '',
+          Num: row.phone || '',
+          'Date & time': formatDateTime(timestamp),
+          Duration: matched ? formatCallDuration(matched.duration_seconds) : '—',
+          Status: statusLabel,
+          Output: outputLabel || '',
+          Source: 'Instant Bulk',
+        };
+        if (hasBilling) base.Bill = matched ? formatBillAmount(matched.duration_seconds) : '—';
+        return base;
+      });
+      downloadExcel(
+        `Instant_Bulk_Calls_${new Date().toISOString().slice(0, 10)}`,
+        rows,
+        'Instant Bulk'
+      );
+      return;
+    }
+
     const rows = listedRows.map(({ call }) => {
       const base: Record<string, string> = {
         Name: call.lead_name || call.lead?.name || '',
@@ -1263,6 +1729,9 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       }
 
       setSelectedUploadIds(new Set());
+      if (dayFilter !== 'ALL') setDayFilter(localYMD());
+      setStatusFilter('ALL');
+      setOutputFilter('ALL');
       const uploadedAt = new Date().toISOString();
       setBulkRows((prev) => {
         const existing = (prev || []).map((row, index) => ({ ...row, id: sheetRowId(row, index) }));
@@ -1450,6 +1919,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
   const callExistingBulkRecord = async (call: CallSession) => {
     if (retryingCallId === call.id) return;
+    const trainingError = await trainingBlockMessage(call.project_id);
+    if (trainingError) {
+      setFormError(trainingError);
+      setBanner(trainingError);
+      return;
+    }
     const phone = call.lead_phone || call.lead?.phone || call.called_number || '';
     const name = call.lead_name || call.lead?.name || 'Customer';
     setRetryingCallId(call.id);
@@ -1507,6 +1982,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       onlyId ? sheetRowId(row) === onlyId : selectedUploadIds.has(sheetRowId(row))
     );
     if (chosen.length === 0) return;
+    const trainingError = await trainingBlockMessage();
+    if (trainingError) {
+      setFormError(trainingError);
+      setBanner(trainingError);
+      return;
+    }
     if (bulkLimit > 0 && chosen.length > bulkLimit) {
       setFormError(
         `You can call at most ${bulkLimit} lead${bulkLimit === 1 ? '' : 's'} at a time. ${chosen.length} are selected.`
@@ -1526,6 +2007,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     });
     let placed = 0;
     let failed = 0;
+    let blockedMessage: string | null = null;
     try {
       for (const lead of chosen) {
         const id = sheetRowId(lead);
@@ -1571,7 +2053,9 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         } catch (err: any) {
           failed += 1;
           const message = err?.message || 'Could not place call';
+          blockedMessage = message;
           setFormError(message);
+          if (/training room/i.test(message)) break;
           setBulkRows((prev) =>
             (prev || []).map((row) =>
               sheetRowId(row) === id ? { ...row, jobStatus: 'FAILED', activeBatchId: null, error: message } : row
@@ -1597,9 +2081,11 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       );
       setSelectedUploadIds(new Set());
       setBanner(
-        placed > 0
-          ? `Call started for ${placed} lead${placed === 1 ? '' : 's'}.`
-          : 'No calls were placed. Check the row status.'
+        blockedMessage && /training room/i.test(blockedMessage)
+          ? blockedMessage
+          : placed > 0
+            ? `Call started for ${placed} lead${placed === 1 ? '' : 's'}.`
+            : 'No calls were placed. Check the row status.'
       );
       setTimeout(() => setBanner(null), 7000);
       await loadCalls({ silent: true });
@@ -1645,6 +2131,11 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       setFormError('Confirm call consent before placing an AI call');
       return;
     }
+    const trainingError = await trainingBlockMessage();
+    if (trainingError) {
+      setFormError(trainingError);
+      return;
+    }
 
     setIsCalling(true);
     try {
@@ -1654,7 +2145,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         phone: phone.trim(),
         email: email.trim() || undefined,
         city: city.trim() || 'Hyderabad',
-        lead_context: leadContext.trim() || 'Direct service introduction call',
+        lead_context: 'Direct service introduction call',
         target_goal: targetGoal,
         organization_id: orgId,
         call_source: 'INSTANT_AUTO',
@@ -1678,7 +2169,6 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     setName('');
     setPhone('');
     setEmail('');
-    setLeadContext('');
       setCallConsent(false);
 
       if (result.call_id) {
@@ -1698,24 +2188,95 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   };
 
   const subscriptionExpired = Boolean(getAuthUser()?.subscription_expired);
+  const isEnquiryMode = activeOption === 'auto' && autoSubMode === 'form';
+
+  const renderFilterToolbar = (opts: {
+    onRefresh: () => void;
+    isRefreshing: boolean;
+    exportDisabled: boolean;
+    refreshTitle: string;
+  }) => (
+    <div className="p-4 border-b border-zinc-100 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+      <div className="relative flex-1 min-w-0 max-w-xs">
+        <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+        <input
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search…"
+          className="w-full pl-8 pr-3.5 py-1.5 text-xs border border-[#e6d8ce] rounded-full bg-[#fdfaf7] text-[#111113] placeholder-[#9c938c] focus:outline-none focus:border-[#111113]"
+        />
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Day</span>
+        <button
+          type="button"
+          onClick={() => setDayFilter('ALL')}
+          className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+            dayFilter === 'ALL'
+              ? 'bg-[#111113] text-white border-[#111113] shadow-2xs'
+              : 'bg-[#fdfaf7] text-[#716a65] border-[#e6d8ce] hover:bg-[#f4ebe3]'
+          }`}
+        >
+          All days
+        </button>
+        <input
+          type="date"
+          value={dayFilter === 'ALL' ? '' : dayFilter}
+          onChange={(e) => setDayFilter(e.target.value || 'ALL')}
+          className="px-2 py-1 rounded-lg border border-zinc-200 bg-white text-xs focus:outline-none focus:ring-1 focus:ring-zinc-400"
+        />
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="px-3 py-1.5 text-xs border border-[#e6d8ce] rounded-full bg-[#fdfaf7] font-semibold text-[#111113] shadow-2xs cursor-pointer"
+        >
+          <option value="ALL">All statuses</option>
+          {CALL_STATUS_FILTER_OPTIONS.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+        <select
+          value={outputFilter}
+          onChange={(e) => setOutputFilter(e.target.value)}
+          className="px-3 py-1.5 text-xs border border-[#e6d8ce] rounded-full bg-[#fdfaf7] font-semibold text-[#111113] shadow-2xs cursor-pointer"
+        >
+          <option value="ALL">All outputs</option>
+          {CALL_OUTPUT_FILTER_OPTIONS.map((o) => (
+            <option key={o} value={o}>
+              {o}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={exportInstantCalls}
+          disabled={opts.exportDisabled}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] hover:bg-[#f4ebe3] disabled:opacity-40 text-[11px] font-semibold shadow-2xs cursor-pointer"
+          title="Download Excel"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Excel
+        </button>
+        <button
+          type="button"
+          onClick={opts.onRefresh}
+          className="p-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#716a65] hover:bg-[#f4ebe3] hover:text-[#111113] shadow-2xs cursor-pointer"
+          title={opts.refreshTitle}
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${opts.isRefreshing ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-6 pb-12">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-[#111113] tracking-tight flex items-center gap-2">
-            <Zap className="w-5 h-5 text-amber-500" />
-            Instant Call
-          </h2>
-          <p className="text-xs text-[#716a65] mt-0.5">
-            {activeOption === 'auto'
-              ? autoSubMode === 'form'
-                ? 'Enquiry Calls: AI confirms the customer’s website/form enquiry and assists them'
-                : 'Quick Calls: AI introduces your company and services directly and asks how it can help'
-              : 'Bulk: upload Excel/CSV, select the leads you want, then click Call all'}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      {!isEnquiryMode &&
+        isPageAllowed('instant-call-auto', getAuthUser(), getSelectedProjectId()) &&
+        isPageAllowed('instant-call-manual', getAuthUser(), getSelectedProjectId()) && (
+        <div className="flex items-center justify-end gap-2">
           <button
             type="button"
             onClick={() => handleOptionChange('auto')}
@@ -1735,13 +2296,20 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
             <FileSpreadsheet className="w-3.5 h-3.5" /> Bulk
           </button>
         </div>
-      </div>
+      )}
 
       {banner && (
         <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-100 px-4 py-2.5 rounded-xl flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           {banner}
           </div>
+      )}
+
+      {trainingGap && (
+        <div className="text-xs text-red-700 bg-red-50 border border-red-100 px-4 py-2.5 rounded-xl flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          {trainingGap}
+        </div>
       )}
 
       {/* Auto: Quick Calls and Enquiry Calls are opened from the sidebar */}
@@ -1783,40 +2351,45 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {[
-                  {
-                    label: 'Forms submitted',
-                    value: recentFormLeads[0]?.submitted_count ?? recentFormLeads.length,
-                  },
-                  {
-                    label: 'Called',
-                    value: recentFormLeads.filter((item) => (item.attempts || []).length > 0).length,
-                  },
-                  {
-                    label: 'Answered',
-                    value: recentFormLeads.filter((item) => {
-                      const attempts = item.attempts || [];
-                      const shown =
-                        attempts.find((attempt) => attempt.id === formDefaults[item.id]) ||
-                        attempts[attempts.length - 1];
-                      return shown
-                        ? normalizeCallStatus(shown.status || '', shown.outcome || '', shown.duration_seconds) ===
-                            'Answered'
-                        : false;
-                    }).length,
-                  },
-                  {
-                    label: 'Failed',
-                    value: recentFormLeads.filter((item) => {
-                      const attempts = item.attempts || [];
-                      const shown = attempts[attempts.length - 1];
-                      const status = shown
-                        ? normalizeCallStatus(shown.status || '', shown.outcome || '', shown.duration_seconds)
-                        : '';
-                      return status === 'Failed' || (item.call_status || '').toUpperCase() === 'BLOCKED';
-                    }).length,
-                  },
-                ].map((stat) => (
+                {(() => {
+                  const hasEnquiryFilter =
+                    dayFilter !== 'ALL' ||
+                    searchQuery.trim() !== '' ||
+                    statusFilter !== 'ALL' ||
+                    outputFilter !== 'ALL';
+                  return [
+                    {
+                      label: 'Forms submitted',
+                      value: hasEnquiryFilter
+                        ? filteredFormLeads.length
+                        : (recentFormLeads[0]?.submitted_count ?? recentFormLeads.length),
+                    },
+                    {
+                      label: 'Called',
+                      value: filteredFormLeads.filter((item) => (item.attempts || []).length > 0).length,
+                    },
+                    {
+                      label: 'Answered',
+                      value: filteredFormLeads.filter((item) => {
+                        const { display } = getFormLeadDisplay(item);
+                        return display
+                          ? normalizeCallStatus(display.status || '', display.outcome || '', display.duration_seconds) ===
+                              'Answered'
+                          : false;
+                      }).length,
+                    },
+                    {
+                      label: 'Failed',
+                      value: filteredFormLeads.filter((item) => {
+                        const { display } = getFormLeadDisplay(item);
+                        const status = display
+                          ? normalizeCallStatus(display.status || '', display.outcome || '', display.duration_seconds)
+                          : '';
+                        return status === 'Failed' || (item.call_status || '').toUpperCase() === 'BLOCKED';
+                      }).length,
+                    },
+                  ];
+                })().map((stat) => (
                   <div
                     key={stat.label}
                     className="bg-white border border-[#e6d8ce] rounded-xl px-3 py-2 text-center"
@@ -1836,130 +2409,147 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 </div>
               )}
 
-              {recentFormLeads.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-[#e6d8ce] bg-white/70 p-4 text-xs text-[#716a65]">
-                  {loadingFormLeads
-                    ? 'Loading recent form submissions…'
-                    : 'No incoming website form submissions yet. Connect your website form using API & Forms or submit a test lead there.'}
-                </div>
-              ) : (
-                <div className="overflow-x-auto border border-[#e6d8ce] rounded-2xl bg-white">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-[#f7efe8]/70 text-[11px] text-[#716a65] uppercase tracking-wider font-semibold">
-                      <tr>
-                        <th className="px-4 py-3 font-semibold">Name</th>
-                        <th className="px-4 py-3 font-semibold">Num</th>
-                        <th className="px-4 py-3 font-semibold">Date &amp; time</th>
-                        <th className="px-4 py-3 font-semibold">Duration</th>
-                        <th className="px-4 py-3 font-semibold">Status</th>
-                        <th className="px-4 py-3 font-semibold">Output</th>
-                        <th className="px-4 py-3 font-semibold">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#ede0d5]/60">
-                      {recentFormLeads.map((item) => {
-                        const attempts = item.attempts || [];
-                        const display =
-                          attempts.find((attempt) => attempt.id === formDefaults[item.id]) ||
-                          attempts[attempts.length - 1];
-                        const attemptNo = display
-                          ? attempts.findIndex((attempt) => attempt.id === display.id) + 1
-                          : 0;
-                        const live = ['QUEUED', 'PENDING', 'RINGING', 'IN_PROGRESS', 'CALLING', 'RUNNING'].includes(
-                          (display?.status || item.job_status || item.call_status || '').toUpperCase()
-                        );
-                        const calling = callingFormLeadId === item.id || (Boolean(display) && live);
-                        return (
-                          <tr key={item.id} className="hover:bg-[#f9f3ee]/80 transition">
-                            <td className="px-4 py-3 font-medium text-zinc-900">
-                              <div className="flex items-center gap-1.5">
-                                <span>{item.name}</span>
-                                {attemptNo > 0 ? (
-                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                                    Attempt {attemptNo}
-                                  </span>
-                                ) : null}
-                              </div>
-                              <div className="text-[10px] text-[#716a65]">{item.source || 'Website Form'}</div>
-                            </td>
-                            <td className="px-4 py-3 font-mono font-semibold text-zinc-900">{item.phone}</td>
-                            <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
-                              {formatDateTime(display?.started_at || item.created_at)}
-                            </td>
-                            <td className="px-4 py-3 font-mono text-zinc-700">
-                              {display ? formatCallDuration(display.duration_seconds) : '—'}
-                            </td>
-                            <td className="px-4 py-3">
-                              {calling ? (
-                                <span className="inline-flex px-2 py-0.5 rounded-full border text-[10px] font-semibold bg-amber-50 text-amber-800 border-amber-200">
-                                  Calling
-                                </span>
-                              ) : display ? (
-                                <CallStatusBadge
-                                  status={display.status || ''}
-                                  outcome={display.outcome || undefined}
-                                  duration_seconds={display.duration_seconds}
-                                  size="sm"
-                                />
-                              ) : (
-                                <span className="inline-flex px-2 py-0.5 rounded-full border text-[10px] font-semibold bg-zinc-100 text-zinc-700 border-zinc-200">
-                                  {item.call_status || 'Submitted'}
-                                </span>
-                              )}
-                              {item.call_skip_reason && !display ? (
-                                <div className="text-[10px] text-rose-600 mt-0.5">{item.call_skip_reason}</div>
-                              ) : null}
-                            </td>
-                            <td className="px-4 py-3">
-                              {display ? (
-                                <CallOutputBadge
-                                  outcome={display.outcome || undefined}
-                                  status={display.status || undefined}
-                                  duration_seconds={display.duration_seconds}
-                                  size="sm"
-                                />
-                              ) : (
-                                '—'
-                              )}
-                            </td>
-                            <td className="px-4 py-3">
-                              {calling ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold animate-pulse">
-                                  <RefreshCw className="w-3 h-3 animate-spin" />
-                                  Calling…
-                                </span>
-                              ) : (
+              <div className="border border-[#e6d8ce] rounded-2xl bg-[#fdfaf7] overflow-hidden">
+                {renderFilterToolbar({
+                  onRefresh: () => {
+                    void loadFormSubmissions();
+                    void loadCalls({ silent: true });
+                  },
+                  isRefreshing: loadingFormLeads,
+                  exportDisabled: filteredFormLeads.length === 0,
+                  refreshTitle: 'Refresh enquiry calls',
+                })}
+                {recentFormLeads.length === 0 ? (
+                  <div className="bg-white/70 p-8 text-center text-xs text-[#716a65]">
+                    {loadingFormLeads
+                      ? 'Loading recent form submissions…'
+                      : 'No incoming website form submissions yet. Connect your website form using API & Forms or submit a test lead there.'}
+                  </div>
+                ) : filteredFormLeads.length === 0 ? (
+                  <div className="bg-white/70 p-8 text-center text-xs text-[#716a65]">
+                    {dayFilter !== 'ALL'
+                      ? `No Enquiry Calls on ${dayFilter}. Try another day or All days.`
+                      : 'No Enquiry Calls match the selected filters.'}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto bg-white">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#f7efe8]/70 text-[11px] text-[#716a65] uppercase tracking-wider font-semibold">
+                        <tr>
+                          <th className="px-4 py-3 font-semibold">Name</th>
+                          <th className="px-4 py-3 font-semibold">Num</th>
+                          <th className="px-4 py-3 font-semibold">
+                            <button
+                              type="button"
+                              onClick={() => setDateSort((current) => (current === 'desc' ? 'asc' : 'desc'))}
+                              className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-[#111113] cursor-pointer"
+                              title={dateSort === 'desc' ? 'Newest first. Click for oldest first.' : 'Oldest first. Click for newest first.'}
+                            >
+                              Date &amp; time
+                              <span aria-hidden="true">{dateSort === 'desc' ? '↓' : '↑'}</span>
+                            </button>
+                          </th>
+                          <th className="px-4 py-3 font-semibold">Duration</th>
+                          <th className="px-4 py-3 font-semibold">Status</th>
+                          <th className="px-4 py-3 font-semibold">Output</th>
+                          <th className="px-4 py-3 font-semibold">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#ede0d5]/60">
+                        {filteredFormLeads.map((item) => {
+                          const { display, attemptNo, calling } = getFormLeadDisplay(item);
+                          return (
+                            <tr key={item.id} className="hover:bg-[#f9f3ee]/80 transition">
+                              <td className="px-4 py-3 font-medium text-zinc-900">
                                 <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleCallFormSubmissionLead(item)}
-                                    disabled={callingFormLeadId === item.id || subscriptionExpired}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-50"
-                                  >
-                                    <Phone className="w-3 h-3" />
-                                    Call
-                                  </button>
-                                  {display ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => onSelectCall({ id: display.id } as CallSession)}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] hover:bg-[#111113] hover:text-white text-[11px] font-medium transition shadow-2xs cursor-pointer"
-                                      title="View attempts"
-                                    >
-                                      <Eye className="w-3.5 h-3.5" />
-                                      View
-                                    </button>
+                                  <span>{item.name}</span>
+                                  {attemptNo > 0 ? (
+                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                      Attempt {attemptNo}
+                                    </span>
                                   ) : null}
                                 </div>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                                <div className="text-[10px] text-[#716a65]">{item.source || 'Website Form'}</div>
+                              </td>
+                              <td className="px-4 py-3 font-mono font-semibold text-zinc-900">{item.phone}</td>
+                              <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
+                                {formatDateTime((display?.started_at || item.created_at) ?? undefined)}
+                              </td>
+                              <td className="px-4 py-3 font-mono text-zinc-700">
+                                {display ? formatCallDuration(display.duration_seconds) : '—'}
+                              </td>
+                              <td className="px-4 py-3">
+                                {calling ? (
+                                  <span className="inline-flex px-2 py-0.5 rounded-full border text-[10px] font-semibold bg-amber-50 text-amber-800 border-amber-200">
+                                    Calling
+                                  </span>
+                                ) : display ? (
+                                  <CallStatusBadge
+                                    status={display.status || ''}
+                                    outcome={display.outcome || undefined}
+                                    duration_seconds={display.duration_seconds}
+                                    size="sm"
+                                  />
+                                ) : (
+                                  <span className="inline-flex px-2 py-0.5 rounded-full border text-[10px] font-semibold bg-zinc-100 text-zinc-700 border-zinc-200">
+                                    {item.call_status || 'Submitted'}
+                                  </span>
+                                )}
+                                {item.call_skip_reason && !display ? (
+                                  <div className="text-[10px] text-rose-600 mt-0.5">{item.call_skip_reason}</div>
+                                ) : null}
+                              </td>
+                              <td className="px-4 py-3">
+                                {display ? (
+                                  <CallOutputBadge
+                                    outcome={display.outcome || undefined}
+                                    status={display.status || undefined}
+                                    duration_seconds={display.duration_seconds}
+                                    size="sm"
+                                  />
+                                ) : (
+                                  '—'
+                                )}
+                              </td>
+                              <td className="px-4 py-3">
+                                {calling ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold animate-pulse">
+                                    <RefreshCw className="w-3 h-3 animate-spin" />
+                                    Calling…
+                                  </span>
+                                ) : (
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleCallFormSubmissionLead(item)}
+                                      disabled={callingFormLeadId === item.id || subscriptionExpired}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-50"
+                                    >
+                                      <Phone className="w-3 h-3" />
+                                      Call
+                                    </button>
+                                    {display ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => onSelectCall({ id: display.id } as CallSession)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e6d8ce] bg-[#f4ebe3] text-[#111113] hover:bg-[#111113] hover:text-white text-[11px] font-medium transition shadow-2xs cursor-pointer"
+                                        title="View attempts"
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                        View
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -1997,26 +2587,48 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 />
                 <span>I confirm this person agreed to receive a call, including from an AI voice agent.</span>
               </label>
-              <label className="text-xs space-y-1">
-                <span className="text-[#716a65] font-semibold">Phone *</span>
-                <input
-                  value={phone}
-                  onChange={handlePhoneChange}
-                  className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs font-mono bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113]"
-                  placeholder="+919848012345"
-                  required
-                />
-              </label>
-              <label className="text-xs space-y-1">
-                <span className="text-[#716a65] font-semibold">Email</span>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113]"
-                  placeholder="lead@example.com"
-                />
-              </label>
+              {(() => {
+                const livePhoneErr = phone.trim() ? validatePhoneField(phone, true) : null;
+                const liveEmailErr = email.trim() ? validateEmailField(email, false) : null;
+                return (
+                  <>
+                    <label className="text-xs space-y-1">
+                      <span className="text-[#716a65] font-semibold">Phone *</span>
+                      <input
+                        value={phone}
+                        onChange={handlePhoneChange}
+                        className={`w-full px-3.5 py-2 border rounded-xl text-xs font-mono text-[#111113] focus:outline-none ${
+                          livePhoneErr
+                            ? 'border-rose-400 bg-rose-50 focus:border-rose-600'
+                            : 'border-[#e6d8ce] bg-[#fdfaf7] focus:border-[#111113]'
+                        }`}
+                        placeholder="+919848012345"
+                        required
+                      />
+                      {livePhoneErr && (
+                        <span className="block text-[11px] text-rose-600 font-medium">{livePhoneErr}</span>
+                      )}
+                    </label>
+                    <label className="text-xs space-y-1">
+                      <span className="text-[#716a65] font-semibold">Email</span>
+                      <input
+                        type="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        className={`w-full px-3.5 py-2 border rounded-xl text-xs text-[#111113] focus:outline-none ${
+                          liveEmailErr
+                            ? 'border-rose-400 bg-rose-50 focus:border-rose-600'
+                            : 'border-[#e6d8ce] bg-[#fdfaf7] focus:border-[#111113]'
+                        }`}
+                        placeholder="lead@example.com"
+                      />
+                      {liveEmailErr && (
+                        <span className="block text-[11px] text-rose-600 font-medium">{liveEmailErr}</span>
+                      )}
+                    </label>
+                  </>
+                );
+              })()}
               <label className="text-xs space-y-1">
                 <span className="text-[#716a65] font-semibold">City</span>
                 <input
@@ -2039,16 +2651,6 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                     </option>
                   ))}
                 </select>
-              </label>
-              <label className="text-xs space-y-1 md:col-span-2">
-                <span className="text-[#716a65] font-semibold">Call notes / services to highlight (optional)</span>
-                <textarea
-                  value={leadContext}
-                  onChange={(e) => setLeadContext(e.target.value)}
-                  rows={3}
-                  className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113]"
-                  placeholder="Optional notes or specific service to highlight on this call…"
-                />
               </label>
               <label className="text-xs space-y-1">
                 <span className="text-[#716a65] font-semibold">Target goal</span>
@@ -2200,81 +2802,14 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       )}
 
       {/* Records table */}
-      {!(activeOption === 'auto' && autoSubMode === 'form') && (
+      {!isEnquiryMode && (
       <div className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl md:rounded-3xl shadow-xs overflow-hidden">
-        <div className="p-4 border-b border-zinc-100 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
-          <div className="relative flex-1 min-w-0 max-w-xs">
-            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search…"
-              className="w-full pl-8 pr-3.5 py-1.5 text-xs border border-[#e6d8ce] rounded-full bg-[#fdfaf7] text-[#111113] placeholder-[#9c938c] focus:outline-none focus:border-[#111113]"
-            />
-          </div>
-          <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Day</span>
-            <button
-              type="button"
-              onClick={() => setDayFilter('ALL')}
-              className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
-                dayFilter === 'ALL'
-                  ? 'bg-[#111113] text-white border-[#111113] shadow-2xs'
-                  : 'bg-[#fdfaf7] text-[#716a65] border-[#e6d8ce] hover:bg-[#f4ebe3]'
-              }`}
-            >
-              All days
-            </button>
-            <input
-              type="date"
-              value={dayFilter === 'ALL' ? '' : dayFilter}
-              onChange={(e) => setDayFilter(e.target.value || 'ALL')}
-              className="px-2 py-1 rounded-lg border border-zinc-200 bg-white text-xs focus:outline-none focus:ring-1 focus:ring-zinc-400"
-            />
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-1.5 text-xs border border-[#e6d8ce] rounded-full bg-[#fdfaf7] font-semibold text-[#111113] shadow-2xs cursor-pointer"
-            >
-              <option value="ALL">All statuses</option>
-              {CALL_STATUS_FILTER_OPTIONS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-            <select
-              value={outputFilter}
-              onChange={(e) => setOutputFilter(e.target.value)}
-              className="px-3 py-1.5 text-xs border border-[#e6d8ce] rounded-full bg-[#fdfaf7] font-semibold text-[#111113] shadow-2xs cursor-pointer"
-            >
-              <option value="ALL">All outputs</option>
-              {CALL_OUTPUT_FILTER_OPTIONS.map((o) => (
-                <option key={o} value={o}>
-                  {o}
-                </option>
-              ))}
-            </select>
-                <button
-              type="button"
-              onClick={exportInstantCalls}
-              disabled={listedRows.length === 0}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#111113] hover:bg-[#f4ebe3] disabled:opacity-40 text-[11px] font-semibold shadow-2xs cursor-pointer"
-              title="Download Excel"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Excel
-            </button>
-            <button
-              type="button"
-              onClick={() => loadCalls()}
-              className="p-1.5 rounded-full border border-[#e6d8ce] bg-[#fdfaf7] text-[#716a65] hover:bg-[#f4ebe3] hover:text-[#111113] shadow-2xs cursor-pointer"
-              title="Refresh records (resets to today)"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
+        {renderFilterToolbar({
+          onRefresh: () => loadCalls(),
+          isRefreshing: loading,
+          exportDisabled: showingSheet ? visibleSheetRows.length === 0 : listedRows.length === 0,
+          refreshTitle: 'Refresh records',
+        })}
 
         {(showingSheet ? selectedUploadIds.size : selectedCallIds.size) > 0 && (
           <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
@@ -2334,6 +2869,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
         {loading && !showingSheet ? (
           <div className="p-12 text-center text-zinc-400 text-xs">Loading Instant Calls…</div>
+        ) : showingSheet && visibleSheetRows.length === 0 && historyCalls.length === 0 ? (
+          <div className="p-12 text-center text-zinc-400 text-xs">
+            {dayFilter !== 'ALL'
+              ? `No Instant Calls on ${dayFilter} (Bulk). Try another day or All days.`
+              : 'No Bulk calls match the selected filters.'}
+          </div>
         ) : showingSheet ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -2351,7 +2892,17 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   </th>
                   <th className="px-4 py-3 font-semibold">Name</th>
                   <th className="px-4 py-3 font-semibold">Num</th>
-                  <th className="px-4 py-3 font-semibold">Date &amp; time</th>
+                  <th className="px-4 py-3 font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setDateSort((current) => (current === 'desc' ? 'asc' : 'desc'))}
+                      className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-[#111113] cursor-pointer"
+                      title={dateSort === 'desc' ? 'Newest first. Click for oldest first.' : 'Oldest first. Click for newest first.'}
+                    >
+                      Date &amp; time
+                      <span aria-hidden="true">{dateSort === 'desc' ? '↓' : '↑'}</span>
+                    </button>
+                  </th>
                   <th className="px-4 py-3 font-semibold">Duration</th>
                   {hasBilling && <th className="px-4 py-3 font-semibold">Bill</th>}
                   <th className="px-4 py-3 font-semibold">Status</th>
@@ -2360,42 +2911,21 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ede0d5]/60">
-                {visibleSheetRows.map((row) => {
-                  const rowKey = sheetRowId(row);
+                {visibleSheetRows.map((row, index) => {
+                  const {
+                    rowKey,
+                    displayId,
+                    matched,
+                    queuedTooLong,
+                    stillUploaded,
+                    attemptNo,
+                    failedRow,
+                    isCalling,
+                    timestamp,
+                  } = resolveSheetRow(row, index);
                   const selected = selectedUploadIds.has(rowKey);
-                  const ids = rowAttemptIds(row);
-                  const displayId =
-                    row.defaultCallId && ids.includes(row.defaultCallId)
-                      ? row.defaultCallId
-                      : ids[ids.length - 1] || null;
-                  const matched = displayId
-                    ? callCache[displayId] || calls.find((call) => call.id === displayId)
-                    : undefined;
-                  const rawStatus = (matched?.status || '').toUpperCase();
-                  const inFlight = ['QUEUED', 'PENDING', 'RINGING', 'IN_PROGRESS', 'CALLING'].includes(rawStatus);
-                  const startedMs = Date.parse(row.calledAt || matched?.started_at || matched?.created_at || '');
-                  const queuedTooLong = inFlight && !Number.isNaN(startedMs) && Date.now() - startedMs > 120000;
-                  const waitingForSession =
-                    !matched &&
-                    Boolean(displayId) &&
-                    displayId === row.callSessionId &&
-                    ['QUEUED', 'PENDING', 'RINGING', 'IN_PROGRESS', 'CALLING', 'RUNNING'].includes(
-                      (row.jobStatus || '').toUpperCase()
-                    ) &&
-                    !Number.isNaN(Date.parse(row.calledAt || '')) &&
-                    Date.now() - Date.parse(row.calledAt || '') < 120000;
-                  const stillUploaded =
-                    (row.jobStatus || 'UPLOADED').toUpperCase() === 'UPLOADED' && !matched && !displayId;
-                  const attemptIndex = displayId ? ids.indexOf(displayId) : -1;
-                  const attemptNo = attemptIndex >= 0 ? attemptIndex + 1 : 0;
-                  const failedRow = !matched && ((row.jobStatus || '').toUpperCase() === 'FAILED' || Boolean(row.error));
-                  const isCalling = Boolean(
-                    callingRowIds.has(rowKey) ||
-                      waitingForSession ||
-                      (matched && (retryingCallId === matched.id || (inFlight && !queuedTooLong)))
-                  );
                   return (
-                    <tr key={sheetRowId(row)} className="hover:bg-[#f9f3ee]/80 transition">
+                    <tr key={rowKey} className="hover:bg-[#f9f3ee]/80 transition">
                       <td className="w-10 px-3 py-3 text-center">
                         <input
                           type="checkbox"
@@ -2421,7 +2951,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                       </td>
                       <td className="px-4 py-3 font-mono font-semibold text-zinc-900">{row.phone}</td>
                       <td className="px-4 py-3 text-zinc-600 whitespace-nowrap">
-                        {formatDateTime(matched ? matched.started_at || matched.created_at : row.uploadedAt)}
+                        {formatDateTime(timestamp)}
                       </td>
                       <td className="px-4 py-3 font-mono text-zinc-700">
                         {matched ? formatCallDuration(matched.duration_seconds) : '—'}

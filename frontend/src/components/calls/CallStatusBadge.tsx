@@ -53,10 +53,15 @@ export function normalizeCallStatus(
 
   if (
     s.includes('no answer') ||
+    s.includes('no-answer') ||
+    s.includes('noanswer') ||
     s.includes('not answered') ||
+    s.includes('not_answered') ||
     s.includes('no_answer') ||
     s.includes('missed') ||
     o.includes('no_answer') ||
+    o.includes('no-answer') ||
+    o.includes('noanswer') ||
     o.includes('no answer') ||
     o.includes('not_answered') ||
     o.includes('missed')

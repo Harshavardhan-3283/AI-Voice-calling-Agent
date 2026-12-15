@@ -209,6 +209,51 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ status: 'ACTIVE' }),
     }),
+  getVobizInventory: (params: { country?: string; search?: string; page?: number; per_page?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.country) qs.set('country', params.country);
+    if (params.search) qs.set('search', params.search);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.per_page) qs.set('per_page', String(params.per_page));
+    const q = qs.toString();
+    return fetchJson<import('../types').VobizInventoryResponse>(
+      `${API_BASE}/projects/vobiz/inventory${q ? `?${q}` : ''}`
+    );
+  },
+  getVobizOwnedNumbers: (params: { search?: string; page?: number; per_page?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.search) qs.set('search', params.search);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.per_page) qs.set('per_page', String(params.per_page));
+    const q = qs.toString();
+    return fetchJson<import('../types').VobizOwnedResponse>(
+      `${API_BASE}/projects/vobiz/owned${q ? `?${q}` : ''}`
+    );
+  },
+  buyProjectNumber: (projectId: string, payload: { e164: string; currency?: string }) =>
+    fetchJson<{ project: import('../types').ProjectItem; purchase: any }>(
+      `${API_BASE}/projects/${projectId}/buy-number`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  assignProjectNumber: (projectId: string, phone: string | null) =>
+    fetchJson<{ project: import('../types').ProjectItem }>(
+      `${API_BASE}/projects/${projectId}/assign-number`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ phone }),
+      }
+    ),
+  releaseProjectNumber: (projectId: string, e164: string) =>
+    fetchJson<{ project: import('../types').ProjectItem; released: string }>(
+      `${API_BASE}/projects/${projectId}/release-number`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ e164 }),
+      }
+    ),
 
   // Auth
   login: (email: string, password: string) =>
@@ -614,6 +659,8 @@ export const api = {
     consent_text?: string;
     consent_captured_by?: string;
     previous_call_id?: string;
+    lead_id?: string;
+    form_submission_id?: string;
   }) =>
     fetchJson<any>(`${API_BASE}/leads/instant-call`, {
       method: 'POST',
@@ -1083,7 +1130,7 @@ export const api = {
     organization_id: string;
     period_mode: string;
     period_key: string;
-    status: 'PAID' | 'PENDING' | 'OVERDUE';
+    status: 'ONGOING' | 'PAID' | 'PENDING' | 'OVERDUE';
   }) => {
     return fetchJson<{ success: boolean; organization_id: string; period_mode: string; period_key: string; status: string }>(
       `${API_BASE}/company/payment-periods`,
@@ -1344,12 +1391,14 @@ export const api = {
   },
 
   // API Keys & Website Intake (Prompt 28)
-  getApiKeys: async () => {
-    return fetchJson<ApiKeyItem[]>(`${API_BASE}/api-keys`);
+  getApiKeys: async (projectId?: string) => {
+    const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+    return fetchJson<ApiKeyItem[]>(`${API_BASE}/api-keys${qs}`);
   },
 
   createApiKey: async (payload: {
-    name: string;
+    project_id: string;
+    name?: string;
     key_type: 'secret' | 'publishable';
     allowed_origins: string[];
     scopes?: string[];

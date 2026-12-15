@@ -14,8 +14,11 @@ DEFAULT_PLATFORM_PERMISSIONS: Dict[str, Any] = {
     "max_projects": 0,
     "project_creation_enabled": False,
     "unlimited_projects": False,
-    "bulk_calling_enabled": False,
-    "max_bulk_calling": 0,
+    "quick_calls_enabled": True,
+    "enquiry_calls_enabled": True,
+    "bulk_calling_enabled": True,
+    "max_bulk_calling": 100,
+    "website_integrations": True,
     "sub_users_enabled": False,
     "max_users": 0,
     "max_roles": 0,
@@ -70,12 +73,12 @@ def normalize_platform_permissions(raw: Optional[Dict[str, Any]]) -> Dict[str, A
     elif not base["project_creation_enabled"]:
         base["max_projects"] = 0
 
-    base["bulk_calling_enabled"] = bool(raw.get("bulk_calling_enabled", False))
-    base["max_bulk_calling"] = _as_int(raw.get("max_bulk_calling"), 0)
+    base["bulk_calling_enabled"] = bool(raw.get("bulk_calling_enabled", True))
+    base["max_bulk_calling"] = _as_int(raw.get("max_bulk_calling"), 100)
     if not base["bulk_calling_enabled"]:
         base["max_bulk_calling"] = 0
     elif base["max_bulk_calling"] < 1:
-        base["max_bulk_calling"] = 1
+        base["max_bulk_calling"] = 100
 
     # Sub-users and roles stay equal (admin sets one cap for both)
     sub_on = bool(raw.get("sub_users_enabled", False))
@@ -90,10 +93,16 @@ def normalize_platform_permissions(raw: Optional[Dict[str, Any]]) -> Dict[str, A
         base["max_users"] = max(1, cap)
         base["max_roles"] = base["max_users"]
 
+    base["quick_calls_enabled"] = bool(raw.get("quick_calls_enabled", True))
+    if "enquiry_calls_enabled" in raw:
+        enquiry_on = bool(raw.get("enquiry_calls_enabled"))
+    elif "website_integrations" in raw:
+        enquiry_on = bool(raw.get("website_integrations"))
+    else:
+        enquiry_on = True
+    base["enquiry_calls_enabled"] = enquiry_on
+    base["website_integrations"] = enquiry_on
     base["whatsapp_integration"] = False
-    # Only stamp website_integrations when explicitly set; PAYG defaults to enabled in helper.
-    if "website_integrations" in raw:
-        base["website_integrations"] = bool(raw.get("website_integrations"))
 
     auto = raw.get("auto_call_on") if isinstance(raw.get("auto_call_on"), dict) else {}
     base["auto_call_on"] = {
@@ -292,17 +301,28 @@ def assert_can_create_project(db: Session, org: Organization) -> None:
 
 
 def website_integrations_enabled(org: Organization) -> bool:
-    """Subscription orgs require explicit plan entitlement; PAYG uses stamped flag or legacy allow."""
+    """Enquiry Calls and API & Forms (website_integrations) are strictly interlinked."""
     from app.services.plan_quota_service import is_subscription_org
 
     raw = getattr(org, "platform_permissions", None)
     if is_subscription_org(org):
         perms = normalize_platform_permissions(raw if isinstance(raw, dict) else None)
-        return perms.get("website_integrations") is True
-    # PAYG / admin-created: honor explicit flag when present; otherwise allow (legacy)
-    if isinstance(raw, dict) and "website_integrations" in raw:
-        return bool(raw.get("website_integrations"))
+        return perms.get("enquiry_calls_enabled") is True and perms.get("website_integrations") is True
+    if isinstance(raw, dict):
+        if "enquiry_calls_enabled" in raw:
+            return bool(raw.get("enquiry_calls_enabled"))
+        if "website_integrations" in raw:
+            return bool(raw.get("website_integrations"))
     return True
+
+
+def assert_quick_calls_enabled(org: Organization) -> None:
+    perms = get_org_permissions(org)
+    if perms.get("quick_calls_enabled") is False:
+        raise HTTPException(
+            status_code=403,
+            detail="Quick Calls is disabled for your account. Contact your administrator.",
+        )
 
 
 def assert_website_integrations_enabled(org: Organization) -> None:

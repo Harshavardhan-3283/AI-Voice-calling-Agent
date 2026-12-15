@@ -25,6 +25,16 @@ router = APIRouter()
 _FINAL_VOICE_STATUSES = {"completed", "failed", "busy", "no-answer", "no_answer", "blocked", "cancelled"}
 
 
+def _placed_order(call: CallSession):
+    """First call is attempt 1. The id clock is the place order; saved times mix UTC and local."""
+    parts = (call.id or "").split("_")
+    try:
+        seq = int(parts[1])
+    except (IndexError, ValueError):
+        seq = 0
+    return (seq, call.created_at or call.started_at or datetime.min)
+
+
 def _snapshot_needs_transcript(call: CallSession) -> bool:
     """A completion event used to save every line again at 0s, 3s, 6s.
 
@@ -64,7 +74,18 @@ def _snapshot_needs_recording(call: CallSession) -> bool:
 
 def _voice_turns(payload: dict) -> list[dict]:
     transcript = payload.get("transcript") or {}
-    return transcript.get("turns") if isinstance(transcript, dict) and isinstance(transcript.get("turns"), list) else []
+    if isinstance(transcript, dict) and isinstance(transcript.get("turns"), list):
+        return [turn for turn in transcript["turns"] if isinstance(turn, dict)]
+    if isinstance(transcript, list):
+        return [turn for turn in transcript if isinstance(turn, dict)]
+    if isinstance(payload.get("turns"), list):
+        return [turn for turn in payload["turns"] if isinstance(turn, dict)]
+    return []
+
+
+def _turn_is_agent(turn: dict) -> bool:
+    speaker = str(turn.get("speaker") or turn.get("role") or "").lower()
+    return speaker in {"agent", "assistant", "ai"}
 
 
 def _callback_has_time(callback: dict) -> bool:
@@ -99,16 +120,9 @@ def _outcome_from_payload(payload: dict, fallback: Optional[str]) -> str:
 
 
 def _customer_words(snap: dict) -> str:
-    transcript = snap.get("transcript") or {}
-    turns = transcript.get("turns") if isinstance(transcript, dict) else []
-    if not isinstance(turns, list):
-        return ""
     parts: list[str] = []
-    for turn in turns:
-        if not isinstance(turn, dict):
-            continue
-        speaker = str(turn.get("speaker") or turn.get("role") or "").lower()
-        if speaker in {"agent", "assistant", "ai"}:
+    for turn in _voice_turns(snap):
+        if _turn_is_agent(turn):
             continue
         parts.append(str(turn.get("text") or ""))
     return " ".join(parts)
@@ -270,18 +284,18 @@ def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
         if call.retry_status == "CALLING":
             call.retry_status = "COMPLETED" if status == "COMPLETED" else "FAILED"
         synced_ids: set[str] = set()
-        for turn in _voice_turns(payload):
+        for index, turn in enumerate(_voice_turns(payload)):
             try:
                 seq = int(turn.get("seq"))
             except (TypeError, ValueError):
-                continue
+                seq = index
             message_id = f"voice_{call.id}_{seq}"
             synced_ids.add(message_id)
             message = db.query(ConversationMessage).filter(ConversationMessage.id == message_id).first()
             if not message:
                 message = ConversationMessage(id=message_id, call_session_id=call.id)
                 db.add(message)
-            message.speaker = "AI" if str(turn.get("speaker", "")).lower() == "agent" else "LEAD"
+            message.speaker = "AI" if _turn_is_agent(turn) else "LEAD"
             message.text = str(turn.get("text") or "")
             message.translation_en = None
             message.start_time = float(turn.get("started_ms") or 0) / 1000
@@ -353,7 +367,7 @@ def _voice_message_out(call: CallSession, turn: dict, index: int) -> Conversatio
     return ConversationMessageOut(
         id=f"voice_{call.id}_{seq}",
         call_session_id=call.id,
-        speaker="AI" if str(turn.get("speaker", "")).lower() == "agent" else "LEAD",
+        speaker="AI" if _turn_is_agent(turn) else "LEAD",
         text=str(turn.get("text") or ""),
         translation_en=None,
         start_time=float(turn.get("started_ms") or 0) / 1000,
@@ -390,6 +404,7 @@ def _owned_call(db: Session, call_id: str, org_id: str, current_user: Optional[U
             else (
                 "instant-call",
                 "instant-call-auto",
+                "instant-call-form",
                 "instant-call-manual",
                 "dashboard",
                 "overall-dashboard",
@@ -442,7 +457,7 @@ def list_calls(
     allowed = allowed_when_unscoped(db, current_user, pid)
     if not any(
         page_allowed_for_project(db, current_user, p, pid)
-        for p in ("dashboard", "overall-dashboard", "analytics", "instant-call", "instant-call-auto", "instant-call-manual")
+        for p in ("dashboard", "overall-dashboard", "analytics", "instant-call", "instant-call-auto", "instant-call-form", "instant-call-manual")
     ):
         raise HTTPException(status_code=403, detail="You do not have permission to view call records.")
 
@@ -554,6 +569,10 @@ def get_call_details(
     detail = CallSessionDetailOut.model_validate(call)
     if live_turns is not None:
         detail.messages = [_voice_message_out(call, turn, index) for index, turn in enumerate(live_turns)]
+    elif not detail.messages:
+        saved_turns = _voice_turns(call.voice_snapshot if isinstance(call.voice_snapshot, dict) else {})
+        if saved_turns:
+            detail.messages = [_voice_message_out(call, turn, index) for index, turn in enumerate(saved_turns)]
     _apply_call_labels(detail, call, _names_for_calls(db, [call]))
 
     # Instant Auto / Manual → attach submitted form details (replaces AI Summary in UI)
@@ -614,6 +633,7 @@ def get_call_details(
             continue
         seen.add(item.id)
         ordered.append(item)
+    ordered.sort(key=_placed_order)
     detail.retry_history = [
         {
             "id": c.id,
@@ -730,6 +750,13 @@ async def retry_call(
     lead_req = (call.lead.requirement if call.lead else None) or "Follow-up Inquiry"
     custom = (call.lead.custom_fields if call.lead and call.lead.custom_fields else {}) or {}
     target_goal = custom.get("target_goal") or "Book Site Visit"
+
+    from app.models.models import Organization
+    from app.services.training_context import assert_project_training_complete
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    target_pid = call.project_id or (call.lead.project_id if call.lead else None)
+    assert_project_training_complete(db, org, target_pid)
 
     call.retry_status = "CALLING"
     db.commit()
@@ -882,6 +909,10 @@ async def batch_retry_calls(
                 call.retry_status = "FAILED"
             db.commit()
             err_msg = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            from app.services.training_context import TRAINING_REQUIRED_MESSAGE
+
+            if isinstance(exc, HTTPException) and str(exc.detail) == TRAINING_REQUIRED_MESSAGE:
+                raise exc
             results.append({"call_id": cid, "success": False, "error": err_msg})
             failed += 1
 

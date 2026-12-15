@@ -6,10 +6,11 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import require_client_org_id, get_current_user
-from app.models.models import ApiKey, Application, CallJob, CallSession, Lead, Organization, User
+from app.models.models import ApiKey, Application, CallJob, CallSession, Lead, Organization, Project, User
 from app.services.platform_permissions import assert_website_integrations_enabled
 from app.services.api_key_service import (
     create_api_key,
+    decrypt_publishable_key,
     revoke_api_key,
     rotate_api_key,
 )
@@ -36,9 +37,13 @@ def require_website_org_id(
 class ApiKeyOut(BaseModel):
     id: str
     organization_id: str
+    project_id: Optional[str] = None
+    project_name: Optional[str] = None
+    project_code: Optional[str] = None
     name: str
     key_type: str
     key_prefix: str
+    raw_key: Optional[str] = None
     scopes: List[str]
     allowed_origins: List[str]
     active: bool
@@ -51,7 +56,8 @@ class ApiKeyOut(BaseModel):
 
 
 class ApiKeyCreateIn(BaseModel):
-    name: str = Field(..., min_length=1, max_length=128)
+    project_id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field("", max_length=128)
     key_type: str = Field("publishable", pattern="^(secret|publishable)$")
     allowed_origins: List[str] = Field(default_factory=list)
     scopes: List[str] = Field(default_factory=lambda: ["leads:write"])
@@ -151,7 +157,7 @@ def list_recent_api_submissions(
     submitted_count += apps_count_q.count()
     leads = q.order_by(Lead.created_at.desc()).limit(safe_limit).all()
 
-    from app.api.v1.calls import _displayed_outcome
+    from app.api.v1.calls import _displayed_outcome, _placed_order
 
     def _chain_attempts(seed_ids: set[str]) -> List[CallSession]:
         if not seed_ids:
@@ -173,17 +179,34 @@ def list_recent_api_submissions(
         by_id = {call.id: call for call in seeds}
         for call in chain:
             by_id[call.id] = call
-        return sorted(by_id.values(), key=lambda call: (call.started_at or call.created_at or datetime.min))
+        return sorted(by_id.values(), key=_placed_order)
 
     def _attempts_for_lead(lead: Lead) -> List[Dict[str, Any]]:
-        form_job = (
+        prefix = f"api_lead_{lead.id}"
+        form_jobs = (
             db.query(CallJob)
             .filter(
                 CallJob.organization_id == org_id,
-                CallJob.idempotency_key == f"api_lead_{lead.id}",
+                (CallJob.idempotency_key == prefix) | (CallJob.idempotency_key.like(f"{prefix}_%")),
             )
-            .first()
+            .all()
         )
+        seed_ids: set[str] = set()
+        for form_job in form_jobs:
+            if form_job.call_session_id:
+                seed_ids.add(form_job.call_session_id)
+        keyed = (
+            db.query(CallSession)
+            .filter(
+                CallSession.organization_id == org_id,
+                (CallSession.idempotency_key == prefix)
+                | (CallSession.idempotency_key.like(f"{prefix}_%"))
+                | (CallSession.idempotency_key.like(f"form_call_{lead.id}_%")),
+            )
+            .all()
+        )
+        for call in keyed:
+            seed_ids.add(call.id)
         lead_calls = (
             db.query(CallSession)
             .filter(
@@ -192,23 +215,14 @@ def list_recent_api_submissions(
             )
             .all()
         )
-        seed_ids: set[str] = set()
-        if form_job and form_job.call_session_id:
-            seed_ids.add(form_job.call_session_id)
-        keyed = (
-            db.query(CallSession)
-            .filter(
-                CallSession.organization_id == org_id,
-                (CallSession.idempotency_key == f"api_lead_{lead.id}")
-                | (CallSession.idempotency_key.like(f"form_call_{lead.id}_%")),
-            )
-            .all()
-        )
-        for call in keyed:
-            seed_ids.add(call.id)
         for call in lead_calls:
             key = call.idempotency_key or ""
-            if key == f"api_lead_{lead.id}" or key.startswith(f"form_call_{lead.id}_"):
+            if (
+                key == prefix
+                or key.startswith(f"{prefix}_")
+                or key.startswith(f"form_call_{lead.id}_")
+                or (call.call_source or "").upper() == "INSTANT_AUTO"
+            ):
                 seed_ids.add(call.id)
         calls = _chain_attempts(seed_ids)
         return [
@@ -236,13 +250,18 @@ def list_recent_api_submissions(
             db.query(CallJob)
             .filter(
                 CallJob.organization_id == org_id,
-                CallJob.idempotency_key == f"api_lead_{lead.id}",
+                (CallJob.idempotency_key == f"api_lead_{lead.id}")
+                | (CallJob.idempotency_key.like(f"api_lead_{lead.id}_%")),
             )
+            .order_by(CallJob.created_at.desc())
             .first()
         )
         items.append(
             {
                 "id": lead.id,
+                "record_type": "lead",
+                "lead_id": lead.id,
+                "application_id": None,
                 "project_id": lead.project_id,
                 "name": lead.name,
                 "phone": lead.phone,
@@ -250,7 +269,7 @@ def list_recent_api_submissions(
                 "requirement": lead.requirement,
                 "source": lead.source or "Website Form",
                 "preferred_language": lead.preferred_language,
-                "call_status": lead.call_status or "IDLE",
+                "call_status": (attempts[-1]["status"] if attempts else None) or lead.call_status or "IDLE",
                 "call_skip_reason": lead.call_skip_reason,
                 "consent_hash": lead.consent_hash,
                 "api_key_name": custom.get("api_key_name"),
@@ -280,7 +299,8 @@ def list_recent_api_submissions(
             db.query(CallSession)
             .filter(
                 CallSession.organization_id == org_id,
-                CallSession.idempotency_key.like(f"form_call_{app.id}_%"),
+                (CallSession.idempotency_key.like(f"form_call_{app.id}_%"))
+                | (CallSession.form_submission_id == app.id),
             )
             .all()
         )
@@ -302,9 +322,13 @@ def list_recent_api_submissions(
         ]
         for attempt in attempts:
             seen_calls.add(attempt["id"])
+        app_lead_id = next((call.lead_id for call in reversed(chain) if call.lead_id), None)
         items.append(
             {
                 "id": app.id,
+                "record_type": "application",
+                "lead_id": app_lead_id,
+                "application_id": app.id,
                 "project_id": app.project_id,
                 "name": app.customer_name,
                 "phone": app.phone,
@@ -312,7 +336,7 @@ def list_recent_api_submissions(
                 "requirement": (app.form_data or {}).get("requirement") or (app.form_data or {}).get("message"),
                 "source": app.platform_source or app.form_name or "Website Form",
                 "preferred_language": None,
-                "call_status": app.ai_call_status or "IDLE",
+                "call_status": (attempts[-1]["status"] if attempts else None) or app.ai_call_status or "IDLE",
                 "call_skip_reason": None,
                 "consent_hash": None,
                 "api_key_name": None,
@@ -327,19 +351,42 @@ def list_recent_api_submissions(
     return items
 
 
+def _serialize_api_keys(db: Session, org_id: str, records: List[ApiKey]) -> List[Dict[str, Any]]:
+    project_ids = {r.project_id for r in records if r.project_id}
+    proj_map: Dict[str, Project] = {}
+    if project_ids:
+        for p in db.query(Project).filter(Project.organization_id == org_id, Project.id.in_(project_ids)).all():
+            proj_map[p.id] = p
+    out: List[Dict[str, Any]] = []
+    for rec in records:
+        d = ApiKeyOut.model_validate(rec).model_dump()
+        proj = proj_map.get(rec.project_id) if rec.project_id else None
+        d["project_name"] = proj.name if proj else None
+        d["project_code"] = proj.code if proj else None
+        if rec.key_type == "publishable" and getattr(rec, "encrypted_raw_key", None):
+            d["raw_key"] = decrypt_publishable_key(rec.encrypted_raw_key)
+        out.append(d)
+    return out
+
+
 @router.get("", response_model=List[ApiKeyOut])
 def list_api_keys(
+    project_id: Optional[str] = None,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_website_org_id),
+    current_user: User = Depends(get_current_user),
 ):
-    """List all API keys for caller organization. Never exposes key secrets or hashes."""
-    keys = (
-        db.query(ApiKey)
-        .filter(ApiKey.organization_id == org_id)
-        .order_by(ApiKey.created_at.desc())
-        .all()
-    )
-    return keys
+    """List API keys for caller organization (optionally filtered to one project). Never exposes hashes."""
+    from app.services.team_service import allowed_when_unscoped
+
+    allowed = allowed_when_unscoped(db, current_user, project_id)
+    q = db.query(ApiKey).filter(ApiKey.organization_id == org_id)
+    if project_id and project_id != "ALL":
+        q = q.filter(ApiKey.project_id == project_id)
+    elif allowed is not None:
+        q = q.filter(ApiKey.project_id.in_(allowed or ["__no_project_access__"]))
+    keys = q.order_by(ApiKey.created_at.desc()).all()
+    return _serialize_api_keys(db, org_id, keys)
 
 
 @router.post("", response_model=ApiKeyCreateOut, status_code=status.HTTP_201_CREATED)
@@ -349,7 +396,30 @@ def create_new_api_key(
     org_id: str = Depends(require_website_org_id),
     current_user: User = Depends(get_current_user),
 ):
-    """Create a new API key. Raw key is returned ONLY once in this response."""
+    """Create a new project-scoped API key. Raw key is returned ONLY once in this response."""
+    from app.services.team_service import allowed_project_ids
+    from app.services.training_context import assert_project_training_complete
+
+    allowed = allowed_project_ids(db, current_user)
+    if allowed is not None and payload.project_id not in allowed:
+        raise HTTPException(status_code=403, detail="You do not have permission to create an API key for this project.")
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    # The project's first live key cannot be created until Training Room is complete.
+    # A later key for the same project does not ask again. Phone calls still do.
+    already_has_key = (
+        db.query(ApiKey.id)
+        .filter(
+            ApiKey.organization_id == org_id,
+            ApiKey.project_id == payload.project_id,
+            ApiKey.active.is_(True),
+            ApiKey.revoked_at.is_(None),
+        )
+        .first()
+    )
+    if already_has_key is None:
+        assert_project_training_complete(db, org, payload.project_id)
+
     try:
         record, raw_key = create_api_key(
             db=db,
@@ -359,12 +429,13 @@ def create_new_api_key(
             allowed_origins=payload.allowed_origins,
             scopes=payload.scopes,
             created_by=current_user.id if current_user else None,
+            project_id=payload.project_id,
         )
     except ValueError as e:
         status_c = 404 if "not found" in str(e).lower() else 400
         raise HTTPException(status_code=status_c, detail=str(e))
 
-    out_dict = ApiKeyOut.model_validate(record).model_dump()
+    out_dict = _serialize_api_keys(db, org_id, [record])[0]
     out_dict["raw_key"] = raw_key
     return out_dict
 
@@ -392,7 +463,7 @@ def update_api_key(
 
     db.commit()
     db.refresh(key)
-    return key
+    return _serialize_api_keys(db, org_id, [key])[0]
 
 
 @router.post("/{key_id}/revoke", response_model=ApiKeyOut)
@@ -404,7 +475,7 @@ def revoke_existing_key(
     """Revoke an API key immediately."""
     try:
         key = revoke_api_key(db=db, key_id=key_id, org_id=org_id)
-        return key
+        return _serialize_api_keys(db, org_id, [key])[0]
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -430,6 +501,6 @@ def rotate_existing_key(
         status_c = 404 if "not found" in str(e).lower() else 400
         raise HTTPException(status_code=status_c, detail=str(e))
 
-    out_dict = ApiKeyOut.model_validate(new_record).model_dump()
+    out_dict = _serialize_api_keys(db, org_id, [new_record])[0]
     out_dict["raw_key"] = raw_key
     return out_dict

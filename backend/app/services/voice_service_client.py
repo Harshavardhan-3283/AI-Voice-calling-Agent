@@ -337,3 +337,181 @@ async def sync_dnc(phone: str, action: str, reason: str, org_id: Optional[str] =
         return VoiceServiceResult(False, 0, {}, "Voice service unavailable")
 
 
+def upsert_phone_number(
+    phone: str,
+    *,
+    label: Optional[str] = None,
+    inbound_enabled: bool = True,
+    outbound_enabled: bool = True,
+    org_id: Optional[str] = None,
+) -> VoiceServiceResult:
+    """Ensure a project/organization phone number is registered in voice DB phone_numbers."""
+    if not _configured() or not (phone or "").strip():
+        return VoiceServiceResult(True, 200, {"skipped": True})
+    try:
+        with httpx.Client(timeout=settings.VOICE_TIMEOUT_SECONDS) as client:
+            response = client.post(
+                f"{settings.VOICE_API_URL}/service/phone-numbers/upsert",
+                json={
+                    "phone": phone.strip(),
+                    "label": (label or "")[:255] or None,
+                    "inbound_enabled": inbound_enabled,
+                    "outbound_enabled": outbound_enabled,
+                },
+                headers={**_headers(org_id=org_id), "Content-Type": "application/json"},
+            )
+        return _result(response)
+    except httpx.RequestError as exc:
+        logger.warning("[voice-service] phone-numbers/upsert failed: %s", type(exc).__name__)
+        return VoiceServiceResult(False, 0, {}, "Voice service unavailable")
+
+
+def list_vobiz_inventory(
+    *,
+    country: str = "IN",
+    search: str = "",
+    page: int = 1,
+    per_page: int = 25,
+    org_id: Optional[str] = None,
+) -> VoiceServiceResult:
+    """List purchasable Vobiz phone numbers from the voice platform."""
+    if not _configured():
+        return VoiceServiceResult(False, 503, {}, "Voice service is not configured in CRM backend.")
+    try:
+        params = {"country": country or "IN", "page": page, "per_page": per_page}
+        if (search or "").strip():
+            params["search"] = search.strip()
+        with httpx.Client(timeout=max(12.0, float(settings.VOICE_TIMEOUT_SECONDS))) as client:
+            response = client.get(
+                f"{settings.VOICE_API_URL}/service/vobiz/inventory",
+                params=params,
+                headers=_headers(org_id=org_id),
+            )
+        return _result(response)
+    except httpx.RequestError as exc:
+        logger.warning("[voice-service] vobiz/inventory failed: %s", type(exc).__name__)
+        return VoiceServiceResult(False, 503, {}, "Voice service unavailable")
+
+
+def list_vobiz_owned(
+    *,
+    search: str = "",
+    page: int = 1,
+    per_page: int = 50,
+    org_id: Optional[str] = None,
+) -> VoiceServiceResult:
+    """List Vobiz numbers already owned on the workspace Vobiz account."""
+    if not _configured():
+        return VoiceServiceResult(False, 503, {}, "Voice service is not configured in CRM backend.")
+    try:
+        params: Dict[str, Any] = {"page": page, "per_page": per_page}
+        if (search or "").strip():
+            params["search"] = search.strip()
+        with httpx.Client(timeout=max(12.0, float(settings.VOICE_TIMEOUT_SECONDS))) as client:
+            response = client.get(
+                f"{settings.VOICE_API_URL}/service/vobiz/owned",
+                params=params,
+                headers=_headers(org_id=org_id),
+            )
+        return _result(response)
+    except httpx.RequestError as exc:
+        logger.warning("[voice-service] vobiz/owned failed: %s", type(exc).__name__)
+        return VoiceServiceResult(False, 503, {}, "Voice service unavailable")
+
+
+def purchase_vobiz_number(
+    e164: str,
+    *,
+    currency: str = "INR",
+    label: Optional[str] = None,
+    org_id: Optional[str] = None,
+) -> VoiceServiceResult:
+    """Purchase a Vobiz inventory number for this tenant/project."""
+    if not _configured():
+        return VoiceServiceResult(False, 503, {}, "Voice service is not configured in CRM backend.")
+    try:
+        with httpx.Client(timeout=max(15.0, float(settings.VOICE_TIMEOUT_SECONDS))) as client:
+            response = client.post(
+                f"{settings.VOICE_API_URL}/service/vobiz/purchase",
+                json={
+                    "e164": e164.strip(),
+                    "currency": (currency or "INR").upper(),
+                    "label": (label or "")[:255] or None,
+                    "attach_application": True,
+                },
+                headers={**_headers(org_id=org_id), "Content-Type": "application/json"},
+            )
+        return _result(response)
+    except httpx.RequestError as exc:
+        logger.warning("[voice-service] vobiz/purchase failed: %s", type(exc).__name__)
+        return VoiceServiceResult(False, 503, {}, "Voice service unavailable")
+
+
+def assign_vobiz_trunk(
+    e164: str,
+    *,
+    trunk_group_id: Optional[str] = None,
+    org_id: Optional[str] = None,
+) -> VoiceServiceResult:
+    """Assign a Vobiz DID to a SIP trunk via /Account/{auth_id}/numbers/{number}/assign."""
+    if not _configured():
+        return VoiceServiceResult(False, 503, {}, "Voice service is not configured in CRM backend.")
+    try:
+        with httpx.Client(timeout=max(10.0, float(settings.VOICE_TIMEOUT_SECONDS))) as client:
+            response = client.post(
+                f"{settings.VOICE_API_URL}/service/vobiz/numbers/assign-trunk",
+                json={"e164": e164.strip(), "trunk_group_id": (trunk_group_id or "").strip() or None},
+                headers={**_headers(org_id=org_id), "Content-Type": "application/json"},
+            )
+        return _result(response)
+    except httpx.RequestError as exc:
+        logger.warning("[voice-service] vobiz/assign-trunk failed: %s", type(exc).__name__)
+        return VoiceServiceResult(False, 503, {}, "Voice service unavailable")
+
+
+def assign_vobiz_subaccount(
+    e164: str,
+    *,
+    sub_account_id: str,
+    org_id: Optional[str] = None,
+) -> VoiceServiceResult:
+    """Assign a Vobiz DID to a customer sub-account."""
+    if not _configured():
+        return VoiceServiceResult(False, 503, {}, "Voice service is not configured in CRM backend.")
+    try:
+        with httpx.Client(timeout=max(10.0, float(settings.VOICE_TIMEOUT_SECONDS))) as client:
+            response = client.post(
+                f"{settings.VOICE_API_URL}/service/vobiz/numbers/assign-subaccount",
+                json={"e164": e164.strip(), "sub_account_id": sub_account_id.strip()},
+                headers={**_headers(org_id=org_id), "Content-Type": "application/json"},
+            )
+        return _result(response)
+    except httpx.RequestError as exc:
+        logger.warning("[voice-service] vobiz/assign-subaccount failed: %s", type(exc).__name__)
+        return VoiceServiceResult(False, 503, {}, "Voice service unavailable")
+
+
+def release_vobiz_number(
+    e164: str,
+    *,
+    org_id: Optional[str] = None,
+) -> VoiceServiceResult:
+    """Release an owned Vobiz phone number from Vobiz and voice DB."""
+    if not _configured():
+        return VoiceServiceResult(False, 503, {}, "Voice service is not configured in CRM backend.")
+    try:
+        from urllib.parse import quote
+
+        encoded = quote(e164.strip(), safe="")
+        with httpx.Client(timeout=max(12.0, float(settings.VOICE_TIMEOUT_SECONDS))) as client:
+            response = client.delete(
+                f"{settings.VOICE_API_URL}/service/vobiz/numbers/{encoded}",
+                headers=_headers(org_id=org_id),
+            )
+        return _result(response)
+    except httpx.RequestError as exc:
+        logger.warning("[voice-service] vobiz/release failed: %s", type(exc).__name__)
+        return VoiceServiceResult(False, 503, {}, "Voice service unavailable")
+
+
+

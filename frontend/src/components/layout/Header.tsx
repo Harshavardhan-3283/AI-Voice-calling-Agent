@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   ChevronDown,
   User,
-  KeyRound,
   LogOut,
 } from 'lucide-react';
 import { formatCallDuration } from '../../services/clientContext';
@@ -132,15 +131,6 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <User className="w-4 h-4 text-[#716a65]" />
                     <span>Profile</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleNavigate('profile')}
-                    className="w-full px-4 py-2 text-xs text-[#111113] hover:bg-[#f4ebe3] flex items-center gap-2.5 transition cursor-pointer text-left font-medium"
-                  >
-                    <KeyRound className="w-4 h-4 text-[#716a65]" />
-                    <span>Change Password</span>
                   </button>
 
                   {onLogout && (

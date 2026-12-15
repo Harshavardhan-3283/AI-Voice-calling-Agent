@@ -334,16 +334,29 @@ def test_public_leads_deduplication_and_idempotency():
     assert res2.status_code == 202
     assert res2.json()["lead_id"] == lead_id_1
 
-    # Same phone within 24h without idempotency key -> deduplicated, no second call
+    # Same phone again is a new enquiry record, and it is called.
     res_dedupe = client.post(
         "/api/v1/public/leads",
         headers={"X-Api-Key": sec_key},
-        json={**payload, "requirement": "Updated villa requirement"},
+        json={**payload, "name": "Updated visitor", "requirement": "Updated villa requirement"},
     )
-    assert res_dedupe.status_code == 202
+    assert res_dedupe.status_code == 201
     data_dedupe = res_dedupe.json()
-    assert data_dedupe["lead_id"] == lead_id_1
-    assert data_dedupe["call"]["status"] == "deduplicated"
+    assert data_dedupe["lead_id"] != lead_id_1
+    assert data_dedupe["call"]["status"] == "QUEUED"
+    from app.core.database import SessionLocal
+    from app.models.models import Lead
+
+    db = SessionLocal()
+    try:
+        original = db.query(Lead).filter(Lead.id == lead_id_1).first()
+        created = db.query(Lead).filter(Lead.id == data_dedupe["lead_id"]).first()
+        assert original is not None and original.name == "Ananya"
+        assert original.requirement == "East facing villa"
+        assert created is not None and created.name == "Updated visitor"
+        assert created.requirement == "Updated villa requirement"
+    finally:
+        db.close()
 
 
 def test_voice_events_webhook_signature_and_processing():
@@ -491,3 +504,68 @@ def test_dnc_sync_and_removal_audit():
     actions = [l["action"] for l in logs if l["phone"] == phone]
     assert "ADD" in actions
     assert "REMOVE" in actions
+
+
+def test_public_leads_bearer_host_origin_and_field_aliases():
+    suffix = uuid.uuid4().hex[:8]
+    token = _token(f"org_test_alias_{suffix}", f"usr_lead_alias_{suffix}")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    r_pub = client.post(
+        "/api/v1/api-keys",
+        headers=headers,
+        json={
+            "name": "Localhost 5000 Form",
+            "key_type": "publishable",
+            "allowed_origins": ["localhost:5000"],
+        },
+    )
+    assert r_pub.status_code == 201, r_pub.text
+    pub_key = r_pub.json()["raw_key"]
+
+    pre = client.options(
+        "/api/v1/public/leads",
+        headers={
+            "Origin": "http://localhost:5000",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type, Authorization, X-Requested-With",
+        },
+    )
+    assert pre.status_code == 204
+    allow_hdrs = pre.headers.get("access-control-allow-headers", "")
+    assert "Authorization" in allow_hdrs
+    assert "X-Requested-With" in allow_hdrs
+
+    phone = f"94{int(uuid.uuid4().hex[:8], 16) % 100000000:08d}"
+    res = client.post(
+        "/api/v1/public/leads",
+        headers={"Authorization": f"Bearer {pub_key}", "Origin": "http://localhost:5000"},
+        json={
+            "fullName": "Landing Visitor",
+            "phoneNumber": phone,
+            "query": "Need 3BHK brochure",
+            "consent": 1,
+        },
+    )
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["name"] == "Landing Visitor"
+    assert body["phone"] == f"+91{phone}"
+    db = SessionLocal()
+    try:
+        saved = db.query(Lead).filter(Lead.id == body["lead_id"]).first()
+        assert saved is not None and saved.requirement == "Need 3BHK brochure"
+    finally:
+        db.close()
+
+    # Mismatched host is still blocked
+    blocked = client.post(
+        "/api/v1/public/leads",
+        headers={"Authorization": f"Bearer {pub_key}", "Origin": "http://evil.example:5000"},
+        json={
+            "fullName": "Blocked Visitor",
+            "phoneNumber": phone,
+            "consent_given": True,
+        },
+    )
+    assert blocked.status_code == 403

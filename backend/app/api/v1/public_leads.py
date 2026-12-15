@@ -21,10 +21,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/public", tags=["Public Lead Intake"])
 
 # Accepted names for the standard fields; the first one present wins.
-_NAME_KEYS = ("name", "full_name", "fullname", "customer_name")
-_PHONE_KEYS = ("phone", "mobile", "phone_number", "mobile_number", "contact_number")
+_NAME_KEYS = ("name", "full_name", "fullname", "fullName", "customer_name", "lead_name")
+_PHONE_KEYS = ("phone", "mobile", "phone_number", "phoneNumber", "mobile_number", "mobileNumber", "contact_number")
 _EMAIL_KEYS = ("email", "email_address")
-_REQUIREMENT_KEYS = ("requirement", "requirements", "message", "notes", "enquiry", "inquiry", "comments")
+_REQUIREMENT_KEYS = ("requirement", "requirements", "message", "notes", "enquiry", "inquiry", "query", "details", "description", "comments")
 _LANGUAGE_KEYS = ("preferred_language", "language", "lang")
 _SOURCE_KEYS = ("platform_source", "source")
 # Control fields: read by the endpoint, never stored as form data.
@@ -80,14 +80,21 @@ def _find_known_dnc_lead(db: Session, org_id: str, phone: str, unprefixed_phone:
     )
 
 
-def _queue_auto_call(db: Session, org: Organization, lead: Lead, consent_text: str, form_fields: Dict[str, str]) -> Dict[str, Any]:
+def _queue_auto_call(
+    db: Session,
+    org: Organization,
+    lead: Lead,
+    consent_text: str,
+    form_fields: Dict[str, str],
+    attempt_key: Optional[str] = None,
+) -> Dict[str, Any]:
     """Queue a submitted form as an immediate Instant Call; the dial gate still applies."""
     from app.api.v1.leads import InstantCallPayload, assert_org_can_call
     from app.services.call_queue_service import enqueue_outbound_call
 
     # A submitted form dials immediately as Attempt 1.
     delay = 0
-    key = f"api_lead_{lead.id}"
+    key = attempt_key or f"api_lead_{lead.id}"
     instant = InstantCallPayload(
         name=lead.name,
         phone=lead.phone,
@@ -99,6 +106,7 @@ def _queue_auto_call(db: Session, org: Organization, lead: Lead, consent_text: s
         call_type="form_submission",
         platform_source=(lead.source or "Website API")[:128],
         event_id=key,
+        lead_id=lead.id,
         preferred_language=lead.preferred_language,
         consent_given=True,
         consent_text=consent_text,
@@ -107,8 +115,10 @@ def _queue_auto_call(db: Session, org: Organization, lead: Lead, consent_text: s
     )
     try:
         from app.services.project_service import assert_project_callable
+        from app.services.training_context import assert_project_training_complete
 
         assert_project_callable(db, org.id, lead.project_id)
+        assert_project_training_complete(db, org, lead.project_id)
         assert_org_can_call(db, org.id)
         queued = enqueue_outbound_call(
             db,
@@ -169,12 +179,106 @@ def public_leads_options(request: Request, response: Response):
     """Handle CORS preflight for website forms."""
     origin = request.headers.get("origin") or "*"
     response.headers["Access-Control-Allow-Origin"] = origin
-    response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
     response.headers["Access-Control-Allow-Headers"] = (
-        "Content-Type, X-Api-Key, X-API-Key, Idempotency-Key, X-Idempotency-Key, Accept"
+        "Content-Type, Authorization, X-Api-Key, X-API-Key, Idempotency-Key, X-Idempotency-Key, X-Requested-With, Accept"
     )
     response.headers["Access-Control-Max-Age"] = "86400"
     return Response(status_code=204)
+
+
+def _extract_public_api_key(
+    x_api_key: Optional[str],
+    x_api_key_upper: Optional[str],
+    authorization: Optional[str],
+    fallback_param: str = "",
+) -> str:
+    bearer_key = ""
+    if authorization and authorization.strip().lower().startswith("bearer "):
+        candidate = authorization.strip()[7:].strip()
+        if candidate.startswith(("plk_", "kn_")):
+            bearer_key = candidate
+    return (x_api_key or x_api_key_upper or bearer_key or fallback_param or "").strip()
+
+
+@router.get("/leads")
+def list_public_leads(
+    request: Request,
+    response: Response,
+    project_id: Optional[str] = None,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    x_api_key: Optional[str] = Header(None, alias="X-Api-Key"),
+    x_api_key_upper: Optional[str] = Header(None, alias="X-API-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+):
+    """Return leads and call statuses strictly scoped to the project bound to the caller's API key."""
+    origin = request.headers.get("origin")
+    if origin:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+
+    raw_api_key = _extract_public_api_key(
+        x_api_key, x_api_key_upper, authorization, request.query_params.get("api_key") or ""
+    )
+    if not raw_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="API key required. Pass X-Api-Key header or api_key parameter.",
+        )
+
+    api_key_record, auth_error = verify_api_key(db, raw_api_key, origin=origin)
+    if not api_key_record or auth_error:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=auth_error or "Invalid API key")
+
+    org = db.query(Organization).filter(Organization.id == api_key_record.organization_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    assert_website_integrations_enabled(org)
+
+    bound_project_id = getattr(api_key_record, "project_id", None)
+    requested_pid = (project_id or "").strip() or None
+    if bound_project_id:
+        if requested_pid and requested_pid != bound_project_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This API key is scoped to another project.",
+            )
+        target_pid = bound_project_id
+    else:
+        from app.services.project_service import validate_project_id
+
+        try:
+            target_pid = validate_project_id(db, org.id, requested_pid)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Project not found for this organization")
+
+    safe_limit = max(1, min(int(limit or 50), 200))
+    q = db.query(Lead).filter(Lead.organization_id == org.id)
+    if target_pid:
+        q = q.filter(Lead.project_id == target_pid)
+    leads = q.order_by(Lead.created_at.desc()).limit(safe_limit).all()
+
+    return {
+        "project_id": target_pid,
+        "count": len(leads),
+        "leads": [
+            {
+                "id": lead.id,
+                "project_id": lead.project_id,
+                "name": lead.name,
+                "phone": lead.phone,
+                "email": lead.email,
+                "requirement": lead.requirement,
+                "preferred_language": lead.preferred_language,
+                "source": lead.source,
+                "call_status": lead.call_status or "IDLE",
+                "call_skip_reason": lead.call_skip_reason,
+                "created_at": lead.created_at.isoformat() if lead.created_at else None,
+            }
+            for lead in leads
+        ],
+    }
 
 
 @router.post("/leads", status_code=status.HTTP_202_ACCEPTED)
@@ -184,6 +288,7 @@ async def submit_public_lead(
     db: Session = Depends(get_db),
     x_api_key: Optional[str] = Header(None, alias="X-Api-Key"),
     x_api_key_upper: Optional[str] = Header(None, alias="X-API-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
     idempotency_key_header: Optional[str] = Header(None, alias="Idempotency-Key"),
     x_idempotency_key_header: Optional[str] = Header(None, alias="X-Idempotency-Key"),
 ):
@@ -217,9 +322,15 @@ async def submit_public_lead(
             raw_body_data = dict(request.query_params)
 
     # 1. API Key resolution
+    bearer_key = ""
+    if authorization and authorization.strip().lower().startswith("bearer "):
+        candidate = authorization.strip()[7:].strip()
+        if candidate.startswith(("plk_", "kn_")):
+            bearer_key = candidate
     raw_api_key = (
         x_api_key
         or x_api_key_upper
+        or bearer_key
         or raw_body_data.get("api_key")
         or request.query_params.get("api_key")
         or ""
@@ -275,12 +386,18 @@ async def submit_public_lead(
     lead_phone = f"+91{clean_phone}"
 
     # 4. Consent validation
-    raw_consent = raw_body_data.get("consent_given")
+    raw_consent = (
+        raw_body_data.get("consent_given")
+        if "consent_given" in raw_body_data
+        else raw_body_data.get("consent")
+    )
     consent_given = False
     if isinstance(raw_consent, bool):
         consent_given = raw_consent
+    elif isinstance(raw_consent, int):
+        consent_given = raw_consent == 1
     elif isinstance(raw_consent, str):
-        consent_given = raw_consent.lower() in ("true", "1", "yes", "on")
+        consent_given = raw_consent.strip().lower() in ("true", "1", "yes", "on")
 
     if not consent_given:
         raise HTTPException(
@@ -342,48 +459,32 @@ async def submit_public_lead(
                 },
             }
 
-    # 8. Deduplication check (24h)
-    cutoff_24h = (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=24))
-    existing_recent = (
-        db.query(Lead)
-        .filter(
-            Lead.organization_id == org.id,
-            Lead.phone.in_([lead_phone, clean_phone]),
-            Lead.created_at >= cutoff_24h,
-        )
-        .order_by(Lead.created_at.desc())
-        .first()
-    )
-
+    # 8. Each submission is its own enquiry record. The same phone may submit again.
     form_fields = _extra_form_fields(raw_body_data)
 
-    if existing_recent:
-        # Update notes / requirement and form fields without triggering a duplicate call
-        new_req = _first(raw_body_data, _REQUIREMENT_KEYS)
-        if new_req and new_req not in (existing_recent.requirement or ""):
-            existing_recent.requirement = f"{existing_recent.requirement}; {new_req}" if existing_recent.requirement else new_req
-        if form_fields:
-            existing_recent.custom_fields = {**(existing_recent.custom_fields or {}), **form_fields}
-        db.commit()
+    # 9. Create Lead record (strictly pinned to the API key's project when set)
+    from app.services.project_service import assert_project_callable, resolve_write_project_id
 
-        return {
-            "lead_id": existing_recent.id,
-            "status": "accepted",
-            "message": "Lead details updated. An inquiry was already received within the last 24 hours.",
-            "call": {
-                "status": "deduplicated",
-                "reason": "Called or submitted within 24 hours",
-            },
-        }
-
-    # 9. Create Lead record
-    from app.services.project_service import resolve_write_project_id
-
-    requested_project_id = str(raw_body_data.get("project_id") or "").strip() or None
-    try:
-        resolved_project_id = resolve_write_project_id(db, org.id, requested_project_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Project not found for this organization")
+    requested_project_id = (
+        str(raw_body_data.get("project_id") or request.query_params.get("project_id") or "").strip() or None
+    )
+    bound_project_id = getattr(api_key_record, "project_id", None)
+    if bound_project_id:
+        if requested_project_id and requested_project_id != bound_project_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This API key is scoped to a specific project and cannot submit leads to another project.",
+            )
+        resolved_project_id = bound_project_id
+        try:
+            assert_project_callable(db, org.id, resolved_project_id)
+        except HTTPException:
+            raise
+    else:
+        try:
+            resolved_project_id = resolve_write_project_id(db, org.id, requested_project_id)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Project not found for this organization")
 
     now_utc = datetime.now(timezone.utc)
     consent_h = hashlib.sha256(consent_text.encode("utf-8")).hexdigest()
@@ -392,7 +493,8 @@ async def submit_public_lead(
     lead_email = _first(raw_body_data, _EMAIL_KEYS) or None
     lead_company = str(raw_body_data.get("company") or "").strip() or None
     lead_req = (_first(raw_body_data, _REQUIREMENT_KEYS)[:2000] or None)
-    lead_lang = _first(raw_body_data, _LANGUAGE_KEYS)[:32] or None
+    # Language is controlled strictly by the project's Training Room, not overridden by API payloads
+    lead_lang = None
     lead_source = (_first(raw_body_data, _SOURCE_KEYS) or "Website Form")[:64]
 
     known_dnc = _find_known_dnc_lead(db, org.id, lead_phone, clean_phone)

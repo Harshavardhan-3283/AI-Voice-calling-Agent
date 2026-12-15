@@ -11,12 +11,9 @@ import {
   Plus,
   Globe,
   Sliders,
-  Send,
   CheckCircle2,
   Code,
   Pencil,
-  Activity,
-  ArrowRight,
   Lock,
 } from 'lucide-react';
 import { api } from '../services/api';
@@ -26,31 +23,80 @@ import {
   ApiKeyItem,
   AutoCallSettings,
   ProjectItem,
-  RecentApiSubmissionItem,
 } from '../types';
 import {
   buildAllLanguageSnippets,
   CodeLanguageId,
 } from '../utils/leadIntakeSnippets';
 
-const LANGUAGE_OPTIONS = [
-  { value: '', label: 'Organization Default' },
-  { value: 'te', label: 'Telugu (te)' },
-  { value: 'en', label: 'English (en)' },
-  { value: 'hi', label: 'Hindi (hi)' },
-  { value: 'ta', label: 'Tamil (ta)' },
-  { value: 'kn', label: 'Kannada (kn)' },
-  { value: 'mr', label: 'Marathi (mr)' },
-];
+const SESSION_RAW_KEYS_KEY = 'voice_crm_session_raw_keys';
+const rawKeySessionCache: Record<string, string> = (() => {
+  try {
+    const raw = sessionStorage.getItem(SESSION_RAW_KEYS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+})();
+
+function persistSessionRawCache() {
+  try {
+    sessionStorage.setItem(SESSION_RAW_KEYS_KEY, JSON.stringify(rawKeySessionCache));
+  } catch {
+    /* ignore quota errors */
+  }
+}
+
+function cacheSessionRawKey(id: string, rawKey: string) {
+  rawKeySessionCache[id] = rawKey;
+  persistSessionRawCache();
+}
+
+function uncacheSessionRawKey(id: string) {
+  delete rawKeySessionCache[id];
+  persistSessionRawCache();
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall back to execCommand below */
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 export const ApiKeyPage: React.FC = () => {
   const [keys, setKeys] = useState<ApiKeyItem[]>([]);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
-  const [submissions, setSubmissions] = useState<RecentApiSubmissionItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadingSubmissions, setLoadingSubmissions] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [sessionRawKeys, setSessionRawKeys] = useState<Record<string, string>>(() => ({
+    ...rawKeySessionCache,
+  }));
+  const [copiedTableKeyId, setCopiedTableKeyId] = useState<string | null>(null);
+  const [tableNotice, setTableNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Auto-call settings state
   const [autoCall, setAutoCall] = useState<AutoCallSettings>({
@@ -62,10 +108,15 @@ export const ApiKeyPage: React.FC = () => {
 
   // New key modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [keyName, setKeyName] = useState('');
+  const [keyProjectId, setKeyProjectId] = useState('');
   const [keyType, setKeyType] = useState<'publishable' | 'secret'>('publishable');
   const [originsInput, setOriginsInput] = useState('');
   const [creatingKey, setCreatingKey] = useState(false);
+
+  const activeProjects = useMemo(
+    () => projects.filter((p) => (p.status || 'ACTIVE').toUpperCase() === 'ACTIVE'),
+    [projects]
+  );
 
   // Edit key modal state
   const [editingKey, setEditingKey] = useState<ApiKeyItem | null>(null);
@@ -87,7 +138,6 @@ export const ApiKeyPage: React.FC = () => {
         : 'http://localhost:8000';
   const [baseUrl, setBaseUrl] = useState<string>(defaultBaseUrl);
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
-  const [selectedLanguage, setSelectedLanguage] = useState<string>('te');
   const [platformSource, setPlatformSource] = useState<string>('Website Form');
   const [injectSessionKey, setInjectSessionKey] = useState<boolean>(true);
   const [activeCodeLang, setActiveCodeLang] = useState<CodeLanguageId>('html');
@@ -95,30 +145,10 @@ export const ApiKeyPage: React.FC = () => {
   const [copiedEndpoint, setCopiedEndpoint] = useState(false);
   const [showReference, setShowReference] = useState(false);
 
-  // Test form state (also serves as session raw key holder)
+  // Session raw key holder (populated when a key is generated/rotated)
   const [testApiKey, setTestApiKey] = useState('');
-  const [testName, setTestName] = useState('Ravi Varma');
-  const [testPhone, setTestPhone] = useState('+919848012345');
-  const [testEmail, setTestEmail] = useState('');
-  const [testNotes, setTestNotes] = useState('Interested in 3BHK East facing unit');
-  const [testConsent, setTestConsent] = useState(true);
-  const [testingForm, setTestingForm] = useState(false);
-  const [testResult, setTestResult] = useState<any>(null);
 
   const allowed = canUseWebsiteIntegrations(getAuthUser());
-
-  const refreshSubmissions = useCallback(async () => {
-    if (!allowed) return;
-    setLoadingSubmissions(true);
-    try {
-      const recent = await api.getRecentApiSubmissions(20);
-      setSubmissions(Array.isArray(recent) ? recent : []);
-    } catch {
-      // Keep previous list if recent submissions endpoint fails transiently
-    } finally {
-      setLoadingSubmissions(false);
-    }
-  }, [allowed]);
 
   const loadData = useCallback(async () => {
     if (!allowed) {
@@ -129,7 +159,7 @@ export const ApiKeyPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [keysList, settings, projectList, recent] = await Promise.all([
+      const [keysList, settings, projectList] = await Promise.all([
         api.getApiKeys(),
         api.getAutoCallSettings().catch(() => ({
           auto_call_new_leads: false,
@@ -137,12 +167,19 @@ export const ApiKeyPage: React.FC = () => {
           auto_call_sources: ['website'],
         })),
         api.getProjects().catch(() => []),
-        api.getRecentApiSubmissions(20).catch(() => []),
       ]);
       setKeys(keysList);
+      const firstCopyablePub = (keysList || []).find(
+        (k) => k.active && k.key_type === 'publishable' && (k.raw_key || rawKeySessionCache[k.id])
+      );
+      if (firstCopyablePub) {
+        const pubRaw = firstCopyablePub.raw_key || rawKeySessionCache[firstCopyablePub.id];
+        if (pubRaw) {
+          setTestApiKey((prev) => prev || pubRaw);
+        }
+      }
       setAutoCall(settings);
       setProjects(Array.isArray(projectList) ? projectList : []);
-      setSubmissions(Array.isArray(recent) ? recent : []);
     } catch (err: any) {
       setError(err?.message || 'Failed to load website integration settings');
     } finally {
@@ -173,25 +210,53 @@ export const ApiKeyPage: React.FC = () => {
 
   const handleCreateKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!keyName.trim()) return;
+    if (!keyProjectId) {
+      setError('Please select an active project before generating an API key.');
+      return;
+    }
+    const projectAlreadyHasKey = keys.some(
+      (item) => item.project_id === keyProjectId && item.active && !item.revoked_at
+    );
     setCreatingKey(true);
     setError(null);
     try {
+      if (!projectAlreadyHasKey) {
+        try {
+          const training = await api.getMyTrainingConcept(keyProjectId);
+          if (training.training_complete === false) {
+            setError('Please fill the training room details');
+            return;
+          }
+        } catch {
+          // Creating the key still rejects an incomplete Training Room.
+        }
+      }
       const origins = originsInput
         .split(/[,\n]/)
         .map((s) => s.trim())
         .filter(Boolean);
 
       const created = await api.createApiKey({
-        name: keyName.trim(),
+        project_id: keyProjectId,
         key_type: keyType,
         allowed_origins: origins,
       });
 
+      cacheSessionRawKey(created.id, created.raw_key);
+      setSessionRawKeys((prev) => ({ ...prev, [created.id]: created.raw_key }));
       setShowCreateModal(false);
-      setKeyName('');
+      setKeyProjectId('');
       setOriginsInput('');
-      setNewlyCreatedKey({ raw_key: created.raw_key, name: created.name });
+      setNewlyCreatedKey({
+        raw_key: created.raw_key,
+        name:
+          created.project_name && created.project_name !== created.name
+            ? `${created.name} (${created.project_name})`
+            : created.name,
+      });
+      if (created.project_id) {
+        setSelectedProjectId(created.project_id);
+      }
       if (created.key_type === 'publishable') {
         setTestApiKey(created.raw_key);
         setInjectSessionKey(true);
@@ -245,6 +310,12 @@ export const ApiKeyPage: React.FC = () => {
     setError(null);
     try {
       await api.revokeApiKey(keyId);
+      uncacheSessionRawKey(keyId);
+      setSessionRawKeys((prev) => {
+        const next = { ...prev };
+        delete next[keyId];
+        return next;
+      });
       await loadData();
       setSuccessMsg(`API key "${name}" has been revoked.`);
       setTimeout(() => setSuccessMsg(null), 3000);
@@ -264,6 +335,8 @@ export const ApiKeyPage: React.FC = () => {
     setError(null);
     try {
       const rotated = await api.rotateApiKey(keyId);
+      cacheSessionRawKey(rotated.id, rotated.raw_key);
+      setSessionRawKeys((prev) => ({ ...prev, [rotated.id]: rotated.raw_key }));
       setNewlyCreatedKey({ raw_key: rotated.raw_key, name: `${name} (Rotated)` });
       if (rotated.key_type === 'publishable') {
         setTestApiKey(rotated.raw_key);
@@ -272,43 +345,6 @@ export const ApiKeyPage: React.FC = () => {
       await loadData();
     } catch (err: any) {
       setError(err?.message || 'Failed to rotate key');
-    }
-  };
-
-  const handleRunTestSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const rawKey = testApiKey.trim();
-    if (!rawKey) {
-      setError('Paste or generate a publishable API key (plk_pub_...) to send a test lead from the browser.');
-      return;
-    }
-
-    setTestingForm(true);
-    setTestResult(null);
-    setError(null);
-    try {
-      const res = await api.submitPublicLead(
-        {
-          name: testName.trim(),
-          phone: testPhone.trim(),
-          email: testEmail.trim() || undefined,
-          requirement: testNotes.trim() || undefined,
-          project_id: selectedProjectId || undefined,
-          preferred_language: selectedLanguage || undefined,
-          platform_source: platformSource.trim() || 'Website Form',
-          consent_given: testConsent,
-          consent_text:
-            'I agree to receive a call from the AI voice agent regarding property details.',
-          source_url: window.location.href,
-        },
-        rawKey
-      );
-      setTestResult({ success: true, data: res });
-      await refreshSubmissions();
-    } catch (err: any) {
-      setTestResult({ success: false, error: err?.message || 'Submission failed' });
-    } finally {
-      setTestingForm(false);
     }
   };
 
@@ -321,24 +357,56 @@ export const ApiKeyPage: React.FC = () => {
         baseUrl: normalizedBaseUrl,
         apiKey: injectSessionKey && testApiKey.trim() ? testApiKey.trim() : 'YOUR_API_KEY',
         projectId: selectedProjectId || undefined,
-        language: selectedLanguage || undefined,
         platformSource: platformSource.trim() || 'Website Form',
       }),
-    [normalizedBaseUrl, injectSessionKey, testApiKey, selectedProjectId, selectedLanguage, platformSource]
+    [normalizedBaseUrl, injectSessionKey, testApiKey, selectedProjectId, platformSource]
   );
 
   const activeSnippet = snippets.find((s) => s.id === activeCodeLang) || snippets[0];
 
-  const handleCopySnippet = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedSnippet(true);
-    setTimeout(() => setCopiedSnippet(false), 2000);
+  const handleCopySnippet = async (text: string) => {
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopiedSnippet(true);
+      setTimeout(() => setCopiedSnippet(false), 2000);
+    }
   };
 
-  const handleCopyEndpoint = () => {
-    navigator.clipboard.writeText(leadsEndpoint);
-    setCopiedEndpoint(true);
-    setTimeout(() => setCopiedEndpoint(false), 2000);
+  const handleCopyEndpoint = async () => {
+    const ok = await copyTextToClipboard(leadsEndpoint);
+    if (ok) {
+      setCopiedEndpoint(true);
+      setTimeout(() => setCopiedEndpoint(false), 2000);
+    }
+  };
+
+  const handleCopyTableKey = async (item: ApiKeyItem) => {
+    setTableNotice(null);
+    const fullKey = item.raw_key || sessionRawKeys[item.id];
+    if (!fullKey) {
+      setTableNotice({
+        type: 'err',
+        text:
+          item.key_type === 'secret'
+            ? 'Secret keys are only shown once when created. Click "Rotate" in Actions if you need a new copyable key.'
+            : 'This older key was hashed before copyable storage was added. Click "Rotate" in Actions to generate a new copyable key.',
+      });
+      return;
+    }
+
+    const ok = await copyTextToClipboard(fullKey);
+    if (ok) {
+      setError(null);
+      setCopiedTableKeyId(item.id);
+      setTimeout(() => {
+        setCopiedTableKeyId((curr) => (curr === item.id ? null : curr));
+      }, 2000);
+    } else {
+      setTableNotice({
+        type: 'err',
+        text: 'Clipboard access was blocked by the browser.',
+      });
+    }
   };
 
   const apiHeaders: [string, string, string][] = [
@@ -352,26 +420,11 @@ export const ApiKeyPage: React.FC = () => {
     ['name', 'Recommended', 'Lead full name. Aliases: full_name, customer_name.'],
     ['email', 'Optional', 'Lead email address.'],
     ['requirement', 'Optional', 'Inquiry / unit interest. Aliases: message, notes, enquiry.'],
-    ['project_id', 'Optional', 'Routes the lead & AI agent knowledge to a specific project (defaults to main project).'],
-    ['preferred_language', 'Optional', 'Language code for AI agent call (e.g. te, en, hi, ta, kn, mr).'],
+    ['project_id', 'Optional', 'Routes the lead & AI agent knowledge to a specific project (pinned to the key).'],
     ['platform_source', 'Optional', 'Origin label shown in CRM (e.g. Website Form, WordPress, Zapier, Meta).'],
     ['consent_text', 'Optional', 'Exact consent copy displayed to the visitor (hashed & audited).'],
     ['any custom field', 'Optional', 'Up to 50 extra fields (budget, city, unit_type, utm_source) stored on the lead.'],
   ];
-
-  const getCallBadgeStyle = (callStatus: string) => {
-    const s = (callStatus || 'IDLE').toUpperCase();
-    if (s === 'QUEUED' || s === 'CALLING' || s === 'IN_PROGRESS') {
-      return 'bg-blue-50 text-blue-700 border-blue-200';
-    }
-    if (s === 'COMPLETED' || s === 'ANSWERED') {
-      return 'bg-emerald-50 text-emerald-800 border-emerald-200';
-    }
-    if (s === 'BLOCKED' || s === 'FAILED') {
-      return 'bg-rose-50 text-rose-700 border-rose-200';
-    }
-    return 'bg-zinc-100 text-[#716a65] border-zinc-200';
-  };
 
   return (
     <div className="space-y-6 pb-16 max-w-6xl">
@@ -398,39 +451,18 @@ export const ApiKeyPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setShowCreateModal(true)}
+            onClick={() => {
+              setError(null);
+              setKeyProjectId('');
+              setOriginsInput('');
+              setShowCreateModal(true);
+            }}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold shadow-sm transition"
           >
             <Plus className="w-4 h-4" />
             Generate Key
           </button>
         </div>
-      </div>
-
-      {/* End-to-End Flow Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-        {[
-          { step: '1', title: 'Generate API Key', desc: 'Publishable for browsers, Secret for servers' },
-          { step: '2', title: 'Pick Any Language', desc: 'Copy ready code for HTML, JS, Python, PHP, Go…' },
-          { step: '3', title: 'Submit Lead Data', desc: 'Validated, deduplicated & consent-hashed' },
-          { step: '4', title: 'AI Agent Calls', desc: 'Queued to Instant Call → Auto automatically' },
-        ].map((item, idx) => (
-          <div
-            key={item.step}
-            className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-2xl p-3.5 flex items-start gap-2.5 relative"
-          >
-            <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
-              {item.step}
-            </span>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-[#111113] flex items-center gap-1">
-                {item.title}
-                {idx < 3 && <ArrowRight className="w-3 h-3 text-zinc-400 hidden sm:inline" />}
-              </div>
-              <p className="text-[11px] text-[#716a65] leading-snug mt-0.5">{item.desc}</p>
-            </div>
-          </div>
-        ))}
       </div>
 
       {/* Notifications */}
@@ -545,15 +577,41 @@ export const ApiKeyPage: React.FC = () => {
           </span>
         </div>
 
+        {tableNotice && (
+          <div
+            className={`mx-5 mt-4 px-3.5 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+              tableNotice.type === 'ok'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : 'border-amber-200 bg-amber-50 text-amber-900'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              {tableNotice.type === 'ok' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              )}
+              {tableNotice.text}
+            </span>
+            <button
+              type="button"
+              onClick={() => setTableNotice(null)}
+              className="text-[10px] font-semibold uppercase tracking-wider opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-zinc-50/75 border-b border-zinc-200/80 text-[#716a65] uppercase font-semibold text-[10px] tracking-wider">
               <tr>
-                <th className="py-3 px-4">Key Name & Prefix</th>
+                <th className="py-3 px-4">Project</th>
                 <th className="py-3 px-4">Type</th>
-                <th className="py-3 px-4">Allowed Origins</th>
+                <th className="py-3 px-4">Allowed</th>
                 <th className="py-3 px-4">Created</th>
-                <th className="py-3 px-4">Last Used</th>
+                <th className="py-3 px-4">API KEY</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
@@ -568,15 +626,21 @@ export const ApiKeyPage: React.FC = () => {
               ) : keys.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-zinc-400">
-                    No API keys created yet. Click &quot;Generate Key&quot; to create your first publishable or secret key.
+                    No API keys created yet. Click &quot;Generate Key&quot; to create a project-scoped API key.
                   </td>
                 </tr>
               ) : (
                 keys.map((k) => (
                   <tr key={k.id} className="hover:bg-[#f9f3ee]/80 transition">
                     <td className="py-3 px-4">
-                      <div className="font-semibold text-[#111113]">{k.name}</div>
-                      <div className="font-mono text-[11px] text-[#716a65]">{k.key_prefix}••••••••</div>
+                      {k.project_name ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-100 text-[#111113] border border-zinc-200 text-[11px] font-medium">
+                          {k.project_name}
+                          {k.project_code ? ` (${k.project_code})` : ''}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-zinc-400">{k.name || 'All Projects (Legacy)'}</span>
+                      )}
                     </td>
                     <td className="py-3 px-4">
                       <span
@@ -599,8 +663,39 @@ export const ApiKeyPage: React.FC = () => {
                     <td className="py-3 px-4 text-[#716a65]">
                       {new Date(k.created_at).toLocaleDateString()}
                     </td>
-                    <td className="py-3 px-4 text-[#716a65]">
-                      {k.last_used_at ? new Date(k.last_used_at).toLocaleDateString() : 'Never'}
+                    <td className="py-3 px-4 font-mono text-[11px] text-[#716a65] whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <span>{k.key_prefix}••••••••</span>
+                        {k.active && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyTableKey(k)}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-sans font-semibold transition cursor-pointer ${
+                              copiedTableKeyId === k.id
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : 'border-zinc-200 bg-white hover:bg-zinc-100 text-[#111113]'
+                            }`}
+                            title={
+                              k.raw_key || sessionRawKeys[k.id]
+                                ? 'Copy full API key'
+                                : 'Legacy key hashed on server — click to rotate & copy a fresh key'
+                            }
+                            aria-label={`Copy API key ${k.key_prefix}`}
+                          >
+                            {copiedTableKeyId === k.id ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-4">
                       {k.active && k.expires_at ? (
@@ -666,7 +761,7 @@ export const ApiKeyPage: React.FC = () => {
               Connect External Websites & Platforms (All Languages)
             </h3>
             <p className="text-[11px] text-[#716a65] mt-0.5">
-              Configure your endpoint, target project, and language — then copy ready-to-run code for any website, backend, or webhook platform.
+              Configure your endpoint, target project, and source label — call language comes from the project&apos;s Training Room.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -688,7 +783,7 @@ export const ApiKeyPage: React.FC = () => {
         </div>
 
         {/* Snippet Builder Controls */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 bg-zinc-50/90 border border-zinc-200/80 rounded-2xl p-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-zinc-50/90 border border-zinc-200/80 rounded-2xl p-4">
           <div>
             <label className="text-[11px] font-semibold text-[#111113] block mb-1">
               API Base URL
@@ -721,34 +816,17 @@ export const ApiKeyPage: React.FC = () => {
 
           <div>
             <label className="text-[11px] font-semibold text-[#111113] block mb-1">
-              Target Project (Optional)
+              Target Project
             </label>
             <select
               value={selectedProjectId}
               onChange={(e) => setSelectedProjectId(e.target.value)}
               className="w-full text-xs px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
             >
-              <option value="">Organization Default Project</option>
-              {projects.map((p) => (
+              <option value="">Select active project...</option>
+              {activeProjects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} ({p.code})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="text-[11px] font-semibold text-[#111113] block mb-1">
-              Preferred Call Language
-            </label>
-            <select
-              value={selectedLanguage}
-              onChange={(e) => setSelectedLanguage(e.target.value)}
-              className="w-full text-xs px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
-            >
-              {LANGUAGE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
                 </option>
               ))}
             </select>
@@ -767,7 +845,7 @@ export const ApiKeyPage: React.FC = () => {
             />
           </div>
 
-          <div className="md:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200/70">
+          <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200/70">
             <label className="inline-flex items-center gap-2 text-[11px] text-[#111113] cursor-pointer">
               <input
                 type="checkbox"
@@ -779,7 +857,7 @@ export const ApiKeyPage: React.FC = () => {
                 Inject active session key into code examples{' '}
                 {testApiKey.trim()
                   ? `(${testApiKey.trim().slice(0, 14)}••••)`
-                  : '(generate or paste a key in the tester below)'}
+                  : '(generate a key to populate)'}
               </span>
             </label>
             <span className="text-[10px] text-[#716a65] inline-flex items-center gap-1">
@@ -922,237 +1000,44 @@ export const ApiKeyPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Live Tester + Recent External Submissions Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Inline Test Lead Sender */}
-        <div className="lg:col-span-5 bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs p-6">
-          <div className="flex items-center gap-2.5 border-b border-[#ede0d5] pb-3 mb-4">
-            <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700">
-              <Send className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-[#111113]">Test Live Lead Intake</h3>
-              <p className="text-[11px] text-[#716a65]">
-                Send a real submission to <code className="font-mono">/api/v1/public/leads</code> and verify it end-to-end.
-              </p>
-            </div>
-          </div>
-
-          <form onSubmit={handleRunTestSubmit} className="space-y-3.5">
-            <div>
-              <label className="text-[11px] font-semibold text-[#111113] block mb-1">
-                Publishable API Key *
-              </label>
-              <input
-                type="password"
-                required
-                value={testApiKey}
-                onChange={(e) => setTestApiKey(e.target.value)}
-                className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 font-mono"
-                placeholder="Paste plk_pub_... (auto-filled when you generate a key)"
-                autoComplete="off"
-              />
-              <p className="text-[10px] text-[#716a65] mt-1">
-                Browser tests require a <code className="font-mono">plk_pub_</code> key allowing{' '}
-                <code className="font-mono">{window.location.origin}</code> or all origins.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] font-semibold text-[#111113] block mb-1">Full Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={testName}
-                  onChange={(e) => setTestName(e.target.value)}
-                  className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-[#111113] block mb-1">Phone Number *</label>
-                <input
-                  type="text"
-                  required
-                  value={testPhone}
-                  onChange={(e) => setTestPhone(e.target.value)}
-                  className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900 font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] font-semibold text-[#111113] block mb-1">Email (Optional)</label>
-                <input
-                  type="email"
-                  value={testEmail}
-                  onChange={(e) => setTestEmail(e.target.value)}
-                  className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
-                  placeholder="lead@example.com"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-[#111113] block mb-1">Requirement</label>
-                <input
-                  type="text"
-                  value={testNotes}
-                  onChange={(e) => setTestNotes(e.target.value)}
-                  className="w-full text-xs px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
-                />
-              </div>
-            </div>
-
-            <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 flex items-start gap-2.5">
-              <input
-                id="test-consent"
-                type="checkbox"
-                checked={testConsent}
-                onChange={(e) => setTestConsent(e.target.checked)}
-                required
-                className="w-4 h-4 text-emerald-600 rounded border-zinc-300 mt-0.5 cursor-pointer"
-              />
-              <label htmlFor="test-consent" className="text-[11px] text-[#111113] leading-snug cursor-pointer">
-                <strong>Consent Proof:</strong> I agree to receive a call from the AI voice agent regarding property details.
-              </label>
-            </div>
-
-            <button
-              type="submit"
-              disabled={testingForm}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold shadow-sm transition disabled:opacity-50"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>{testingForm ? 'Submitting…' : 'Submit Test Lead'}</span>
-            </button>
-
-            {testResult && (
-              <div
-                className={`p-3 rounded-xl border text-xs space-y-1 ${
-                  testResult.success
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                    : 'bg-rose-50 border-rose-200 text-rose-900'
-                }`}
-              >
-                <div className="font-semibold flex items-center gap-1.5">
-                  {testResult.success ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 text-rose-600" />
-                  )}
-                  {testResult.success ? 'Lead Submitted!' : 'Submission Failed'}
-                </div>
-                <pre className="text-[10px] font-mono bg-white/80 p-2 rounded border border-zinc-200 overflow-x-auto">
-                  {JSON.stringify(testResult.data || testResult.error, null, 2)}
-                </pre>
-              </div>
-            )}
-          </form>
-        </div>
-
-        {/* Recent External Submissions Feed */}
-        <div className="lg:col-span-7 bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs overflow-hidden flex flex-col">
-          <div className="p-5 border-b border-[#ede0d5] flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-bold text-[#111113] flex items-center gap-2">
-                <Activity className="w-4 h-4 text-emerald-600" />
-                Recent External API Submissions
-              </h3>
-              <p className="text-[11px] text-[#716a65] mt-0.5">
-                Live leads arriving from your websites, apps, or webhook integrations
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={refreshSubmissions}
-              disabled={loadingSubmissions}
-              className="px-3 py-1.5 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-[#111113] inline-flex items-center gap-1.5"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingSubmissions ? 'animate-spin' : ''}`} />
-              Refresh
-            </button>
-          </div>
-
-          <div className="overflow-x-auto flex-1">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-zinc-50/75 border-b border-zinc-200/80 text-[#716a65] uppercase font-semibold text-[10px] tracking-wider">
-                <tr>
-                  <th className="py-2.5 px-4">Lead</th>
-                  <th className="py-2.5 px-4">Source / Key</th>
-                  <th className="py-2.5 px-4">AI Call Status</th>
-                  <th className="py-2.5 px-4">Received</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#ede0d5]/60">
-                {submissions.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="py-10 text-center text-zinc-400 text-xs">
-                      No external API submissions yet. Use the tester on the left or one of the code snippets above to send your first lead.
-                    </td>
-                  </tr>
-                ) : (
-                  submissions.map((sub) => (
-                    <tr key={sub.id} className="hover:bg-[#f9f3ee]/80 transition">
-                      <td className="py-2.5 px-4">
-                        <div className="font-semibold text-[#111113]">{sub.name}</div>
-                        <div className="font-mono text-[11px] text-[#716a65]">{sub.phone}</div>
-                        {sub.requirement && (
-                          <div className="text-[10px] text-[#716a65] truncate max-w-[200px]">{sub.requirement}</div>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-4">
-                        <div className="text-[11px] font-medium text-[#111113]">{sub.source}</div>
-                        <div className="text-[10px] text-[#716a65]">
-                          {sub.api_key_name || 'API Key'}
-                          {sub.preferred_language ? ` · ${sub.preferred_language}` : ''}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-4">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${getCallBadgeStyle(
-                            sub.call_status
-                          )}`}
-                        >
-                          {sub.call_status || 'IDLE'}
-                        </span>
-                        {sub.call_skip_reason && (
-                          <div className="text-[10px] text-rose-600 mt-0.5 max-w-[180px] truncate" title={sub.call_skip_reason}>
-                            {sub.call_skip_reason}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-4 text-[11px] text-[#716a65] whitespace-nowrap">
-                        {sub.created_at ? new Date(sub.created_at).toLocaleString() : '—'}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
       {/* Generate Key Modal */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
           <div className="bg-white rounded-2xl p-6 w-full max-w-md shadow-modal border border-zinc-200">
-            <h3 className="text-base font-bold text-[#111113] mb-1">Generate New API Key</h3>
+            <h3 className="text-base font-bold text-[#111113] mb-1">Generate Project API Key</h3>
             <p className="text-xs text-[#716a65] mb-4">
-              Create an authentication key for website forms or server integrations.
+              Select an active project. Leads and calls created with this key are strictly restricted to that project.
             </p>
 
             <form onSubmit={handleCreateKey} className="space-y-3.5">
+              {error && (
+                <div className="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
               <div>
-                <label className="text-xs font-medium text-[#111113] block mb-1">Key Name *</label>
-                <input
-                  type="text"
+                <label className="text-xs font-medium text-[#111113] block mb-1">
+                  Active Project <span className="text-rose-600">*</span>
+                </label>
+                <select
                   required
-                  value={keyName}
-                  onChange={(e) => setKeyName(e.target.value)}
-                  className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
-                  placeholder="e.g. Landing Page / CRM Webhook"
-                />
+                  value={keyProjectId}
+                  onChange={(e) => setKeyProjectId(e.target.value)}
+                  className="w-full text-xs px-3 py-2 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
+                >
+                  <option value="">Select an active project...</option>
+                  {activeProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.code})
+                    </option>
+                  ))}
+                </select>
+                {activeProjects.length === 0 && (
+                  <p className="text-[10px] text-rose-600 mt-1">
+                    No active projects found. Create or activate a project first.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -1213,7 +1098,7 @@ export const ApiKeyPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={creatingKey}
+                  disabled={creatingKey || !keyProjectId}
                   className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold shadow-sm transition disabled:opacity-50"
                 >
                   {creatingKey ? 'Generating…' : 'Generate Key'}
@@ -1321,12 +1206,14 @@ export const ApiKeyPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(newlyCreatedKey.raw_key);
-                    setCopiedKey(true);
-                    setTimeout(() => setCopiedKey(false), 2000);
+                  onClick={async () => {
+                    const ok = await copyTextToClipboard(newlyCreatedKey.raw_key);
+                    if (ok) {
+                      setCopiedKey(true);
+                      setTimeout(() => setCopiedKey(false), 2000);
+                    }
                   }}
-                  className="px-3.5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold flex items-center gap-1.5 transition"
+                  className="px-3.5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
                 >
                   {copiedKey ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
                   <span>{copiedKey ? 'Copied!' : 'Copy'}</span>

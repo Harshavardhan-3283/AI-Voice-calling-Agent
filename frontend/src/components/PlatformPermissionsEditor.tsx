@@ -5,7 +5,9 @@ export const DEFAULT_PLATFORM_PERMISSIONS: PlatformPermissions = {
   max_projects: 0,
   project_creation_enabled: false,
   whatsapp_integration: false,
-  website_integrations: true,
+  website_integrations: false,
+  quick_calls_enabled: false,
+  enquiry_calls_enabled: false,
   auto_call_on: { connection_failed: false, busy: false, not_answered: false },
   bulk_calling_enabled: false,
   max_bulk_calling: 0,
@@ -48,11 +50,6 @@ export function validatePlatformPermissionsForm(
       return 'Project access is on — enter a number of projects from 1 upward.';
     }
   }
-  if (perms.bulk_calling_enabled) {
-    if (!perms.max_bulk_calling || perms.max_bulk_calling < 1) {
-      return 'Bulk calling is on — enter how many calls at a time (1 or more). Cannot be empty.';
-    }
-  }
   if (perms.sub_users_enabled) {
     if (!perms.max_users || perms.max_users < 1) {
       return 'Sub-users is on — enter how many sub-user accounts (1 or more). Cannot be empty.';
@@ -86,8 +83,6 @@ export const PlatformPermissionsEditor: React.FC<PlatformPermissionsEditorProps>
 
   const projectInvalid =
     !!perms.project_creation_enabled && (!perms.max_projects || perms.max_projects < 1);
-  const bulkInvalid =
-    !!perms.bulk_calling_enabled && (!perms.max_bulk_calling || perms.max_bulk_calling < 1);
   const usersInvalid =
     !!perms.sub_users_enabled && (!perms.max_users || perms.max_users < 1);
   const rateInvalid =
@@ -144,48 +139,6 @@ export const PlatformPermissionsEditor: React.FC<PlatformPermissionsEditorProps>
           <label className="flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
             <input
               type="checkbox"
-              checked={!!perms.bulk_calling_enabled}
-              onChange={(e) => {
-                const on = e.target.checked;
-                onChange({
-                  ...perms,
-                  bulk_calling_enabled: on,
-                  max_bulk_calling: on ? Math.max(1, perms.max_bulk_calling || 1) : 0,
-                });
-              }}
-              className="rounded border-zinc-300"
-            />
-            Bulk calling
-          </label>
-          {perms.bulk_calling_enabled && (
-            <div>
-              <label className="block text-zinc-600 mb-1">Calls at a time (1 – ∞) *</label>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                required
-                value={perms.max_bulk_calling >= 1 ? perms.max_bulk_calling : ''}
-                onChange={(e) => set('max_bulk_calling', parseRequiredPositive(e.target.value))}
-                onBlur={() => {
-                  if (perms.bulk_calling_enabled && (!perms.max_bulk_calling || perms.max_bulk_calling < 1)) {
-                    set('max_bulk_calling', 1);
-                  }
-                }}
-                className={bulkInvalid ? inputErrorClass : inputClass}
-                placeholder="e.g. 10"
-              />
-              {bulkInvalid && (
-                <p className="text-[10px] text-rose-600 mt-1">Required — cannot be empty.</p>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-2 p-3 rounded-xl border border-zinc-200 bg-zinc-50/50">
-          <label className="flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
-            <input
-              type="checkbox"
               checked={!!perms.sub_users_enabled}
               onChange={(e) => {
                 const on = e.target.checked;
@@ -231,20 +184,74 @@ export const PlatformPermissionsEditor: React.FC<PlatformPermissionsEditorProps>
             </div>
           )}
         </div>
+      </div>
 
-        <div className="space-y-2 p-3 rounded-xl border border-zinc-200 bg-zinc-50/50 sm:col-span-2">
-          <label className="flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={perms.website_integrations !== false}
-              onChange={(e) => set('website_integrations', e.target.checked)}
-              className="rounded border-zinc-300"
-            />
-            API &amp; Forms (website lead capture &amp; API keys)
-          </label>
-          <p className="text-[10px] text-zinc-500">
-            Allow this client to generate publishable/secret API keys and embed lead forms for automatic AI calling.
+      <div className="space-y-3 border-t border-zinc-100 pt-4">
+        <div>
+          <p className="font-semibold text-zinc-700">Instant Call &amp; API Permissions</p>
+          <p className="text-[10px] text-zinc-400 mt-0.5">
+            Grant Quick Calls, Enquiry Calls, and Bulk Calls. Enquiry Calls and API &amp; Forms are interlinked automatically.
           </p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="space-y-1.5 p-3 rounded-xl border border-zinc-200 bg-zinc-50/50">
+            <label className="flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={!!perms.quick_calls_enabled}
+                onChange={(e) => set('quick_calls_enabled', e.target.checked)}
+                className="rounded border-zinc-300"
+              />
+              Quick Calls
+            </label>
+            <p className="text-[10px] text-zinc-500">
+              Manual single-lead AI calling from Instant Call → Quick Calls.
+            </p>
+          </div>
+
+          <div className="space-y-1.5 p-3 rounded-xl border border-zinc-200 bg-zinc-50/50">
+            <label className="flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={!!perms.enquiry_calls_enabled}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  onChange({
+                    ...perms,
+                    enquiry_calls_enabled: on,
+                    website_integrations: on,
+                  });
+                }}
+                className="rounded border-zinc-300"
+              />
+              Enquiry Calls
+            </label>
+            <p className="text-[10px] text-zinc-500">
+              Links <b>API &amp; Forms</b> automatically. Off = API &amp; Forms is not granted either.
+            </p>
+          </div>
+
+          <div className="space-y-1.5 p-3 rounded-xl border border-zinc-200 bg-zinc-50/50">
+            <label className="flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={!!perms.bulk_calling_enabled}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  onChange({
+                    ...perms,
+                    bulk_calling_enabled: on,
+                    max_bulk_calling: on ? Math.max(100, perms.max_bulk_calling || 100) : 0,
+                  });
+                }}
+                className="rounded border-zinc-300"
+              />
+              Bulk Calls
+            </label>
+            <p className="text-[10px] text-zinc-500">
+              Excel / CSV bulk upload &amp; calling access.
+            </p>
+          </div>
         </div>
       </div>
 
@@ -280,21 +287,6 @@ export const PlatformPermissionsEditor: React.FC<PlatformPermissionsEditorProps>
           {rateInvalid && (
             <p className="text-[10px] text-rose-600 mt-1">Rate is required and must be greater than 0.</p>
           )}
-        </div>
-
-        <div className="space-y-2 p-3 rounded-xl border border-zinc-200 bg-zinc-50/50 sm:col-span-2">
-          <label className="flex items-center gap-2 font-semibold text-zinc-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={perms.website_integrations !== false}
-              onChange={(e) => set('website_integrations', e.target.checked)}
-              className="rounded border-zinc-300"
-            />
-            API &amp; Forms (website lead capture &amp; API keys)
-          </label>
-          <p className="text-[10px] text-zinc-500">
-            Allow this client to generate publishable/secret API keys and embed lead forms for automatic AI calling.
-          </p>
         </div>
       </div>
     </div>

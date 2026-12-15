@@ -21,6 +21,16 @@ import {
   PublishBusinessProfileInput,
 } from "../services/businessProfileService";
 import { saveTrainingConcept } from "../services/trainingConceptService";
+import { upsertPhoneNumber } from "../services/phoneNumberService";
+import {
+  VobizApiError,
+  assignVobizNumberToSubaccount,
+  assignVobizNumberToTrunk,
+  listVobizInventory,
+  listVobizOwnedNumbers,
+  purchaseVobizNumber,
+  releaseVobizNumber,
+} from "../services/vobizNumberService";
 
 /**
  * CRM service API (server-to-server; headers X-Service-Key and X-Crm-Org-Id).
@@ -444,6 +454,142 @@ router.post("/dnc", async (req: Request, res: Response, next: NextFunction) => {
       phone: rawPhone,
       action,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const PurchaseVobizNumberSchema = z.object({
+  e164: z.string().trim().min(7).max(32),
+  currency: z.string().trim().max(10).optional().default("INR"),
+  label: z.string().trim().max(255).optional().nullable(),
+  attach_application: z.boolean().optional().default(true),
+  trunk_group_id: z.string().trim().max(128).optional().nullable(),
+  sub_account_id: z.string().trim().max(128).optional().nullable(),
+});
+
+const AssignTrunkSchema = z.object({
+  e164: z.string().trim().min(7).max(32),
+  trunk_group_id: z.string().trim().max(128).optional().nullable(),
+});
+
+const AssignSubaccountSchema = z.object({
+  e164: z.string().trim().min(7).max(32),
+  sub_account_id: z.string().trim().min(1).max(128),
+});
+
+const UpsertPhoneNumberSchema = z.object({
+  phone: z.string().trim().min(7).max(32),
+  label: z.string().trim().max(255).optional().nullable(),
+  inbound_enabled: z.boolean().optional().default(true),
+  outbound_enabled: z.boolean().optional().default(true),
+});
+
+function handleVobizRouteError(err: unknown, res: Response, next: NextFunction) {
+  if (err instanceof VobizApiError) {
+    res.status(err.httpStatus).json({ error: err.code, message: err.message });
+    return;
+  }
+  next(err);
+}
+
+router.get("/vobiz/inventory", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const country = typeof req.query.country === "string" ? req.query.country : "IN";
+    const search = typeof req.query.search === "string" ? req.query.search : "";
+    const page = typeof req.query.page === "string" ? Number(req.query.page) : 1;
+    const perPage = typeof req.query.per_page === "string" ? Number(req.query.per_page) : 25;
+    const data = await listVobizInventory({ country, search, page, perPage });
+    res.status(200).json(data);
+  } catch (err) {
+    handleVobizRouteError(err, res, next);
+  }
+});
+
+router.get("/vobiz/owned", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const search = typeof req.query.search === "string" ? req.query.search : "";
+    const page = typeof req.query.page === "string" ? Number(req.query.page) : 1;
+    const perPage = typeof req.query.per_page === "string" ? Number(req.query.per_page) : 50;
+    const data = await listVobizOwnedNumbers({ search, page, perPage });
+    res.status(200).json(data);
+  } catch (err) {
+    handleVobizRouteError(err, res, next);
+  }
+});
+
+router.post("/vobiz/purchase", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const body = PurchaseVobizNumberSchema.parse(req.body);
+    const tenantId = res.locals.serviceTenantId as string;
+    const result = await purchaseVobizNumber({
+      e164: body.e164,
+      currency: body.currency,
+      tenantId,
+      label: body.label || undefined,
+      attachApplication: body.attach_application,
+      trunkGroupId: body.trunk_group_id || undefined,
+      subAccountId: body.sub_account_id || undefined,
+    });
+    res.status(200).json(result);
+  } catch (err) {
+    handleVobizRouteError(err, res, next);
+  }
+});
+
+router.post("/vobiz/numbers/assign-trunk", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const body = AssignTrunkSchema.parse(req.body);
+    const data = await assignVobizNumberToTrunk({
+      e164: body.e164,
+      trunkGroupId: body.trunk_group_id || undefined,
+    });
+    res.status(200).json(data);
+  } catch (err) {
+    handleVobizRouteError(err, res, next);
+  }
+});
+
+router.post("/vobiz/numbers/assign-subaccount", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const body = AssignSubaccountSchema.parse(req.body);
+    const data = await assignVobizNumberToSubaccount({
+      e164: body.e164,
+      subAccountId: body.sub_account_id,
+    });
+    res.status(200).json(data);
+  } catch (err) {
+    handleVobizRouteError(err, res, next);
+  }
+});
+
+router.delete("/vobiz/numbers/:e164", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const rawNumber = decodeURIComponent(paramString(req, "e164"));
+    const tenantId = res.locals.serviceTenantId as string;
+    const data = await releaseVobizNumber({ e164: rawNumber, tenantId });
+    res.status(200).json(data);
+  } catch (err) {
+    handleVobizRouteError(err, res, next);
+  }
+});
+
+router.post("/phone-numbers/upsert", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const body = UpsertPhoneNumberSchema.parse(req.body);
+    const e164 = normalizeE164(body.phone) || normalizeIndianPhone(body.phone);
+    if (!e164) {
+      res.status(422).json({ error: "invalid_number", message: "Enter a valid phone number." });
+      return;
+    }
+    const row = await upsertPhoneNumber({
+      e164,
+      tenantId: res.locals.serviceTenantId as string,
+      label: body.label || undefined,
+      inboundEnabled: body.inbound_enabled,
+      outboundEnabled: body.outbound_enabled,
+    });
+    res.status(200).json({ phone_number: row });
   } catch (err) {
     next(err);
   }

@@ -149,6 +149,9 @@ def ensure_projects_schema() -> None:
                 if "training_profile" not in proj_cols:
                     conn.execute(text(_normalize_ddl("ALTER TABLE projects ADD COLUMN training_profile JSON")))
                     logger.info("[schema] Added projects.training_profile")
+                if "avatar" not in proj_cols:
+                    conn.execute(text(_normalize_ddl("ALTER TABLE projects ADD COLUMN avatar VARCHAR(64)")))
+                    logger.info("[schema] Added projects.avatar")
             for table, ddl in _PROJECT_COLUMNS.items():
                 if table not in tables:
                     continue
@@ -416,6 +419,17 @@ def ensure_api_keys_and_lead_intake_schema() -> None:
 
         insp = inspect(engine)
         tables = insp.get_table_names()
+
+        if "api_keys" in tables:
+            key_cols = {c["name"] for c in insp.get_columns("api_keys")}
+            with engine.begin() as conn:
+                if "project_id" not in key_cols:
+                    conn.execute(text(_normalize_ddl("ALTER TABLE api_keys ADD COLUMN project_id VARCHAR(64)")))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_api_keys_project_id ON api_keys (project_id)"))
+                    logger.info("[schema] Added api_keys.project_id")
+                if "encrypted_raw_key" not in key_cols:
+                    conn.execute(text(_normalize_ddl("ALTER TABLE api_keys ADD COLUMN encrypted_raw_key TEXT")))
+                    logger.info("[schema] Added api_keys.encrypted_raw_key")
 
         # Add missing columns to organizations
         if "organizations" in tables:

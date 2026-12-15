@@ -20,9 +20,9 @@ test("without a snapshot, a custom shared concept is used", () => {
   assert.equal(spoken.facts, "Clinic hours are 9 to 5.");
 });
 
-test("training room company and project replace a DevDoes account label", () => {
+test("training room company and project are read from the concept", () => {
   const identity = identityFromTraining(
-    "Company Name: Arunya Developers\nProject Name: Vennela Heights\nBusiness Name: DevDoes\n"
+    "Company Name: Arunya Developers\nProject Name: Vennela Heights\nBusiness Name: Arunya Developers\n"
   );
   assert.equal(identity.company, "Arunya Developers");
   assert.equal(identity.project, "Vennela Heights");
