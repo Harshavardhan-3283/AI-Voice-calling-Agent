@@ -1,20 +1,53 @@
 """Ground a spoken reply in one project's Training Room text.
 
-The call already carries that project's concept. This module picks the sections
-that match the caller's question and replaces a reply that states a price,
-discount, or money amount the concept does not contain.
+The call carries that project's Training Room concept and structured TrainingSpec.
+This module retrieves the matching sections (supporting cross-lingual queries)
+and checks spoken replies before TTS playback for hallucinated amounts,
+contact info, demo-brand leaks, or Never-Say violations.
 """
 from __future__ import annotations
 
 import logging
 import re
-from typing import AsyncGenerator, AsyncIterable, Optional
+from typing import AsyncGenerator, AsyncIterable, Optional, Union
+
+try:
+    from agent.training_spec import (
+        TrainingSpec,
+        _EMAIL_RE,
+        _PHONE_RE,
+        _URL_RE,
+        _extract_block,
+        parse_training_spec,
+    )
+except ImportError:
+    from training_spec import (
+        TrainingSpec,
+        _EMAIL_RE,
+        _PHONE_RE,
+        _URL_RE,
+        _extract_block,
+        parse_training_spec,
+    )
 
 logger = logging.getLogger("voice_agent.training")
 
 _FACTS_RE = re.compile(r"<<<FACTS\s*(.*?)\s*FACTS>>>", re.DOTALL)
-_UNKNOWN_RE = re.compile(r"Unknown Question Response Strategy:\s*(.+)", re.IGNORECASE)
-_SECTION_RE = re.compile(r"^(?:#{1,3}\s+.+|[A-Z][A-Z0-9 &/'\-]{3,}:?)\s*$", re.MULTILINE)
+_UNKNOWN_HEADER_RE = re.compile(r"Unknown Question Response Strategy:", re.IGNORECASE)
+_SECTION_RE = re.compile(
+    r"^(?:"
+    r"#{1,3}\s+.+"
+    r"|[A-Z][A-Z0-9 &/'\-]{3,}:?"
+    r"|(?:Company Name|Project Name|Business Name|Industry|About|Address\s*/\s*Locations|"
+    r"Working Hours|Offerings Type|AI Agent Name|Role|Welcome Greeting|Primary Calling Objective|"
+    r"Key Questions AI Must Ask|Information to Collect|Rules to Follow|"
+    r"Things AI Must NEVER Say or Do|Unknown Question Response Strategy|Objection Handling Strategy|"
+    r"Opening Protocol|Conversation Stages|Closing Protocol|Call Actions|Reference Links|Knowledge Notes)"
+    r"\s*:"
+    r")\s*$",
+    re.MULTILINE,
+)
+
 # A caller question about our price stores nothing. An answer to our turnover or
 # amount question stores the figure even when the caller does not repeat those words.
 _PRICE_QUESTION = re.compile(r"[?？]|రూపాయలేనా|(?:ఏనా|అవునా|ఉందా)\s*$")
@@ -28,16 +61,19 @@ _OUR_CHARGE = re.compile(r"ఫీజు|ధర|ఛార్జ్|\b(?:fee|pric(
 # A caller's turnover never authorizes an interest rate, EMI, or percentage.
 _RATE_CLAIM = re.compile(r"వడ్డీ|వడ్డి|interest|\bemi\b|ఈఎంఐ|ఇఎంఐ", re.IGNORECASE)
 _UNIT_CANON = {
-    "crore": "crore", "crores": "crore", "కోటి": "crore", "కోట్లు": "crore",
-    "lakh": "lakh", "lakhs": "lakh", "లక్ష": "lakh", "లక్షలు": "lakh",
-    "వేలు": "thousand", "వేల": "thousand",
-    "rupee": "rupee", "rupees": "rupee", "రూపాయి": "rupee", "రూపాయలు": "rupee", "రూపాయలే": "rupee",
+    "crore": "crore", "crores": "crore", "cr": "crore", "కోటి": "crore", "కోట్లు": "crore",
+    "lakh": "lakh", "lakhs": "lakh", "lac": "lakh", "lacs": "lakh", "l": "lakh", "లక్ష": "lakh", "లక్షలు": "lakh",
+    "k": "thousand", "thousand": "thousand", "వేలు": "thousand", "వేల": "thousand",
+    "rupee": "rupee", "rupees": "rupee", "rs": "rupee", "inr": "rupee",
+    "రూపాయి": "rupee", "రూపాయలు": "rupee", "రూపాయలే": "rupee",
     "percent": "percent", "%": "percent",
 }
 _AMOUNT_RE = re.compile(
-    r"(?:₹|rs\.?|inr)\s*(?P<prefixed>\d[\d,]*(?:\.\d+)?)"
+    r"(?:₹|rs\.?|inr)\s*(?P<prefixed>\d[\d,]*(?:\.\d+)?)\s*(?P<pref_unit>(?:k|l|cr)(?![a-z])|lakhs?|crores?|thousand)?"
+    r"|(?P<range_a>\d[\d,]*(?:\.\d+)?)\s*[-–]\s*(?P<range_b>\d[\d,]*(?:\.\d+)?)\s*"
+    r"(?P<range_unit>lakhs?|crores?|lacs?|percent|rupees?|%|(?:cr|l|k)(?![a-z])|లక్షలు|లక్ష|కోట్లు|కోటి|వేలు|వేల|రూపాయలే|రూపాయలు|రూపాయి)"
     r"|(?P<number>\d[\d,]*(?:\.\d+)?)\s*"
-    r"(?P<unit>lakhs?|crores?|percent|rupees?|%|లక్షలు|లక్ష|కోట్లు|కోటి|వేలు|వేల|రూపాయలే|రూపాయలు|రూపాయి)",
+    r"(?P<unit>lakhs?|crores?|lacs?|percent|rupees?|%|(?:cr|l|k)(?![a-z])|లక్షలు|లక్ష|కోట్లు|కోటి|వేలు|వేల|రూపాయలే|రూపాయలు|రూపాయి)",
     re.IGNORECASE,
 )
 _MONEY_UNIT_WORD = re.compile(
@@ -58,6 +94,52 @@ _TE_NUMBER_WORDS = (
 )
 _CLOCK_RE = re.compile(r"\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*(?:am|pm)\b", re.IGNORECASE)
 _SENTENCE_END_RE = re.compile(r"[.?!।\n]")
+
+# Cross-lingual intent concept groups so e.g. a Telugu question matches English Training Room headers
+_CROSS_LINGUAL_GROUPS: tuple[tuple[str, ...], ...] = (
+    (
+        "price", "pricing", "fee", "fees", "cost", "rate", "charges", "amount", "rs", "inr",
+        "ధర", "ధరలు", "ఫీజు", "రేట్", "రేటు", "ఖర్చు", "రూపాయలు", "लगता", "फीस", "कीमत", "दाम",
+        "ಬೆಲೆ", "ಶುಲ್ಕ", "விலை", "கட்டணம்",
+    ),
+    (
+        "address", "location", "where", "branch", "office", "directions", "map",
+        "అడ్రస్", "లొకేషన్", "ఎక్కడ", "బ్రాంచ్", "ఆఫీస్", "చిరునామా", "पता", "लोकेशन", "कहाँ",
+        "ವಿಳಾಸ", "ಎಲ್ಲಿ", "முகவரி", "எங்கே",
+    ),
+    (
+        "timing", "timings", "hours", "open", "close", "schedule", "days", "when",
+        "టైమింగ్", "సమయం", "సమయాలు", "రోజులు", "ఎప్పుడు", "తెరిచి", "समय", "कब", "खुला",
+        "ಸಮಯ", "ಯಾವಾಗ", "நேரம்", "எப்போது",
+    ),
+    (
+        "offering", "offerings", "service", "services", "product", "products", "course", "courses",
+        "plan", "plans", "package", "packages", "features", "treatment", "loan",
+        "సేవ", "సేవలు", "ప్యాకేజీ", "కోర్సు", "కోర్సులు", "వివరాలు", "ఫీచర్లు",
+        "सेवा", "कोर्स", "प्लान", "पैकेज", "ಸೇವೆಗಳು", "சேவைகள்",
+    ),
+    (
+        "discount", "offer", "offers", "benefit", "benefits", "policy", "terms", "refund", "warranty",
+        "ఆఫర్", "ఆఫర్లు", "డిస్కౌంట్", "రాయితీ", "లాభాలు", "నిబంధనలు", "షరతులు", "రిఫండ్",
+        "ऑफर", "छूट", "नियम", "शर्तें", "ರಿಯಾಯಿತಿ", "தள்ளுபடி",
+    ),
+    (
+        "contact", "phone", "number", "email", "website", "link", "brochure", "whatsapp",
+        "ఫోన్", "నంబర్", "ఈమెయిల్", "వెబ్‌సైట్", "వెబ్సైట్", "లింక్", "బ్రోచర్",
+        "फ़ोन", "नंबर", "वेबसाइट", "लिंक", "ब्रोशर",
+    ),
+)
+
+_ALWAYS_INCLUDE_KEYWORDS = (
+    "business knowledge",
+    "company name",
+    "project name",
+    "address",
+    "working hours",
+    "rules to follow",
+    "never say",
+    "unknown question",
+)
 
 DEFAULT_UNKNOWN = "Our team will share the exact detail. I will not guess."
 
@@ -98,17 +180,29 @@ _STOCK_STIFF_UNKNOWN_RE = re.compile(
 )
 
 
-def unknown_line(concept: str, language: Optional[str] = None) -> str:
-    match = _UNKNOWN_RE.search(concept or "")
-    line = match.group(1).strip() if match else ""
+def _extract_unknown_strategy_block(concept: str) -> str:
+    """Extract only lines inside `Unknown Question Response Strategy:` without bleeding into next headers."""
+    return _extract_block(extract_facts(concept), "Unknown Question Response Strategy")
+
+
+def unknown_line(
+    concept: str,
+    language: Optional[str] = None,
+    *,
+    localized_override: Optional[str] = None,
+) -> str:
+    if localized_override and localized_override.strip():
+        return localized_override.strip()
+    raw_block = _extract_unknown_strategy_block(concept)
+    line = " ".join(part.strip() for part in raw_block.splitlines() if part.strip())
     prefix = _lang_prefix(language)
     is_stiff_stock = bool(line and _STOCK_STIFF_UNKNOWN_RE.search(line))
     if prefix and prefix != "en":
         localized = DEFAULT_UNKNOWN_BY_LANG.get(prefix)
         if not line or is_stiff_stock:
             return localized or DEFAULT_UNKNOWN
-        # If the concept only provided an English fallback line during a non-English call,
-        # prefer the localized fallback so the call doesn't switch mid-reply to English.
+        # Keep non-ASCII native-script custom strategies verbatim; if the configured strategy is
+        # English-only and no session pre-translation was provided, speak in the call's language.
         if line.isascii() and localized:
             return localized
         return line
@@ -122,9 +216,34 @@ def sections(concept: str) -> list[tuple[str, str]]:
     if not text:
         return []
     found: list[tuple[str, str]] = []
-    indexes = [(m.start(), m.group(0).strip()) for m in _SECTION_RE.finditer(text)]
+    # Split on markdown headings, ALL-CAPS headings, and Training Room Title-Case headers.
+    # Group adjacent key:value identity lines at the top into one section when needed.
+    indexes: list[tuple[int, str]] = []
+    for m in _SECTION_RE.finditer(text):
+        title = m.group(0).strip()
+        if title:
+            indexes.append((m.start(), title))
+    # Also match `Heading:\nbody` when body is on the same or following lines for key Training Room headers
+    key_block_re = re.compile(
+        r"^(?:Key Offerings & Pricing|Frequently Asked Questions|Rules to Follow|"
+        r"Things AI Must NEVER Say or Do|Unknown Question Response Strategy|Objection Handling Strategy|"
+        r"Opening Protocol|Conversation Stages|Closing Protocol|Reference Links|Knowledge Notes|"
+        r"Benefits to Customers|Terms & Conditions|Key Questions AI Must Ask)\s*:",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    seen_starts = {pos for pos, _ in indexes}
+    for m in key_block_re.finditer(text):
+        if m.start() not in seen_starts:
+            indexes.append((m.start(), m.group(0).strip()))
+            seen_starts.add(m.start())
+    indexes.sort(key=lambda item: item[0])
+
     if not indexes:
         return [("Training Room", text)]
+    if indexes[0][0] > 0:
+        preamble = text[: indexes[0][0]].strip()
+        if preamble:
+            found.append(("BUSINESS IDENTITY", preamble))
     for i, (start, title) in enumerate(indexes):
         end = indexes[i + 1][0] if i + 1 < len(indexes) else len(text)
         body = text[start:end].strip()
@@ -133,30 +252,72 @@ def sections(concept: str) -> list[tuple[str, str]]:
     return found
 
 
-def retrieve(concept: str, question: str, limit: int = 4, language: Optional[str] = None) -> str:
-    """Sections of this project's concept that share words with the question."""
-    parts = sections(concept)
+def _expanded_query_terms(question: str) -> set[str]:
+    q_low = (question or "").lower()
+    words = {w for w in re.findall(r"[^\W\d_]{2,}", q_low, re.UNICODE)}
+    expanded = set(words)
+    for group in _CROSS_LINGUAL_GROUPS:
+        if any((term in q_low) for term in group):
+            expanded.update(group)
+    return expanded
+
+
+def retrieve(
+    concept: str,
+    question: str,
+    limit: int = 4,
+    language: Optional[str] = None,
+    *,
+    localized_unknown: Optional[str] = None,
+) -> str:
+    """Select the sections of this project's concept relevant to the caller's question."""
+    text = extract_facts(concept)
+    if not text:
+        return ""
+    parts = sections(text)
     if not parts:
         return ""
-    words = {w for w in re.findall(r"[^\W\d_]{3,}", (question or "").lower(), re.UNICODE)}
-    ranked = []
-    for title, body in parts:
+
+    unknown = unknown_line(text, language=language, localized_override=localized_unknown)
+    terms = _expanded_query_terms(question)
+
+    # Small concepts fit cleanly in full without risking keyword truncation.
+    if len(text) <= 4500:
+        out_blocks = []
+        for _title, body in parts:
+            if _STOCK_STIFF_UNKNOWN_RE.search(body):
+                body = f"Unknown Question Response Strategy:\n{unknown}"
+            out_blocks.append(body)
+        joined = "\n\n".join(out_blocks)
+        if unknown not in joined:
+            joined = f"{joined}\n\nUnknown Question Response Strategy:\n{unknown}"
+        return joined
+
+    always_blocks: list[str] = []
+    optional_ranked: list[tuple[int, int, str]] = []
+    for idx, (title, body) in enumerate(parts):
+        title_low = title.lower()
         hay = f"{title}\n{body}".lower()
-        score = sum(1 for word in words if word in hay)
-        if "unknown question" in title.lower():
-            score += 2
-        ranked.append((score, title, body))
-    ranked.sort(key=lambda item: item[0], reverse=True)
-    chosen = [body for score, _title, body in ranked if score > 0][:limit]
-    unknown = unknown_line(concept, language=language)
-    cleaned_chosen = []
-    for block in chosen:
-        if _STOCK_STIFF_UNKNOWN_RE.search(block):
-            block = _UNKNOWN_RE.sub(f"Unknown Question Response Strategy: {unknown}", block)
-        cleaned_chosen.append(block)
-    if unknown not in "\n".join(cleaned_chosen):
-        cleaned_chosen.append(f"Unknown Question Response Strategy:\n{unknown}")
-    return "\n\n".join(cleaned_chosen)
+        is_mandatory = any(k in title_low for k in _ALWAYS_INCLUDE_KEYWORDS) or idx == 0
+        if is_mandatory:
+            if _STOCK_STIFF_UNKNOWN_RE.search(body):
+                body = f"Unknown Question Response Strategy:\n{unknown}"
+            always_blocks.append(body)
+        else:
+            score = sum(1 for term in terms if term in hay)
+            optional_ranked.append((score, -idx, body))
+
+    optional_ranked.sort(reverse=True)
+    chosen_optional = [body for score, _neg_idx, body in optional_ranked if score > 0][:limit]
+    if not chosen_optional and optional_ranked:
+        chosen_optional = [body for _score, _neg_idx, body in optional_ranked[:2]]
+
+    combined = always_blocks + chosen_optional
+    joined = "\n\n".join(combined)
+    if unknown not in joined:
+        combined.append(f"Unknown Question Response Strategy:\n{unknown}")
+        joined = "\n\n".join(combined)
+    return joined
 
 
 def is_price_question(text: str) -> bool:
@@ -173,11 +334,7 @@ def agent_asked_for_business_figure(text: str) -> bool:
 
 
 def business_figures_from_caller(text: str, agent_asked: str = "") -> set[str]:
-    """Amounts the caller states as turnover or a requirement. Questions about price store nothing.
-
-    A bare answer such as "clothing store, 20 crores" counts when it follows the agent's
-    question about turnover or the amount they need.
-    """
+    """Amounts the caller states as turnover or a requirement. Questions about price store nothing."""
     raw = text or ""
     if is_price_question(raw):
         return set()
@@ -190,7 +347,7 @@ def business_figures_from_caller(text: str, agent_asked: str = "") -> set[str]:
 
 
 def number_words_in(text: str) -> list[str]:
-    """Telugu and English number words actually written in the text. Not a number parser."""
+    """Telugu and English number words actually written in the text."""
     raw = text or ""
     lower = raw.lower()
     found: list[str] = []
@@ -210,14 +367,20 @@ def _figure_key(number: str, unit: str) -> str:
 
 
 def _money_numbers(text: str) -> set[str]:
-    """Money mentions as 'number unit', so 20 crores is not the same figure as 20 lakhs."""
+    """Money mentions as 'number unit', supporting ranges and 50k/1.5L/2Cr shorthand."""
     stripped = _CLOCK_RE.sub(" ", text or "")
     found: set[str] = set()
     for match in _AMOUNT_RE.finditer(stripped):
-        number = match.group("prefixed") or match.group("number") or ""
-        unit = match.group("unit") or "rupee"
-        if number:
-            found.add(_figure_key(number, unit))
+        if match.group("prefixed"):
+            unit = match.group("pref_unit") or "rupee"
+            found.add(_figure_key(match.group("prefixed"), unit))
+        elif match.group("range_a") and match.group("range_b"):
+            unit = match.group("range_unit") or "rupee"
+            found.add(_figure_key(match.group("range_a"), unit))
+            found.add(_figure_key(match.group("range_b"), unit))
+        elif match.group("number"):
+            unit = match.group("unit") or "rupee"
+            found.add(_figure_key(match.group("number"), unit))
     return found
 
 
@@ -227,36 +390,93 @@ def _is_rate_or_percent(text: str) -> bool:
     return any(figure.endswith(" percent") for figure in _money_numbers(text))
 
 
+def _ungrounded_contact_or_url(spoken: str, spec: TrainingSpec, caller_text: str) -> Optional[str]:
+    caller_low = (caller_text or "").lower()
+    caller_digits = {re.sub(r"\D", "", m.group(0))[-10:] for m in _PHONE_RE.finditer(caller_text or "")}
+
+    for em in _EMAIL_RE.finditer(spoken):
+        addr = em.group(0).lower()
+        if addr not in spec.allowed_emails and addr not in caller_low:
+            return f"email:{addr}"
+
+    for url in _URL_RE.finditer(spoken):
+        u = url.group(0).lower().rstrip(".,;)")
+        if not any(u in allowed or allowed in u for allowed in spec.allowed_urls) and u not in caller_low:
+            return f"url:{u}"
+
+    stripped = _CLOCK_RE.sub(" ", spoken)
+    for ph in _PHONE_RE.finditer(stripped):
+        digits = re.sub(r"\D", "", ph.group(0))
+        if len(digits) < 7:
+            continue
+        tail = digits[-10:]
+        if (
+            tail not in spec.allowed_phones
+            and not any(tail in ap or ap in tail for ap in spec.allowed_phones)
+            and tail not in caller_digits
+        ):
+            return f"phone:***{(tail[-4:] if len(tail) >= 4 else '****')}"
+
+    return None
+
+
+def _violates_demo_or_never_say(spoken: str, spec: TrainingSpec) -> Optional[str]:
+    low = (spoken or "").lower()
+    for term in spec.forbidden_demo_terms:
+        if term.lower() in low:
+            return f"demo_leak:{term}"
+    for term in spec.forbidden_never_say_terms:
+        if term in low:
+            return f"never_say:{term}"
+    return None
+
+
 def ground_reply(
     reply: str,
-    concept: str,
+    concept: Union[str, TrainingSpec],
     language: Optional[str] = None,
     business_figures: Optional[set[str]] = None,
     caller_text: str = "",
     agent_asked: str = "",
+    *,
+    localized_unknown: Optional[str] = None,
 ) -> tuple[str, bool]:
-    """Return the reply, or the unknown line when it states money the Training Room does not contain.
+    """Return the reply, or the unknown line when it states ungrounded money, contacts, or forbidden claims."""
+    if isinstance(concept, TrainingSpec):
+        spec = concept
+        facts = spec.raw_facts
+    else:
+        facts = extract_facts(concept)
+        spec = parse_training_spec(facts)
 
-    `business_figures` are 'number unit' amounts stored earlier in this call, such as '20 crore'.
-    A repeat is allowed only when both the number and the unit match. A stored figure never
-    authorizes our fee, price, charge, interest rate, EMI, or a percentage. Any other amount
-    has to be written in the facts. A fee or price sentence that spells a number in Telugu or
-    English is replaced unless that same word is in the facts.
-    """
-    facts = extract_facts(concept)
     spoken = (reply or "").strip()
     if not spoken:
         return spoken, False
+
     stored = set(business_figures) if business_figures is not None else business_figures_from_caller(
         caller_text, agent_asked
     )
-    replacement = unknown_line(facts, language=language)
+    replacement = unknown_line(facts, language=language, localized_override=localized_unknown)
+
     if not facts:
         unsupported_amount = _money_numbers(spoken) - stored
         spelled_amount = bool(number_words_in(spoken) and _MONEY_UNIT_WORD.search(spoken))
         if _OUR_CHARGE.search(spoken) or _is_rate_or_percent(spoken) or unsupported_amount or spelled_amount:
             return replacement, True
         return spoken, False
+
+    # Block cross-tenant demo leaks, ungrounded contact/URL inventions, and explicit Never-Say rules
+    # whenever this call has a configured Training Room context.
+    leak = _violates_demo_or_never_say(spoken, spec)
+    if leak:
+        logger.warning("[Training] blocked reply (%s)", leak)
+        return replacement, True
+
+    bad_contact = _ungrounded_contact_or_url(spoken, spec, caller_text)
+    if bad_contact:
+        logger.warning("[Training] ungrounded contact/url (%s) is not in Training Room", bad_contact)
+        return replacement, True
+
     # Interest, EMI, and percentages are never proved by the caller's turnover or requirement.
     if _is_rate_or_percent(spoken):
         invented = _money_numbers(spoken) - _money_numbers(facts)
@@ -267,6 +487,7 @@ def ground_reply(
             )
             return replacement, True
         return spoken, False
+
     if _OUR_CHARGE.search(spoken):
         missing_words = [
             word for word in number_words_in(spoken)
@@ -281,6 +502,7 @@ def ground_reply(
             )
             return replacement, True
         return spoken, False
+
     invented = _money_numbers(spoken) - _money_numbers(facts)
     if not invented or invented <= stored:
         return spoken, False
@@ -294,9 +516,11 @@ def ground_reply(
 async def stream_grounded_text(
     first_chunk: str,
     rest: AsyncIterable[str],
-    facts: str,
+    facts: Union[str, TrainingSpec],
     language: Optional[str] = None,
     business_figures: Optional[set[str]] = None,
+    *,
+    localized_unknown: Optional[str] = None,
 ) -> AsyncGenerator[tuple[str, bool], None]:
     """Stream LLM text sentence-by-sentence, grounding each sentence without draining the full reply."""
     buf = first_chunk or ""
@@ -312,7 +536,11 @@ async def stream_grounded_text(
             buf = buf[end_idx:]
             if sentence.strip():
                 safe, blocked = ground_reply(
-                    sentence, facts, language=language, business_figures=business_figures
+                    sentence,
+                    facts,
+                    language=language,
+                    business_figures=business_figures,
+                    localized_unknown=localized_unknown,
                 )
                 yield safe, blocked
                 if blocked:
@@ -334,5 +562,11 @@ async def stream_grounded_text(
                 return
 
     if buf.strip():
-        safe, blocked = ground_reply(buf, facts, language=language, business_figures=business_figures)
+        safe, blocked = ground_reply(
+            buf,
+            facts,
+            language=language,
+            business_figures=business_figures,
+            localized_unknown=localized_unknown,
+        )
         yield safe, blocked

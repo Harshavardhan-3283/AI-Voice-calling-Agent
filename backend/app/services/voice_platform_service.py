@@ -68,28 +68,50 @@ def _result(resp: httpx.Response) -> VoiceResult:
     return VoiceResult(ok=ok, status_code=resp.status_code, data=data if isinstance(data, dict) else {}, error=error)
 
 
-def build_agent_payload(db: Session, org_id: str) -> Dict[str, Any]:
-    """Maps the CRM's Agent page and knowledge base to the voice platform's client settings."""
+def build_agent_payload(db: Session, org_id: str, project_id: Optional[str] = None) -> Dict[str, Any]:
+    """Maps the CRM's Agent page and knowledge base to the voice platform's client settings (scoped per project)."""
     org = db.query(Organization).filter(Organization.id == org_id).first()
     if not org:
         raise ValueError("organization not found")
-    cfg = (
-        db.query(AgentConfig)
-        .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id.is_(None))
-        .order_by(AgentConfig.updated_at.desc())
-        .first()
-    ) or (
-        db.query(AgentConfig)
-        .filter(AgentConfig.organization_id == org_id)
-        .order_by(AgentConfig.updated_at.desc())
-        .first()
-    )
-    docs = (
-        db.query(KnowledgeDocument)
-        .filter(KnowledgeDocument.organization_id == org_id, KnowledgeDocument.status != "FAILED")
-        .order_by(KnowledgeDocument.created_at.desc())
-        .all()
-    )
+    if project_id:
+        cfg = (
+            db.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id == project_id)
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        )
+        docs = (
+            db.query(KnowledgeDocument)
+            .filter(
+                KnowledgeDocument.organization_id == org_id,
+                KnowledgeDocument.project_id == project_id,
+                KnowledgeDocument.status != "FAILED",
+            )
+            .order_by(KnowledgeDocument.created_at.desc())
+            .all()
+        )
+    else:
+        cfg = (
+            db.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org_id, AgentConfig.project_id.is_(None))
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        ) or (
+            db.query(AgentConfig)
+            .filter(AgentConfig.organization_id == org_id)
+            .order_by(AgentConfig.updated_at.desc())
+            .first()
+        )
+        docs = (
+            db.query(KnowledgeDocument)
+            .filter(
+                KnowledgeDocument.organization_id == org_id,
+                KnowledgeDocument.project_id.is_(None),
+                KnowledgeDocument.status != "FAILED",
+            )
+            .order_by(KnowledgeDocument.created_at.desc())
+            .all()
+        )
 
     parts = []
     instructions = (cfg.system_instructions or "").strip() if cfg else ""
@@ -102,7 +124,7 @@ def build_agent_payload(db: Session, org_id: str) -> Dict[str, Any]:
 
     from app.services.training_context import resolve_call_training
 
-    spoken = resolve_call_training(db, org_id, None)
+    spoken = resolve_call_training(db, org_id, project_id)
     agent: Dict[str, Any] = {
         "company_name": (spoken.get("company_name") or org.name)[:128],
         "project_name": (spoken.get("project_name") or spoken.get("company_name") or org.name)[:128],
@@ -126,12 +148,12 @@ def build_agent_payload(db: Session, org_id: str) -> Dict[str, Any]:
     return {"name": org.name[:255], "agent": agent}
 
 
-def sync_organization(db: Session, org_id: str) -> VoiceResult:
+def sync_organization(db: Session, org_id: str, project_id: Optional[str] = None) -> VoiceResult:
     """PUT /crm/v1/tenants/{org_id}. Never raises; returns the result."""
     if not is_configured():
         return VoiceResult(ok=False, status_code=0, data={}, error="voice platform not configured")
     try:
-        payload = build_agent_payload(db, org_id)
+        payload = build_agent_payload(db, org_id, project_id=project_id)
         with httpx.Client(timeout=10.0) as client:
             resp = client.put(
                 f"{settings.VOICE_PLATFORM_URL}/crm/v1/tenants/{org_id}", json=payload, headers=_headers()

@@ -7,9 +7,10 @@ from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
-from app.core.deps import get_current_user, get_current_user_optional, require_client_org_id
-from app.models.models import Lead, CallSession, Appointment, Application, Organization, User
+from app.core.deps import get_current_user, require_client_org_id
+from app.models.models import Lead, CallSession, Appointment, Application, Organization, Project, User
 from app.schemas.schemas import LeadOut, LeadCreate, LeadUpdate, LeadTimelineOut, LeadTimelineEvent
+from app.services.team_service import allowed_when_unscoped
 
 router = APIRouter()
 
@@ -17,32 +18,54 @@ router = APIRouter()
 @router.get("/memory-by-phone")
 def get_lead_memory_by_phone(
     phone: str = Query(..., description="Phone number of caller"),
-    organization_id: Optional[str] = Query(None, description="Optional organization ID scope"),
-    project_id: Optional[str] = Query(None, description="Optional project ID scope"),
+    organization_id: str = Query(..., description="Organization ID scope"),
+    project_id: str = Query(..., description="Project ID scope"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional),
 ):
     """Retrieve historical lead memory, previous call summaries, and extracted facts by phone number."""
+    org_id = (organization_id or "").strip()
+    if not org_id or org_id.upper() == "ALL":
+        raise HTTPException(status_code=400, detail="A specific organization_id is required")
+
+    proj_id = (project_id or "").strip()
+    if not proj_id or proj_id.upper() == "ALL":
+        raise HTTPException(status_code=400, detail="A specific project_id is required")
+
     if not phone or not phone.strip():
         raise HTTPException(status_code=400, detail="Phone parameter is required")
 
     clean_digits = re.sub(r"\D", "", phone.strip())
-    if len(clean_digits) >= 10:
-        match_digits = clean_digits[-10:]
-    else:
-        match_digits = clean_digits
+    if len(clean_digits) < 10:
+        raise HTTPException(status_code=400, detail="Phone number must contain at least 10 digits")
+    match_digits = clean_digits[-10:]
 
-    effective_org_id = organization_id
-    if not effective_org_id and current_user:
-        effective_org_id = current_user.organization_id
+    is_platform_admin = (
+        getattr(current_user, "id", "").startswith("admin_")
+        and current_user.role in ("SUPER_ADMIN", "ADMIN")
+    )
+    if not is_platform_admin and current_user.organization_id != org_id:
+        raise HTTPException(status_code=403, detail="Access denied for this organization")
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    project = (
+        db.query(Project)
+        .filter(Project.id == proj_id, Project.organization_id == org_id)
+        .first()
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found in organization")
+
+    allowed_when_unscoped(db, current_user, proj_id)
 
     query = db.query(Lead).filter(
-        (Lead.phone.ilike(f"%{match_digits}")) | (Lead.phone == phone.strip())
+        Lead.organization_id == org_id,
+        Lead.project_id == proj_id,
+        (Lead.phone.ilike(f"%{match_digits}")) | (Lead.phone == phone.strip()),
     )
-    if effective_org_id and effective_org_id not in ("ALL", ""):
-        query = query.filter(Lead.organization_id == effective_org_id)
-    if project_id and project_id not in ("ALL", ""):
-        query = query.filter(Lead.project_id == project_id)
 
     lead = query.order_by(Lead.created_at.desc()).first()
 
@@ -64,13 +87,25 @@ def get_lead_memory_by_phone(
     call_sessions = (
         db.query(CallSession)
         .options(joinedload(CallSession.intelligence))
-        .filter(CallSession.lead_id == lead.id)
+        .filter(
+            CallSession.lead_id == lead.id,
+            CallSession.organization_id == org_id,
+            CallSession.project_id == proj_id,
+        )
         .order_by(CallSession.created_at.desc())
         .limit(3)
         .all()
     )
 
-    call_count = len(lead.call_sessions) if lead.call_sessions else len(call_sessions)
+    call_count = (
+        db.query(CallSession)
+        .filter(
+            CallSession.lead_id == lead.id,
+            CallSession.organization_id == org_id,
+            CallSession.project_id == proj_id,
+        )
+        .count()
+    )
     last_called_at = lead.last_called_at or (call_sessions[0].started_at if call_sessions else None)
 
     previous_summary = None
@@ -95,7 +130,11 @@ def get_lead_memory_by_phone(
 
     apt = (
         db.query(Appointment)
-        .filter(Appointment.lead_id == lead.id)
+        .filter(
+            Appointment.lead_id == lead.id,
+            Appointment.organization_id == org_id,
+            Appointment.project_id == proj_id,
+        )
         .order_by(Appointment.scheduled_at.desc())
         .first()
     )
@@ -515,6 +554,7 @@ async def _trigger_voice_service_call(
         "concept": concept or None,
         "welcome_message": welcome,
         "agent_name": agent_name,
+        "training_spec": training.get("training_spec"),
         "language_mode": resolved_lang,
         "from_number": from_number,
         "source": payload.platform_source or "Manual Dialer",

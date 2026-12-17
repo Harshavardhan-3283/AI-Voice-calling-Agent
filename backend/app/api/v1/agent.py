@@ -142,8 +142,15 @@ def update_agent_config(
 
     # Keep the voice agent in step with the Agent page (best effort; failures are logged).
     if voice_platform.is_configured():
-        voice_platform.sync_organization(db, org_id)
+        _sync_voice_org(db, org_id, config.project_id)
     return config
+
+
+def _sync_voice_org(db: Session, org_id: str, project_id: Optional[str]) -> None:
+    if project_id:
+        voice_platform.sync_organization(db, org_id, project_id=project_id)
+    else:
+        voice_platform.sync_organization(db, org_id)
 
 
 # ── Training Room (client-owned) ─────────────────────────────────────────
@@ -461,20 +468,25 @@ async def save_my_training_concept(
     if config:
         db.refresh(config)
 
-    # Sync training concept to the voice platform for org-level ("ALL") or default/project saves.
+    # Sync training concept to the voice platform for every project (default updates shared row; non-default stores isolated project_training_profiles).
     synced_to_voice = False
     voice_sync_error: Optional[str] = None
-    if s3 and config and (pid is None or (profile_project is not None and profile_project.is_default)) and voice_service_client.is_enabled():
+    if s3 and config and voice_service_client.is_enabled():
         from app.services.training_context import resolve_call_training
 
-        spoken = resolve_call_training(db, org_id, profile_project.id if profile_project else pid)
+        target_pid = profile_project.id if profile_project else pid
+        spoken = resolve_call_training(db, org_id, target_pid)
         sync_payload = {
             "org_id": org_id,
+            "crm_project_id": target_pid,
+            "is_default": bool(profile_project.is_default) if profile_project else True,
             "company_name": spoken.get("company_name") or (org.name if org else ""),
             "project_name": spoken.get("project_name") or "",
             "business_type": (org.industry if org else None) or "General Business",
             "agent_name": config.name or "మాయ",
+            "welcome_message": spoken.get("welcome_message"),
             "concept": spoken.get("concept") or concept,
+            "training_spec": spoken.get("training_spec"),
         }
         if config.language:
             sync_payload["language_mode"] = config.language
@@ -500,6 +512,8 @@ async def save_my_training_concept(
             concept=inbound.get("concept"),
             welcome_message=inbound.get("welcome_message"),
             agent_name=inbound.get("agent_name"),
+            crm_project_id=profile_project.id,
+            training_spec=inbound.get("training_spec"),
             org_id=org_id,
         )
         if not number_sync.ok:
@@ -507,7 +521,7 @@ async def save_my_training_concept(
             logger.warning("[training] Inbound number training sync failed: %s", number_sync.error)
 
     if voice_platform.is_configured():
-        voice_platform.sync_organization(db, org_id)
+        _sync_voice_org(db, org_id, pid)
 
     view = _training_view(db, org_id, pid, config)
     view.update({
@@ -572,7 +586,7 @@ def add_knowledge_document(
     db.commit()
     db.refresh(doc)
     if voice_platform.is_configured():
-        voice_platform.sync_organization(db, org_id)
+        _sync_voice_org(db, org_id, pid)
     return doc
 
 
@@ -593,8 +607,9 @@ def delete_knowledge_document(
     allowed_when_unscoped(db, current_user, doc.project_id)
     if not page_allowed_for_project(db, current_user, "training-room", doc.project_id):
         raise HTTPException(status_code=403, detail="You do not have permission to delete knowledge documents.")
+    doc_pid = doc.project_id
     db.delete(doc)
     db.commit()
     if voice_platform.is_configured():
-        voice_platform.sync_organization(db, org_id)
+        _sync_voice_org(db, org_id, doc_pid)
     return {"success": True, "deleted_id": doc_id}

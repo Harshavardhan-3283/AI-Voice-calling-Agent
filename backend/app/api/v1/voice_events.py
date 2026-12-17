@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import logging
+import os
 import time
 import uuid
 from datetime import datetime, timezone
@@ -31,6 +32,17 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/voice", tags=["Voice Platform Integration"])
 
 
+def _get_webhook_secret() -> str:
+    """Return configured voice webhook secret, or empty string if unconfigured."""
+    return (
+        getattr(settings, "VOICE_WEBHOOK_SECRET", None)
+        or os.getenv("VOICE_WEBHOOK_SECRET", "")
+        or getattr(settings, "VOICE_SERVICE_KEY", None)
+        or os.getenv("VOICE_SERVICE_KEY", "")
+        or ""
+    ).strip()
+
+
 def _verify_webhook_signature(
     raw_body: bytes,
     event_id: str,
@@ -39,6 +51,10 @@ def _verify_webhook_signature(
 ) -> bool:
     """Verify HMAC-SHA256 signature and 5-minute replay window."""
     if not timestamp_str or not signature:
+        return False
+
+    secret_str = _get_webhook_secret()
+    if not secret_str:
         return False
 
     try:
@@ -51,14 +67,8 @@ def _verify_webhook_signature(
         logger.warning("[webhook] Signature timestamp out of bounds: ts=%s, now=%s", ts, now)
         return False
 
-    secret = (
-        getattr(settings, "VOICE_WEBHOOK_SECRET", None)
-        or getattr(settings, "VOICE_SERVICE_KEY", None)
-        or "fallback-voice-webhook-secret"
-    ).encode("utf-8")
-
     message = f"{int(ts)}.".encode("utf-8") + raw_body
-    computed_sig = hmac.new(secret, message, hashlib.sha256).hexdigest()
+    computed_sig = hmac.new(secret_str.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
     return hmac.compare_digest(computed_sig, signature)
 
@@ -72,6 +82,12 @@ async def receive_voice_platform_event(
     x_voice_signature: Optional[str] = Header(None, alias="X-Voice-Signature"),
 ):
     """Receive signed events from Voice Platform outbox (call.completed, lead.dnc)."""
+    if not _get_webhook_secret():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Voice webhook signing secret is not configured.",
+        )
+
     raw_body = await request.body()
 
     if not x_voice_event_id or not x_voice_timestamp or not x_voice_signature:

@@ -593,7 +593,12 @@ class LeadOrchestrator:
         result = await voice_platform.dial_lead(**dial_kwargs)
         if result.status_code == 404 and result.error == "TENANT_NOT_ONBOARDED":
             # First call for this client: push its agent settings, then retry once.
-            if voice_platform.sync_organization(db_sql, org_id).ok:
+            sync_res = (
+                voice_platform.sync_organization(db_sql, org_id, project_id=crm_project_id)
+                if crm_project_id
+                else voice_platform.sync_organization(db_sql, org_id)
+            )
+            if sync_res.ok:
                 result = await voice_platform.dial_lead(**dial_kwargs)
 
         if not result.ok:

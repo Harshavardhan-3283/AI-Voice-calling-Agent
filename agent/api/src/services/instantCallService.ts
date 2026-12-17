@@ -40,6 +40,7 @@ export const InstantCallSchema = z.object({
   agent_name: z.string().trim().max(255).optional().nullable(),
   language_mode: z.string().trim().max(50).optional().nullable(),
   from_number: z.string().trim().max(32).optional().nullable(),
+  training_spec: z.record(z.string(), z.any()).optional().nullable(),
   consent: z.object({
     given: z.boolean(),
     text: z.string().trim().max(2000).optional().default(""),
@@ -139,25 +140,51 @@ export async function placeInstantCall(
     return { httpStatus: 503, body: { error: "NO_AGENT", message: "No voice agent is configured for this organization." } };
   }
 
-  const trainingConcept = input.concept?.trim() || null;
-  const trainingWelcome = input.welcome_message?.trim() || null;
-  const trainingAgentName = input.agent_name?.trim() || null;
+  let trainingConcept = input.concept?.trim() || null;
+  let trainingWelcome = input.welcome_message?.trim() || null;
+  let trainingAgentName = input.agent_name?.trim() || null;
+  let callCompanyName = input.company_name?.trim() || null;
+  let callProjectName = input.project_name?.trim() || null;
+  const crmProjectId = input.crm_project_id?.trim() || null;
+  let trainingSpecJson: Record<string, any> | null =
+    input.training_spec && typeof input.training_spec === "object" ? input.training_spec : null;
+
+  if (crmProjectId && !trainingConcept) {
+    const ptp = await query<{
+      company_name: string;
+      project_name: string;
+      agent_name: string;
+      concept: string;
+      welcome_message: string | null;
+      training_spec_json: Record<string, any> | null;
+    }>(
+      `SELECT company_name, project_name, agent_name, concept, welcome_message, training_spec_json
+       FROM project_training_profiles
+       WHERE tenant_id = $1 AND crm_project_id = $2
+       LIMIT 1`,
+      [tenantId, crmProjectId]
+    );
+    if (ptp.rows.length > 0) {
+      const profile = ptp.rows[0];
+      trainingConcept = profile.concept?.trim() || null;
+      trainingWelcome = trainingWelcome || profile.welcome_message?.trim() || null;
+      trainingAgentName = trainingAgentName || profile.agent_name?.trim() || null;
+      callCompanyName = callCompanyName || profile.company_name?.trim() || null;
+      callProjectName = callProjectName || profile.project_name?.trim() || null;
+      if (!trainingSpecJson && profile.training_spec_json) {
+        trainingSpecJson = profile.training_spec_json;
+      }
+    }
+  }
+
   const fromNumber = input.from_number?.trim() ? normalizeInstantCallPhone(input.from_number) : null;
   const resolvedCallType = resolveCallType(input.call_type, input.source);
-  if (input.company_name?.trim()) agent.company_name = input.company_name.trim();
-  if (input.project_name?.trim()) agent.project_name = input.project_name.trim();
+  const trainingSpecParam = trainingSpecJson ? JSON.stringify(trainingSpecJson) : null;
+
+  // Keep local dispatch snapshot only (never overwrite the shared agents row).
+  if (callCompanyName) agent.company_name = callCompanyName;
+  if (callProjectName) agent.project_name = callProjectName;
   if (trainingAgentName) agent.name = trainingAgentName;
-  if (input.company_name?.trim() || input.project_name?.trim() || trainingAgentName) {
-    await query(
-      `UPDATE agents
-       SET company_name = COALESCE($1, company_name),
-           project_name = COALESCE($2, project_name),
-           name = COALESCE($3, name),
-           updated_at = NOW()
-       WHERE id = $4`,
-      [input.company_name?.trim() || null, input.project_name?.trim() || null, trainingAgentName, agent.id]
-    );
-  }
 
   const consentText =
     `${input.consent.text || "Consent confirmed in the CRM instant call form."}` +
@@ -226,14 +253,17 @@ export async function placeInstantCall(
       tenantId,
       { id: leadId, tenant_id: tenantId, name: input.name, phone_e164: phone, attempts: 0, status: "pending" },
       overrideNow,
-      { hasTrainingConcept: Boolean(trainingConcept) }
+      { hasTrainingConcept: Boolean(trainingConcept), crmProjectId }
     );
     if (!gate.allowed && gate.action === "retry_10s") {
       const callRes = await client.query<{ id: string }>(
         `INSERT INTO calls (tenant_id, lead_id, agent_id, status, source, call_type, crm_call_id, language_mode, from_number,
-                            training_concept, training_welcome, training_agent_name)
-         VALUES ($1, $2, $3, 'scheduled', 'crm_instant', $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-        [tenantId, leadId, agent.id, resolvedCallType, input.crm_call_id, input.language_mode || null, fromNumber, trainingConcept, trainingWelcome, trainingAgentName]
+                            training_concept, training_welcome, training_agent_name, crm_project_id, company_name, project_name, training_spec_json)
+         VALUES ($1, $2, $3, 'scheduled', 'crm_instant', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb) RETURNING id`,
+        [
+          tenantId, leadId, agent.id, resolvedCallType, input.crm_call_id, input.language_mode || null, fromNumber,
+          trainingConcept, trainingWelcome, trainingAgentName, crmProjectId, callCompanyName, callProjectName, trainingSpecParam,
+        ]
       );
       return { callId: callRes.rows[0].id, leadId, deferred: true };
     }
@@ -241,9 +271,12 @@ export async function placeInstantCall(
       const reason = GATE_REASON_MAP[gate.reason] || "not_allowlisted";
       const callRes = await client.query<{ id: string }>(
         `INSERT INTO calls (tenant_id, lead_id, agent_id, status, outcome, source, call_type, crm_call_id, language_mode, from_number, ended_at,
-                            training_concept, training_welcome, training_agent_name)
-         VALUES ($1, $2, $3, 'blocked', $4, 'crm_instant', $5, $6, $7, $8, NOW(), $9, $10, $11) RETURNING id`,
-        [tenantId, leadId, agent.id, `blocked_${reason}`, resolvedCallType, input.crm_call_id, input.language_mode || null, fromNumber, trainingConcept, trainingWelcome, trainingAgentName]
+                            training_concept, training_welcome, training_agent_name, crm_project_id, company_name, project_name, training_spec_json)
+         VALUES ($1, $2, $3, 'blocked', $4, 'crm_instant', $5, $6, $7, $8, NOW(), $9, $10, $11, $12, $13, $14, $15::jsonb) RETURNING id`,
+        [
+          tenantId, leadId, agent.id, `blocked_${reason}`, resolvedCallType, input.crm_call_id, input.language_mode || null, fromNumber,
+          trainingConcept, trainingWelcome, trainingAgentName, crmProjectId, callCompanyName, callProjectName, trainingSpecParam,
+        ]
       );
       await client.query(
         `INSERT INTO call_events (call_id, type, payload_json) VALUES ($1, 'dial_gate_blocked', $2)`,
@@ -255,9 +288,12 @@ export async function placeInstantCall(
     await client.query("UPDATE leads SET status = 'calling', attempts = attempts + 1 WHERE id = $1", [leadId]);
     const callRes = await client.query<{ id: string }>(
       `INSERT INTO calls (tenant_id, lead_id, agent_id, status, started_at, source, call_type, crm_call_id, language_mode, from_number,
-                          training_concept, training_welcome, training_agent_name)
-       VALUES ($1, $2, $3, 'queued', NOW(), 'crm_instant', $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-      [tenantId, leadId, agent.id, resolvedCallType, input.crm_call_id, input.language_mode || null, fromNumber, trainingConcept, trainingWelcome, trainingAgentName]
+                          training_concept, training_welcome, training_agent_name, crm_project_id, company_name, project_name, training_spec_json)
+       VALUES ($1, $2, $3, 'queued', NOW(), 'crm_instant', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb) RETURNING id`,
+      [
+        tenantId, leadId, agent.id, resolvedCallType, input.crm_call_id, input.language_mode || null, fromNumber,
+        trainingConcept, trainingWelcome, trainingAgentName, crmProjectId, callCompanyName, callProjectName, trainingSpecParam,
+      ]
     );
     const callId = callRes.rows[0].id;
     await client.query(

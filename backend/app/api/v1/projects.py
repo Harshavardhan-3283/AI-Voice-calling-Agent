@@ -91,6 +91,8 @@ def _sync_project_phone_to_voice(db: Session, org_id: str, project: Project) -> 
         concept=inbound.get("concept"),
         welcome_message=inbound.get("welcome_message"),
         agent_name=inbound.get("agent_name"),
+        crm_project_id=project.id,
+        training_spec=inbound.get("training_spec"),
         org_id=org_id,
     )
 

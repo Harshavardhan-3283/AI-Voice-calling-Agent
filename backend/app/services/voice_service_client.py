@@ -212,21 +212,28 @@ def sync_inbound_training(
     concept: Optional[str] = None,
     welcome_message: Optional[str] = None,
     agent_name: Optional[str] = None,
+    crm_project_id: Optional[str] = None,
+    training_spec: Optional[Dict[str, Any]] = None,
     org_id: Optional[str] = None,
 ) -> VoiceServiceResult:
     """Store this project's Training Room on the DID so the next inbound call speaks it."""
     if not _configured() or not (phone or "").strip():
         return VoiceServiceResult(True, 200, {"updated": 0})
+    body: Dict[str, Any] = {
+        "phone": phone,
+        "concept": (concept or "")[:32000] or None,
+        "welcome_message": (welcome_message or "")[:2000] or None,
+        "agent_name": (agent_name or "")[:255] or None,
+    }
+    if crm_project_id:
+        body["crm_project_id"] = crm_project_id
+    if training_spec:
+        body["training_spec"] = training_spec
     try:
         with httpx.Client(timeout=settings.VOICE_TIMEOUT_SECONDS) as client:
             response = client.post(
                 f"{settings.VOICE_API_URL}/service/inbound-training",
-                json={
-                    "phone": phone,
-                    "concept": (concept or "")[:32000] or None,
-                    "welcome_message": (welcome_message or "")[:2000] or None,
-                    "agent_name": (agent_name or "")[:255] or None,
-                },
+                json=body,
                 headers={**_headers(org_id=org_id), "Content-Type": "application/json"},
             )
         return _result(response)

@@ -1,12 +1,14 @@
 """What the caller already told the agent, as a short note for the LLM before each reply.
 
-The LLM asked again for things the caller had said out of order ("2 years" said while it asked about the
-flat type, then "when do you plan to buy?"). The note lists the caller's own words per topic, so the next
-question skips them. Word matching only: instant, no extra LLM request.
+The note lists the caller's own words per topic so the next question skips what they
+already answered. Topics respect the current business vertical and Training Room
+`Information to Collect` fields.
 """
 
 import re
 from typing import Iterable, Optional
+
+_REAL_ESTATE_ONLY_TOPICS = {"flat type", "plot size", "site visit"}
 
 # Topic -> words that show the caller gave it (English, the 11 call languages, common STT spellings)
 _TOPICS: list[tuple[str, re.Pattern[str]]] = [
@@ -51,7 +53,11 @@ _TOPICS: list[tuple[str, re.Pattern[str]]] = [
 _MAX_QUOTE = 90
 
 
-def known_facts(caller_texts: Iterable[str]) -> dict[str, str]:
+def known_facts(
+    caller_texts: Iterable[str],
+    *,
+    is_real_estate: bool = True,
+) -> dict[str, str]:
     """Topic -> the latest caller sentence that answers it."""
     found: dict[str, str] = {}
     for text in caller_texts:
@@ -59,14 +65,20 @@ def known_facts(caller_texts: Iterable[str]) -> dict[str, str]:
         if not clean:
             continue
         for topic, pattern in _TOPICS:
+            if not is_real_estate and topic in _REAL_ESTATE_ONLY_TOPICS:
+                continue
             if pattern.search(clean):
                 found[topic] = clean[:_MAX_QUOTE]
     return found
 
 
-def known_facts_note(caller_texts: Iterable[str]) -> Optional[str]:
+def known_facts_note(
+    caller_texts: Iterable[str],
+    *,
+    is_real_estate: bool = True,
+) -> Optional[str]:
     """The system note for the LLM, or None when the caller has not given any of these yet."""
-    facts = known_facts(caller_texts)
+    facts = known_facts(caller_texts, is_real_estate=is_real_estate)
     if not facts:
         return None
     lines = "\n".join(f'- {topic}: "{quote}"' for topic, quote in facts.items())

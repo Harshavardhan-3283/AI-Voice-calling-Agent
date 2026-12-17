@@ -17,11 +17,13 @@ from app.models.models import (
     Organization,
     Project,
     Offering,
+    User,
     Lead,
     CallSession,
     CallOutcomeIntelligence,
     Appointment,
 )
+from app.services.auth_service import create_access_token
 
 # In-memory SQLite for testing
 SQLALCHEMY_DATABASE_URL = "sqlite:///:memory:"
@@ -88,9 +90,35 @@ def test_polymorphic_offering_alias(db_session):
     assert "target_exam" in queried.qualification_schema
 
 
-def test_caller_memory_by_phone_empty(client):
+def test_caller_memory_by_phone_empty(client, db_session):
     """Verify memory-by-phone returns not found structure cleanly when phone has no history."""
-    response = client.get("/api/v1/leads/memory-by-phone?phone=+919876543299")
+    org = Organization(id=str(uuid.uuid4()), name="Empty Org", slug=f"empty-{uuid.uuid4().hex[:6]}")
+    db_session.add(org)
+    proj = Project(id=str(uuid.uuid4()), organization_id=org.id, name="Default Project")
+    db_session.add(proj)
+    user = User(
+        id=str(uuid.uuid4()),
+        organization_id=org.id,
+        name="Org User",
+        email=f"user-{uuid.uuid4().hex[:6]}@example.com",
+        role="ADMIN",
+        status="ACTIVE",
+        must_change_password=False,
+    )
+    db_session.add(user)
+    db_session.commit()
+
+    token = create_access_token(
+        user_id=user.id,
+        email=user.email,
+        organization_id=org.id,
+        role=user.role,
+        must_change_password=False,
+    )
+    response = client.get(
+        f"/api/v1/leads/memory-by-phone?phone=+919876543299&organization_id={org.id}&project_id={proj.id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
     assert response.status_code == 200
     data = response.json()
     assert data["found"] is False
@@ -162,7 +190,29 @@ def test_caller_memory_by_phone_found(client, db_session):
     db_session.add(apt)
     db_session.commit()
 
-    response = client.get("/api/v1/leads/memory-by-phone?phone=9876543210")
+    user = User(
+        id=str(uuid.uuid4()),
+        organization_id=org.id,
+        name="HDFC Admin",
+        email=f"hdfc-{uuid.uuid4().hex[:6]}@example.com",
+        role="ADMIN",
+        status="ACTIVE",
+        must_change_password=False,
+    )
+    db_session.add(user)
+    db_session.commit()
+
+    token = create_access_token(
+        user_id=user.id,
+        email=user.email,
+        organization_id=org.id,
+        role=user.role,
+        must_change_password=False,
+    )
+    response = client.get(
+        f"/api/v1/leads/memory-by-phone?phone=9876543210&organization_id={org.id}&project_id={proj.id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
     assert response.status_code == 200
     data = response.json()
     assert data["found"] is True

@@ -76,9 +76,11 @@ router.post("/calls/purge", async (req: Request, res: Response, next: NextFuncti
 
 const InboundTrainingSchema = z.object({
   phone: z.string().trim().min(1).max(32),
+  crm_project_id: z.string().trim().max(128).optional().nullable(),
   concept: z.string().max(32000).optional().nullable(),
   welcome_message: z.string().max(2000).optional().nullable(),
   agent_name: z.string().max(255).optional().nullable(),
+  training_spec: z.record(z.string(), z.any()).optional().nullable(),
 });
 
 router.post("/inbound-training/clear", async (req: Request, res: Response, next: NextFunction) => {
@@ -91,7 +93,11 @@ router.post("/inbound-training/clear", async (req: Request, res: Response, next:
     }
     const updated = await query(
       `UPDATE phone_numbers
-       SET training_concept = NULL, training_welcome = NULL, training_agent_name = NULL
+       SET training_concept = NULL,
+           training_welcome = NULL,
+           training_agent_name = NULL,
+           crm_project_id = NULL,
+           training_spec_json = NULL
        WHERE tenant_id = $1 AND e164 = $2`,
       [res.locals.serviceTenantId, e164]
     );
@@ -109,9 +115,17 @@ router.post("/inbound-training", async (req: Request, res: Response, next: NextF
       res.status(422).json({ error: "invalid_number", message: "Enter a valid phone number." });
       return;
     }
+    const specParam =
+      body.training_spec && typeof body.training_spec === "object"
+        ? JSON.stringify(body.training_spec)
+        : null;
     const updated = await query(
       `UPDATE phone_numbers
-       SET training_concept = $3, training_welcome = $4, training_agent_name = $5
+       SET training_concept = $3,
+           training_welcome = $4,
+           training_agent_name = $5,
+           crm_project_id = $6,
+           training_spec_json = $7::jsonb
        WHERE tenant_id = $1 AND e164 = $2`,
       [
         res.locals.serviceTenantId,
@@ -119,6 +133,8 @@ router.post("/inbound-training", async (req: Request, res: Response, next: NextF
         body.concept?.trim() || null,
         body.welcome_message?.trim() || null,
         body.agent_name?.trim() || null,
+        body.crm_project_id?.trim() || null,
+        specParam,
       ]
     );
     res.status(200).json({ updated: updated.rowCount ?? 0 });
@@ -367,13 +383,27 @@ router.post("/leads", async (req: Request, res: Response, next: NextFunction) =>
       return;
     }
 
-    // 3. Business profile check
-    const activeProfile = await getActiveBusinessProfile(tenantId);
-    if (!activeProfile) {
-      const agentFacts = await query<{ project_facts: string | null }>(
-        `SELECT project_facts FROM agents WHERE tenant_id = $1 AND LENGTH(TRIM(project_facts)) > 0 LIMIT 1`,
-        [tenantId]
+    // 3. Business profile check (prefer per-project training if crm_project_id is provided)
+    const crmProjectId = typeof body.crm_project_id === "string" ? body.crm_project_id.trim() || null : null;
+    const bodyConcept = typeof body.concept === "string" ? body.concept.trim() || null : null;
+    let projectProfileFacts = false;
+    if (bodyConcept) {
+      projectProfileFacts = true;
+    } else if (crmProjectId) {
+      const ptpRes = await query<{ id: string }>(
+        `SELECT id FROM project_training_profiles WHERE tenant_id = $1 AND crm_project_id = $2 LIMIT 1`,
+        [tenantId, crmProjectId]
       );
+      projectProfileFacts = ptpRes.rows.length > 0;
+    }
+    const activeProfile = await getActiveBusinessProfile(tenantId);
+    if (!projectProfileFacts && (crmProjectId || !activeProfile)) {
+      const agentFacts = !crmProjectId
+        ? await query<{ project_facts: string | null }>(
+            `SELECT project_facts FROM agents WHERE tenant_id = $1 AND LENGTH(TRIM(project_facts)) > 0 LIMIT 1`,
+            [tenantId]
+          )
+        : { rows: [] };
       if (!agentFacts.rows[0]?.project_facts) {
         res.status(200).json({
           voice_lead_id: null,
@@ -410,9 +440,15 @@ router.post("/leads", async (req: Request, res: Response, next: NextFunction) =>
     const instantResult = await placeInstantCall(tenantId, {
       crm_call_id: `call-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       crm_lead_id: body.crm_lead_id || `lead-${Date.now()}`,
+      crm_project_id: crmProjectId,
       name: body.name || "Website Lead",
       phone: normalizedPhone,
+      company_name: typeof body.company_name === "string" ? body.company_name : null,
       project_name: body.project_name || null,
+      concept: bodyConcept,
+      welcome_message: typeof body.welcome_message === "string" ? body.welcome_message : null,
+      agent_name: typeof body.agent_name === "string" ? body.agent_name : null,
+      training_spec: body.training_spec && typeof body.training_spec === "object" ? body.training_spec : null,
       source: "crm_website",
       consent: {
         given: true,
