@@ -17,6 +17,7 @@ from livekit.agents import function_tool
 from .api_client import ApiClient
 from .lead_scoring import check_caller_evidence, validate_profile_field_and_value
 from .training_grounding import retrieve, unknown_line
+from .training_spec import is_real_estate_vertical, parse_training_spec
 
 logger = logging.getLogger("voice_agent.tools")
 
@@ -446,6 +447,16 @@ def create_call_tools(
         project_context=project_context,
     )
 
+    training_spec = parse_training_spec(project_context or {})
+    has_training_context = bool(training_spec.raw_facts.strip() or training_spec.industry.strip())
+    booking_allowed = training_spec.appointment_booking_enabled
+    callback_allowed = training_spec.callback_scheduling_enabled
+    is_real_estate = (
+        is_real_estate_vertical(training_spec.raw_facts, training_spec.industry)
+        if has_training_context
+        else True
+    )
+
     async def _notify_tool_started(tool_name: str) -> None:
         if on_tool_started and tool_name in (
             "book_site_visit",
@@ -470,6 +481,8 @@ def create_call_tools(
         location_or_mode: str = "",
         participant_details: str = "",
     ) -> str:
+        if not booking_allowed:
+            return "Appointment booking is disabled for this project in the Training Room. Do not book an appointment; follow the configured Training Room flow instead."
         actual_time = (time_slot or time or "").strip()
 
         # 1. Validate parameters
@@ -650,6 +663,8 @@ def create_call_tools(
             time: Optional alias for preferred_time.
             date: Optional alias for preferred_date.
         """
+        if not callback_allowed:
+            return "Callback scheduling is disabled for this project in the Training Room. Do not schedule a callback."
         actual_time = (preferred_time or time or "").strip()
         actual_date = (preferred_date or date or "").strip()
 
@@ -706,10 +721,8 @@ def create_call_tools(
         time_part = f"{disp_hour}" if minute == 0 else f"{disp_hour}:{minute:02d}"
         spoken_time = f"{period} {time_part}"
 
-        facts_blob = str((ctx.project_context or {}).get("project_facts") or (ctx.project_context or {}).get("system_prompt") or "").lower()
-        is_funding = any(k in facts_blob for k in ("funding", "invoice financing", "loan", "ventures", "startup", "capital"))
-        team_te = "మా ఫండింగ్ టీమ్" if is_funding else "మా టీమ్"
-        team_en = "our funding team" if is_funding else "our team"
+        team_te = "మా టీమ్"
+        team_en = "our team"
 
         if not ctx.is_telugu():
             return (
@@ -1011,18 +1024,24 @@ def create_call_tools(
         """
         return await check_catalog_or_eligibility(topic=topic)
 
-    tools = [
-        book_appointment,
-        book_site_visit,
-        request_callback,
-        schedule_auto_retry,
-        transfer_to_human,
-        mark_not_interested,
-        add_to_dnc,
-        end_call,
-        update_lead_profile,
-        send_on_whatsapp,
-        check_catalog_or_eligibility,
-        get_property_detail,
-    ]
+    tools: List[Any] = []
+    if booking_allowed:
+        tools.append(book_appointment)
+        if is_real_estate:
+            tools.append(book_site_visit)
+    if callback_allowed:
+        tools.extend([request_callback, schedule_auto_retry])
+    tools.extend(
+        [
+            transfer_to_human,
+            mark_not_interested,
+            add_to_dnc,
+            end_call,
+            update_lead_profile,
+            send_on_whatsapp,
+            check_catalog_or_eligibility,
+        ]
+    )
+    if is_real_estate:
+        tools.append(get_property_detail)
     return ToolList(tools, ctx)

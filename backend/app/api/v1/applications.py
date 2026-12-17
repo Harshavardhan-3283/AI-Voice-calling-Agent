@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Header
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Header, Request, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
@@ -491,29 +491,54 @@ async def submit_website_form(
         ),
     }
 
+def _require_simulate_admin_org_id(
+    request: Request,
+    org_id: str = Depends(require_client_org_id),
+    current_user: User = Depends(get_current_user),
+) -> str:
+    """Require a platform admin JWT or client admin JWT with access to org_id."""
+    from app.services.auth_service import decode_access_token
+
+    auth_header = request.headers.get("authorization", "")
+    if "Bearer " in auth_header:
+        try:
+            payload = decode_access_token(auth_header.split("Bearer ", 1)[1].strip())
+            if payload.get("type") == "admin_access":
+                if (payload.get("role") or "").upper() in ("SUPER_ADMIN", "ADMIN"):
+                    return org_id
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Admin privileges required",
+                )
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
+    if (current_user.role or "").upper() not in ("ADMIN", "SUPER_ADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required",
+        )
+    return org_id
+
+
 @router.post("/simulate")
 async def simulate_incoming_website_form(
     organization_id: Optional[str] = Query(None),
-    x_api_key: Optional[str] = Header(None),
+    org_id: str = Depends(_require_simulate_admin_org_id),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """
     Dev helper: simulate a website form submit.
-    Requires a valid client API key (or organization_id + that org's key) — never defaults to an org.
+    Requires an admin JWT with access to the target organization.
     """
-    effective_key = (x_api_key or "").strip()
-    org = None
-    if effective_key:
-        org = db.query(Organization).filter(Organization.api_key == effective_key).first()
-    elif organization_id:
-        org = db.query(Organization).filter(Organization.id == organization_id).first()
-        if org and org.api_key:
-            effective_key = org.api_key
-    if not org or not effective_key:
-        raise HTTPException(
-            status_code=401,
-            detail="Valid X-API-Key required (or organization_id of a client that has an API key). No default-org fallback.",
-        )
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    if not org.api_key:
+        raise HTTPException(status_code=400, detail="Organization API key is not configured")
+    effective_key = org.api_key
 
     sample_leads = [
         {"name": "Ananya Sharma", "phone": "+919848011234", "email": "ananya.s@gmail.com", "form": "Luxury Villa Pre-Booking Form", "budget": "₹2.2 Cr", "unit": "4BHK Villa Gachibowli"},

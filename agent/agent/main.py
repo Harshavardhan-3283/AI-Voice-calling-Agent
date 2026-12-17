@@ -113,6 +113,7 @@ try:
         stream_grounded_text,
         unknown_line,
     )
+    from agent.training_spec import is_real_estate_vertical, parse_training_spec
     from agent.tools import create_call_tools
 except ImportError:
     from api_client import ApiClient
@@ -162,6 +163,7 @@ except ImportError:
         stream_grounded_text,
         unknown_line,
     )
+    from training_spec import is_real_estate_vertical, parse_training_spec
     from tools import create_call_tools
 
 def configure_logging() -> None:
@@ -1092,6 +1094,12 @@ class TeluguVoiceAgent(Agent):
         self._pending_fragment: str = ""
         self._last_caller_text: str = ""
         self._business_figures: set[str] = set()
+        self._last_turn_was_grounded_blocked: bool = False
+        self._training_spec = parse_training_spec(instructions or "")
+        self._is_real_estate: bool = is_real_estate_vertical(
+            self._training_spec.raw_facts,
+            self._training_spec.industry,
+        )
         # None until the greeting has finished. A "tell me" that starts before then continues once.
         self.greeting_playout_finished_at: Optional[float] = None
         self._closing_question_exception_used: bool = False
@@ -1287,16 +1295,18 @@ class TeluguVoiceAgent(Agent):
             except StopAsyncIteration:
                 return
             if first_was_grounded_fallback:
+                self._last_turn_was_grounded_blocked = True
                 logger.warning(
-                    "[Training] call=%s reply replaced because it stated an amount that is not in this project's Training Room",
+                    "[Training] call=%s reply replaced because it stated ungrounded details not in this project's Training Room",
                     self.call_id,
                 )
 
             async def _grounded_text_only():
                 async for chunk_txt, was_blocked in grounded_iter:
                     if was_blocked:
+                        self._last_turn_was_grounded_blocked = True
                         logger.warning(
-                            "[Training] call=%s reply replaced because it stated an amount that is not in this project's Training Room",
+                            "[Training] call=%s reply replaced because it stated ungrounded details not in this project's Training Room",
                             self.call_id,
                         )
                     yield chunk_txt
@@ -1460,15 +1470,30 @@ class TeluguVoiceAgent(Agent):
                     len(user_indices),
                 )
 
-            # What the caller already said (budget, flat type, ...): from the whole call, pruned turns included
+            # What the caller already said: from the whole call, pruned turns included
             note = known_facts_note(
-                getattr(item, "text_content", "") or ""
-                for item in chat_ctx.items
-                if is_chat_message(item) and getattr(item, "role", None) == "user"
+                (
+                    getattr(item, "text_content", "") or ""
+                    for item in chat_ctx.items
+                    if is_chat_message(item) and getattr(item, "role", None) == "user"
+                ),
+                is_real_estate=getattr(self, "_is_real_estate", True),
             )
             if note:
                 target_chat_ctx = target_chat_ctx.copy()
                 target_chat_ctx.add_message(role="system", content=note)
+
+            if getattr(self, "_last_turn_was_grounded_blocked", False):
+                self._last_turn_was_grounded_blocked = False
+                target_chat_ctx = target_chat_ctx.copy()
+                target_chat_ctx.add_message(
+                    role="system",
+                    content=(
+                        "GROUNDING CORRECTION: Your previous draft reply mentioned an unsupported number, "
+                        "contact, URL, demo name, or forbidden claim outside FACTS and was blocked before audio. "
+                        "Strictly use only facts present in FACTS or the configured Unknown Question Response Strategy."
+                    ),
+                )
 
             active_lang = self.current_language()
             facts = extract_facts(getattr(self, "instructions", "") or "")
@@ -1476,13 +1501,20 @@ class TeluguVoiceAgent(Agent):
             if facts and question and not system_turn:
                 retrieved = retrieve(facts, question, language=active_lang)
                 localized_unknown = unknown_line(facts, language=active_lang)
+                custom_unknown = getattr(getattr(self, "_training_spec", None), "unknown_strategy", "") or ""
+                unknown_rule = (
+                    f"- If the caller asks a business detail (price, offer, address, hours, policy, contact) NOT in this text, "
+                    f"convey the configured strategy naturally in {language_name(active_lang)}: {custom_unknown}"
+                    if custom_unknown and "senior specialist shares the exact verified information" not in custom_unknown.lower()
+                    else f"- Only if the caller asks a specific business detail/price/policy NOT in this text, reply naturally: {localized_unknown}"
+                )
                 target_chat_ctx = target_chat_ctx.copy()
                 target_chat_ctx.add_message(
                     role="system",
                     content=(
                         "RETRIEVED TRAINING ROOM for this turn.\n"
-                        "- Answer business facts (prices, discounts, hours, address, services, policies) ONLY when this text contains them.\n"
-                        f"- Only if the caller asks a specific business detail/price/policy NOT in this text, reply naturally: {localized_unknown}\n"
+                        "- Answer business facts (prices, discounts, hours, address, services, contacts, policies) ONLY when this text contains them.\n"
+                        f"{unknown_rule}\n"
                         "- If the caller asks an UNRELATED/OFF-TOPIC question (e.g. weather, personal chat, jokes) or says they didn't enquire / asks why you called, DO NOT use the unknown-detail line — answer warmly like a human in 1 short sentence and gently pivot back (or apologize & clarify).\n"
                         f"{retrieved}"
                     ),
@@ -1528,7 +1560,8 @@ class TeluguVoiceAgent(Agent):
             logger.exception("[LLM Node] Error in custom llm_node; falling back to default llm_node: %s", e)
             try:
                 if not has_yielded:
-                    async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
+                    fallback_ctx = locals().get("target_chat_ctx") or chat_ctx
+                    async for chunk in Agent.default.llm_node(self, fallback_ctx, tools, model_settings):
                         has_yielded = True
                         yield chunk
             except Exception as fallback_err:
@@ -2207,13 +2240,17 @@ def get_greeting_text(context: dict) -> str:
     default_lead_name = "Customer" if lang.startswith("en") else "కస్టమర్" if lang.startswith("te") else "ಗ್ರಾಹಕರು" if lang.startswith("kn") else "ग्राहक"
     raw_lead_name = context.get("lead_name") or default_lead_name
     lead_name = transliterate_name_to_language(raw_lead_name, lang)
-    fallback_company = context.get("company_name") or ("Arunya Developers" if lang.startswith("en") else "ಆರುಣ್ಯ ಡೆವಲಪರ್ಸ್" if lang.startswith("kn") else "ఆరుణ్య డెవలపర్స్")
-    fallback_project = context.get("project") or ("Vennela Heights" if lang.startswith("en") else "ವೆನ್ನೆಲ ಹೈಟ್ಸ್" if lang.startswith("kn") else "వెన్నెల హైట్స్")
+    fallback_company = context.get("company_name") or ""
+    fallback_project = context.get("project") or fallback_company
     company_name, project_name = prefer_training_names(
         fallback_company,
         fallback_project,
         context.get("project_facts") or "",
     )
+    if not company_name:
+        company_name = "our company" if lang.startswith("en") else "మా సంస్థ" if lang.startswith("te") else "हमारी कंपनी" if lang.startswith("hi") else "ನಮ್ಮ ಸಂಸ್ಥೆ" if lang.startswith("kn") else "our company"
+    if not project_name:
+        project_name = company_name
     company_name = _tidy_spoken_name(company_name)
     project_name = _tidy_spoken_name(project_name)
     spoken_project = "" if _is_platform_brand(project_name) or project_name.lower() == company_name.lower() else project_name
@@ -2304,24 +2341,33 @@ def format_system_prompt(context: dict, now: Optional[datetime] = None) -> str:
     # In the call's script: an English or Hindi call must not address "రాజేష్ గారు"
     lead_name = transliterate_name_to_language(raw_lead_name, context.get("language_mode") or "te-IN")
     lead_source = context.get("lead_source", "website")
+    system_prompt_template = context.get("system_prompt")
+    if not system_prompt_template:
+        logger.error("[Worker] Call has no system_prompt in context!")
+        raise ValueError("system_prompt not found in database context")
+
     company_name, project_name = prefer_training_names(
-        context.get("company_name") or "ఆరుణ్య డెవలపర్స్",
-        context.get("project") or "వెన్నెల హైట్స్",
+        context.get("company_name") or "",
+        context.get("project") or "",
         context.get("project_facts") or "",
     )
+    if not company_name and (
+        "{company_name}" in system_prompt_template
+        or "{project}" in system_prompt_template
+        or "{project_facts}" in system_prompt_template
+    ):
+        raise ValueError("company_name is missing in call context; refusing hardcoded demo fallback")
+    if not project_name and company_name:
+        project_name = company_name
     raw_company = company_name
-    company_name = _tidy_spoken_name(company_name)
-    project_name = _tidy_spoken_name(project_name)
-    if _is_platform_brand(project_name) or project_name.lower() == company_name.lower():
+    company_name = _tidy_spoken_name(company_name) if company_name else ""
+    project_name = _tidy_spoken_name(project_name) if project_name else ""
+    if project_name and (_is_platform_brand(project_name) or project_name.lower() == company_name.lower()):
         project_name = company_name
     agent_name = context.get("agent_name", "మాయ")
     if "(" in agent_name:
         agent_name = agent_name.split("(")[0].strip()
 
-    system_prompt_template = context.get("system_prompt")
-    if not system_prompt_template:
-        logger.error("[Worker] Call has no system_prompt in context!")
-        raise ValueError("system_prompt not found in database context")
     project_facts = context.get("project_facts", "") or ""
     if raw_company and raw_company != company_name:
         project_facts = project_facts.replace(raw_company, company_name)

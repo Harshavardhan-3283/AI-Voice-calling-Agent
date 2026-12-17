@@ -32,6 +32,7 @@ router = APIRouter(prefix="/voice", tags=["Voice Platform Integration"])
 
 
 def _resolve_voice_webhook_secret() -> str:
+    """Return configured voice webhook secret, or empty string if unconfigured."""
     return (
         getattr(settings, "VOICE_WEBHOOK_SECRET", "")
         or getattr(settings, "VOICE_SERVICE_KEY", "")

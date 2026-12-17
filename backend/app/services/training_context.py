@@ -147,9 +147,7 @@ def resolve_call_training(db: Session, org_id: str, project_id: Optional[str]) -
     )
     if project_id:
         docs = (
-            docs_q.filter(
-                (KnowledgeDocument.project_id == project_id) | (KnowledgeDocument.project_id.is_(None))
-            )
+            docs_q.filter(KnowledgeDocument.project_id == project_id)
             .order_by(KnowledgeDocument.created_at.asc())
             .all()
         )
@@ -189,12 +187,63 @@ def resolve_call_training(db: Session, org_id: str, project_id: Optional[str]) -
         org.name if org else None,
     )
 
+    training_spec = build_training_spec(
+        name_project,
+        company_name=company_name,
+        project_name=spoken_project,
+        language=(source.language if source else None),
+    )
+
     return {
         "concept": concept,
         "welcome_message": welcome or None,
         "agent_name": agent_name or None,
         "project_name": spoken_project,
         "company_name": company_name,
+        "training_spec": training_spec,
+    }
+
+
+def build_training_spec(
+    project: Any,
+    *,
+    company_name: str = "",
+    project_name: str = "",
+    language: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Structured Step 1/2/3 Training Room metadata for runtime tool gating and guardrails."""
+    profile = project.training_profile if isinstance(getattr(project, "training_profile", None), dict) else {}
+    data = profile.get("training_data") if isinstance(profile.get("training_data"), dict) else {}
+    step1 = data.get("step1") if isinstance(data.get("step1"), dict) else {}
+    step2 = data.get("step2") if isinstance(data.get("step2"), dict) else {}
+    step3 = data.get("step3") if isinstance(data.get("step3"), dict) else {}
+
+    wh = step1.get("working_hours") if isinstance(step1.get("working_hours"), dict) else {}
+    wh_str = ""
+    if wh:
+        parts = [str(wh.get("days") or "").strip(), f"{wh.get('start_time') or ''}-{wh.get('end_time') or ''}".strip("-"), str(wh.get("timezone") or "").strip()]
+        wh_str = " ".join(p for p in parts if p)
+
+    booking_val = step3.get("appointment_booking_enabled")
+    callback_val = step3.get("callback_scheduling_enabled")
+
+    return {
+        "company_name": company_name or str(step1.get("business_name") or "").strip(),
+        "project_name": project_name or (getattr(project, "name", None) or "").strip(),
+        "industry": str(step1.get("industry") or getattr(project, "industry_vertical", "") or "").strip(),
+        "address_locations": str(step1.get("address_locations") or "").strip(),
+        "working_hours": wh_str,
+        "offerings": step1.get("offerings") if isinstance(step1.get("offerings"), list) else [],
+        "links": step1.get("links") if isinstance(step1.get("links"), dict) else {},
+        "rules": str(step2.get("rules") or "").strip(),
+        "never_say_or_do": str(step2.get("never_say_or_do") or "").strip(),
+        "unknown_response": str(step2.get("unknown_response") or "").strip(),
+        "objection_handling": str(step2.get("objection_handling") or "").strip(),
+        "questions_to_ask": step2.get("questions_to_ask") if isinstance(step2.get("questions_to_ask"), list) else [],
+        "collected_fields": step2.get("collected_fields") if isinstance(step2.get("collected_fields"), list) else [],
+        "language": str(language or step2.get("language") or "").strip(),
+        "appointment_booking_enabled": bool(booking_val) if isinstance(booking_val, bool) else True,
+        "callback_scheduling_enabled": bool(callback_val) if isinstance(callback_val, bool) else True,
     }
 
 

@@ -71,6 +71,53 @@ export async function processCallbackJob(
 
   const lead = leadRes.rows[0];
 
+  // 2b. Inspect originating call so Dial Gate validates the callback's own project/training snapshot
+  const originSelect = callback.call_id
+    ? await query<{
+        training_concept: string | null;
+        training_welcome: string | null;
+        training_agent_name: string | null;
+        crm_project_id: string | null;
+        company_name: string | null;
+        project_name: string | null;
+        training_spec_json: Record<string, any> | null;
+        language_mode: string | null;
+        profile_version_id: string | null;
+        profile_project_id: string | null;
+        facts_hash: string | null;
+        from_number: string | null;
+      }>(
+        `SELECT training_concept, training_welcome, training_agent_name,
+                crm_project_id, company_name, project_name, training_spec_json,
+                language_mode, profile_version_id, profile_project_id, facts_hash, from_number
+         FROM calls WHERE id = $1 LIMIT 1`,
+        [callback.call_id]
+      )
+    : await query<{
+        training_concept: string | null;
+        training_welcome: string | null;
+        training_agent_name: string | null;
+        crm_project_id: string | null;
+        company_name: string | null;
+        project_name: string | null;
+        training_spec_json: Record<string, any> | null;
+        language_mode: string | null;
+        profile_version_id: string | null;
+        profile_project_id: string | null;
+        facts_hash: string | null;
+        from_number: string | null;
+      }>(
+        `SELECT training_concept, training_welcome, training_agent_name,
+                crm_project_id, company_name, project_name, training_spec_json,
+                language_mode, profile_version_id, profile_project_id, facts_hash, from_number
+         FROM calls
+         WHERE lead_id = $1
+           AND (training_concept IS NOT NULL OR crm_project_id IS NOT NULL OR profile_project_id IS NOT NULL)
+         ORDER BY created_at DESC LIMIT 1`,
+        [lead.id]
+      );
+  const origin = originSelect.rows[0] || null;
+
   // Provider credit block (R6.7): start no new calls; check again in 30 minutes.
   if (await getDialBlockReason()) {
     await enqueueCallback(callbackId, lead.id, tenantId, {
@@ -83,7 +130,10 @@ export async function processCallbackJob(
 
   // 3. Evaluate Dial Gate (R6)
   // full gate (allowlist, DNC, window, attempt cap, concurrency)
-  const gateResult = await evaluateDialGate(tenantId, lead, now);
+  const gateResult = await evaluateDialGate(tenantId, lead, now, {
+    hasTrainingConcept: Boolean(origin?.training_concept),
+    crmProjectId: origin?.crm_project_id || null,
+  });
 
   if (!gateResult.allowed) {
     console.warn(
@@ -189,12 +239,35 @@ export async function processCallbackJob(
       [lead.id]
     );
 
+    const specJsonParam = origin?.training_spec_json ? JSON.stringify(origin.training_spec_json) : null;
+
     // Create call record with initial status 'queued'
     const cRes = await client.query<{ id: string }>(
-      `INSERT INTO calls (tenant_id, lead_id, agent_id, status, started_at)
-       VALUES ($1, $2, $3, 'queued', NOW())
+      `INSERT INTO calls (
+         tenant_id, lead_id, agent_id, status, call_type, started_at,
+         training_concept, training_welcome, training_agent_name,
+         crm_project_id, company_name, project_name, training_spec_json,
+         language_mode, profile_version_id, profile_project_id, facts_hash, from_number
+       )
+       VALUES ($1, $2, $3, 'queued', 'callback', NOW(), $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15)
        RETURNING id`,
-      [tenantId, lead.id, agent.id]
+      [
+        tenantId,
+        lead.id,
+        agent.id,
+        origin?.training_concept || null,
+        origin?.training_welcome || null,
+        origin?.training_agent_name || null,
+        origin?.crm_project_id || null,
+        origin?.company_name || null,
+        origin?.project_name || null,
+        specJsonParam,
+        origin?.language_mode || null,
+        origin?.profile_version_id || null,
+        origin?.profile_project_id || null,
+        origin?.facts_hash || null,
+        origin?.from_number || null,
+      ]
     );
     const callId = cRes.rows[0].id;
 
@@ -378,9 +451,14 @@ export async function processDialJob(job: Job<DialJobData>, overrideNow?: Date):
     );
 
     // Create call record with initial status 'queued'
+    const dialSpecParam = job.data.trainingSpec ? JSON.stringify(job.data.trainingSpec) : null;
     const cRes = await client.query<{ id: string }>(
-      `INSERT INTO calls (tenant_id, lead_id, agent_id, status, started_at, training_concept, training_welcome, training_agent_name)
-       VALUES ($1, $2, $3, 'queued', NOW(), $4, $5, $6)
+      `INSERT INTO calls (
+         tenant_id, lead_id, agent_id, status, started_at,
+         training_concept, training_welcome, training_agent_name,
+         crm_project_id, company_name, project_name, training_spec_json
+       )
+       VALUES ($1, $2, $3, 'queued', NOW(), $4, $5, $6, $7, $8, $9, $10::jsonb)
        RETURNING id`,
       [
         tenantId,
@@ -389,6 +467,10 @@ export async function processDialJob(job: Job<DialJobData>, overrideNow?: Date):
         job.data.trainingConcept || null,
         job.data.trainingWelcome || null,
         job.data.trainingAgentName || null,
+        job.data.crmProjectId || null,
+        job.data.companyName || null,
+        job.data.projectName || null,
+        dialSpecParam,
       ]
     );
     const callId = cRes.rows[0].id;

@@ -111,7 +111,12 @@ function buildCallContextPayload(
     CallContext,
     "project" | "company_name" | "agent_name" | "system_prompt" | "project_facts" | "greeting_templates"
   > &
-    Partial<Pick<CallContext, "call_type" | "profile_version_id" | "profile_project_id" | "facts_hash">>
+    Partial<
+      Pick<
+        CallContext,
+        "call_type" | "profile_version_id" | "profile_project_id" | "facts_hash" | "crm_project_id" | "training_spec"
+      >
+    >
 ): CallContext {
   return {
     call_id: row.call_id,
@@ -516,6 +521,8 @@ export interface CallContext {
   greeting_templates: Record<string, string>;
   visit_hours: { start: string; end: string };
   channel?: string;
+  crm_project_id?: string | null;
+  training_spec?: Record<string, any> | null;
   profile_version_id?: string;
   profile_project_id?: string;
   facts_hash?: string;
@@ -559,7 +566,11 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       l.project_interest,
       c.training_concept,
       c.training_welcome,
-      c.training_agent_name
+      c.training_agent_name,
+      c.crm_project_id AS call_crm_project_id,
+      c.company_name AS call_company_name,
+      c.project_name AS call_project_name,
+      c.training_spec_json AS call_training_spec_json
     FROM calls c
     JOIN leads l ON c.lead_id = l.id
     LEFT JOIN agents a ON a.id = COALESCE(c.agent_id, (SELECT id FROM agents WHERE tenant_id = c.tenant_id ORDER BY created_at ASC LIMIT 1))
@@ -596,12 +607,55 @@ export async function getCallContext(callId: string): Promise<CallContext | null
     }
   }
 
+  // Resolve per-project training profile first when call or lead has a concrete crm_project_id
+  const effectiveCrmProjectId =
+    (row.call_crm_project_id || "").trim() || (row.crm_project_id || "").trim() || null;
+  let effectiveTrainingConcept = row.training_concept;
+  let effectiveTrainingWelcome = row.training_welcome;
+  let effectiveTrainingAgentName = row.training_agent_name;
+  let callCompanyName = (row.call_company_name || "").trim();
+  let callProjectName = (row.call_project_name || "").trim();
+  let trainingSpec =
+    row.call_training_spec_json && typeof row.call_training_spec_json === "object"
+      ? row.call_training_spec_json
+      : null;
+
+  if (effectiveCrmProjectId && !String(effectiveTrainingConcept || "").trim()) {
+    const ptpRes = await query<{
+      company_name: string;
+      project_name: string;
+      agent_name: string;
+      concept: string;
+      welcome_message: string | null;
+      training_spec_json: Record<string, any> | null;
+    }>(
+      `SELECT company_name, project_name, agent_name, concept, welcome_message, training_spec_json
+       FROM project_training_profiles
+       WHERE tenant_id = $1 AND crm_project_id = $2
+       LIMIT 1`,
+      [row.tenant_id, effectiveCrmProjectId]
+    );
+    if (ptpRes.rows.length > 0) {
+      const ptp = ptpRes.rows[0];
+      effectiveTrainingConcept = ptp.concept;
+      effectiveTrainingWelcome = effectiveTrainingWelcome || ptp.welcome_message;
+      effectiveTrainingAgentName = effectiveTrainingAgentName || ptp.agent_name;
+      callCompanyName = callCompanyName || (ptp.company_name || "").trim();
+      callProjectName = callProjectName || (ptp.project_name || "").trim();
+      if (!trainingSpec && ptp.training_spec_json) {
+        trainingSpec = ptp.training_spec_json;
+      }
+    }
+  }
+
   // This call's Training Room snapshot wins over the shared agent row, so two projects
   // dialed at the same time do not speak each other's concept.
-  const { trainingConcept, customerEnquiry } = separateCustomerEnquiry(row.training_concept);
+  // Also prevent a project-scoped call missing its own concept from reading another project's shared agents row.
+  const { trainingConcept, customerEnquiry } = separateCustomerEnquiry(effectiveTrainingConcept);
+  const allowSharedAgentFacts = !effectiveCrmProjectId || effectiveCrmProjectId === "default";
   const spoken = spokenTrainingFacts(
     trainingConcept,
-    row.project_facts,
+    allowSharedAgentFacts ? row.project_facts : null,
     VENNELA_HEIGHTS_PROJECT_FACTS
   );
   const hasCustomTrainingConcept = Boolean(spoken);
@@ -622,30 +676,49 @@ export async function getCallContext(callId: string): Promise<CallContext | null
             : "form_submission");
 
   if (hasCustomTrainingConcept) {
-    const facts = spoken?.facts || row.project_facts;
+    const facts = spoken?.facts || "";
     const fromTraining = identityFromTraining(facts);
-    const storedCompany = isPlatformBrand(row.agent_company_name) ? "" : String(row.agent_company_name || "").trim();
-    const storedProject = [row.project_interest, row.agent_project_name]
-      .map((value) => String(value || "").trim())
-      .find((value) => value && !isPlatformBrand(value)) || "";
-    const companyName = fromTraining.company || storedCompany || "మా సంస్థ";
-    const projectName = fromTraining.project || storedProject || companyName;
-    const agentName = (row.training_agent_name || "").trim() || row.agent_name || "మాయ";
-    // Built for this call's language from the current rules. The copies saved in the agents table were
-    // generated from the same facts, but in the language of the moment they were saved (often Telugu,
-    // even for an English call) and with older rules.
+    const explicitCallCompany = isPlatformBrand(callCompanyName) ? "" : callCompanyName;
+    const explicitCallProject = isPlatformBrand(callProjectName) ? "" : callProjectName;
+    const storedCompany =
+      allowSharedAgentFacts && !isPlatformBrand(row.agent_company_name)
+        ? String(row.agent_company_name || "").trim()
+        : "";
+    const storedProject = allowSharedAgentFacts
+      ? [row.project_interest, row.agent_project_name]
+          .map((value) => String(value || "").trim())
+          .find((value) => value && !isPlatformBrand(value)) || ""
+      : "";
+    const companyName = explicitCallCompany || fromTraining.company || storedCompany;
+    if (!companyName) {
+      return null;
+    }
+    const projectName = explicitCallProject || fromTraining.project || storedProject || companyName;
+    const agentName = (effectiveTrainingAgentName || "").trim() || row.agent_name || "మాయ";
+    const factsHash = row.facts_hash || computeFactsHash(facts);
+    const bookingEnabled =
+      typeof trainingSpec?.appointment_booking_enabled === "boolean"
+        ? trainingSpec.appointment_booking_enabled
+        : !/Appointment Booking\s+Disabled/i.test(facts);
+    const callbackEnabled =
+      typeof trainingSpec?.callback_scheduling_enabled === "boolean"
+        ? trainingSpec.callback_scheduling_enabled
+        : !/Callback Scheduling\s+Disabled/i.test(facts);
+
     const systemPrompt = buildDynamicBusinessSystemPrompt({
       companyName,
       agentName,
       concept: facts,
       languageMode: row.language_mode,
       callType,
+      appointmentBookingEnabled: bookingEnabled,
+      callbackSchedulingEnabled: callbackEnabled,
     });
 
     const rawTemplates = buildDynamicGreetingTemplates(row.language_mode);
 
     const greetingTemplates = formatGreetingTemplates(rawTemplates, companyName, projectName, agentName);
-    const welcome = (row.training_welcome || "").trim();
+    const welcome = (effectiveTrainingWelcome || "").trim();
     if (welcome) greetingTemplates.training_welcome = welcome;
 
     return buildCallContextPayload(row, isTeluguCall ? (leadNameTelugu || row.lead_name) : row.lead_name, {
@@ -656,6 +729,9 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       system_prompt: addCustomerEnquiryAsData(systemPrompt, customerEnquiry),
       project_facts: facts,
       greeting_templates: greetingTemplates,
+      crm_project_id: effectiveCrmProjectId,
+      training_spec: trainingSpec,
+      facts_hash: factsHash,
     });
   }
 
@@ -715,52 +791,82 @@ export async function getCallContext(callId: string): Promise<CallContext | null
         const projects = projRes.rows;
 
         if (projects.length > 0) {
-          // Select project:
-          // 1. Lead's crm_project_id if set and matches
-          if (row.crm_project_id) {
-            selectedProject = projects.find((p) => p.crm_project_id === row.crm_project_id) || null;
-          }
-          // 2. Default project
-          if (!selectedProject) {
-            selectedProject = projects.find((p) => p.is_default) || null;
-          }
-          // 3. First project if only one or fallback
-          if (!selectedProject) {
-            selectedProject = projects[0];
+          // Select project strictly when effectiveCrmProjectId is set (fail closed if missing!)
+          if (effectiveCrmProjectId) {
+            selectedProject = projects.find((p) => p.crm_project_id === effectiveCrmProjectId) || null;
+          } else {
+            // Legacy/tenant-wide call without a project id: pick default or first project
+            selectedProject = projects.find((p) => p.is_default) || projects[0] || null;
           }
 
-          factsHash = computeFactsHash(selectedProject.facts_te);
+          if (selectedProject) {
+            factsHash = computeFactsHash(selectedProject.facts_te);
 
-          // Freeze call snapshot in DB
-          await query(
-            "UPDATE calls SET profile_version_id = $1, profile_project_id = $2, facts_hash = $3 WHERE id = $4",
-            [version.id, selectedProject.id, factsHash, callId]
-          );
+            // Freeze call snapshot in DB
+            await query(
+              "UPDATE calls SET profile_version_id = $1, profile_project_id = $2, facts_hash = $3 WHERE id = $4",
+              [version.id, selectedProject.id, factsHash, callId]
+            );
+          }
         }
       }
     }
   }
 
-  // If no active business profile exists for this tenant
+  // If no active business profile exists for this tenant / project
   if (!version || !selectedProject) {
-    // If agent has explicit project_facts (legacy test fallback), resolve
-    if (row.project_facts && row.project_facts.trim()) {
+    // Allow legacy tenant-level agents.project_facts only when no project_id was requested
+    // and facts are not the stock demo text (unless this is DEMO_TENANT).
+    if (
+      allowSharedAgentFacts &&
+      row.project_facts &&
+      row.project_facts.trim() &&
+      (row.tenant_id === DEMO_TENANT.id || row.project_facts.trim() !== VENNELA_HEIGHTS_PROJECT_FACTS)
+    ) {
+      const legacyCompany =
+        row.tenant_id === DEMO_TENANT.id
+          ? row.agent_company_name || "ఆరుణ్య డెవలపర్స్"
+          : (row.agent_company_name || "").trim();
+      const legacyProject =
+        row.tenant_id === DEMO_TENANT.id
+          ? row.agent_project_name || "వెన్నెల హైట్స్"
+          : (row.agent_project_name || "").trim() || legacyCompany;
+      if (!legacyCompany) {
+        return null;
+      }
       return buildCallContextPayload(row, leadNameTelugu || row.lead_name, {
         call_type: callType,
-        project: row.agent_project_name || "వెన్నెల హైట్స్",
-        company_name: row.agent_company_name || "ఆరుణ్య డెవలపర్స్",
+        project: legacyProject,
+        company_name: legacyCompany,
         agent_name: row.agent_name || "మాయ",
-        system_prompt: addCustomerEnquiryAsData(row.system_prompt || REAL_ESTATE_SYSTEM_PROMPT, customerEnquiry),
+        system_prompt: addCustomerEnquiryAsData(
+          row.system_prompt ||
+            buildDynamicBusinessSystemPrompt({
+              companyName: legacyCompany,
+              agentName: row.agent_name || "మాయ",
+              concept: row.project_facts,
+              languageMode: row.language_mode,
+              callType,
+            }),
+          customerEnquiry
+        ),
         project_facts: row.project_facts,
         greeting_templates: row.greeting_templates || DEFAULT_GREETING_TEMPLATES,
       });
     }
-    // Organization has no active profile version
+    // Organization or project has no active profile version (fail closed)
     return null;
   }
 
-  const companyNameTe = version.company_name_te || "ఆరుణ్య డెవలపర్స్";
-  const projectNameTe = selectedProject.name_te || "వెన్నెల హైట్స్";
+  const companyNameTe =
+    version.company_name_te ||
+    (row.tenant_id === DEMO_TENANT.id ? "ఆరుణ్య డెవలపర్స్" : "");
+  const projectNameTe =
+    selectedProject.name_te ||
+    (row.tenant_id === DEMO_TENANT.id ? "వెన్నెల హైట్స్" : companyNameTe);
+  if (!companyNameTe) {
+    return null;
+  }
   const agentName = version.agent_name || row.agent_name || "మాయ";
   const factsTe = selectedProject.facts_te;
 

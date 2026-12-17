@@ -29,7 +29,7 @@ export async function evaluateDialGate(
   tenantId: string,
   lead: DialGateLead,
   overrideNow?: Date,
-  options?: { hasTrainingConcept?: boolean }
+  options?: { hasTrainingConcept?: boolean; crmProjectId?: string | null }
 ): Promise<DialGateResult> {
   // Check 1: Dev allowlist (Non-production environments must never call numbers outside allowlist)
   if (!config.isProduction) {
@@ -98,29 +98,57 @@ export async function evaluateDialGate(
     };
   }
 
-  // Check 5: Active Business Profile (R6.7.1: organization must have an active profile version or training facts).
+  // Check 5: Active Business Profile (R6.7.1: organization or project must have an active profile version or training facts).
   // A call that already carries this project's Training Room concept does not need the shared profile row.
   if (!options?.hasTrainingConcept) {
-  const tenantRes = await query<{ active_profile_version_id: string | null }>(
-    `SELECT active_profile_version_id FROM tenants WHERE id = $1`,
-    [tenantId]
-  );
-  if (!tenantRes.rows[0]?.active_profile_version_id) {
-    const agentFacts = await query<{ project_facts: string | null }>(
-      `SELECT project_facts FROM agents WHERE tenant_id = $1 AND LENGTH(TRIM(project_facts)) > 0 LIMIT 1`,
-      [tenantId]
-    );
-    if (!agentFacts.rows[0]?.project_facts) {
-      return {
-        allowed: false,
-        action: "block",
-        reason: "no_business_profile",
-        details: {
-          message: "Organization has no active business profile.",
-        },
-      };
+    const crmProjectId = (options?.crmProjectId || "").trim() || null;
+    if (crmProjectId) {
+      const ptpRes = await query<{ id: string }>(
+        `SELECT id FROM project_training_profiles WHERE tenant_id = $1 AND crm_project_id = $2 LIMIT 1`,
+        [tenantId, crmProjectId]
+      );
+      if (ptpRes.rows.length === 0) {
+        const ppRes = await query<{ id: string }>(
+          `SELECT pp.id
+           FROM tenants t
+           JOIN profile_projects pp ON pp.version_id = t.active_profile_version_id
+           WHERE t.id = $1 AND pp.crm_project_id = $2
+           LIMIT 1`,
+          [tenantId, crmProjectId]
+        );
+        if (ppRes.rows.length === 0) {
+          return {
+            allowed: false,
+            action: "block",
+            reason: "no_business_profile",
+            details: {
+              message: "Project has no active Training Room profile.",
+            },
+          };
+        }
+      }
+    } else {
+      const tenantRes = await query<{ active_profile_version_id: string | null }>(
+        `SELECT active_profile_version_id FROM tenants WHERE id = $1`,
+        [tenantId]
+      );
+      if (!tenantRes.rows[0]?.active_profile_version_id) {
+        const agentFacts = await query<{ project_facts: string | null }>(
+          `SELECT project_facts FROM agents WHERE tenant_id = $1 AND LENGTH(TRIM(project_facts)) > 0 LIMIT 1`,
+          [tenantId]
+        );
+        if (!agentFacts.rows[0]?.project_facts) {
+          return {
+            allowed: false,
+            action: "block",
+            reason: "no_business_profile",
+            details: {
+              message: "Organization has no active business profile.",
+            },
+          };
+        }
+      }
     }
-  }
   }
 
   // Check 6: Active Calls Concurrency Limit ('queued', 'ringing', 'answered', and 'unknown' = request timed out, may be live)

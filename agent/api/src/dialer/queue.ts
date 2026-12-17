@@ -56,6 +56,10 @@ export interface DialJobData {
   trainingConcept?: string | null;
   trainingWelcome?: string | null;
   trainingAgentName?: string | null;
+  crmProjectId?: string | null;
+  companyName?: string | null;
+  projectName?: string | null;
+  trainingSpec?: Record<string, any> | null;
 }
 
 export interface EnqueueOptions {
@@ -67,6 +71,10 @@ export interface EnqueueOptions {
   trainingConcept?: string | null;
   trainingWelcome?: string | null;
   trainingAgentName?: string | null;
+  crmProjectId?: string | null;
+  companyName?: string | null;
+  projectName?: string | null;
+  trainingSpec?: Record<string, any> | null;
 }
 
 /**
@@ -85,7 +93,20 @@ export async function enqueueDialLead(
   tenantId: string,
   options: EnqueueOptions = {}
 ): Promise<Job<DialJobData>> {
-  const { delayMs = 0, attempt = 1, reason = "initial", customJobId, instantCallId, trainingConcept, trainingWelcome, trainingAgentName } = options;
+  const {
+    delayMs = 0,
+    attempt = 1,
+    reason = "initial",
+    customJobId,
+    instantCallId,
+    trainingConcept,
+    trainingWelcome,
+    trainingAgentName,
+    crmProjectId,
+    companyName,
+    projectName,
+    trainingSpec,
+  } = options;
 
   let jobId: string;
   if (customJobId) {
@@ -109,7 +130,20 @@ export async function enqueueDialLead(
 
   return dialQueue.add(
     "dial-lead",
-    { leadId, tenantId, attempt, reason, instantCallId, trainingConcept, trainingWelcome, trainingAgentName },
+    {
+      leadId,
+      tenantId,
+      attempt,
+      reason,
+      instantCallId,
+      trainingConcept,
+      trainingWelcome,
+      trainingAgentName,
+      crmProjectId,
+      companyName,
+      projectName,
+      trainingSpec,
+    },
     {
       jobId,
       delay: delayMs,

@@ -134,6 +134,55 @@ export async function startStreamCall(input: StreamStartInput): Promise<StreamSt
   }
 
   // 3. Find or create the lead (source 'inbound')
+  const trained = await query<{
+    crm_project_id: string | null;
+    training_concept: string | null;
+    training_welcome: string | null;
+    training_agent_name: string | null;
+    training_spec_json: Record<string, any> | null;
+  }>(
+    `SELECT crm_project_id, training_concept, training_welcome, training_agent_name, training_spec_json
+     FROM phone_numbers WHERE id = $1`,
+    [number.id]
+  );
+  let snapshot = trained.rows[0] || null;
+  const crmProjectId = snapshot?.crm_project_id?.trim() || null;
+  let resolvedConcept = snapshot?.training_concept?.trim() || null;
+  let resolvedWelcome = snapshot?.training_welcome?.trim() || null;
+  let resolvedAgentName = snapshot?.training_agent_name?.trim() || null;
+  let resolvedSpecJson = snapshot?.training_spec_json || null;
+  let resolvedCompanyName: string | null = null;
+  let resolvedProjectName: string | null = (number.label || "").trim() || null;
+
+  if (crmProjectId && !resolvedConcept) {
+    const ptp = await query<{
+      company_name: string;
+      project_name: string;
+      agent_name: string;
+      concept: string;
+      welcome_message: string | null;
+      training_spec_json: Record<string, any> | null;
+    }>(
+      `SELECT company_name, project_name, agent_name, concept, welcome_message, training_spec_json
+       FROM project_training_profiles
+       WHERE tenant_id = $1 AND crm_project_id = $2
+       LIMIT 1`,
+      [tenantId, crmProjectId]
+    );
+    if (ptp.rows.length > 0) {
+      const p = ptp.rows[0];
+      resolvedConcept = p.concept?.trim() || null;
+      resolvedWelcome = resolvedWelcome || p.welcome_message?.trim() || null;
+      resolvedAgentName = resolvedAgentName || p.agent_name?.trim() || null;
+      resolvedCompanyName = p.company_name?.trim() || null;
+      resolvedProjectName = resolvedProjectName || p.project_name?.trim() || null;
+      if (!resolvedSpecJson && p.training_spec_json) {
+        resolvedSpecJson = p.training_spec_json;
+      }
+    }
+  }
+
+  const leadProjectLabel = resolvedProjectName || project;
   let leadId: string;
   const leadRes = await query<{ id: string }>(
     `SELECT id FROM leads WHERE tenant_id = $1 AND phone_e164 = $2 ORDER BY created_at DESC LIMIT 1`,
@@ -141,12 +190,22 @@ export async function startStreamCall(input: StreamStartInput): Promise<StreamSt
   );
   if (leadRes.rows.length > 0) {
     leadId = leadRes.rows[0].id;
+    if (crmProjectId || leadProjectLabel) {
+      await query(
+        `UPDATE leads
+         SET crm_project_id = COALESCE($1, crm_project_id),
+             project_interest = COALESCE($2, project_interest),
+             updated_at = NOW()
+         WHERE id = $3`,
+        [crmProjectId, leadProjectLabel, leadId]
+      );
+    }
   } else {
     const newLead = await query<{ id: string }>(
-      `INSERT INTO leads (tenant_id, name, name_telugu, phone_e164, project_interest, source, status, attempts)
-       VALUES ($1, $2, $3, $4, $5, 'inbound', 'calling', 0)
+      `INSERT INTO leads (tenant_id, name, name_telugu, phone_e164, project_interest, crm_project_id, source, status, attempts)
+       VALUES ($1, $2, $3, $4, $5, $6, 'inbound', 'calling', 0)
        RETURNING id`,
-      [tenantId, "Inbound Caller", "ఇన్‌బౌండ్ కాలర్", fromE164, project]
+      [tenantId, "Inbound Caller", "ఇన్‌బౌండ్ కాలర్", fromE164, leadProjectLabel, crmProjectId]
     );
     leadId = newLead.rows[0].id;
   }
@@ -160,30 +219,26 @@ export async function startStreamCall(input: StreamStartInput): Promise<StreamSt
   if (existing.rows.length > 0) {
     callId = existing.rows[0].id;
   } else {
-    const trained = await query<{
-      training_concept: string | null;
-      training_welcome: string | null;
-      training_agent_name: string | null;
-    }>(
-      `SELECT training_concept, training_welcome, training_agent_name FROM phone_numbers WHERE id = $1`,
-      [number.id]
-    );
-    const snapshot = trained.rows[0];
     const callRes = await query<{ id: string }>(
       `INSERT INTO calls (
          tenant_id, lead_id, agent_id, status, direction, provider_call_id, started_at, answered_at,
-         training_concept, training_welcome, training_agent_name
+         training_concept, training_welcome, training_agent_name,
+         crm_project_id, company_name, project_name, training_spec_json
        )
-       VALUES ($1, $2, $3, 'answered', 'inbound', $4, NOW(), NOW(), $5, $6, $7)
+       VALUES ($1, $2, $3, 'answered', 'inbound', $4, NOW(), NOW(), $5, $6, $7, $8, $9, $10, $11::jsonb)
        RETURNING id`,
       [
         tenantId,
         leadId,
         agentId,
         input.call_sid,
-        snapshot?.training_concept || null,
-        snapshot?.training_welcome || null,
-        snapshot?.training_agent_name || null,
+        resolvedConcept,
+        resolvedWelcome,
+        resolvedAgentName,
+        crmProjectId,
+        resolvedCompanyName,
+        resolvedProjectName,
+        resolvedSpecJson ? JSON.stringify(resolvedSpecJson) : null,
       ]
     );
     callId = callRes.rows[0].id;
