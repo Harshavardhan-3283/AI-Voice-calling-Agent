@@ -56,7 +56,28 @@ def _token_is_valid(token: Optional[str]) -> bool:
         payload = decode_access_token(token)
     except Exception:
         return False
-    return bool(payload.get("sub"))
+    sub = payload.get("sub")
+    if not sub:
+        return False
+    if payload.get("type") == "admin_access":
+        return True
+    try:
+        from app.core.database import SessionLocal
+        from app.models.models import Organization, User
+
+        db = SessionLocal()
+        try:
+            user = db.query(User).filter(User.id == sub).first()
+            if not user or (user.status or "ACTIVE").upper() != "ACTIVE":
+                return False
+            org = db.query(Organization).filter(Organization.id == user.organization_id).first()
+            if org is not None and (org.status or "ACTIVE").upper() != "ACTIVE":
+                return False
+            return True
+        finally:
+            db.close()
+    except Exception:
+        return False
 
 
 @router.websocket("/ws/live-calls")

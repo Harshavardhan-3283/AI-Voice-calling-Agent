@@ -110,6 +110,24 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
           : 'Voice calling service unavailable. Ensure the Voice API is running (port 3000) and VOICE_API_URL points to it.';
       throw new Error(hint);
     }
+    if (
+      response.status === 403 &&
+      /\bdeactivated\b/i.test(detail) &&
+      !url.includes('/auth/login') &&
+      !url.includes('/auth/google') &&
+      !url.includes('/auth/profile') &&
+      !url.includes('/public/') &&
+      !url.includes('/applications/submit')
+    ) {
+      const isCompanyAdmin =
+        typeof window !== 'undefined' &&
+        (window.location.port === '3001' || window.location.pathname.startsWith('/admin'));
+      if (!isCompanyAdmin && authGet('client_access_token') && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('client_session_deactivated', { detail: { message: detail } })
+        );
+      }
+    }
     if (response.status === 401 && (detail.toLowerCase().includes('token') || detail.toLowerCase().includes('authenticated'))) {
       const isCompanyAdmin = typeof window !== 'undefined' &&
         (window.location.port === '3001' || window.location.pathname.startsWith('/admin'));

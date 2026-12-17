@@ -476,7 +476,7 @@ async def _trigger_voice_service_call(
         db.rollback()
         raise HTTPException(
             status_code=500,
-            detail=f"Could not save instant call: {type(exc).__name__}",
+            detail="Unable to save the instant call record right now. Please try again.",
         ) from exc
 
     from app.models.models import AgentConfig, Organization, Project
@@ -590,14 +590,14 @@ async def _trigger_voice_service_call(
         # 503, not 502: the portal shows every 502 as "backend not running" and would hide this message
         raise HTTPException(
             status_code=503,
-            detail="This CRM organization is not linked to the voice platform. Ask an admin to run crm-link.",
+            detail="Voice calling is not configured for this workspace yet. Please contact your platform administrator.",
         )
 
     call.status = "FAILED"
     call.outcome = "VOICE_SERVICE_UNAVAILABLE"
     call.ended_at = datetime.now(timezone.utc)
     db.commit()
-    raise HTTPException(status_code=503, detail=str(message)[:300] or "Voice service unavailable")
+    raise HTTPException(status_code=503, detail=str(message)[:300] or "Voice service is temporarily unavailable.")
 
 @router.post("/instant-call")
 async def trigger_instant_lead_call(
@@ -612,7 +612,7 @@ async def trigger_instant_lead_call(
     """
     from app.core.validation import normalize_email, normalize_phone, require_non_empty
     from app.services.platform_permissions import assert_quick_calls_enabled
-    from app.services.project_service import resolve_write_project_id
+    from app.services.project_service import assert_project_callable, resolve_write_project_id
     from app.services.team_service import allowed_when_unscoped, page_allowed_for_project
     from app.services.training_context import assert_project_training_complete
 
@@ -621,7 +621,7 @@ async def trigger_instant_lead_call(
         assert_quick_calls_enabled(org)
 
     if payload.organization_id and payload.organization_id not in ("", org_id):
-        raise HTTPException(status_code=403, detail="Cannot place calls for another organization")
+        raise HTTPException(status_code=403, detail="You cannot place calls for another organization.")
 
     try:
         target_pid = resolve_write_project_id(db, org_id, payload.project_id)
@@ -633,6 +633,7 @@ async def trigger_instant_lead_call(
         for page in ("instant-call", "instant-call-auto", "instant-call-form", "instant-call-manual")
     ):
         raise HTTPException(status_code=403, detail="You do not have permission to place Instant Calls.")
+    assert_project_callable(db, org_id, target_pid)
     assert_project_training_complete(db, org, target_pid)
 
     try:
@@ -713,15 +714,18 @@ def bulk_import_leads(
 
     MAX_ROWS = 500
     if not payload.leads:
-        raise HTTPException(status_code=400, detail="leads array is required")
+        raise HTTPException(status_code=400, detail="Please provide at least one lead row before uploading.")
     if len(payload.leads) > MAX_ROWS:
-        raise HTTPException(status_code=400, detail=f"Maximum {MAX_ROWS} leads per upload")
+        raise HTTPException(status_code=400, detail=f"A maximum of {MAX_ROWS} leads can be uploaded per batch.")
 
     org = db.query(Organization).filter(Organization.id == org_id).first()
     if not org:
-        raise HTTPException(status_code=404, detail="Organization not found")
-    if (org.status or "").upper() == "DEACTIVATED":
-        raise HTTPException(status_code=403, detail="Client account is deactivated — bulk calling disabled")
+        raise HTTPException(status_code=404, detail="Organization not found.")
+    if (org.status or "ACTIVE").upper() != "ACTIVE":
+        raise HTTPException(
+            status_code=403,
+            detail="Your client organization is deactivated. Bulk calling is disabled until it is reactivated.",
+        )
 
     if payload.queue_calls:
         from app.services.platform_permissions import assert_bulk_calling_allowed
@@ -1137,6 +1141,8 @@ def get_bulk_batch_status(
     allowed = allowed_project_ids(db, current_user)
     if allowed is not None:
         jobs = [j for j in jobs if j.project_id in allowed]
+    if not jobs:
+        raise HTTPException(status_code=404, detail="Bulk batch not found.")
 
     session_ids = [j.call_session_id for j in jobs if j.call_session_id]
     idem_keys = [j.idempotency_key for j in jobs if j.idempotency_key]

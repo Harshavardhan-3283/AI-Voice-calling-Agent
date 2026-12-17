@@ -7,14 +7,19 @@ import react from '@vitejs/plugin-react'
 export default defineConfig(({ mode }) => {
   // CRM API port, same variable as backend/run.py (default 8000). When run.py falls back to
   // 8001 because a stale process still owns :8000, set CRM_API_PORT=8001 in frontend/.env.
-  const crmApiPort = loadEnv(mode, process.cwd(), '').CRM_API_PORT || '8000'
+  const env = loadEnv(mode, process.cwd(), '')
+  const crmApiPort = env.CRM_API_PORT || '8000'
+  const devHost = (env.VITE_DEV_HOST || '127.0.0.1').trim()
   return {
     plugins: [react()],
     server: {
-      host: '0.0.0.0',
+      host: devHost,
       // Client portal — must stay on 3002 (Landing Web uses :5000; Voice API uses :3000)
       port: 3002,
       strictPort: true,
+      fs: {
+        strict: true,
+      },
       proxy: {
         '/api': {
           target: `http://127.0.0.1:${crmApiPort}`,

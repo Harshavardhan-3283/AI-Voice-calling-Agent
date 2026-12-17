@@ -377,7 +377,7 @@ def assert_org_can_place_calls(db: Session, org: Organization) -> Dict[str, Any]
 
     Blocks both inbound and outbound AI calling. Does not deactivate the org or CRM.
     """
-    if (org.status or "").upper() == "DEACTIVATED":
+    if (org.status or "ACTIVE").upper() != "ACTIVE":
         raise HTTPException(status_code=403, detail="This client account is deactivated.")
 
     ensure_subscription_calling_window(db, org)

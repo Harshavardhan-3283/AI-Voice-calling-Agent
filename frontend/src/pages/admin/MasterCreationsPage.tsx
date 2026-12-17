@@ -11,7 +11,16 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { MasterClientCreatePayload, PlatformPermissions } from '../../types';
-import { validateEmailField, validatePhoneField, requireTrimmed } from '../../utils/validation';
+import {
+  capitalizeFirst,
+  DEFAULT_INDIAN_PHONE_PREFIX,
+  enforceIndianPhonePrefix,
+  protectPhonePrefixKeyDown,
+  requireTrimmed,
+  stripBarePhonePrefix,
+  validateEmailField,
+  validatePhoneField,
+} from '../../utils/validation';
 import { BUSINESS_TYPES } from '../../utils/industries';
 import {
   DEFAULT_PLATFORM_PERMISSIONS,
@@ -29,7 +38,7 @@ const DEFAULT_PERMISSIONS: PlatformPermissions = { ...DEFAULT_PLATFORM_PERMISSIO
 const DEFAULT_FORM: MasterClientCreatePayload = {
   business_name: '',
   business_type: '',
-  phone: '',
+  phone: DEFAULT_INDIAN_PHONE_PREFIX,
   address: '',
   name: '',
   email: '',
@@ -77,7 +86,7 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
       requireTrimmed(formData.business_type || '', 'Business type') ||
       requireTrimmed(formData.address || '', 'Business address') ||
       requireTrimmed(formData.name, 'Authorized signatory name') ||
-      validatePhoneField(formData.phone, true) ||
+      validatePhoneField(stripBarePhonePrefix(formData.phone), true) ||
       validateEmailField(formData.email, true)
     );
   };
@@ -106,7 +115,7 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
       : touched.name || submitAttempted
         ? 'Authorized signatory name is required.'
         : null;
-  const phoneError = formData.phone.trim()
+  const phoneError = stripBarePhonePrefix(formData.phone)
     ? validatePhoneField(formData.phone, true)
     : touched.phone || submitAttempted
       ? 'Phone number is required.'
@@ -279,8 +288,9 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
                 <label className="block text-zinc-700 font-semibold mb-1">Business name *</label>
                 <input
                   type="text"
+                  autoCapitalize="words"
                   value={formData.business_name}
-                  onChange={(e) => setFormData({ ...formData, business_name: e.target.value })}
+                  onChange={(e) => setFormData({ ...formData, business_name: capitalizeFirst(e.target.value) })}
                   onBlur={() => setTouched((prev) => ({ ...prev, business_name: true }))}
                   className={businessNameError ? inputErrorClass : inputClass}
                   placeholder="e.g. Acme Healthcare Pvt Ltd"
@@ -314,8 +324,9 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
                 <label className="block text-zinc-700 font-semibold mb-1">Business address *</label>
                 <input
                   type="text"
+                  autoCapitalize="sentences"
                   value={formData.address || ''}
-                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                  onChange={(e) => setFormData({ ...formData, address: capitalizeFirst(e.target.value) })}
                   onBlur={() => setTouched((prev) => ({ ...prev, address: true }))}
                   className={addressError ? inputErrorClass : inputClass}
                   placeholder="Street, city, pincode"
@@ -331,8 +342,9 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
                 </label>
                 <input
                   type="text"
+                  autoCapitalize="words"
                   value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  onChange={(e) => setFormData({ ...formData, name: capitalizeFirst(e.target.value) })}
                   onBlur={() => setTouched((prev) => ({ ...prev, name: true }))}
                   className={nameError ? inputErrorClass : inputClass}
                   placeholder="Full name"
@@ -347,10 +359,16 @@ export const MasterCreationsPage: React.FC<MasterCreationsPageProps> = ({
                 <input
                   type="tel"
                   value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  onKeyDown={protectPhonePrefixKeyDown}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      phone: enforceIndianPhonePrefix(e.target.value, formData.phone),
+                    })
+                  }
                   onBlur={() => setTouched((prev) => ({ ...prev, phone: true }))}
                   className={phoneError ? inputErrorClass : inputClass}
-                  placeholder="+91 …"
+                  placeholder="+919848012345"
                   required
                 />
                 {phoneError && (

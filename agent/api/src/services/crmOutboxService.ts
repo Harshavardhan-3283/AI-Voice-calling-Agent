@@ -58,13 +58,18 @@ export async function deliverPendingCrmEvents(limit: number = 20): Promise<{ del
   let failedCount = 0;
 
   const crmBaseUrl = process.env.CRM_BACKEND_URL || "http://127.0.0.1:8000";
-  const secret = process.env.VOICE_WEBHOOK_SECRET || process.env.VOICE_SERVICE_KEY;
+  const secret = (process.env.VOICE_WEBHOOK_SECRET || process.env.VOICE_SERVICE_KEY || "").trim();
   if (!secret) {
     console.error("[crm-outbox] delivery skipped: configure VOICE_WEBHOOK_SECRET or VOICE_SERVICE_KEY");
     return { delivered: 0, failed: pending.rows.length };
   }
 
   for (const row of pending.rows) {
+    if (!secret) {
+      await _handleDeliveryFailure(row, "VOICE_WEBHOOK_SECRET or VOICE_SERVICE_KEY is not configured");
+      failedCount++;
+      continue;
+    }
     const eventBody = {
       type: row.event_type,
       payload: row.payload,

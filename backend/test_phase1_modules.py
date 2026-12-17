@@ -39,6 +39,79 @@ client = TestClient(app)
 PWD = "ClientPass123!"
 
 
+def _complete_project_training(org_id: str) -> str:
+    """Populate mandatory Step 1-3 Training Room data for an org's default project."""
+    db = SessionLocal()
+    try:
+        proj = db.query(Project).filter(Project.organization_id == org_id).order_by(Project.created_at.asc()).first()
+        if proj is None:
+            proj = Project(
+                id=f"proj_{uuid.uuid4().hex[:10]}",
+                organization_id=org_id,
+                name="Default Test Project",
+                code="PRJ-101",
+                status="ACTIVE",
+                is_default=True,
+            )
+            db.add(proj)
+            db.flush()
+        proj.training_profile = {
+            "language": "Telugu",
+            "training_data": {
+                "step1": {
+                    "business_name": "Sunrise Builders",
+                    "industry": "Real Estate",
+                    "description": "Residential plots and luxury gated communities.",
+                    "address_locations": "Gachibowli, Hyderabad",
+                    "benefits": "HMDA approved clear title.",
+                    "terms_conditions": "Booking deposit refundable within 7 days.",
+                    "working_hours": {
+                        "days": "Mon-Sat",
+                        "start_time": "09:30",
+                        "end_time": "18:30",
+                        "timezone": "Asia/Kolkata",
+                    },
+                    "offerings": [
+                        {
+                            "name": "3BHK Skyline",
+                            "price": "1.2 Cr",
+                            "description": "Spacious east-facing unit",
+                            "features": ["Clubhouse", "24x7 Security"],
+                        }
+                    ],
+                    "faqs": [{"question": "Is RERA approved?", "answer": "Yes, RERA registered."}],
+                    "links": {
+                        "website": "https://sunrisebuilders.example",
+                        "brochure": "https://sunrisebuilders.example/brochure.pdf",
+                        "service_links": "https://sunrisebuilders.example/projects",
+                    },
+                },
+                "step2": {
+                    "agent_name": "Siri",
+                    "agent_role": "Property Advisor",
+                    "primary_objective": "Qualify buyer and schedule a site visit",
+                    "welcome_message": "Namaskaram, calling from Sunrise Builders.",
+                    "rules": "Always be polite and concise.",
+                    "never_say_or_do": "Never promise unverified discounts.",
+                    "unknown_response": "Let me connect you with our senior manager.",
+                    "objection_handling": "Offer a convenient weekend site visit.",
+                    "questions_to_ask": ["Are you looking for self-use or investment?"],
+                    "collected_fields": ["budget", "preferred_visit_date"],
+                    "language": "Telugu",
+                },
+                "step3": {
+                    "opening_instructions": "Greet warmly in customer's preferred language.",
+                    "stages": [{"name": "Discovery", "instruction": "Ask budget and BHK preference."}],
+                    "closing_instructions": "Confirm date and thank the customer.",
+                },
+            },
+        }
+        db.commit()
+        return proj.id
+    finally:
+        db.close()
+
+
 def _make_org_and_token(perms_override: dict | None = None):
     uid = uuid.uuid4().hex[:8]
     org_id = f"org_p1_{uid}"
@@ -262,6 +335,7 @@ def test_instant_call_retry_preserves_source_bulk_permission_and_form_api(monkey
     assert blk_blocked.status_code == 403
 
     org_id, hdr = _make_org_and_token({"bulk_calling_enabled": True, "max_bulk_calling": 10})
+    proj_id = _complete_project_training(org_id)
     monkeypatch.setattr(voice_service, "is_enabled", lambda: True)
     seen_calls: list[dict] = []
 
@@ -278,6 +352,7 @@ def test_instant_call_retry_preserves_source_bulk_permission_and_form_api(monkey
         "/api/v1/leads/bulk-import",
         headers=hdr,
         json={
+            "project_id": proj_id,
             "queue_calls": True,
             "leads": [{"name": "Sita", "phone": "09848012345", "city": "Vijayawada"}],
         },
@@ -288,7 +363,7 @@ def test_instant_call_retry_preserves_source_bulk_permission_and_form_api(monkey
     # Seed a completed bulk call session and verify retry preserves "Bulk Excel" platform_source
     db = SessionLocal()
     try:
-        proj = db.query(Project).filter(Project.organization_id == org_id).first()
+        proj = db.query(Project).filter(Project.id == proj_id).first()
         lead = Lead(id=f"ld_{uuid.uuid4().hex[:8]}", organization_id=org_id, project_id=proj.id, name="Bulk Lead", phone="+919848055566")
         db.add(lead)
         db.flush()
@@ -321,7 +396,11 @@ def test_instant_call_retry_preserves_source_bulk_permission_and_form_api(monkey
     assert r_br.json()["failed"] == 1
 
     # /applications/submit works with plk_live_ secret key and routes to voice_service when enabled
-    key_res = client.post("/api/v1/api-keys", headers=hdr, json={"name": "Server Key", "key_type": "secret"})
+    key_res = client.post(
+        "/api/v1/api-keys",
+        headers=hdr,
+        json={"name": "Server Key", "key_type": "secret", "project_id": proj_id},
+    )
     assert key_res.status_code == 201
     sec_raw = key_res.json()["raw_key"]
 
@@ -342,6 +421,7 @@ def test_instant_call_retry_preserves_source_bulk_permission_and_form_api(monkey
 
 def test_api_keys_cors_rbac_and_atomic_rotation():
     org_id, hdr = _make_org_and_token()
+    proj_id = _complete_project_training(org_id)
 
     # External website CORS preflight succeeds on /api/v1/public/leads
     pre = client.options(
@@ -365,7 +445,7 @@ def test_api_keys_cors_rbac_and_atomic_rotation():
     try:
         key_ids = []
         for i in range(10):
-            rec, _ = create_api_key(db, org_id, f"K{i}", "publishable", [], ["leads:write"])
+            rec, _ = create_api_key(db, org_id, f"K{i}", "publishable", [], ["leads:write"], project_id=proj_id)
             key_ids.append(rec.id)
         try:
             rotate_api_key(db, key_ids[0], org_id)
@@ -381,7 +461,7 @@ def test_api_keys_cors_rbac_and_atomic_rotation():
     client.post(f"/api/v1/api-keys/{key_ids[-1]}/revoke", headers=hdr)
     db = SessionLocal()
     try:
-        k_res, k_raw = create_api_key(db, org_id, "Pub Deact", "publishable", [], ["leads:write"])
+        k_res, k_raw = create_api_key(db, org_id, "Pub Deact", "publishable", [], ["leads:write"], project_id=proj_id)
         org = db.query(Organization).filter(Organization.id == org_id).first()
         org.status = "DEACTIVATED"
         db.commit()

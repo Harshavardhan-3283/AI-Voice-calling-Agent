@@ -65,6 +65,7 @@ export function App() {
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   const [selectedCallData, setSelectedCallData] = useState<CallSession | null>(null);
   const [liveCallActive, setLiveCallActive] = useState<boolean>(false);
+  const [deactivatedNotice, setDeactivatedNotice] = useState<string | null>(null);
   // Remount workspace pages when the selected project changes so they refetch scoped data
   const [projectWorkspaceKey, setProjectWorkspaceKey] = useState<string>(() => {
     try {
@@ -188,6 +189,22 @@ export function App() {
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('focus', handleFocus);
     };
+  }, []);
+
+  useEffect(() => {
+    const onSessionDeactivated = (ev: Event) => {
+      const msg =
+        (ev as CustomEvent<{ message?: string }>).detail?.message ||
+        'User organization is deactivated. Contact your platform administrator.';
+      try {
+        sessionStorage.setItem('client_deactivated_reason', msg);
+      } catch {
+        /* ignore */
+      }
+      setDeactivatedNotice(msg);
+    };
+    window.addEventListener('client_session_deactivated', onSessionDeactivated);
+    return () => window.removeEventListener('client_session_deactivated', onSessionDeactivated);
   }, []);
 
   // Refresh session user when projects change (keeps has_project_number current)
@@ -477,6 +494,47 @@ export function App() {
             setSelectedCallData(null);
           }}
         />
+
+        {deactivatedNotice && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="org-deactivated-lockout-title"
+              className="w-full max-w-md rounded-2xl bg-white border border-rose-200 shadow-2xl p-6 space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 id="org-deactivated-lockout-title" className="text-sm font-bold text-zinc-900">
+                    {deactivatedNotice.toLowerCase().includes('your account')
+                      ? 'User Account Deactivated'
+                      : 'User Organization Deactivated'}
+                  </h3>
+                  <p className="mt-1 text-xs text-zinc-600 leading-relaxed">{deactivatedNotice}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const reason = deactivatedNotice;
+                  try {
+                    if (reason) sessionStorage.setItem('client_deactivated_reason', reason);
+                  } catch {
+                    /* ignore */
+                  }
+                  setDeactivatedNotice(null);
+                  void handleLogout();
+                }}
+                className="w-full rounded-full bg-zinc-900 hover:bg-black text-white text-xs font-semibold py-2.5 cursor-pointer transition"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </CallingSettingsProvider>
   );

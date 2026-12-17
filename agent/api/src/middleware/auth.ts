@@ -47,7 +47,7 @@ export async function requireApiKey(req: Request, res: Response, next: NextFunct
         next();
         return;
       }
-    } else if (providedKey && digestEqual(providedKey, config.webhookApiKey)) {
+    } else if (providedKey && config.webhookApiKey && digestEqual(providedKey, config.webhookApiKey)) {
       res.locals.apiKeyTenantId = null;
       next();
       return;
@@ -76,7 +76,10 @@ export function resolveRequestTenant(req: Request, res: Response): string {
  */
 export function requireInternalToken(req: Request, res: Response, next: NextFunction): void {
   if (!config.internalApiToken) {
-    res.status(503).json({ error: "INTERNAL_API_DISABLED", message: "INTERNAL_API_TOKEN is not configured." });
+    res.status(503).json({
+      error: "SERVICE_UNAVAILABLE",
+      message: "INTERNAL_API_TOKEN is not configured.",
+    });
     return;
   }
   const providedToken = extractHeaderOrBearer(req, "x-internal-token");
@@ -98,7 +101,10 @@ export function requireInternalToken(req: Request, res: Response, next: NextFunc
  */
 export function requireTelephonySecret(req: Request, res: Response, next: NextFunction): void {
   if (!config.telephonyWebhookSecret) {
-    res.status(503).json({ error: "TELEPHONY_WEBHOOK_DISABLED", message: "TELEPHONY_WEBHOOK_SECRET is not configured." });
+    res.status(503).json({
+      error: "SERVICE_UNAVAILABLE",
+      message: "TELEPHONY_WEBHOOK_SECRET is not configured.",
+    });
     return;
   }
   const secretHeader = req.header("x-telephony-secret");

@@ -1,7 +1,6 @@
 import hashlib
 import hmac
 import logging
-import os
 import time
 import uuid
 from datetime import datetime, timezone
@@ -32,13 +31,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/voice", tags=["Voice Platform Integration"])
 
 
-def _get_webhook_secret() -> str:
+def _resolve_voice_webhook_secret() -> str:
     """Return configured voice webhook secret, or empty string if unconfigured."""
     return (
-        getattr(settings, "VOICE_WEBHOOK_SECRET", None)
-        or os.getenv("VOICE_WEBHOOK_SECRET", "")
-        or getattr(settings, "VOICE_SERVICE_KEY", None)
-        or os.getenv("VOICE_SERVICE_KEY", "")
+        getattr(settings, "VOICE_WEBHOOK_SECRET", "")
+        or getattr(settings, "VOICE_SERVICE_KEY", "")
         or ""
     ).strip()
 
@@ -48,13 +45,10 @@ def _verify_webhook_signature(
     event_id: str,
     timestamp_str: str,
     signature: str,
+    secret: str,
 ) -> bool:
     """Verify HMAC-SHA256 signature and 5-minute replay window."""
-    if not timestamp_str or not signature:
-        return False
-
-    secret_str = _get_webhook_secret()
-    if not secret_str:
+    if not timestamp_str or not signature or not secret:
         return False
 
     try:
@@ -68,7 +62,7 @@ def _verify_webhook_signature(
         return False
 
     message = f"{int(ts)}.".encode("utf-8") + raw_body
-    computed_sig = hmac.new(secret_str.encode("utf-8"), message, hashlib.sha256).hexdigest()
+    computed_sig = hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
     return hmac.compare_digest(computed_sig, signature)
 
@@ -82,10 +76,12 @@ async def receive_voice_platform_event(
     x_voice_signature: Optional[str] = Header(None, alias="X-Voice-Signature"),
 ):
     """Receive signed events from Voice Platform outbox (call.completed, lead.dnc)."""
-    if not _get_webhook_secret():
+    secret = _resolve_voice_webhook_secret()
+    if not secret:
+        logger.error("[webhook] Rejected voice event: neither VOICE_WEBHOOK_SECRET nor VOICE_SERVICE_KEY is configured")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Voice webhook signing secret is not configured.",
+            detail="Voice webhook authentication is not configured.",
         )
 
     raw_body = await request.body()
@@ -96,7 +92,7 @@ async def receive_voice_platform_event(
             detail="Missing voice platform authentication headers (X-Voice-Event-Id, X-Voice-Timestamp, X-Voice-Signature).",
         )
 
-    if not _verify_webhook_signature(raw_body, x_voice_event_id, x_voice_timestamp, x_voice_signature):
+    if not _verify_webhook_signature(raw_body, x_voice_event_id, x_voice_timestamp, x_voice_signature, secret):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid voice platform webhook signature.",

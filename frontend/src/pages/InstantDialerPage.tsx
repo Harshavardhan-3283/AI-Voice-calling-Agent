@@ -40,10 +40,19 @@ import {
   callAttemptSequence,
   compareCallsByTime,
 } from '../services/clientContext';
-import { clientHasBilling, getAuthUser } from '../services/authContext';
+import { clientHasBilling, getAuthUser, updateAuthUser } from '../services/authContext';
 import { isPageAllowed } from '../services/clientAccess';
 import { maxBulkCalling, canBulkCall } from '../services/platformAccess';
-import { validateEmailField, validatePhoneField } from '../utils/validation';
+import {
+  capitalizeFirst,
+  DEFAULT_INDIAN_PHONE_PREFIX,
+  enforceIndianPhonePrefix,
+  formatPhoneWithDefaultPrefix,
+  protectPhonePrefixKeyDown,
+  stripBarePhonePrefix,
+  validateEmailField,
+  validatePhoneField,
+} from '../utils/validation';
 import {
   downloadExcel,
   downloadExcelTemplate,
@@ -508,6 +517,41 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
   const trainingRequiredMessage = 'Please fill the training room details';
   const [trainingGap, setTrainingGap] = useState<string | null>(null);
+  const [deactivatedPopup, setDeactivatedPopup] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
+
+  const isDeactivatedMessage = (msg?: string | null) => /\bdeactivated\b/i.test(msg || '');
+
+  const showUploadDeactivatedPopup = () =>
+    setDeactivatedPopup({
+      title: 'User Account Deactivated',
+      message:
+        'Your organization is currently deactivated. Bulk Excel/CSV upload and extraction are unavailable until your administrator reactivates the account.',
+    });
+
+  const showCallDeactivatedPopup = () =>
+    setDeactivatedPopup({
+      title: 'User Organization Deactivated',
+      message:
+        'Your organization is currently deactivated. Placing AI calls is unavailable until your administrator reactivates the account.',
+    });
+
+  const checkOrgDeactivated = async (): Promise<boolean> => {
+    try {
+      const profile = await api.getClientProfile();
+      if (profile?.user) updateAuthUser(profile.user);
+      if (String(profile?.organization?.status || '').toUpperCase() === 'DEACTIVATED') {
+        return true;
+      }
+    } catch (err: any) {
+      if (isDeactivatedMessage(err?.message)) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   const refreshTrainingGap = useCallback(async () => {
     try {
@@ -539,6 +583,11 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     setCallingFormLeadId(item.id);
     setBanner(null);
     setFormError(null);
+    if (await checkOrgDeactivated()) {
+      showCallDeactivatedPopup();
+      setCallingFormLeadId(null);
+      return;
+    }
     const trainingError = await trainingBlockMessage(item.project_id || getApiProjectId());
     if (trainingError) {
       setFormError(trainingError);
@@ -575,7 +624,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       );
       await Promise.all([loadCalls({ silent: true }), loadFormSubmissions(true)]);
     } catch (err: any) {
-      setFormError(err?.message || 'Failed to place call for form submission lead');
+      const msg = err?.message || 'Failed to place call for form submission lead';
+      if (isDeactivatedMessage(msg)) {
+        showCallDeactivatedPopup();
+      } else {
+        setFormError(msg);
+      }
     } finally {
       setCallingFormLeadId(null);
     }
@@ -1126,7 +1180,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
   // —— Manual form ——
   const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(DEFAULT_INDIAN_PHONE_PREFIX);
   const [email, setEmail] = useState('');
   const [city, setCity] = useState('Hyderabad');
   const [targetGoal, setTargetGoal] = useState<string>('Book Site Visit');
@@ -1352,6 +1406,11 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const handleManualRetry = async (call: CallSession) => {
     setRetryingCallId(call.id);
     setBanner(null);
+    if (await checkOrgDeactivated()) {
+      showCallDeactivatedPopup();
+      setRetryingCallId(null);
+      return;
+    }
     const trainingError = await trainingBlockMessage(call.project_id);
     if (trainingError) {
       setFormError(trainingError);
@@ -1384,8 +1443,13 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         }
       }
     } catch (err: any) {
-      setBanner(`Call failed: ${err?.message || 'Unable to place call'}`);
-      setTimeout(() => setBanner(null), 6000);
+      const msg = err?.message || 'Unable to place call';
+      if (isDeactivatedMessage(msg)) {
+        showCallDeactivatedPopup();
+      } else {
+        setBanner(`Call failed: ${msg}`);
+        setTimeout(() => setBanner(null), 6000);
+      }
     } finally {
       setRetryingCallId(null);
     }
@@ -1394,6 +1458,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   const handleManualCallSelected = async () => {
     const chosen = visibleManualRows.filter((row) => selectedCallIds.has(row.rootId));
     if (chosen.length === 0) return;
+    if (await checkOrgDeactivated()) {
+      showCallDeactivatedPopup();
+      return;
+    }
     const trainingError = await trainingBlockMessage();
     if (trainingError) {
       setFormError(trainingError);
@@ -1405,6 +1473,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     setBanner(null);
     let placed = 0;
     let failed = 0;
+    let abortedDeactivated = false;
     try {
       for (const row of chosen) {
         setBulkCallProgress({ current: placed + failed + 1, total: chosen.length });
@@ -1414,26 +1483,37 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         } catch (err: any) {
           failed += 1;
           const message = err?.message || trainingRequiredMessage;
+          if (isDeactivatedMessage(message)) {
+            abortedDeactivated = true;
+            showCallDeactivatedPopup();
+            break;
+          }
           setFormError(message);
           if (/training room/i.test(message)) break;
         }
       }
-      setBanner(
-        placed > 0
-          ? `Call started for ${placed} lead${placed === 1 ? '' : 's'}.`
-          : 'No calls were placed.'
-      );
+      if (!abortedDeactivated) {
+        setBanner(
+          placed > 0
+            ? `Call started for ${placed} lead${placed === 1 ? '' : 's'}.`
+            : 'No calls were placed.'
+        );
+      }
     } finally {
       setIsBulkCalling(false);
       setBulkCallProgress(null);
       setSelectedCallIds(new Set());
       await loadCalls({ silent: true });
-      setTimeout(() => setBanner(null), 5000);
+      if (!abortedDeactivated) setTimeout(() => setBanner(null), 5000);
     }
   };
 
   const handleBulkCallSelected = async () => {
     if (selectedCallIds.size === 0) return;
+    if (await checkOrgDeactivated()) {
+      showCallDeactivatedPopup();
+      return;
+    }
     const trainingError = await trainingBlockMessage();
     if (trainingError) {
       setFormError(trainingError);
@@ -1456,8 +1536,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       }
     } catch (err: any) {
       const message = err?.message || 'Unable to place batch calls';
-      setFormError(message);
-      setBanner(/training room/i.test(message) ? message : `Batch call error: ${message}`);
+      if (isDeactivatedMessage(message)) {
+        showCallDeactivatedPopup();
+      } else {
+        setFormError(message);
+        setBanner(/training room/i.test(message) ? message : `Batch call error: ${message}`);
+      }
     } finally {
       setIsBulkCalling(false);
       setBulkCallProgress(null);
@@ -1592,6 +1676,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
     setFormError(null);
     setDuplicatePhones(null);
+    if (await checkOrgDeactivated()) {
+      showUploadDeactivatedPopup();
+      return;
+    }
     setBulkUploading(true);
     setBulkProgress('Reading file…');
 
@@ -1728,38 +1816,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         return;
       }
 
-      setSelectedUploadIds(new Set());
-      if (dayFilter !== 'ALL') setDayFilter(localYMD());
-      setStatusFilter('ALL');
-      setOutputFilter('ALL');
-      const uploadedAt = new Date().toISOString();
-      setBulkRows((prev) => {
-        const existing = (prev || []).map((row, index) => ({ ...row, id: sheetRowId(row, index) }));
-        const fresh = leads.map((lead, index) => ({
-          id: `upl-${uploadedAt}-${index}-${lead.digits.slice(-10)}`,
-          name: lead.name,
-          phone: lead.phone,
-          email: lead.email,
-          city: lead.city,
-          lead_context: lead.lead_context,
-          target_goal: lead.target_goal,
-          language: lead.language || bulkLanguage || undefined,
-          jobStatus: 'UPLOADED' as const,
-          uploadedAt,
-        }));
-        return [...fresh, ...existing];
-      });
       setBulkProgress(`Saving ${leads.length} leads…`);
-      const shownAfterUpload = (bulkRows?.length || 0) + leads.length;
-      setBulkConfirm((prev) => ({
-        fileName: file.name,
-        rowsInFile: (prev?.rowsInFile || 0) + rows.length,
-        extracted: shownAfterUpload,
-        placed: prev?.placed || 0,
-        failed: prev?.failed || 0,
-        skipped: (prev?.skipped || 0) + skipped,
-        status: 'Processing',
-      }));
       const saved = await api.bulkImportLeads({
         queue_calls: false,
         project_id: getApiProjectId(),
@@ -1780,19 +1837,46 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           source: 'Excel Upload',
         })),
       });
+      setSelectedUploadIds(new Set());
+      if (dayFilter !== 'ALL') setDayFilter(localYMD());
+      setStatusFilter('ALL');
+      setOutputFilter('ALL');
+      const uploadedAt = new Date().toISOString();
+      const shownAfterUpload = (bulkRows?.length || 0) + leads.length;
+      setBulkRows((prev) => {
+        const existing = (prev || []).map((row, index) => ({ ...row, id: sheetRowId(row, index) }));
+        const fresh = leads.map((lead, index) => ({
+          id: `upl-${uploadedAt}-${index}-${lead.digits.slice(-10)}`,
+          name: lead.name,
+          phone: lead.phone,
+          email: lead.email,
+          city: lead.city,
+          lead_context: lead.lead_context,
+          target_goal: lead.target_goal,
+          language: lead.language || bulkLanguage || undefined,
+          jobStatus: 'UPLOADED' as const,
+          uploadedAt,
+        }));
+        return [...fresh, ...existing];
+      });
       setBulkConfirm((prev) => ({
         fileName: file.name,
-        rowsInFile: prev?.rowsInFile || rows.length,
-        extracted: prev?.extracted || shownAfterUpload,
+        rowsInFile: (prev?.rowsInFile || 0) + rows.length,
+        extracted: shownAfterUpload,
         placed: prev?.placed || 0,
         failed: (prev?.failed || 0) + (saved.invalid_count || 0),
-        skipped: prev?.skipped || skipped,
+        skipped: (prev?.skipped || 0) + skipped,
         status: 'Uploaded',
       }));
       setBanner(`${leads.length} leads uploaded. Select the rows you want, then click Call all.`);
       setTimeout(() => setBanner(null), 7000);
     } catch (err: any) {
-      setFormError(err?.message || 'Failed to read Excel/CSV file');
+      const msg = err?.message || 'Failed to read Excel/CSV file';
+      if (isDeactivatedMessage(msg)) {
+        showUploadDeactivatedPopup();
+        return;
+      }
+      setFormError(msg);
       setBulkConfirm((prev) =>
         prev
           ? { ...prev, status: 'Failed' }
@@ -1816,11 +1900,11 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     const row = (bulkRowsRef.current || []).find((item) => sheetRowId(item) === rowKey);
     if (!row) return;
     setRecordDraft({
-      name: row.name || '',
-      phone: row.phone || '',
+      name: capitalizeFirst(row.name || ''),
+      phone: formatPhoneWithDefaultPrefix(row.phone),
       email: row.email || '',
-      city: row.city || '',
-      lead_context: row.lead_context || '',
+      city: capitalizeFirst(row.city || ''),
+      lead_context: capitalizeFirst(row.lead_context || ''),
     });
     setRecordError(null);
     setRecordPanel({ id: rowKey, editing });
@@ -1919,6 +2003,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
 
   const callExistingBulkRecord = async (call: CallSession) => {
     if (retryingCallId === call.id) return;
+    if (await checkOrgDeactivated()) {
+      showCallDeactivatedPopup();
+      return;
+    }
     const trainingError = await trainingBlockMessage(call.project_id);
     if (trainingError) {
       setFormError(trainingError);
@@ -1969,7 +2057,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       setTimeout(() => setBanner(null), 5000);
       await loadCalls({ silent: true });
     } catch (err: any) {
-      setFormError(err?.message || 'Could not place call');
+      const msg = err?.message || 'Could not place call';
+      if (isDeactivatedMessage(msg)) {
+        showCallDeactivatedPopup();
+      } else {
+        setFormError(msg);
+      }
     } finally {
       setRetryingCallId(null);
     }
@@ -1982,6 +2075,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       onlyId ? sheetRowId(row) === onlyId : selectedUploadIds.has(sheetRowId(row))
     );
     if (chosen.length === 0) return;
+    if (await checkOrgDeactivated()) {
+      showCallDeactivatedPopup();
+      return;
+    }
     const trainingError = await trainingBlockMessage();
     if (trainingError) {
       setFormError(trainingError);
@@ -2008,6 +2105,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     let placed = 0;
     let failed = 0;
     let blockedMessage: string | null = null;
+    let abortedDeactivated = false;
     try {
       for (const lead of chosen) {
         const id = sheetRowId(lead);
@@ -2053,6 +2151,11 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         } catch (err: any) {
           failed += 1;
           const message = err?.message || 'Could not place call';
+          if (isDeactivatedMessage(message)) {
+            abortedDeactivated = true;
+            showCallDeactivatedPopup();
+            break;
+          }
           blockedMessage = message;
           setFormError(message);
           if (/training room/i.test(message)) break;
@@ -2069,26 +2172,28 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           });
         }
       }
-      setBulkConfirm((prev) =>
-        prev
-          ? {
-              ...prev,
-              placed: prev.placed + placed,
-              failed: prev.failed + failed,
-              status: placed > 0 ? (failed > 0 ? 'Partial' : 'Queued') : 'Failed',
-            }
-          : prev
-      );
-      setSelectedUploadIds(new Set());
-      setBanner(
-        blockedMessage && /training room/i.test(blockedMessage)
-          ? blockedMessage
-          : placed > 0
-            ? `Call started for ${placed} lead${placed === 1 ? '' : 's'}.`
-            : 'No calls were placed. Check the row status.'
-      );
-      setTimeout(() => setBanner(null), 7000);
-      await loadCalls({ silent: true });
+      if (!abortedDeactivated) {
+        setBulkConfirm((prev) =>
+          prev
+            ? {
+                ...prev,
+                placed: prev.placed + placed,
+                failed: prev.failed + failed,
+                status: placed > 0 ? (failed > 0 ? 'Partial' : 'Queued') : 'Failed',
+              }
+            : prev
+        );
+        setSelectedUploadIds(new Set());
+        setBanner(
+          blockedMessage && /training room/i.test(blockedMessage)
+            ? blockedMessage
+            : placed > 0
+              ? `Call started for ${placed} lead${placed === 1 ? '' : 's'}.`
+              : 'No calls were placed. Check the row status.'
+        );
+        setTimeout(() => setBanner(null), 7000);
+        await loadCalls({ silent: true });
+      }
     } finally {
       if (!single) setIsCallingUploads(false);
       setBulkProgress(null);
@@ -2096,10 +2201,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   };
 
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value;
-    const hasPlus = raw.startsWith('+');
-    const digits = raw.replace(/\D/g, '');
-    setPhone(hasPlus ? `+${digits}` : digits);
+    setPhone((prev) => enforceIndianPhonePrefix(e.target.value, prev));
   };
 
   const handleManualSubmit = async (e: React.FormEvent) => {
@@ -2129,6 +2231,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     }
     if (!callConsent) {
       setFormError('Confirm call consent before placing an AI call');
+      return;
+    }
+    if (await checkOrgDeactivated()) {
+      showCallDeactivatedPopup();
       return;
     }
     const trainingError = await trainingBlockMessage();
@@ -2167,7 +2273,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
       setTimeout(() => setBanner(null), 5000);
 
     setName('');
-    setPhone('');
+    setPhone(DEFAULT_INDIAN_PHONE_PREFIX);
     setEmail('');
       setCallConsent(false);
 
@@ -2180,7 +2286,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
         }
       }
     } catch (err: any) {
-      setFormError(err?.message || 'Failed to place Instant Call');
+      const msg = err?.message || 'Failed to place Instant Call';
+      if (isDeactivatedMessage(msg)) {
+        showCallDeactivatedPopup();
+      } else {
+        setFormError(msg);
+      }
     } finally {
       setIsCalling(false);
       await loadCalls();
@@ -2570,8 +2681,9 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               <label className="text-xs space-y-1">
                 <span className="text-[#716a65] font-semibold">Lead name *</span>
                 <input
+                  autoCapitalize="words"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => setName(capitalizeFirst(e.target.value))}
                   className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113]"
                   placeholder="Ravi Kumar"
                   required
@@ -2588,14 +2700,18 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                 <span>I confirm this person agreed to receive a call, including from an AI voice agent.</span>
               </label>
               {(() => {
-                const livePhoneErr = phone.trim() ? validatePhoneField(phone, true) : null;
+                const livePhoneErr = stripBarePhonePrefix(phone)
+                  ? validatePhoneField(phone, true)
+                  : null;
                 const liveEmailErr = email.trim() ? validateEmailField(email, false) : null;
                 return (
                   <>
                     <label className="text-xs space-y-1">
                       <span className="text-[#716a65] font-semibold">Phone *</span>
                       <input
+                        type="tel"
                         value={phone}
+                        onKeyDown={protectPhonePrefixKeyDown}
                         onChange={handlePhoneChange}
                         className={`w-full px-3.5 py-2 border rounded-xl text-xs font-mono text-[#111113] focus:outline-none ${
                           livePhoneErr
@@ -2632,8 +2748,9 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               <label className="text-xs space-y-1">
                 <span className="text-[#716a65] font-semibold">City</span>
                 <input
+                  autoCapitalize="words"
                   value={city}
-                  onChange={(e) => setCity(e.target.value)}
+                  onChange={(e) => setCity(capitalizeFirst(e.target.value))}
                   className="w-full px-3.5 py-2 border border-[#e6d8ce] rounded-xl text-xs bg-[#fdfaf7] text-[#111113] focus:outline-none focus:border-[#111113]"
                 />
               </label>
@@ -2722,7 +2839,13 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
               <button
                 type="button"
                 disabled={bulkUploading || !bulkAllowed}
-                onClick={() => fileInputRef.current?.click()}
+                onClick={async () => {
+                  if (await checkOrgDeactivated()) {
+                    showUploadDeactivatedPopup();
+                    return;
+                  }
+                  fileInputRef.current?.click();
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#111113] text-white hover:bg-black disabled:opacity-50 text-[11px] font-semibold transition shadow-2xs cursor-pointer"
                 title={!bulkAllowed ? 'Bulk calling is disabled for your account' : undefined}
               >
@@ -3377,9 +3500,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   Name
                   {editing ? (
                     <input
+                      autoCapitalize="words"
                       className={`${fieldClass} mt-1`}
                       value={recordDraft.name}
-                      onChange={(e) => setRecordDraft((prev) => ({ ...prev, name: e.target.value }))}
+                      onChange={(e) => setRecordDraft((prev) => ({ ...prev, name: capitalizeFirst(e.target.value) }))}
                     />
                   ) : (
                     <p className="mt-1 text-xs font-medium text-[#111113]">{row.name || '—'}</p>
@@ -3389,9 +3513,16 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   Number
                   {editing ? (
                     <input
+                      type="tel"
                       className={`${fieldClass} mt-1 font-mono`}
                       value={recordDraft.phone}
-                      onChange={(e) => setRecordDraft((prev) => ({ ...prev, phone: e.target.value }))}
+                      onKeyDown={protectPhonePrefixKeyDown}
+                      onChange={(e) =>
+                        setRecordDraft((prev) => ({
+                          ...prev,
+                          phone: enforceIndianPhonePrefix(e.target.value, prev.phone),
+                        }))
+                      }
                     />
                   ) : (
                     <p className="mt-1 text-xs font-mono font-medium text-[#111113]">{row.phone || '—'}</p>
@@ -3413,9 +3544,10 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   City
                   {editing ? (
                     <input
+                      autoCapitalize="words"
                       className={`${fieldClass} mt-1`}
                       value={recordDraft.city}
-                      onChange={(e) => setRecordDraft((prev) => ({ ...prev, city: e.target.value }))}
+                      onChange={(e) => setRecordDraft((prev) => ({ ...prev, city: capitalizeFirst(e.target.value) }))}
                     />
                   ) : (
                     <p className="mt-1 text-xs font-medium text-[#111113]">{row.city || '—'}</p>
@@ -3431,9 +3563,12 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
                   Context
                   {editing ? (
                     <input
+                      autoCapitalize="sentences"
                       className={`${fieldClass} mt-1`}
                       value={recordDraft.lead_context}
-                      onChange={(e) => setRecordDraft((prev) => ({ ...prev, lead_context: e.target.value }))}
+                      onChange={(e) =>
+                        setRecordDraft((prev) => ({ ...prev, lead_context: capitalizeFirst(e.target.value) }))
+                      }
                     />
                   ) : (
                     <p className="mt-1 text-xs font-medium text-[#111113]">{row.lead_context || '—'}</p>
@@ -3487,6 +3622,38 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           </div>
         );
       })()}
+
+      {deactivatedPopup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="deactivated-org-popup-title"
+            className="w-full max-w-md rounded-2xl bg-white border border-rose-200 shadow-xl p-5 space-y-3"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 id="deactivated-org-popup-title" className="text-sm font-bold text-[#111113]">
+                  {deactivatedPopup.title}
+                </h3>
+                <p className="mt-1 text-xs text-[#716a65] leading-relaxed">
+                  {deactivatedPopup.message}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDeactivatedPopup(null)}
+              className="w-full rounded-full bg-[#111113] hover:bg-black text-white text-xs font-semibold py-2 cursor-pointer transition"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
 
       {duplicatePhones && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">

@@ -73,7 +73,7 @@ def create_campaign(
     org = db.query(Organization).filter(Organization.id == org_id).first()
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
-    if (org.status or "").upper() == "DEACTIVATED":
+    if (org.status or "ACTIVE").upper() != "ACTIVE":
         raise HTTPException(status_code=403, detail="Client deactivated")
 
     batch_id = f"camp_{int(time.time())}_{uuid.uuid4().hex[:6]}"

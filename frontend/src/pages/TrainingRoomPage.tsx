@@ -31,7 +31,7 @@ import {
   allowedTrainingSteps,
   firstAllowedTrainingTab,
 } from '../services/platformAccess';
-import { MAX_DESCRIPTION_LENGTH } from '../utils/validation';
+import { capitalizeFirst, MAX_DESCRIPTION_LENGTH } from '../utils/validation';
 import { BUSINESS_TYPES as INDUSTRIES } from '../utils/industries';
 import type {
   KnowledgeDocument,
@@ -44,7 +44,10 @@ const MAX_BUSINESS_DESC_WORDS = 1000;
 const AUTO_DEFAULT_DESC =
   'Default project created automatically. Rename it or add more projects anytime.';
 
-const clampChars = (value: string, max: number): string => value.slice(0, max);
+const clampChars = (value: string, max: number, capitalize = true): string => {
+  const next = capitalize ? capitalizeFirst(value) : value;
+  return next.slice(0, max);
+};
 
 const countWords = (value: string): number => {
   const trimmed = value.trim();
@@ -52,8 +55,9 @@ const countWords = (value: string): number => {
 };
 
 const clampWords = (value: string, maxWords: number): string => {
-  if (countWords(value) <= maxWords) return value;
-  const tokens = value.trim().split(/\s+/).slice(0, maxWords);
+  const next = capitalizeFirst(value);
+  if (countWords(next) <= maxWords) return next;
+  const tokens = next.trim().split(/\s+/).slice(0, maxWords);
   return tokens.join(' ');
 };
 
@@ -1719,7 +1723,7 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                             ...step1,
                             links: {
                               ...step1.links,
-                              website: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                              website: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH, false),
                             },
                           })
                         }
@@ -1750,7 +1754,7 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                             ...step1,
                             links: {
                               ...step1.links,
-                              brochure: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                              brochure: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH, false),
                             },
                           })
                         }
@@ -1781,7 +1785,7 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                             ...step1,
                             links: {
                               ...step1.links,
-                              service_links: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH),
+                              service_links: clampChars(e.target.value, MAX_LONG_TEXT_LENGTH, false),
                             },
                           })
                         }

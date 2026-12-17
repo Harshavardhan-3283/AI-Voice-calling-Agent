@@ -273,13 +273,16 @@ def buy_project_vobiz_number(
 
     project = db.query(Project).filter(Project.id == project_id, Project.organization_id == org_id).first()
     if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail="Project not found.")
     if (project.status or "").upper() == "ARCHIVED":
-        raise HTTPException(status_code=400, detail="Cannot assign a phone number to an archived project")
+        raise HTTPException(status_code=400, detail="Cannot assign a phone number to an archived project.")
 
     e164 = _normalize_e164_phone(payload.e164)
     if not e164:
-        raise HTTPException(status_code=400, detail="e164 phone number is required")
+        raise HTTPException(
+            status_code=400,
+            detail="A valid phone number in E.164 format is required (for example, +919876543210).",
+        )
     _assert_unique_project_phone(db, org_id, e164, exclude_project_id=project.id)
 
     purchase_res = voice_service_client.purchase_vobiz_number(
@@ -334,9 +337,9 @@ def assign_project_vobiz_number(
 
     project = db.query(Project).filter(Project.id == project_id, Project.organization_id == org_id).first()
     if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail="Project not found.")
     if (project.status or "").upper() == "ARCHIVED":
-        raise HTTPException(status_code=400, detail="Cannot assign a phone number to an archived project")
+        raise HTTPException(status_code=400, detail="Cannot assign a phone number to an archived project.")
 
     normalized = _normalize_e164_phone(payload.phone)
     _assert_unique_project_phone(db, org_id, normalized, exclude_project_id=project.id)
@@ -381,11 +384,14 @@ def release_project_vobiz_number(
 
     project = db.query(Project).filter(Project.id == project_id, Project.organization_id == org_id).first()
     if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail="Project not found.")
 
     e164 = _normalize_e164_phone(payload.e164)
     if not e164:
-        raise HTTPException(status_code=400, detail="e164 phone number is required")
+        raise HTTPException(
+            status_code=400,
+            detail="A valid phone number in E.164 format is required (for example, +919876543210).",
+        )
 
     _assert_unique_project_phone(db, org_id, e164, exclude_project_id=project.id)
 
@@ -449,13 +455,13 @@ def update_project(
         Project.id == project_id, Project.organization_id == org_id
     ).first()
     if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail="Project not found.")
 
     data = payload.model_dump(exclude_unset=True)
     if "name" in data:
         cleaned_name = (data["name"] or "").strip()
         if not cleaned_name:
-            raise HTTPException(status_code=400, detail="Project name cannot be empty")
+            raise HTTPException(status_code=400, detail="Project name cannot be empty.")
         dup = (
             db.query(Project)
             .filter(
@@ -466,14 +472,14 @@ def update_project(
             .first()
         )
         if dup and (dup.status or "").upper() != "ARCHIVED":
-            raise HTTPException(status_code=409, detail="A project with this name already exists")
+            raise HTTPException(status_code=409, detail="A project with this name already exists.")
         data["name"] = cleaned_name
     if "status" in data and data["status"]:
         data["status"] = str(data["status"]).upper()
         if data["status"] not in ("ACTIVE", "PAUSED", "ARCHIVED"):
-            raise HTTPException(status_code=400, detail="status must be ACTIVE, PAUSED or ARCHIVED")
+            raise HTTPException(status_code=400, detail="Project status must be ACTIVE, PAUSED, or ARCHIVED.")
         if data["status"] == "ARCHIVED" and project.is_default:
-            raise HTTPException(status_code=400, detail="Cannot archive the default project")
+            raise HTTPException(status_code=400, detail="The default project cannot be archived.")
         if (project.status or "").upper() == "ARCHIVED" and data["status"] in ("ACTIVE", "PAUSED"):
             from app.models.models import Organization
             from app.services.platform_permissions import assert_can_create_project

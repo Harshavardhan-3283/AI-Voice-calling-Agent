@@ -293,14 +293,16 @@ export const ProfilePage: React.FC = () => {
         </div>
       </div>
 
-      <PlatformPermissionsPanel
-        permissions={org?.platform_permissions || user?.platform_permissions || null}
-        ratePerMinute={(org as any)?.rate_per_minute ?? user?.rate_per_minute ?? null}
-        billingMode={user?.billing_mode || (org as any)?.billing_mode}
-        planTier={user?.plan_tier || (org as any)?.plan_tier}
-        subtitle="Features and limits set by your platform administrator"
-        className="rounded-xl shadow-subtle"
-      />
+      {Boolean(user?.is_super_admin) && (
+        <PlatformPermissionsPanel
+          permissions={org?.platform_permissions || user?.platform_permissions || null}
+          ratePerMinute={(org as any)?.rate_per_minute ?? user?.rate_per_minute ?? null}
+          billingMode={user?.billing_mode || (org as any)?.billing_mode}
+          planTier={user?.plan_tier || (org as any)?.plan_tier}
+          subtitle="Features and limits set by your platform administrator"
+          className="rounded-xl shadow-subtle"
+        />
+      )}
 
       {/* Change password */}
       <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs overflow-hidden">

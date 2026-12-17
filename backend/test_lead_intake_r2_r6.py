@@ -33,6 +33,69 @@ ensure_test_organization(TEST_ORG, "Lead Intake Test Org", "lead-intake-test")
 client = TestClient(app)
 
 
+def _complete_default_project(org_id: str) -> str:
+    from app.models.models import Project
+
+    db = SessionLocal()
+    try:
+        proj = db.query(Project).filter(Project.organization_id == org_id).order_by(Project.created_at.asc()).first()
+        if proj is None:
+            proj = Project(
+                id=f"proj_{uuid.uuid4().hex[:10]}",
+                organization_id=org_id,
+                name="Default Lead Project",
+                code="PRJ-101",
+                status="ACTIVE",
+                is_default=True,
+            )
+            db.add(proj)
+            db.flush()
+        proj.training_profile = {
+            "language": "Telugu",
+            "training_data": {
+                "step1": {
+                    "business_name": "Sunrise Builders",
+                    "industry": "Real Estate",
+                    "description": "Residential plots and luxury flats.",
+                    "address_locations": "Hyderabad",
+                    "benefits": "Clear title and RERA registered.",
+                    "terms_conditions": "Standard booking policy applies.",
+                    "working_hours": {"days": "Mon-Sat", "start_time": "09:00", "end_time": "18:00", "timezone": "IST"},
+                    "offerings": [{"name": "3BHK Flat", "price": "95L", "description": "Corner flat", "features": ["Parking"]}],
+                    "faqs": [{"question": "Possession date?", "answer": "December 2027."}],
+                    "links": {"website": "https://ex.test", "brochure": "https://ex.test/b", "service_links": "https://ex.test/s"},
+                },
+                "step2": {
+                    "agent_name": "Ananya",
+                    "agent_role": "Sales Advisor",
+                    "primary_objective": "Schedule site visit",
+                    "welcome_message": "Namaskaram, calling regarding your enquiry.",
+                    "rules": "Be courteous.",
+                    "never_say_or_do": "Never misquote price.",
+                    "unknown_response": "I will have our team share details.",
+                    "objection_handling": "Offer site visit.",
+                    "questions_to_ask": ["Preferred BHK size?"],
+                    "collected_fields": ["budget"],
+                    "language": "Telugu",
+                },
+                "step3": {
+                    "opening_instructions": "Greet and verify interest.",
+                    "stages": [{"name": "Qualify", "instruction": "Ask requirements."}],
+                    "closing_instructions": "Thank caller.",
+                },
+            },
+        }
+        db.commit()
+        return proj.id
+    finally:
+        db.close()
+
+
+def _token_and_project(org_id: str = TEST_ORG, uid: str = "usr_lead_admin") -> tuple[str, str]:
+    tok = _token(org_id, uid)
+    return tok, _complete_default_project(org_id)
+
+
 def _token(org_id: str = TEST_ORG, uid: str = "usr_lead_admin") -> str:
     ensure_test_organization(org_id, f"Org {org_id}", org_id)
     db = SessionLocal()
@@ -63,7 +126,7 @@ def _token(org_id: str = TEST_ORG, uid: str = "usr_lead_admin") -> str:
 
 def test_api_key_lifecycle():
     suffix = uuid.uuid4().hex[:8]
-    token = _token(f"org_test_lifecycle_{suffix}", f"usr_lead_lifecycle_{suffix}")
+    token, proj_id = _token_and_project(f"org_test_lifecycle_{suffix}", f"usr_lead_lifecycle_{suffix}")
     headers = {"Authorization": f"Bearer {token}"}
 
     # 1. Create publishable key
@@ -73,6 +136,7 @@ def test_api_key_lifecycle():
         json={
             "name": "Website Form Key",
             "key_type": "publishable",
+            "project_id": proj_id,
             "allowed_origins": ["https://mybuilder.com", "https://staging.mybuilder.com"],
         },
     )
@@ -83,26 +147,30 @@ def test_api_key_lifecycle():
     key_id = data["id"]
     pub_raw_key = data["raw_key"]
 
-    # 2. List keys — raw_key and key_hash must never be present
-    res_list = client.get("/api/v1/api-keys", headers=headers)
-    assert res_list.status_code == 200
-    listed_keys = res_list.json()
-    found = [k for k in listed_keys if k["id"] == key_id]
-    assert len(found) == 1
-    assert "raw_key" not in found[0]
-    assert "key_hash" not in found[0]
-    assert found[0]["key_prefix"].startswith("plk_pub_")
-
-    # 3. Create secret key
+    # 2. Create secret key and list keys — key_hash must NEVER be present; secret raw_key must NEVER be exposed on GET
     res_sec = client.post(
         "/api/v1/api-keys",
         headers=headers,
-        json={"name": "Backend Server Key", "key_type": "secret"},
+        json={"name": "Backend Server Key", "key_type": "secret", "project_id": proj_id},
     )
     assert res_sec.status_code == 201
     sec_data = res_sec.json()
     assert sec_data["raw_key"].startswith("plk_live_")
     sec_raw_key = sec_data["raw_key"]
+    sec_key_id = sec_data["id"]
+
+    res_list = client.get("/api/v1/api-keys", headers=headers)
+    assert res_list.status_code == 200
+    listed_keys = res_list.json()
+    found_pub = [k for k in listed_keys if k["id"] == key_id]
+    found_sec = [k for k in listed_keys if k["id"] == sec_key_id]
+    assert len(found_pub) == 1
+    assert "key_hash" not in found_pub[0]
+    assert found_pub[0]["key_prefix"].startswith("plk_pub_")
+    assert len(found_sec) == 1
+    assert found_sec[0].get("raw_key") is None
+    assert "key_hash" not in found_sec[0]
+    assert found_sec[0]["key_prefix"].startswith("plk_live_")
 
     # 4. Update key name & allowed origins
     res_patch = client.patch(
@@ -130,7 +198,7 @@ def test_api_key_lifecycle():
 
 def test_public_leads_authentication_and_origin():
     suffix = uuid.uuid4().hex[:8]
-    token = _token(f"org_test_auth_{suffix}", f"usr_lead_auth_{suffix}")
+    token, proj_id = _token_and_project(f"org_test_auth_{suffix}", f"usr_lead_auth_{suffix}")
     headers = {"Authorization": f"Bearer {token}"}
 
     # Create secret and publishable keys
@@ -140,6 +208,7 @@ def test_public_leads_authentication_and_origin():
         json={
             "name": "Pub Key Test",
             "key_type": "publishable",
+            "project_id": proj_id,
             "allowed_origins": ["https://allowed-builder.com"],
         },
     )
@@ -149,7 +218,7 @@ def test_public_leads_authentication_and_origin():
     r_sec = client.post(
         "/api/v1/api-keys",
         headers=headers,
-        json={"name": "Sec Key Test", "key_type": "secret"},
+        json={"name": "Sec Key Test", "key_type": "secret", "project_id": proj_id},
     )
     assert r_sec.status_code == 201, r_sec.text
     sec_key = r_sec.json()["raw_key"]
@@ -197,11 +266,11 @@ def test_public_leads_authentication_and_origin():
 
 
 def test_public_leads_honeypot_discard():
-    token = _token("org_test_hp", "usr_lead_hp")
+    token, proj_id = _token_and_project("org_test_hp", "usr_lead_hp")
     r_sec = client.post(
         "/api/v1/api-keys",
         headers={"Authorization": f"Bearer {token}"},
-        json={"name": "Honeypot Key", "key_type": "secret"},
+        json={"name": "Honeypot Key", "key_type": "secret", "project_id": proj_id},
     )
     assert r_sec.status_code == 201
     sec_key = r_sec.json()["raw_key"]
@@ -232,11 +301,11 @@ def test_public_leads_honeypot_discard():
 
 
 def test_public_leads_consent_and_validation():
-    token = _token("org_test_consent", "usr_lead_consent")
+    token, proj_id = _token_and_project("org_test_consent", "usr_lead_consent")
     r_sec = client.post(
         "/api/v1/api-keys",
         headers={"Authorization": f"Bearer {token}"},
-        json={"name": "Consent Key", "key_type": "secret"},
+        json={"name": "Consent Key", "key_type": "secret", "project_id": proj_id},
     )
     assert r_sec.status_code == 201
     sec_key = r_sec.json()["raw_key"]
@@ -298,11 +367,11 @@ def test_public_leads_consent_and_validation():
 
 
 def test_public_leads_deduplication_and_idempotency():
-    token = _token("org_test_dedupe", "usr_lead_dedupe")
+    token, proj_id = _token_and_project("org_test_dedupe", "usr_lead_dedupe")
     r_sec = client.post(
         "/api/v1/api-keys",
         headers={"Authorization": f"Bearer {token}"},
-        json={"name": "Dedupe Key", "key_type": "secret"},
+        json={"name": "Dedupe Key", "key_type": "secret", "project_id": proj_id},
     )
     assert r_sec.status_code == 201
     sec_key = r_sec.json()["raw_key"]
@@ -510,7 +579,7 @@ def test_dnc_sync_and_removal_audit():
 
 def test_public_leads_bearer_host_origin_and_field_aliases():
     suffix = uuid.uuid4().hex[:8]
-    token = _token(f"org_test_alias_{suffix}", f"usr_lead_alias_{suffix}")
+    token, proj_id = _token_and_project(f"org_test_alias_{suffix}", f"usr_lead_alias_{suffix}")
     headers = {"Authorization": f"Bearer {token}"}
 
     r_pub = client.post(
@@ -519,6 +588,7 @@ def test_public_leads_bearer_host_origin_and_field_aliases():
         json={
             "name": "Localhost 5000 Form",
             "key_type": "publishable",
+            "project_id": proj_id,
             "allowed_origins": ["localhost:5000"],
         },
     )

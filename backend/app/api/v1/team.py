@@ -18,9 +18,12 @@ from app.models.models import ClientRole, Organization, Project, User
 from app.services.auth_service import hash_password
 from app.services.team_service import (
     PAGE_CATALOG,
+    allowed_project_ids,
     can_manage_team,
     ensure_system_role,
     is_super_admin,
+    page_allowed_for_project,
+    resolve_permissions,
     sanitize_permissions,
     serialize_project_option,
     serialize_role,
@@ -89,6 +92,13 @@ def _require_manager(db: Session, user: User) -> None:
         raise HTTPException(status_code=403, detail="Only the client Super Admin (or a user with Manage Users & Roles permission) can manage users and roles")
 
 
+def _assert_org_active(db: Session, org_id: str) -> Optional[Organization]:
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if org is not None and (org.status or "ACTIVE").upper() != "ACTIVE":
+        raise HTTPException(status_code=403, detail="User organization is deactivated. Contact your platform administrator.")
+    return org
+
+
 def _org_projects(db: Session, org_id: str) -> List[Project]:
     return (
         db.query(Project)
@@ -98,8 +108,69 @@ def _org_projects(db: Session, org_id: str) -> List[Project]:
     )
 
 
-def _permissions_for_write(db: Session, org_id: str, payload: PermissionsPayload) -> dict:
+def _caller_projects(db: Session, org_id: str, current_user: User) -> List[Project]:
+    all_projects = _org_projects(db, org_id)
+    allowed = allowed_project_ids(db, current_user)
+    if allowed is None:
+        return all_projects
+    allowed_set = set(allowed)
+    return [p for p in all_projects if p.id in allowed_set]
+
+
+def _assert_permissions_within_caller_scope(db: Session, current_user: User, perms: Any) -> None:
+    if is_super_admin(current_user) or not isinstance(perms, dict):
+        return
+    allowed = allowed_project_ids(db, current_user)
+    if allowed is not None:
+        allowed_set = set(allowed)
+        raw_projects = perms.get("projects", "ALL")
+        if raw_projects == "ALL":
+            raise HTTPException(
+                status_code=403,
+                detail="You can only grant access to projects assigned to your account.",
+            )
+        if isinstance(raw_projects, list) and any(str(pid) not in allowed_set for pid in raw_projects):
+            raise HTTPException(
+                status_code=403,
+                detail="You cannot assign projects outside your workspace access.",
+            )
+        raw_proj_perms = perms.get("project_permissions") or {}
+        if isinstance(raw_proj_perms, dict) and any(str(pid) not in allowed_set for pid in raw_proj_perms.keys()):
+            raise HTTPException(
+                status_code=403,
+                detail="You cannot configure permissions for unassigned projects.",
+            )
+
+    normalized = sanitize_permissions(perms)
+    for page_id, enabled in (normalized.get("pages") or {}).items():
+        if enabled and not page_allowed_for_project(db, current_user, str(page_id), None):
+            raise HTTPException(
+                status_code=403,
+                detail="You cannot grant permissions that your account does not hold.",
+            )
+    for pid, pmap in (normalized.get("project_permissions") or {}).items():
+        if not isinstance(pmap, dict):
+            continue
+        for page_id, enabled in pmap.items():
+            if enabled and not page_allowed_for_project(db, current_user, str(page_id), str(pid)):
+                raise HTTPException(
+                    status_code=403,
+                    detail="You cannot grant project permissions that your account does not hold.",
+                )
+
+
+def _permissions_for_write(
+    db: Session,
+    org_id: str,
+    payload: PermissionsPayload,
+    current_user: Optional[User] = None,
+) -> dict:
     valid_ids = {p.id for p in _org_projects(db, org_id)}
+    if current_user is not None:
+        _assert_permissions_within_caller_scope(db, current_user, payload.model_dump())
+        allowed = allowed_project_ids(db, current_user)
+        if allowed is not None:
+            valid_ids &= set(allowed)
     return sanitize_permissions(payload.model_dump(), valid_project_ids=valid_ids)
 
 
@@ -125,6 +196,20 @@ def team_overview(
         .order_by(ClientRole.is_system.desc(), ClientRole.created_at.asc())
         .all()
     )
+    allowed = allowed_project_ids(db, current_user)
+    if allowed is not None:
+        allowed_set = set(allowed)
+        scoped_roles = []
+        for r in roles:
+            if r.is_system:
+                scoped_roles.append(r)
+                continue
+            r_perms = sanitize_permissions(r.permissions)
+            r_projs = r_perms.get("projects", "ALL")
+            if r_projs != "ALL" and isinstance(r_projs, list) and set(r_projs).issubset(allowed_set):
+                scoped_roles.append(r)
+        roles = scoped_roles
+
     users = (
         db.query(User)
         .filter(User.organization_id == org_id)
@@ -135,7 +220,7 @@ def team_overview(
         "organization_id": org_id,
         "me": serialize_user(db, current_user),
         "permission_catalog": PAGE_CATALOG,
-        "projects": [serialize_project_option(p) for p in _org_projects(db, org_id)],
+        "projects": [serialize_project_option(p) for p in _caller_projects(db, org_id, current_user)],
         "roles": [serialize_role(db, r) for r in roles],
         "users": [serialize_user(db, u) for u in users],
     }
@@ -153,7 +238,7 @@ def create_role(
     _require_manager(db, current_user)
     from app.services.platform_permissions import assert_can_create_role
 
-    org = db.query(Organization).filter(Organization.id == org_id).first()
+    org = _assert_org_active(db, org_id)
     if org:
         assert_can_create_role(db, org)
 
@@ -170,7 +255,7 @@ def create_role(
         organization_id=org_id,
         name=name,
         description=(payload.description or "").strip(),
-        permissions=_permissions_for_write(db, org_id, payload.permissions),
+        permissions=_permissions_for_write(db, org_id, payload.permissions, current_user=current_user),
         is_system=False,
     )
     db.add(role)
@@ -188,11 +273,14 @@ def update_role(
     current_user: User = Depends(get_current_user),
 ):
     _require_manager(db, current_user)
+    _assert_org_active(db, org_id)
     role = db.query(ClientRole).filter(ClientRole.id == role_id, ClientRole.organization_id == org_id).first()
     if not role:
-        raise HTTPException(status_code=404, detail="Role not found")
+        raise HTTPException(status_code=404, detail="Role not found.")
     if role.is_system:
-        raise HTTPException(status_code=400, detail="System roles are locked (Super Admin always has full access)")
+        raise HTTPException(status_code=400, detail="System roles are locked. Super Admin always has full access.")
+    db_perms = sanitize_permissions(role.permissions)
+    _assert_permissions_within_caller_scope(db, current_user, db_perms)
     name = payload.name.strip()
     dup = (
         db.query(ClientRole)
@@ -200,10 +288,10 @@ def update_role(
         .first()
     )
     if dup:
-        raise HTTPException(status_code=409, detail=f"A role named '{name}' already exists")
+        raise HTTPException(status_code=409, detail=f"A role named '{name}' already exists.")
     role.name = name
     role.description = (payload.description or "").strip()
-    role.permissions = _permissions_for_write(db, org_id, payload.permissions)
+    role.permissions = _permissions_for_write(db, org_id, payload.permissions, current_user=current_user)
     role.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(role)
@@ -218,14 +306,18 @@ def delete_role(
     current_user: User = Depends(get_current_user),
 ):
     _require_manager(db, current_user)
+    _assert_org_active(db, org_id)
     role = db.query(ClientRole).filter(ClientRole.id == role_id, ClientRole.organization_id == org_id).first()
     if not role:
-        raise HTTPException(status_code=404, detail="Role not found")
+        raise HTTPException(status_code=404, detail="Role not found.")
     if role.is_system:
-        raise HTTPException(status_code=400, detail="System roles are locked and cannot be deleted")
+        raise HTTPException(status_code=400, detail="System roles are locked and cannot be deleted.")
     assigned = db.query(User).filter(User.organization_id == org_id, User.client_role_id == role.id).count()
     if assigned:
-        raise HTTPException(status_code=400, detail=f"{assigned} user(s) still use this role — reassign them first")
+        raise HTTPException(
+            status_code=400,
+            detail=f"{assigned} user(s) are still assigned to this role. Please reassign them before deleting.",
+        )
     db.delete(role)
     db.commit()
     return {"success": True, "message": "Role deleted"}
@@ -243,7 +335,7 @@ def create_user(
     _require_manager(db, current_user)
     from app.services.platform_permissions import assert_can_create_user
 
-    org = db.query(Organization).filter(Organization.id == org_id).first()
+    org = _assert_org_active(db, org_id)
     if org:
         assert_can_create_user(db, org)
 
@@ -252,9 +344,14 @@ def create_user(
     email = assert_unique_client_email(db, payload.email.strip().lower())
     role = db.query(ClientRole).filter(ClientRole.id == payload.client_role_id, ClientRole.organization_id == org_id).first()
     if not role:
-        raise HTTPException(status_code=404, detail="Selected role not found — create the role first")
+        raise HTTPException(status_code=404, detail="The selected role was not found. Please create the role first.")
     if role.is_system:
-        raise HTTPException(status_code=400, detail="Super Admin role cannot be assigned — choose a custom role for sub-admins")
+        raise HTTPException(
+            status_code=400,
+            detail="The Super Admin role cannot be assigned directly. Please choose a custom role for sub-admins.",
+        )
+    if payload.permissions is None:
+        _assert_permissions_within_caller_scope(db, current_user, sanitize_permissions(role.permissions))
     temp_password = (payload.password or "").strip()
     generated = False
     if len(temp_password) < 8:
@@ -262,7 +359,7 @@ def create_user(
         generated = True
     permission_overrides = None
     if payload.permissions is not None:
-        permission_overrides = _permissions_for_write(db, org_id, payload.permissions)
+        permission_overrides = _permissions_for_write(db, org_id, payload.permissions, current_user=current_user)
     user = User(
         id=f"usr_{int(time.time())}_{uuid.uuid4().hex[:6]}",
         organization_id=org_id,
@@ -326,9 +423,10 @@ def update_user(
     current_user: User = Depends(get_current_user),
 ):
     _require_manager(db, current_user)
+    _assert_org_active(db, org_id)
     user = db.query(User).filter(User.id == user_id, User.organization_id == org_id).first()
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail="User not found.")
     target_is_super = is_super_admin(user)
     if payload.name is not None and payload.name.strip():
         user.name = payload.name.strip()
@@ -336,24 +434,25 @@ def update_user(
         user.phone = payload.phone.strip() or None
     if payload.status is not None:
         if target_is_super:
-            raise HTTPException(status_code=400, detail="The Super Admin account cannot be deactivated")
+            raise HTTPException(status_code=400, detail="The Super Admin account cannot be deactivated.")
         status = payload.status.strip().upper()
         if status not in ("ACTIVE", "INACTIVE"):
-            raise HTTPException(status_code=400, detail="Status must be ACTIVE or INACTIVE")
+            raise HTTPException(status_code=400, detail="User status must be ACTIVE or INACTIVE.")
         user.status = status
     if payload.client_role_id is not None and not target_is_super:
         role = db.query(ClientRole).filter(ClientRole.id == payload.client_role_id, ClientRole.organization_id == org_id).first()
         if not role:
-            raise HTTPException(status_code=404, detail="Selected role not found")
+            raise HTTPException(status_code=404, detail="The selected role was not found.")
         if role.is_system:
-            raise HTTPException(status_code=400, detail="Super Admin role cannot be assigned to sub-admins")
+            raise HTTPException(status_code=400, detail="The Super Admin role cannot be assigned to sub-admins.")
+        _assert_permissions_within_caller_scope(db, current_user, sanitize_permissions(role.permissions))
         user.client_role_id = role.id
     if payload.clear_permission_overrides:
         user.permission_overrides = None
     elif payload.permissions is not None:
         if target_is_super:
-            raise HTTPException(status_code=400, detail="Super Admin always has full access — permissions cannot be restricted")
-        user.permission_overrides = _permissions_for_write(db, org_id, payload.permissions)
+            raise HTTPException(status_code=400, detail="Super Admin always has full access and permissions cannot be restricted.")
+        user.permission_overrides = _permissions_for_write(db, org_id, payload.permissions, current_user=current_user)
     db.commit()
     db.refresh(user)
     return {"success": True, "user": serialize_user(db, user)}
@@ -367,13 +466,14 @@ def deactivate_user(
     current_user: User = Depends(get_current_user),
 ):
     _require_manager(db, current_user)
+    _assert_org_active(db, org_id)
     user = db.query(User).filter(User.id == user_id, User.organization_id == org_id).first()
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail="User not found.")
     if is_super_admin(user):
-        raise HTTPException(status_code=400, detail="The Super Admin account cannot be deactivated")
+        raise HTTPException(status_code=400, detail="The Super Admin account cannot be deactivated.")
     if user.id == current_user.id:
-        raise HTTPException(status_code=400, detail="You cannot deactivate your own account")
+        raise HTTPException(status_code=400, detail="You cannot deactivate your own account.")
     user.status = "INACTIVE"
     db.commit()
     return {"success": True, "message": "User deactivated"}

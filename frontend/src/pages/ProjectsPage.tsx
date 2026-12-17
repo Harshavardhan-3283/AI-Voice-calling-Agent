@@ -39,7 +39,7 @@ import {
   suggestProjectAvatars,
 } from '../components/projects/ProjectAvatar';
 import { ProjectNumberModal } from '../components/projects/ProjectNumberModal';
-import { clampDescription, MAX_DESCRIPTION_LENGTH } from '../utils/validation';
+import { capitalizeFirst, clampDescription, MAX_DESCRIPTION_LENGTH } from '../utils/validation';
 
 interface ProjectsPageProps {
   onEnterWorkspace?: () => void;
@@ -327,17 +327,18 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
         <form onSubmit={handleCreate} className="bg-[#fdfaf7] border border-[#e6d8ce] rounded-3xl p-6 shadow-xs space-y-4">
           <div className="text-sm font-semibold text-[#111113]">Create project</div>
           <div className="grid sm:grid-cols-2 gap-3">
-            <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
+            <input required autoCapitalize="words" value={form.name} onChange={(e) => setForm({ ...form, name: capitalizeFirst(e.target.value) })}
               placeholder="Project name * (e.g. Skyline Towers, Kokapet)" className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full bg-white" />
-            <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })}
+            <input autoCapitalize="words" value={form.location} onChange={(e) => setForm({ ...form, location: capitalizeFirst(e.target.value) })}
               placeholder="Location (optional)" className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full bg-white" />
             <input value={form.website_url} onChange={(e) => setForm({ ...form, website_url: e.target.value })}
               placeholder="Website URL (optional)" className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full bg-white sm:col-span-2" />
           </div>
           <div className="space-y-1">
             <textarea
+              autoCapitalize="sentences"
               value={form.description}
-              onChange={(e) => setForm({ ...form, description: clampDescription(e.target.value) })}
+              onChange={(e) => setForm({ ...form, description: clampDescription(capitalizeFirst(e.target.value)) })}
               maxLength={MAX_DESCRIPTION_LENGTH}
               placeholder="Description — what this project sells / who the AI should talk about"
               rows={2}
@@ -492,14 +493,16 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                   {editingId === p.id ? (
                     <div className="space-y-2">
                       <input
+                        autoCapitalize="words"
                         value={editForm.name}
-                        onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                        onChange={(e) => setEditForm({ ...editForm, name: capitalizeFirst(e.target.value) })}
                         className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full"
                         placeholder="Project name"
                       />
                       <input
+                        autoCapitalize="words"
                         value={editForm.location}
-                        onChange={(e) => setEditForm({ ...editForm, location: e.target.value })}
+                        onChange={(e) => setEditForm({ ...editForm, location: capitalizeFirst(e.target.value) })}
                         className="px-3 py-2 rounded-lg border border-zinc-200 text-xs w-full"
                         placeholder="Location"
                       />
@@ -511,9 +514,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onEnterWorkspace }) 
                       />
                       <div className="space-y-1">
                         <textarea
+                          autoCapitalize="sentences"
                           value={editForm.description}
                           onChange={(e) =>
-                            setEditForm({ ...editForm, description: clampDescription(e.target.value) })
+                            setEditForm({ ...editForm, description: clampDescription(capitalizeFirst(e.target.value)) })
                           }
                           maxLength={MAX_DESCRIPTION_LENGTH}
                           rows={2}
