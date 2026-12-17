@@ -39,8 +39,14 @@ import {
 } from '../services/platformAccess';
 import { ProjectAvatar } from '../components/projects/ProjectAvatar';
 import {
+  capitalizeFirst,
   clampDescription,
+  DEFAULT_INDIAN_PHONE_PREFIX,
+  enforceIndianPhonePrefix,
+  formatPhoneWithDefaultPrefix,
   MAX_DESCRIPTION_LENGTH,
+  protectPhonePrefixKeyDown,
+  stripBarePhonePrefix,
   validateEmailField,
   validatePhoneField,
 } from '../utils/validation';
@@ -243,17 +249,24 @@ function PermissionsCheckboxes({
   onChange,
   projects,
   isUserOverride = false,
+  canSelectAllProjects = true,
 }: {
   value: TeamPermissions;
   onChange: (p: TeamPermissions) => void;
   projects: ProjectItem[] | TeamOverview['projects'];
   isUserOverride?: boolean;
+  canSelectAllProjects?: boolean;
 }) {
   const authUser = getAuthUser();
   const planAllowsQuick = canQuickCall(authUser);
   const planAllowsEnquiry = canEnquiryCall(authUser);
   const planAllowsBulk = canBulkCall(authUser);
-  const selectedProjectIds: string[] = value.projects === 'ALL' ? [] : value.projects;
+  const isAllMode = canSelectAllProjects && value.projects === 'ALL';
+  const selectedProjectIds: string[] = useMemo(() => {
+    if (isAllMode || value.projects === 'ALL') return [];
+    const allowedIds = new Set(projects.map((p) => p.id));
+    return value.projects.filter((id) => allowedIds.has(id));
+  }, [isAllMode, value.projects, projects]);
   const selectedProjectObjects = useMemo(
     () => projects.filter((p) => selectedProjectIds.includes(p.id)),
     [projects, selectedProjectIds]
@@ -261,21 +274,21 @@ function PermissionsCheckboxes({
 
   // Active project tab for per-project configuration
   const [activeTabProjId, setActiveTabProjId] = useState<string>(() => {
-    return selectedProjectIds[0] || 'ALL_TEMPLATE';
+    return selectedProjectIds[0] || (canSelectAllProjects ? 'ALL_TEMPLATE' : projects[0]?.id || '');
   });
 
   const [copiedMessage, setCopiedMessage] = useState<string>('');
 
   // Keep activeTabProjId valid if projects change
   useEffect(() => {
-    if (value.projects === 'ALL') {
+    if (isAllMode) {
       setActiveTabProjId('ALL_TEMPLATE');
     } else if (selectedProjectIds.length > 0) {
       if (!selectedProjectIds.includes(activeTabProjId)) {
         setActiveTabProjId(selectedProjectIds[0]);
       }
     }
-  }, [value.projects, selectedProjectIds, activeTabProjId]);
+  }, [isAllMode, selectedProjectIds, activeTabProjId]);
 
   const flashCopied = (msg: string) => {
     setCopiedMessage(msg);
@@ -696,7 +709,7 @@ function PermissionsCheckboxes({
             </span>
           </div>
           <span className="text-[11px] font-semibold text-zinc-600">
-            {value.projects === 'ALL'
+            {isAllMode
               ? 'All Projects Access'
               : `${selectedProjectIds.length} of ${projects.length} Selected`}
           </span>
@@ -704,24 +717,26 @@ function PermissionsCheckboxes({
 
         {/* Mode Segmented Control */}
         <div className="flex gap-2 p-1 bg-zinc-200/60 rounded-xl w-fit">
-          <button
-            type="button"
-            onClick={() => setProjectMode('ALL')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-              value.projects === 'ALL'
-                ? 'bg-zinc-900 text-white shadow-xs'
-                : 'text-zinc-600 hover:text-zinc-950'
-            }`}
-          >
-            <Layers size={13} />
-            <span>All Projects</span>
-          </button>
+          {canSelectAllProjects && (
+            <button
+              type="button"
+              onClick={() => setProjectMode('ALL')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                isAllMode
+                  ? 'bg-zinc-900 text-white shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-950'
+              }`}
+            >
+              <Layers size={13} />
+              <span>All Projects</span>
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => setProjectMode('SELECTED')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-              value.projects !== 'ALL'
+              !isAllMode
                 ? 'bg-zinc-900 text-white shadow-xs'
                 : 'text-zinc-600 hover:text-zinc-950'
             }`}
@@ -732,7 +747,7 @@ function PermissionsCheckboxes({
         </div>
 
         {/* Checkbox grid for projects when "Selected Projects Only" is active */}
-        {value.projects !== 'ALL' && (
+        {!isAllMode && (
           <div className="mt-2.5 pt-2.5 border-t border-zinc-200/60 space-y-2">
             <div className="text-[11px] font-medium text-zinc-500">
               Check all projects this {isUserOverride ? 'user' : 'role'} can view:
@@ -805,7 +820,7 @@ function PermissionsCheckboxes({
         </div>
 
         {/* Project Tabs when "Selected Projects Only" is active */}
-        {value.projects !== 'ALL' && selectedProjectObjects.length > 0 && (
+        {!isAllMode && selectedProjectObjects.length > 0 && (
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-medium text-zinc-500">
@@ -913,26 +928,26 @@ function PermissionsCheckboxes({
         )}
 
         {/* If no project selected yet in Selected mode */}
-        {value.projects !== 'ALL' && selectedProjectObjects.length === 0 && (
+        {!isAllMode && selectedProjectObjects.length === 0 && (
           <div className="p-5 text-center text-xs text-zinc-400 bg-white rounded-xl border border-zinc-200">
             Please check at least one project in step 2 above to configure its permissions.
           </div>
         )}
 
         {/* ── Particular Project Module Checkboxes (EXACTLY 7 MODULES, ZERO DUPLICATION) ── */}
-        {(value.projects === 'ALL' || selectedProjectObjects.length > 0) && (
+        {(isAllMode || selectedProjectObjects.length > 0) && (
           <div className="bg-white rounded-xl border border-zinc-200 p-4 space-y-3">
             <div className="flex items-center justify-between pb-2.5 border-b border-zinc-100">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-zinc-500">Configuring:</span>
                 <span className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-900 text-xs font-bold border border-zinc-200">
-                  {value.projects === 'ALL'
+                  {isAllMode
                     ? 'All Projects (Default Template)'
                     : projects.find((p) => p.id === activeTabProjId)?.name || 'Project'}
                 </span>
               </div>
 
-              {value.projects === 'ALL' && (
+              {isAllMode && (
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -1154,7 +1169,7 @@ export const TeamPage = () => {
   const [newUser, setNewUser] = useState({
     name: '',
     email: '',
-    phone: '',
+    phone: DEFAULT_INDIAN_PHONE_PREFIX,
     password: '',
     client_role_id: '',
   });
@@ -1216,6 +1231,23 @@ export const TeamPage = () => {
 
   const customRoles = useMemo(() => (data?.roles || []).filter((r) => !r.is_system), [data]);
 
+  const canSelectAllProjects = Boolean(
+    data?.me?.is_super_admin || data?.me?.effective_permissions?.projects === 'ALL'
+  );
+
+  const createInitialPermissions = (): TeamPermissions => {
+    const base = emptyPermissions();
+    if (!canSelectAllProjects && data) {
+      const firstId = data.projects[0]?.id;
+      return {
+        ...base,
+        projects: firstId ? [firstId] : [],
+        project_permissions: firstId ? { [firstId]: { ...defaultProjectModuleConfig } } : {},
+      };
+    }
+    return base;
+  };
+
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (data?.users || []).filter((u) => {
@@ -1245,7 +1277,7 @@ export const TeamPage = () => {
     setRoleModal({});
     setRoleName('');
     setRoleDesc('');
-    setRolePerms(emptyPermissions());
+    setRolePerms(createInitialPermissions());
   };
 
   const openEditRole = (role: TeamRole) => {
@@ -1309,7 +1341,7 @@ export const TeamPage = () => {
     setNewUser({
       name: '',
       email: '',
-      phone: '',
+      phone: DEFAULT_INDIAN_PHONE_PREFIX,
       password: '',
       client_role_id: initialRoleId,
     });
@@ -1317,7 +1349,7 @@ export const TeamPage = () => {
     if (customRoles[0]) {
       setNewUserCustomPerms(JSON.parse(JSON.stringify(customRoles[0].permissions)));
     } else {
-      setNewUserCustomPerms(emptyPermissions());
+      setNewUserCustomPerms(createInitialPermissions());
     }
     setUserModal(true);
   };
@@ -1327,7 +1359,8 @@ export const TeamPage = () => {
       setModalError('Name and email are required');
       return;
     }
-    const phoneErr = newUser.phone.trim() ? validatePhoneField(newUser.phone, false) : null;
+    const cleanPhone = stripBarePhonePrefix(newUser.phone);
+    const phoneErr = cleanPhone ? validatePhoneField(cleanPhone, false) : null;
     const emailErr = validateEmailField(newUser.email, true);
     if (phoneErr || emailErr) {
       setModalError(phoneErr || emailErr || 'Please fix invalid fields.');
@@ -1343,7 +1376,7 @@ export const TeamPage = () => {
       const res = await api.createTeamUser({
         name: newUser.name.trim(),
         email: newUser.email.trim(),
-        phone: newUser.phone.trim(),
+        phone: cleanPhone,
         password: newUser.password.trim() || undefined,
         client_role_id: newUser.client_role_id,
         permissions: isCustomizingPermissions ? newUserCustomPerms : undefined,
@@ -1354,7 +1387,13 @@ export const TeamPage = () => {
       setEmailSentStatus(res.email_sent ?? false);
       flash(res.message);
       setUserModal(false);
-      setNewUser({ name: '', email: '', phone: '', password: '', client_role_id: '' });
+      setNewUser({
+        name: '',
+        email: '',
+        phone: DEFAULT_INDIAN_PHONE_PREFIX,
+        password: '',
+        client_role_id: '',
+      });
       setIsCustomizingPermissions(false);
       await load();
       setTab('users');
@@ -1439,17 +1478,16 @@ export const TeamPage = () => {
     setModalError('');
     setEditDetailsUser(user);
     setEditDetailsBasics({
-      name: user.name,
-      phone: user.phone || '',
+      name: capitalizeFirst(user.name),
+      phone: formatPhoneWithDefaultPrefix(user.phone),
       client_role_id: user.client_role_id || '',
     });
   };
 
   const saveUserDetails = async () => {
     if (!editDetailsUser) return;
-    const phoneErr = editDetailsBasics.phone.trim()
-      ? validatePhoneField(editDetailsBasics.phone, false)
-      : null;
+    const cleanPhone = stripBarePhonePrefix(editDetailsBasics.phone);
+    const phoneErr = cleanPhone ? validatePhoneField(cleanPhone, false) : null;
     if (phoneErr) {
       setModalError(phoneErr);
       return;
@@ -1459,7 +1497,7 @@ export const TeamPage = () => {
     try {
       await api.updateTeamUser(editDetailsUser.id, {
         name: editDetailsBasics.name.trim(),
-        phone: editDetailsBasics.phone.trim(),
+        phone: cleanPhone,
         client_role_id: editDetailsBasics.client_role_id || undefined,
       });
       flash(`User details updated for ${editDetailsBasics.name}.`);
@@ -2139,8 +2177,9 @@ export const TeamPage = () => {
                 Name <span className="text-rose-500">*</span>
               </label>
               <input
+                autoCapitalize="words"
                 value={newUser.name}
-                onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
+                onChange={(e) => setNewUser({ ...newUser, name: capitalizeFirst(e.target.value) })}
                 placeholder="Full name (e.g. Harsha Vardhan)"
                 className={inputCls}
               />
@@ -2149,9 +2188,8 @@ export const TeamPage = () => {
             {/* Mobile & Email */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {(() => {
-                const phoneErr = newUser.phone.trim()
-                  ? validatePhoneField(newUser.phone, false)
-                  : null;
+                const cleanPhone = stripBarePhonePrefix(newUser.phone);
+                const phoneErr = cleanPhone ? validatePhoneField(cleanPhone, false) : null;
                 const emailErr = newUser.email.trim()
                   ? validateEmailField(newUser.email, true)
                   : null;
@@ -2162,9 +2200,16 @@ export const TeamPage = () => {
                         Mobile number
                       </label>
                       <input
+                        type="tel"
                         value={newUser.phone}
-                        onChange={(e) => setNewUser({ ...newUser, phone: e.target.value })}
-                        placeholder="+91 98765 43210"
+                        onKeyDown={protectPhonePrefixKeyDown}
+                        onChange={(e) =>
+                          setNewUser({
+                            ...newUser,
+                            phone: enforceIndianPhonePrefix(e.target.value, newUser.phone),
+                          })
+                        }
+                        placeholder="+919876543210"
                         className={phoneErr ? inputErrorCls : inputCls}
                       />
                       {phoneErr && (
@@ -2308,6 +2353,7 @@ export const TeamPage = () => {
                         onChange={setNewUserCustomPerms}
                         projects={data.projects}
                         isUserOverride={true}
+                        canSelectAllProjects={canSelectAllProjects}
                       />
                     </div>
                   )}
@@ -2360,9 +2406,10 @@ export const TeamPage = () => {
                 Name <span className="text-rose-500">*</span>
               </label>
               <input
+                autoCapitalize="words"
                 value={roleName}
-                onChange={(e) => setRoleName(e.target.value)}
-                placeholder="E.G. AccountsManager"
+                onChange={(e) => setRoleName(capitalizeFirst(e.target.value))}
+                placeholder="E.g. Accounts Manager"
                 className={inputCls}
               />
             </div>
@@ -2376,8 +2423,9 @@ export const TeamPage = () => {
                 </span>
               </div>
               <textarea
+                autoCapitalize="sentences"
                 value={roleDesc}
-                onChange={(e) => setRoleDesc(clampDescription(e.target.value))}
+                onChange={(e) => setRoleDesc(clampDescription(capitalizeFirst(e.target.value)))}
                 maxLength={MAX_DESCRIPTION_LENGTH}
                 rows={2}
                 placeholder="Describe The Responsibilities Of This Role..."
@@ -2390,6 +2438,7 @@ export const TeamPage = () => {
               value={rolePerms}
               onChange={setRolePerms}
               projects={data.projects}
+              canSelectAllProjects={canSelectAllProjects}
             />
 
             {/* Footer Buttons */}
@@ -2452,6 +2501,7 @@ export const TeamPage = () => {
               onChange={setEditPermsValue}
               projects={data.projects}
               isUserOverride={true}
+              canSelectAllProjects={canSelectAllProjects}
             />
 
             <div className="flex justify-end gap-2 pt-3 border-t border-zinc-100">
@@ -2495,26 +2545,32 @@ export const TeamPage = () => {
             <div>
               <label className="block text-xs font-bold text-zinc-700 mb-1">Name</label>
               <input
+                autoCapitalize="words"
                 value={editDetailsBasics.name}
                 onChange={(e) =>
-                  setEditDetailsBasics({ ...editDetailsBasics, name: e.target.value })
+                  setEditDetailsBasics({ ...editDetailsBasics, name: capitalizeFirst(e.target.value) })
                 }
                 className={inputCls}
               />
             </div>
 
             {(() => {
-              const editPhoneErr = editDetailsBasics.phone.trim()
-                ? validatePhoneField(editDetailsBasics.phone, false)
-                : null;
+              const cleanEditPhone = stripBarePhonePrefix(editDetailsBasics.phone);
+              const editPhoneErr = cleanEditPhone ? validatePhoneField(cleanEditPhone, false) : null;
               return (
                 <div>
                   <label className="block text-xs font-bold text-zinc-700 mb-1">Mobile number</label>
                   <input
+                    type="tel"
                     value={editDetailsBasics.phone}
+                    onKeyDown={protectPhonePrefixKeyDown}
                     onChange={(e) =>
-                      setEditDetailsBasics({ ...editDetailsBasics, phone: e.target.value })
+                      setEditDetailsBasics({
+                        ...editDetailsBasics,
+                        phone: enforceIndianPhonePrefix(e.target.value, editDetailsBasics.phone),
+                      })
                     }
+                    placeholder="+919876543210"
                     className={editPhoneErr ? inputErrorCls : inputCls}
                   />
                   {editPhoneErr && (

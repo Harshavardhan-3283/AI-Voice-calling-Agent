@@ -28,6 +28,7 @@ import {
   buildAllLanguageSnippets,
   CodeLanguageId,
 } from '../utils/leadIntakeSnippets';
+import { capitalizeFirst } from '../utils/validation';
 
 const SESSION_RAW_KEYS_KEY = 'voice_crm_session_raw_keys';
 const rawKeySessionCache: Record<string, string> = (() => {
@@ -838,8 +839,9 @@ export const ApiKeyPage: React.FC = () => {
             </label>
             <input
               type="text"
+              autoCapitalize="words"
               value={platformSource}
-              onChange={(e) => setPlatformSource(e.target.value)}
+              onChange={(e) => setPlatformSource(capitalizeFirst(e.target.value))}
               className="w-full text-xs px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
               placeholder="Website Form / WordPress / Meta"
             />
@@ -1122,8 +1124,9 @@ export const ApiKeyPage: React.FC = () => {
                 <input
                   type="text"
                   required
+                  autoCapitalize="words"
                   value={editKeyName}
-                  onChange={(e) => setEditKeyName(e.target.value)}
+                  onChange={(e) => setEditKeyName(capitalizeFirst(e.target.value))}
                   className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-900"
                 />
               </div>

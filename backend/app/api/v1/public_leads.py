@@ -234,6 +234,8 @@ def list_public_leads(
     org = db.query(Organization).filter(Organization.id == api_key_record.organization_id).first()
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
+    if (org.status or "ACTIVE").upper() != "ACTIVE":
+        raise HTTPException(status_code=403, detail="Client account is deactivated")
     assert_website_integrations_enabled(org)
 
     bound_project_id = getattr(api_key_record, "project_id", None)
@@ -357,7 +359,7 @@ async def submit_public_lead(
     org = db.query(Organization).filter(Organization.id == api_key_record.organization_id).first()
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
-    if (org.status or "").upper() == "DEACTIVATED":
+    if (org.status or "ACTIVE").upper() != "ACTIVE":
         raise HTTPException(status_code=403, detail="Client account is deactivated")
     if not getattr(org, "is_access_approved", True):
         raise HTTPException(status_code=403, detail="Account access is pending approval")

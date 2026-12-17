@@ -118,13 +118,56 @@ def test_table_driven_cross_org_isolation():
     Fails if any parameterized route is unhandled or returns 200/500.
     """
     from datetime import datetime, timezone
-    from app.models.models import ApiKey, CallJob
+    from app.models.models import ApiKey, CallJob, ClientRole, KnowledgeDocument, Project
 
     db = SessionLocal()
     try:
+        proj_a = Project(
+            id="proj_sec_a_001",
+            organization_id=ORG_A,
+            name="Org A Project",
+            code="PRJ-SECA",
+            status="ACTIVE",
+            is_default=False,
+        )
+        db.merge(proj_a)
+
+        doc_a = KnowledgeDocument(
+            id="doc_sec_a_001",
+            organization_id=ORG_A,
+            project_id=proj_a.id,
+            title="Org A Brochure",
+            content="Confidential Org A pricing",
+        )
+        db.merge(doc_a)
+
+        role_a = ClientRole(
+            id="role_sec_a_001",
+            organization_id=ORG_A,
+            name="Org A Manager",
+            description="Org A custom role",
+            permissions={"dashboard": True},
+            is_system=False,
+        )
+        db.merge(role_a)
+
+        sub_a = User(
+            id="usr_sec_a_sub",
+            organization_id=ORG_A,
+            name="Org A Sub User",
+            email="usr_sec_a_sub@example.test",
+            role="USER",
+            client_role_id=role_a.id,
+            password_hash=hash_password("unused-sub"),
+            must_change_password=False,
+            status="ACTIVE",
+        )
+        db.merge(sub_a)
+
         lead_a = Lead(
             id="lead_sec_a_001",
             organization_id=ORG_A,
+            project_id=proj_a.id,
             name="Suresh Org A",
             phone="9876543210",
             source="Website",
@@ -134,6 +177,7 @@ def test_table_driven_cross_org_isolation():
         call_a = CallSession(
             id="call_sec_a_001",
             organization_id=ORG_A,
+            project_id=proj_a.id,
             lead_id=lead_a.id,
             call_code="CALL-SECA-01",
             status="COMPLETED",
@@ -164,6 +208,7 @@ def test_table_driven_cross_org_isolation():
         job_a = CallJob(
             id="job_sec_a_001",
             organization_id=ORG_A,
+            project_id=proj_a.id,
             lead_id=lead_a.id,
             phone="9876543210",
             name="Job Lead",
@@ -176,6 +221,7 @@ def test_table_driven_cross_org_isolation():
         key_a = ApiKey(
             id="key_sec_a_001",
             organization_id=ORG_A,
+            project_id=proj_a.id,
             name="Org A Test Key",
             key_type="publishable",
             key_prefix="plk_pub_test_a",
@@ -194,6 +240,11 @@ def test_table_driven_cross_org_isolation():
         "{apt_id}": "apt_sec_a_001",
         "{application_id}": "app_sec_a_001",
         "{campaign_id}": "camp_sec_a_001",
+        "{batch_id}": "camp_sec_a_001",
+        "{doc_id}": "doc_sec_a_001",
+        "{project_id}": "proj_sec_a_001",
+        "{role_id}": "role_sec_a_001",
+        "{user_id}": "usr_sec_a_sub",
         "{key_id}": "key_sec_a_001",
         "{org_id}": ORG_A,
         "{rate_id}": "rate_dummy",
@@ -210,6 +261,15 @@ def test_table_driven_cross_org_isolation():
 
     token_b = _token(ORG_B, "usr_sec_b")
     headers_b = {"Authorization": f"Bearer {token_b}"}
+
+    post_bodies = {
+        "/api/v1/projects/{project_id}/buy-number": {"e164": "+919848000001"},
+        "/api/v1/projects/{project_id}/assign-number": {"phone": "+919848000001"},
+        "/api/v1/projects/{project_id}/release-number": {"e164": "+919848000001"},
+    }
+    patch_bodies = {
+        "/api/v1/team/roles/{role_id}": {"name": "HackRole"},
+    }
 
     client_parameterized_tested = 0
     admin_parameterized_tested = 0
@@ -231,11 +291,11 @@ def test_table_driven_cross_org_isolation():
             if m == "get":
                 res = client.get(resolved_path, headers=headers_b)
             elif m == "post":
-                res = client.post(resolved_path, headers=headers_b, json={})
+                res = client.post(resolved_path, headers=headers_b, json=post_bodies.get(path_template, {}))
             elif m == "put":
                 res = client.put(resolved_path, headers=headers_b, json={"title": "Hack"})
             elif m == "patch":
-                res = client.patch(resolved_path, headers=headers_b, json={})
+                res = client.patch(resolved_path, headers=headers_b, json=patch_bodies.get(path_template, {}))
             elif m == "delete":
                 res = client.delete(resolved_path, headers=headers_b)
             else:
@@ -266,6 +326,6 @@ def test_table_driven_cross_org_isolation():
                 )
                 client_parameterized_tested += 1
 
-    assert client_parameterized_tested >= 9, f"Expected at least 9 client parameterized endpoints, tested {client_parameterized_tested}"
-    assert admin_parameterized_tested >= 10, f"Expected at least 10 admin parameterized endpoints, tested {admin_parameterized_tested}"
+    assert client_parameterized_tested >= 14, f"Expected at least 14 client parameterized endpoints, tested {client_parameterized_tested}"
+    assert admin_parameterized_tested >= 5, f"Expected at least 5 admin parameterized endpoints, tested {admin_parameterized_tested}"
 

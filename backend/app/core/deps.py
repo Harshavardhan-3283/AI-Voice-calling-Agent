@@ -22,7 +22,7 @@ def get_current_user(
     if not credentials or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
+            detail="Not authenticated. Please sign in to continue.",
             headers={"WWW-Authenticate": "Bearer"},
         )
     try:
@@ -30,19 +30,22 @@ def get_current_user(
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
+            detail="Invalid or expired session token. Please sign in again.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
     if payload.get("type") == "admin_access":
         admin_id = payload.get("sub")
         if not admin_id:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid admin token")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid administrator token.")
         admin = db.query(AdminUser).filter(AdminUser.id == admin_id).first()
         if not admin:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin not found")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Administrator account not found.")
         if (admin.status or "").upper() != "ACTIVE":
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin account deactivated")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This administrator account is deactivated. Please contact platform support.",
+            )
 
         # Admin acting on behalf of a client organization
         req_org_id = None
@@ -77,14 +80,25 @@ def get_current_user(
 
     user_id = payload.get("sub")
     if not user_id:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid session token. Please sign in again.")
 
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account not found.")
 
-    # Deactivated clients retain read access to historical records; outbound calling
-    # is blocked in lead_orchestrator / form submit — do not hard-block auth here.
+    if (user.status or "ACTIVE").upper() != "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account is deactivated. Please contact your client Super Admin.",
+        )
+
+    org = _resolve_user_org(user)
+    if org is not None and (org.status or "ACTIVE").upper() != "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User organization is deactivated. Please contact your platform administrator.",
+        )
+
     return user
 
 
@@ -108,7 +122,7 @@ def get_current_admin(
     if not credentials or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Admin authentication required",
+            detail="Not authenticated as a platform administrator.",
             headers={"WWW-Authenticate": "Bearer"},
         )
     try:
@@ -116,25 +130,28 @@ def get_current_admin(
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired admin token",
+            detail="Invalid or expired administrator token. Please sign in again.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
     if payload.get("type") != "admin_access":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin privileges required",
+            detail="Administrator privileges are required.",
         )
 
     admin_id = payload.get("sub")
     if not admin_id:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid administrator token.")
 
     admin = db.query(AdminUser).filter(AdminUser.id == admin_id).first()
     if not admin:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin not found")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Administrator account not found.")
     if (admin.status or "").upper() != "ACTIVE":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin account deactivated")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This administrator account is deactivated. Please contact platform support.",
+        )
 
     return admin
 
@@ -193,7 +210,7 @@ def require_client_org_id(
     if organization_id and organization_id not in ("ALL", "", token_org):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot access another client's organization data",
+            detail="You do not have permission to access another client's organization data.",
         )
     org = _resolve_user_org(current_user)
     if org and not getattr(org, "is_access_approved", True):

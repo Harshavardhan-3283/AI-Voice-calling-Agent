@@ -59,6 +59,14 @@ def _org_access_approved(org: Optional[Organization]) -> bool:
     return bool(raw)
 
 
+def _assert_org_active(org: Optional[Organization]) -> None:
+    if org is not None and (org.status or "ACTIVE").upper() != "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User organization is deactivated. Contact your platform administrator.",
+        )
+
+
 def _user_payload(user: User, org: Optional[Organization] = None, db: Optional[Session] = None) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "id": user.id,
@@ -197,6 +205,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any
         )
 
     org = db.query(Organization).filter(Organization.id == user.organization_id).first()
+    _assert_org_active(org)
     from app.services.plan_quota_service import is_subscription_org
     if org is not None and is_subscription_org(org):
         raise HTTPException(
@@ -339,6 +348,8 @@ def _complete_google_identity(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Your account is deactivated. Contact your client Super Admin.",
             )
+        link_org = db.query(Organization).filter(Organization.id == target.organization_id).first()
+        _assert_org_active(link_org)
         if (target.email or "").strip().lower() != email:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -376,6 +387,7 @@ def _complete_google_identity(
                 detail="Your account is deactivated. Contact your client Super Admin.",
             )
         sub_org = db.query(Organization).filter(Organization.id == by_sub.organization_id).first()
+        _assert_org_active(sub_org)
         from app.services.plan_quota_service import is_subscription_org
         if sub_org is not None and is_subscription_org(sub_org):
             raise HTTPException(
@@ -581,6 +593,7 @@ def google_oauth_exchange(
             detail="Your account is deactivated. Contact your client Super Admin.",
         )
     org = db.query(Organization).filter(Organization.id == user.organization_id).first()
+    _assert_org_active(org)
     from app.services.plan_quota_service import is_subscription_org
     if org is not None and is_subscription_org(org):
         raise HTTPException(
@@ -604,19 +617,19 @@ def change_password(
     if not verify_password(payload.current_password, current_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Current password is incorrect",
+            detail="Current password is incorrect.",
         )
 
     if payload.current_password == payload.new_password:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="New password must be different from the one-time password",
+            detail="Your new password must be different from your temporary password.",
         )
 
     if len(payload.new_password.strip()) < 8:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="New password must be at least 8 characters",
+            detail="New password must be at least 8 characters long.",
         )
 
     current_user.password_hash = hash_password(payload.new_password)
@@ -739,12 +752,12 @@ def admin_login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[st
     if not admin or not verify_password(pwd, admin.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid admin email or password",
+            detail="Invalid administrator email or password.",
         )
     if (admin.status or "").upper() != "ACTIVE":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin account is deactivated",
+            detail="This administrator account is deactivated. Please contact platform support.",
         )
 
     admin.last_login = datetime.now(timezone.utc)

@@ -95,7 +95,7 @@ def enqueue_outbound_call(
     org = db.query(Organization).filter(Organization.id == organization_id).first()
     if not org:
         return {"success": False, "error": "Organization not found"}
-    if (org.status or "").upper() == "DEACTIVATED":
+    if (org.status or "ACTIVE").upper() != "ACTIVE":
         return {"success": False, "error": "Client account is deactivated — outbound queue rejected"}
 
     from app.services.project_service import resolve_write_project_id
@@ -370,7 +370,7 @@ def claim_next_jobs(db: Session, limit: int = 20) -> list[CallJob]:
         if len(claimed) >= limit:
             break
         org = db.query(Organization).filter(Organization.id == job.organization_id).first()
-        if not org or (org.status or "").upper() == "DEACTIVATED":
+        if not org or (org.status or "ACTIVE").upper() != "ACTIVE":
             job.status = "CANCELLED"
             job.last_error = "Organization missing or deactivated"
             job.updated_at = now

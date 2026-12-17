@@ -135,6 +135,7 @@ class Settings(BaseModel):
     )
     VOICE_API_URL: str = (os.getenv("VOICE_API_URL") or "").rstrip("/")
     VOICE_SERVICE_KEY: str = os.getenv("VOICE_SERVICE_KEY", "")
+    VOICE_WEBHOOK_SECRET: str = (os.getenv("VOICE_WEBHOOK_SECRET") or "").strip()
     VOICE_ORG_ID: str = os.getenv("VOICE_ORG_ID", "")
     VOICE_TIMEOUT_SECONDS: float = float(os.getenv("VOICE_TIMEOUT_SECONDS", "8") or "8")
     # Background outbound call queue worker
@@ -207,6 +208,7 @@ class Settings(BaseModel):
     MSG91_AUTH_KEY: str = os.getenv("MSG91_AUTH_KEY", "")
     MSG91_SENDER_ID: str = os.getenv("MSG91_SENDER_ID", "KARNIP")
     MSG91_DLT_TEMPLATE_ID: str = os.getenv("MSG91_DLT_TEMPLATE_ID", "")
+    MSG91_WEBHOOK_SECRET: str = (os.getenv("MSG91_WEBHOOK_SECRET") or "").strip()
     TWILIO_ACCOUNT_SID: str = os.getenv("TWILIO_ACCOUNT_SID", "")
     TWILIO_AUTH_TOKEN: str = os.getenv("TWILIO_AUTH_TOKEN", "")
     TWILIO_FROM_NUMBER: str = os.getenv("TWILIO_FROM_NUMBER", "")
@@ -215,11 +217,14 @@ settings = Settings()
 
 
 def sync_oauth_settings_from_environ(s: "Settings" = settings) -> None:
-    """Re-read Google OAuth vars from the environment into the live Settings object."""
+    """Re-read Google OAuth & voice webhook vars from the environment into the live Settings object."""
     s.GOOGLE_CLIENT_ID = (os.getenv("GOOGLE_CLIENT_ID") or "").strip()
     s.GOOGLE_CLIENT_SECRET = (os.getenv("GOOGLE_CLIENT_SECRET") or "").strip()
     s.GOOGLE_REDIRECT_URI = (os.getenv("GOOGLE_REDIRECT_URI") or "").strip()
     s.PUBLIC_API_URL = (os.getenv("PUBLIC_API_URL") or "").rstrip("/")
+    s.VOICE_WEBHOOK_SECRET = (os.getenv("VOICE_WEBHOOK_SECRET") or "").strip()
+    if os.getenv("VOICE_SERVICE_KEY") is not None:
+        s.VOICE_SERVICE_KEY = os.getenv("VOICE_SERVICE_KEY", "")
 
 
 def log_oauth_config_status(s: "Settings" = settings) -> None:

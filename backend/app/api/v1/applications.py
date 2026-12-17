@@ -309,7 +309,7 @@ async def submit_website_form(
             raise HTTPException(status_code=401, detail=key_err)
     if not matched_org:
         raise HTTPException(status_code=401, detail="Invalid or revoked API key")
-    if (matched_org.status or "").upper() == "DEACTIVATED":
+    if (matched_org.status or "ACTIVE").upper() != "ACTIVE":
         raise HTTPException(status_code=403, detail="Client account is deactivated")
     if not getattr(matched_org, "is_access_approved", True):
         raise HTTPException(

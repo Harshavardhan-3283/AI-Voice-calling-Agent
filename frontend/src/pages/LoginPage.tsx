@@ -12,10 +12,10 @@ const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
   auth_failed: 'Google sign-in failed. Please try again.',
   missing_code: 'Google did not return an authorization code.',
   no_id_token: 'Google did not return a verified identity.',
-  deactivated: 'Your account is deactivated. Contact your client Super Admin.',
+  deactivated: 'Your account or organization is currently deactivated. Please contact your administrator.',
   email_conflict: 'This email is already linked to a different Google account.',
-  admin_email: 'This email is a Company Admin account. Use the Admin portal (port 3001).',
-  no_account: 'No account found for this Google email. Client accounts are created by admin only.',
+  admin_email: 'This email belongs to a Company Admin account. Please sign in through the Admin portal.',
+  no_account: 'No account was found for this Google email. Client accounts must be created by an administrator.',
   unverified_email: 'Your Google email is not verified.',
   not_configured: 'Google sign-in is not configured on the server.',
   email_mismatch: 'Google email must match your account email to link.',
@@ -49,7 +49,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => {
+    try {
+      const reason = sessionStorage.getItem('client_deactivated_reason');
+      if (reason) {
+        sessionStorage.removeItem('client_deactivated_reason');
+        return reason;
+      }
+    } catch {
+      /* ignore */
+    }
+    return null;
+  });
 
   // Complete Google OAuth redirect (one-time ticket → JWT)
   useEffect(() => {

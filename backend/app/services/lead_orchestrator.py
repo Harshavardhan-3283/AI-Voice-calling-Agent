@@ -124,7 +124,7 @@ class LeadOrchestrator:
             return {"success": False, "error": str(e), "organization_id": org_id}
 
         org_check = db_sql.query(OrgModel).filter(OrgModel.id == org_id).first()
-        if org_check and (org_check.status or "").upper() == "DEACTIVATED" and resolved_direction == "OUTBOUND":
+        if org_check and (org_check.status or "ACTIVE").upper() != "ACTIVE" and resolved_direction == "OUTBOUND":
             return {
                 "success": False,
                 "error": "Client account is deactivated — outbound calling disabled",

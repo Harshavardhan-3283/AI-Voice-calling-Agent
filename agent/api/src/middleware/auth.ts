@@ -47,7 +47,7 @@ export async function requireApiKey(req: Request, res: Response, next: NextFunct
         next();
         return;
       }
-    } else if (providedKey && digestEqual(providedKey, config.webhookApiKey)) {
+    } else if (providedKey && config.webhookApiKey && digestEqual(providedKey, config.webhookApiKey)) {
       res.locals.apiKeyTenantId = null;
       next();
       return;
@@ -75,6 +75,13 @@ export function resolveRequestTenant(req: Request, res: Response): string {
  * Accepts 'x-internal-token' or 'Authorization: Bearer <token>'.
  */
 export function requireInternalToken(req: Request, res: Response, next: NextFunction): void {
+  if (!config.internalApiToken) {
+    res.status(503).json({
+      error: "SERVICE_UNAVAILABLE",
+      message: "INTERNAL_API_TOKEN is not configured.",
+    });
+    return;
+  }
   const providedToken = extractHeaderOrBearer(req, "x-internal-token");
 
   if (!providedToken || !digestEqual(providedToken, config.internalApiToken)) {
@@ -93,12 +100,19 @@ export function requireInternalToken(req: Request, res: Response, next: NextFunc
  * Accepts 'x-telephony-secret' header, or '?secret=' / '?token=' query parameter, or body field.
  */
 export function requireTelephonySecret(req: Request, res: Response, next: NextFunction): void {
+  if (!config.telephonyWebhookSecret) {
+    res.status(503).json({
+      error: "SERVICE_UNAVAILABLE",
+      message: "TELEPHONY_WEBHOOK_SECRET is not configured.",
+    });
+    return;
+  }
   const secretHeader = req.header("x-telephony-secret");
   const querySecret = (req.query.secret || req.query.token) as string | undefined;
   const bodySecret = req.body?.secret as string | undefined;
   const provided = secretHeader || querySecret || bodySecret;
 
-  if (!provided || provided.trim() !== config.telephonyWebhookSecret) {
+  if (!provided || !digestEqual(String(provided).trim(), config.telephonyWebhookSecret)) {
     res.status(401).json({
       error: "UNAUTHORIZED",
       message: "Invalid or missing telephony secret header or query parameter.",
