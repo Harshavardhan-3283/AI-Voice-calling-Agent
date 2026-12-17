@@ -1,4 +1,4 @@
-import { TelephonyProvider, StartOutboundCallParams } from "./provider.interface";
+import { TelephonyProvider, StartOutboundCallParams, TransferCallParams, TransferCallResult } from "./provider.interface";
 import { config } from "../config";
 import crypto from "crypto";
 
@@ -8,6 +8,7 @@ export interface MockProviderOptions {
   webhookUrl?: string;
   defaultOutcome?: MockOutcomeSimulation;
   fastForTesting?: boolean;
+  simulateTransferFailure?: string | null;
 }
 
 export class MockProvider implements TelephonyProvider {
@@ -15,6 +16,7 @@ export class MockProvider implements TelephonyProvider {
   private webhookUrl: string;
   private defaultOutcome: MockOutcomeSimulation;
   private fastForTesting: boolean;
+  private simulateTransferFailure: string | null;
   private activeSimulations = new Map<string, NodeJS.Timeout[]>();
 
   constructor(options: MockProviderOptions = {}) {
@@ -22,6 +24,7 @@ export class MockProvider implements TelephonyProvider {
       options.webhookUrl || `http://localhost:${config.port}/webhooks/telephony/status`;
     this.defaultOutcome = options.defaultOutcome || "completed";
     this.fastForTesting = options.fastForTesting ?? true;
+    this.simulateTransferFailure = options.simulateTransferFailure ?? null;
   }
 
   public async startOutboundCall(params: StartOutboundCallParams): Promise<{ providerCallId: string }> {
@@ -34,6 +37,16 @@ export class MockProvider implements TelephonyProvider {
     this.scheduleCallLifecycle(providerCallId, this.defaultOutcome);
 
     return { providerCallId };
+  }
+
+  public async transferCall(params: TransferCallParams): Promise<TransferCallResult> {
+    if (this.simulateTransferFailure) {
+      return { ok: false, reason: this.simulateTransferFailure };
+    }
+    if (!/^\+[1-9]\d{6,14}$/.test((params.targetNumber || "").trim())) {
+      return { ok: false, reason: "invalid_destination" };
+    }
+    return { ok: true };
   }
 
   public async hangup(providerCallId: string): Promise<void> {

@@ -327,8 +327,9 @@ export async function processDialJob(job: Job<DialJobData>, overrideNow?: Date):
     status: string;
     attempts: number;
     created_at: string;
+    crm_project_id: string | null;
   }>(
-    "SELECT id, tenant_id, name, phone_e164, status, attempts, created_at FROM leads WHERE id = $1",
+    "SELECT id, tenant_id, name, phone_e164, status, attempts, created_at, crm_project_id FROM leads WHERE id = $1",
     [leadId]
   );
 
@@ -356,7 +357,10 @@ export async function processDialJob(job: Job<DialJobData>, overrideNow?: Date):
   }
 
   // 3. Evaluate Dial Gate
-  const gateResult = await evaluateDialGate(tenantId, lead, overrideNow);
+  const gateResult = await evaluateDialGate(tenantId, lead, overrideNow, {
+    hasTrainingConcept: Boolean(job.data.trainingConcept),
+    crmProjectId: job.data.crmProjectId || lead.crm_project_id || null,
+  });
 
   if (!gateResult.allowed) {
     console.warn(`[Dialer Gate] Lead ${last4(lead.phone_e164)} refused: ${gateResult.reason}`);

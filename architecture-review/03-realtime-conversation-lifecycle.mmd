@@ -1,0 +1,77 @@
+sequenceDiagram
+    autonumber
+    participant Caller as Caller / Vobiz Media WS
+    participant AudioIO as StreamAudioInput/Output<br/>(audio_io.py)
+    participant Safety as CallSafetyManager & State<br/>(safety.py / call_lifecycle.py)
+    participant STT as Sarvam STT (saaras:v4)<br/>(providers/sarvam.py)
+    participant Agent as TeluguVoiceAgent<br/>(main.py)
+    participant Brain as Language / Stage / Memory<br/>(language_controller & conversation_state)
+    participant Gate as validate_response_claims<br/>(training_grounding.py)
+    participant TTS as Cartesia sonic-3.6<br/>(providers/cartesia.py)
+    participant API as Voice API / Postgres<br/>(api_client.py -> callService)
+
+    Note over Caller,API: 1. Call Answer, Stabilization & Duplicate Greeting Guard
+    Caller->>AudioIO: WS 'start' event -> handle_start() -> _init_agent_session()
+    AudioIO->>Safety: CallStateMachine.try_claim_greeting() [idempotent lock]
+    Safety-->>Safety: Sleep TimingConfig.greeting_stabilization_s (1.0s)
+    alt Caller spoke before greeting finished
+        Caller->>AudioIO: Audio frame -> _on_user_item() sets caller_spoke_before_greeting=True
+        Safety-->>AudioIO: Yield floor (skip greeting opener)
+    else Channel still silent
+        Safety->>TTS: Play configured welcome_message -> AGENT_GREETING
+    end
+
+    Note over Caller,API: 2. Normal Turn, Multi-Requirement Extraction & Grounding
+    Caller->>AudioIO: 8kHz mulaw -> PCM16 frames (20ms / 320 bytes)
+    AudioIO->>STT: Continuous frame push via stt_node (with auto-reconnect)
+    STT-->>Agent: FINAL transcript + confidence (Sarvam language_probability)
+    Agent->>Brain: LanguageController.process_caller_turn(raw_text) BEFORE keep_call_script()
+    opt Explicit language switch detected ("speak Hindi", "తెలుగులో")
+        Brain-->>Agent: switch active_language (te-IN / hi-IN / en-IN)
+        Agent->>STT: switch_stt_language() + request_stt_reconnect()
+        Agent->>TTS: switch_tts_language()
+    end
+    Agent->>Brain: apply_project_vocabulary() + check is_low_confidence_critical_turn()
+    Agent->>Brain: ConversationMemory.record_caller_turn() + StageController.advance_if_ready()
+    Agent->>Safety: begin_turn() -> monotonic turn_id=N, state=LLM_GENERATING
+    Agent->>Gate: Stream LLM tokens (turn_id=N checked per chunk)
+    Gate->>Gate: Whole-response atomic validation (atomic_turn=True)<br/>(price/offering/comparison/EMI/Never-Say checked before any TTS audio)
+    Gate->>TTS: Normalized Indian speech (speech_normalizer)
+    TTS-->>AudioIO: 8kHz PCM16 frames -> pad_pcm_chunk() -> playAudio + checkpoint mark
+
+    Note over Caller,API: 3. Caller Interruptions, Backchannels & Superseded Generation
+    alt Caller says short acknowledgement ("Hmm", "Okay", "అవును", "సరే")
+        Agent->>Safety: classify_interruption_utterance() == "acknowledgement"
+        Note right of Safety: Turn NOT marked as topic interruption; avoids discarding context
+    else Caller asks a question / corrects requirement / says wait
+        Agent->>Safety: classify_interruption_utterance() == "interruption"
+        Safety->>AudioIO: StreamAudioOutput.clear_buffer() -> WS clearAudio<br/>(drains queue & records last_cancel_latency_ms)
+        Safety->>Safety: invalidate_turn() -> bump turn_id=N+1 (drops stale turn N LLM/TTS)
+        Safety->>Brain: mark_interrupted() & extract latest correction
+    end
+    opt Caller adds speech while LLM_GENERATING turn_id=N is still running
+        Safety->>Safety: append_utterance_and_merge_if_generating() -> bump turn_id, combine text
+    end
+
+    Note over Caller,API: 4. Hold, Silence Watchdogs, Human Transfer & Disconnect
+    alt Caller says "Wait a minute / Hold on"
+        Brain->>Safety: enter_customer_hold() -> state=WAITING_FOR_USER (25.0s timer)
+    else Ongoing silence
+        Safety-->>TTS: Post-greeting (3s -> 5s -> 5s close) / Mid-call (4.5s -> 6s close)
+    else Caller asks for human representative
+        Agent->>API: transfer_requested -> POST /internal/calls/:id/transfer -> Vobiz Call API
+        alt Carrier redirect accepted (2xx -> transfer_accepted)
+            API-->>Agent: transfer_initiated (hold message; AI does NOT mark completed yet)
+            Caller->>API: /webhooks/vobiz/transfer (transfer_ringing -> &lt;Dial action=transfer-status&gt;)
+            alt Human answered &amp; bridged (/webhooks/vobiz/transfer-status)
+                API-->>API: transfer_connected -> transfer_completed (calls.outcome='transferred')
+            else Unanswered / busy / rejected (/webhooks/vobiz/transfer-status)
+                API-->>API: transfer_failed (calls.outcome='transfer_failed')
+            end
+        else Transfer disabled / carrier timeout / 4xx-5xx rejection
+            API-->>Agent: transfer_failed -> offer callback or retry (never claim connected)
+        end
+    else Unexpected WebSocket disconnect before finalize_call()
+        AudioIO->>Safety: aclose() -> transition CALL_FAILED, invalidate_turn()
+        Safety->>API: finalize_call(outcome="disconnected")
+    end

@@ -228,6 +228,7 @@ class LeadOrchestrator:
                 agent_name=training.get("agent_name"),
                 project_name=training.get("project_name"),
                 crm_project_id=resolved_project_id,
+                training_spec=training.get("training_spec"),
             )
 
         # 2. Plivo Outbound Dispatch
@@ -563,6 +564,7 @@ class LeadOrchestrator:
         agent_name: Optional[str] = None,
         project_name: Optional[str] = None,
         crm_project_id: Optional[str] = None,
+        training_spec: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         consent_text = (
             f"Call requested from the CRM ({resolved_platform}) by organization {org_id} "
@@ -580,6 +582,7 @@ class LeadOrchestrator:
             welcome_message=welcome_message,
             agent_name=agent_name,
             crm_project_id=crm_project_id,
+            training_spec=training_spec,
             call_type=(
                 "bulk_call"
                 if any(k in (resolved_platform or "").lower() for k in ("bulk", "excel", "csv"))

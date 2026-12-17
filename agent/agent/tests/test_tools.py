@@ -369,7 +369,23 @@ async def test_site_visit_confirmation_follows_a_whatsapp_location_request(monke
 async def test_get_property_detail_tool():
     """Tests dynamic in-memory lookup for property details (pricing, floor plans, amenities, location, rera)."""
     mock_api = AsyncMock(spec=ApiClient)
-    tools = create_call_tools("call_detail_test", mock_api, now_fn=lambda: FIXED_NOW)
+    re_facts = (
+        "<<<FACTS\n"
+        "Company Name: SkyLine Homes\n"
+        "Industry: REAL_ESTATE\n"
+        "Address / Locations: తెల్లాపూర్, ఓఆర్ఆర్ Exit 2 వద్ద\n"
+        "Key Offerings & Pricing:\n"
+        "- 2BHK ఫ్లాట్: 95 లక్షల నుంచి (7600 per sq ft), 1245 మరియు 1340 sq ft, ఈస్ట్ ఫేసింగ్\n"
+        "- Amenities: క్లబ్‌హౌస్, స్విమ్మింగ్ పూల్\n"
+        "- Possession & RERA: 2028, RERA రెరా నమోదు పూర్తయింది\n"
+        "FACTS>>>"
+    )
+    tools = create_call_tools(
+        "call_detail_test",
+        mock_api,
+        now_fn=lambda: FIXED_NOW,
+        project_context={"project_facts": re_facts},
+    )
     detail_tool = next(t for t in tools if t.info.name == "get_property_detail")
 
     # 1. Pricing lookup

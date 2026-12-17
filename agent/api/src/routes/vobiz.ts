@@ -4,6 +4,7 @@ import { config } from "../config";
 import { recordCreditFailure, recordPermanentFailure } from "../dialer/dispatch";
 import { findInboundNumber } from "../services/phoneNumberService";
 import { getCallContext } from "../services/callService";
+import { enqueueCrmEvent } from "../services/crmOutboxService";
 import {
   isEarlierNonTerminalStatus,
   isTerminalStatus,
@@ -18,6 +19,7 @@ import {
   vobizHangupXml,
   vobizStreamToken,
   vobizStreamXml,
+  vobizTransferXml,
 } from "../telephony/vobizAuth";
 import { last4 } from "../utils/phone";
 import { isUuid } from "../utils/http";
@@ -245,20 +247,171 @@ router.post("/status", async (req: Request, res: Response, next: NextFunction) =
   }
 });
 
+router.post("/transfer", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const auth = authenticate(req);
+    if (!auth.ok) return reject(req, res, auth);
+    if (auth.replay) return sendXml(res, vobizHangupXml());
+
+    const rawTo = String(req.query.to || req.body?.to || "").trim();
+    const callerId = String(req.query.caller_id || req.body?.caller_id || process.env.VOBIZ_FROM_NUMBER || "").trim() || null;
+    if (!/^\+[1-9]\d{6,14}$/.test(rawTo)) {
+      console.warn(`[Vobiz Transfer] WARN invalid destination on call ${auth.callId || "unknown"}: hang-up`);
+      if (auth.callId) {
+        await query(
+          `INSERT INTO call_events (call_id, type, payload_json) VALUES ($1, 'transfer_failed', $2)`,
+          [auth.callId, JSON.stringify({ reason: "invalid_transfer_destination" })]
+        ).catch(() => {});
+      }
+      return sendXml(res, vobizHangupXml("Transfer destination is unavailable. Goodbye."));
+    }
+    let actionUrl: string | null = null;
+    const publicBase = (process.env.PUBLIC_API_URL || "").trim().replace(/\/+$/, "");
+    if (publicBase && auth.callId) {
+      const token =
+        typeof req.query.token === "string" && req.query.token
+          ? req.query.token
+          : vobizStreamToken((process.env.VOBIZ_AUTH_TOKEN || "").trim(), auth.callId, "outbound");
+      const qs = new URLSearchParams({ call_id: auth.callId, token }).toString();
+      actionUrl = `${publicBase}/webhooks/vobiz/transfer-status?${qs}`;
+    }
+    if (auth.callId) {
+      await query(
+        `INSERT INTO call_events (call_id, type, payload_json) VALUES ($1, 'transfer_ringing', $2)`,
+        [auth.callId, JSON.stringify({ target_last4: last4(rawTo) })]
+      ).catch(() => {});
+      await query(
+        `INSERT INTO call_events (call_id, type, payload_json) VALUES ($1, 'vobiz_transfer_xml_served', $2)`,
+        [auth.callId, JSON.stringify({ target_last4: last4(rawTo) })]
+      ).catch(() => {});
+    }
+    return sendXml(
+      res,
+      vobizTransferXml({
+        targetNumber: rawTo,
+        callerId,
+        speakText: "Please hold while I try connecting you to our specialist.",
+        actionUrl,
+      })
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
+const FAILED_DIAL_CAUSES = new Set([
+  "NO_ANSWER",
+  "USER_BUSY",
+  "CALL_REJECTED",
+  "ORIGINATOR_CANCEL",
+  "UNALLOCATED_NUMBER",
+  "NORMAL_TEMPORARY_FAILURE",
+  "CHAN_NOT_IMPLEMENTED",
+]);
+
+router.post("/transfer-status", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const auth = authenticate(req);
+    if (!auth.ok) return reject(req, res, auth);
+    if (auth.replay) return sendXml(res, vobizHangupXml());
+
+    const callId = auth.callId;
+    if (!callId) {
+      return sendXml(res, vobizHangupXml());
+    }
+
+    const dialStatus = String(
+      req.body?.DialStatus || req.body?.DialBLegStatus || req.body?.CallStatus || req.query?.DialStatus || ""
+    )
+      .trim()
+      .toLowerCase();
+    const hangupCause = String(req.body?.DialHangupCause || req.body?.HangupCause || "").trim().toUpperCase();
+    const dialDuration = Number(req.body?.DialDuration ?? req.body?.Duration ?? 0) || 0;
+
+    const bridged =
+      (dialStatus === "completed" || dialStatus === "answered" || dialStatus === "bridged" || (dialDuration > 0 && !dialStatus)) &&
+      !FAILED_DIAL_CAUSES.has(hangupCause);
+
+    const callRow = (
+      await query<{ id: string; tenant_id: string; lead_id: string }>(
+        `SELECT id, tenant_id, lead_id FROM calls WHERE id = $1`,
+        [callId]
+      )
+    ).rows[0];
+    if (!callRow) {
+      return sendXml(res, vobizHangupXml());
+    }
+
+    const crmLink = (
+      await query<{ crm_org_id: string }>(`SELECT crm_org_id FROM crm_links WHERE tenant_id = $1 LIMIT 1`, [
+        callRow.tenant_id,
+      ])
+    ).rows[0];
+
+    if (bridged) {
+      const meta = JSON.stringify({ dial_status: dialStatus || "completed", hangup_cause: hangupCause || null, dial_duration_s: dialDuration });
+      await query(`INSERT INTO call_events (call_id, type, payload_json) VALUES ($1, 'transfer_connected', $2)`, [callId, meta]);
+      await query(`INSERT INTO call_events (call_id, type, payload_json) VALUES ($1, 'transfer_completed', $2)`, [callId, meta]);
+      await query(
+        `UPDATE calls SET status = 'completed', outcome = 'transferred', ended_at = COALESCE(ended_at, NOW()) WHERE id = $1`,
+        [callId]
+      );
+      await query(`UPDATE leads SET status = 'transferred', updated_at = NOW() WHERE id = $1`, [callRow.lead_id]);
+      if (crmLink?.crm_org_id) {
+        await enqueueCrmEvent(callRow.tenant_id, crmLink.crm_org_id, "call.transferred", {
+          call_id: callId,
+          lead_id: callRow.lead_id,
+          outcome: "transferred",
+          dial_duration_s: dialDuration,
+        }).catch(() => {});
+      }
+      return sendXml(res, vobizHangupXml());
+    }
+
+    const failMeta = JSON.stringify({
+      dial_status: dialStatus || "failed",
+      hangup_cause: hangupCause || null,
+      dial_duration_s: dialDuration,
+    });
+    await query(`INSERT INTO call_events (call_id, type, payload_json) VALUES ($1, 'transfer_failed', $2)`, [
+      callId,
+      failMeta,
+    ]);
+    await query(
+      `UPDATE calls SET status = 'completed', outcome = 'transfer_failed', ended_at = COALESCE(ended_at, NOW()) WHERE id = $1`,
+      [callId]
+    );
+    await query(`UPDATE leads SET status = 'transfer_failed', updated_at = NOW() WHERE id = $1`, [callRow.lead_id]);
+    if (crmLink?.crm_org_id) {
+      await enqueueCrmEvent(callRow.tenant_id, crmLink.crm_org_id, "call.transfer_failed", {
+        call_id: callId,
+        lead_id: callRow.lead_id,
+        outcome: "transfer_failed",
+        reason: dialStatus || hangupCause || "transfer_unanswered",
+      }).catch(() => {});
+    }
+    return sendXml(
+      res,
+      vobizHangupXml("Sorry, our specialist could not answer right now. Our team will follow up with you shortly.")
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
 export const VOBIZ_HANGUP_BACKUP_DELAY_MS = 3000;
 const LIVE_STATUSES = new Set(["queued", "ringing", "in-progress"]);
 
 /**
- * After the agent ended a Vobiz call (not the caller): the stream's stop message ends the call (no XML after
- * <Stream>: hang-up 4010). As a backup for a lost stop, VOBIZ_HANGUP_BACKUP_DELAY_MS later the call is read
- * (GET .../Call/{uuid}/?status=live) and, if still live, hung up (DELETE .../Call/{uuid}/). Never throws.
+ * After the agent ended a Vobiz call (not the caller or transferred leg): the stream's stop message ends the stream.
+ * Never hang up a call that was transferred to a human specialist!
  */
 export async function hangupAfterAgentEnd(
   callId: string,
   outcome: string,
   delayMs = VOBIZ_HANGUP_BACKUP_DELAY_MS
 ): Promise<void> {
-  if (config.telephonyProvider !== "vobiz_stream" || outcome === "caller_hung_up") return;
+  if (config.telephonyProvider !== "vobiz_stream" || outcome === "caller_hung_up" || outcome === "transferred" || outcome === "transfer_initiated") return;
   await new Promise((r) => setTimeout(r, delayMs).unref());
   try {
     const r = await query<{ provider_call_id: string | null }>("SELECT provider_call_id FROM calls WHERE id = $1", [callId]);

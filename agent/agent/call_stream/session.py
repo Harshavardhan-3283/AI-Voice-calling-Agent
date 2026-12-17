@@ -20,6 +20,7 @@ from livekit.plugins import silero
 
 try:
     from agent.api_client import ApiClient, StreamStartError
+    from agent.call_lifecycle import CallState, TimingConfig
     from agent.call_stream.audio_io import (
         BYTES_PER_SECOND,
         StreamAudioInput,
@@ -35,6 +36,8 @@ try:
         TeluguVoiceAgent,
         attach_session_event_handlers,
         build_turn_handling_options,
+        build_voice_agent,
+        create_call_safety_manager,
         format_system_prompt,
         caller_intent,
         get_greeting_text,
@@ -65,8 +68,10 @@ try:
         rejection_prompt,
     )
     from agent.tools import create_call_tools
+    from agent.training_spec import parse_training_spec
 except ImportError:
     from api_client import ApiClient, StreamStartError
+    from call_lifecycle import CallState, TimingConfig
     from call_stream.audio_io import (
         BYTES_PER_SECOND,
         StreamAudioInput,
@@ -82,6 +87,8 @@ except ImportError:
         TeluguVoiceAgent,
         attach_session_event_handlers,
         build_turn_handling_options,
+        build_voice_agent,
+        create_call_safety_manager,
         format_system_prompt,
         caller_intent,
         get_greeting_text,
@@ -112,6 +119,7 @@ except ImportError:
         rejection_prompt,
     )
     from tools import create_call_tools
+    from training_spec import parse_training_spec
 
 logger = logging.getLogger("voice_agent.call_stream.session")
 
@@ -240,6 +248,7 @@ class CallStreamSession:
         self._running = True
         self._closed = False
         self._last_filler_played_at: float = 0.0
+        self._micro_ack_task: Optional[asyncio.Task[None]] = None
         self._assistant_spoke_in_current_turn: bool = False
         self._has_pending_user_turn: bool = False
         self._greeting_finished_wall: Optional[float] = None
@@ -308,14 +317,17 @@ class CallStreamSession:
         }
 
     def _schedule_micro_ack(self) -> None:
-        """Optional delayed filler (disabled by default; opt-in via ENABLE_MICRO_ACK=true)."""
-        if os.environ.get("ENABLE_MICRO_ACK", "false").strip().lower() not in ("1", "true", "yes"):
+        """Speak a brief non-factual acknowledgement if a grounded reply is taking time."""
+        if (os.environ.get("ENABLE_MICRO_ACK") or "true").strip().lower() not in ("1", "true", "yes"):
             return
         if self._is_greeting_playing or self._finalized or not self._running or not self._has_pending_user_turn:
             return
         turn_id = len(self._turn_delays_ms) + 1
 
-        async def _delayed_filler():
+        if self._micro_ack_task is not None and not self._micro_ack_task.done():
+            return
+
+        async def _delayed_filler() -> None:
             await asyncio.sleep(0.6)
             if (
                 self._running
@@ -337,7 +349,13 @@ class CallStreamSession:
                 except Exception as e:
                     logger.debug("[CallStreamSession] micro-ack skipped: %s", e)
 
-        asyncio.create_task(_delayed_filler(), name=f"micro_ack_{turn_id}")
+        self._micro_ack_task = asyncio.create_task(_delayed_filler(), name=f"micro_ack_{turn_id}")
+
+    def _cancel_micro_ack(self) -> None:
+        task = self._micro_ack_task
+        if task is not None and task is not asyncio.current_task() and not task.done():
+            task.cancel()
+        self._micro_ack_task = None
 
     async def handle_start(self, start_data: dict[str, Any]) -> None:
         """Processes the stream start event: registers the stream with the API, then either
@@ -675,7 +693,7 @@ class CallStreamSession:
                     "book_site_visit": "One moment please, checking the available slot...",
                     "book_appointment": "One moment please, checking the appointment slot...",
                     "check_catalog_or_eligibility": "Checking the details for you right now...",
-                    "transfer_to_human": "Connecting you to our senior manager, please stay on the line...",
+                    "transfer_to_human": "Checking transfer availability for you, please stay on the line...",
                     "schedule_auto_retry": "Sure, noting down your preferred time...",
                     "request_callback": "Sure, noting down your callback time...",
                     "send_on_whatsapp": "Sure, preparing the WhatsApp details for you...",
@@ -685,11 +703,17 @@ class CallStreamSession:
                     "book_site_visit": "ఒక్క నిమిషం అండి, ఆ టైమ్ స్లాట్ చెక్ చేస్తున్నాను...",
                     "book_appointment": "ఒక్క నిమిషం అండి, ఆ టైమ్ స్లాట్ చెక్ చేస్తున్నాను...",
                     "check_catalog_or_eligibility": "చూస్తున్నాను సార్, వివరాలు చెక్ చేస్తున్నాను...",
-                    "transfer_to_human": "మా సీనియర్ మేనేజర్ కి లైన్ కనెక్ట్ చేస్తున్నాను అండి, ఒక్క నిమిషం...",
+                    "transfer_to_human": "లైవ్ ట్రాన్స్‌ఫర్ చెక్ చేస్తున్నాను అండి, ఒక్క నిమిషం...",
                     "schedule_auto_retry": "సరే అండి, టైమింగ్ నోట్ చేసుకుంటున్నాను...",
                     "request_callback": "సరే అండి, టైమింగ్ నోట్ చేసుకుంటున్నాను...",
                     "send_on_whatsapp": "షూర్ అండి, వాట్సాప్ డీటెయిల్స్ రెడీ చేస్తున్నాను...",
                 }
+            if tool_name == "transfer_to_human":
+                tx_spec = parse_training_spec(self.context)
+                if not tx_spec.human_transfer_enabled or not re.match(
+                    r"^\+[1-9]\d{6,14}$", (tx_spec.human_transfer_number or "").strip()
+                ):
+                    return
             if tool_name not in action_fillers:
                 return
 
@@ -733,10 +757,12 @@ class CallStreamSession:
             await self.finalize_call(outcome=outcome)
             await self._close_stream(code=1000)
 
-        self.safety_manager = CallSafetyManager(
+        self._timing_config = TimingConfig.from_env()
+        self.safety_manager = create_call_safety_manager(
             call_id=self.call_id or "",
             say_fnc=_safety_say,
             end_call_fnc=_safety_end,
+            timing_config=self._timing_config,
         )
 
         turn_handling, min_interruption_words, min_interruption_dur = build_turn_handling_options("0.65", "1.6")
@@ -759,14 +785,11 @@ class CallStreamSession:
             is_telephony=True,
         )
 
-        # Greeting: the template guides the content; the LLM says it in its own words (no fixed line, no clip)
+        # Greeting & shared runtime agent factory (parity with LiveKit entrypoint)
         greeting_text = get_greeting_text(self.context)
         self._opener, self._intro = split_greeting_text(greeting_text, self.context)
-        formatted_prompt = format_system_prompt(self.context) + name_spelling_note(self._name_spellings)
-        if self._intro:
-            formatted_prompt += opening_note(self._intro, recorded=self.recorder is not None)
-        self.agent = TeluguVoiceAgent(
-            instructions=formatted_prompt,
+        self.agent = build_voice_agent(
+            self.context,
             call_id=self.call_id or "",
             api_client=self.api_client,
             echo_guard=self.echo_guard,
@@ -774,11 +797,13 @@ class CallStreamSession:
             safety_manager=self.safety_manager,
             session_ref=lambda: self.agent_session,
             tools=self.tools,
+            recorded=self.recorder is not None,
+            name_spellings=self._name_spellings,
+            voice=voice_name,
+            speech_language=self._speech_language,
+            bind_language_ctx=False,
         )
         self.agent.stream_session = self
-        self.agent.language_mode = language_mode
-        self.agent.telugu_voice = voice_name
-        self.agent.speech_language = self._speech_language
 
         session = AgentSession(
             stt=stt_instance,
@@ -795,11 +820,15 @@ class CallStreamSession:
         self.agent_session = session
 
         def _on_user_item() -> None:
+            self._cancel_micro_ack()
             self._assistant_spoke_in_current_turn = False
             self._has_pending_user_turn = True
             self._spoken_parts.clear()
+            if self.agent is not None and not self.agent.call_state_machine.greeting_triggered:
+                self.agent.call_state_machine.caller_spoke_before_greeting = True
 
         def _resolve_assistant_text(raw_str: str) -> str:
+            self._cancel_micro_ack()
             self._assistant_spoke_in_current_turn = True
             self._has_pending_user_turn = False
             return self._take_spoken_agent_text() or raw_str
@@ -818,9 +847,7 @@ class CallStreamSession:
             get_agent=lambda: self.agent,
             is_greeting_playing=lambda: self._is_greeting_playing,
             on_user_item=_on_user_item,
-            format_customer_transcript=lambda txt: keep_call_script(
-                txt, str(self.context.get("language_mode") or "te-IN")
-            ),
+            format_customer_transcript=lambda txt: (txt or "").strip(),
             resolve_assistant_text=_resolve_assistant_text,
             on_transcript_turn=lambda speaker, text, item: self._add_transcript_turn(
                 CUSTOMER if speaker == "customer" else AGENT, text, item
@@ -835,9 +862,31 @@ class CallStreamSession:
 
         logger.info("[CallStreamSession] call=%s opening %s call (LLM greeting)", self.call_id, self.direction)
 
-        # Greeting task speaks self._opener directly via TTS (NO LLM round-trip on pickup!)
+        # Greeting task waits ~1s for media stabilization, avoids duplicate greetings, and yields if caller speaks first
         async def _speak_greeting() -> None:
             try:
+                if self.agent is not None and not self.agent.call_state_machine.try_claim_greeting():
+                    logger.info("[CallStreamSession] call=%s duplicate greeting suppressed", self.call_id)
+                    return
+
+                stab_delay = max(0.0, float(getattr(self._timing_config, "greeting_stabilization_s", 1.0)))
+                if stab_delay > 0:
+                    await asyncio.sleep(stab_delay)
+                if not self._running or self._finalized:
+                    return
+
+                # If caller already spoke before greeting started, listen and answer instead of speaking over them
+                if (
+                    (self.agent is not None and self.agent.call_state_machine.caller_spoke_before_greeting)
+                    or self.safety_manager.is_caller_speaking
+                    or self.safety_manager.caller_engaged
+                    or self._has_pending_user_turn
+                ):
+                    logger.info("[CallStreamSession] call=%s caller spoke before greeting; yielding floor", self.call_id)
+                    if self.agent is not None:
+                        self.agent.call_state_machine.transition(CallState.LISTENING, "caller_spoke_first")
+                    return
+
                 # R5: the greeting opener is non-interruptible
                 allow_int = os.environ.get("GREETING_ALLOW_INTERRUPTIONS", "0").lower() in ("1", "true")
                 opener_text = (self._opener or "").strip()
@@ -851,7 +900,7 @@ class CallStreamSession:
                     opener_text = opener_text.replace("సైగగన్", "సాయి గగన్")
                     if self.recorder is not None:
                         self._recording_notice_pending = True
-                    # Speak directly via Bulbul TTS in ~250ms instead of waiting 3s for LLM
+                    # Speak directly via TTS instead of waiting for an initial LLM round-trip
                     speech = session.say(
                         opener_text,
                         allow_interruptions=allow_int,
@@ -871,8 +920,14 @@ class CallStreamSession:
                 await speech.wait_for_playout()
                 if not speech.interrupted:
                     self._confirm_recording_notice()  # the greeting (with the notice) has played out
+                if self.agent is not None:
+                    self.agent.conversation_memory.record_agent_response(
+                        opener_text or "greeting", is_greeting=True, completed=not speech.interrupted
+                    )
+                    self.agent.call_state_machine.greeting_completed = True
+                    self.agent.call_state_machine.transition(CallState.LISTENING, "greeting_finished")
             except Exception as e:
-                logger.warning("[CallStreamSession] Greeting playback finished/interrupted: %s", e)
+                logger.warning("[CallStreamSession] Greeting playback finished/interrupted (%s)", type(e).__name__)
             finally:
                 self._is_greeting_playing = False
                 self._greeting_finished_wall = time.time()
@@ -949,6 +1004,8 @@ class CallStreamSession:
 
     def _on_barge_in(self) -> None:
         """Called when StreamAudioOutput triggers barge-in clear."""
+        if self.agent is not None:
+            self.agent.call_state_machine.invalidate_turn("barge_in_clear_buffer")
         if self.metrics_tracker:
             self.metrics_tracker.on_interruption_started()
 
@@ -1212,8 +1269,19 @@ class CallStreamSession:
             return
         self._running = False
         self._closed = True
+        self._cancel_micro_ack()
 
-        # 0. A session closed without finalize: finish recording so audio is preserved
+        # 0. Unexpected disconnect without finalize_call: record 'disconnected' cleanly before saving records
+        if not self._finalized and self.call_id and self.agent_session is not None:
+            try:
+                if self.agent is not None:
+                    self.agent.call_state_machine.invalidate_turn("unexpected_disconnect")
+                    self.agent.call_state_machine.transition(CallState.CALL_FAILED, "unexpected_disconnect")
+                await self.finalize_call(outcome="disconnected")
+            except Exception as err:
+                logger.debug("[CallStreamSession] unexpected disconnect finalize skipped: %s", err)
+
+        # A session closed without finalize: finish recording so audio is preserved
         if self.recorder is not None:
             try:
                 if self.call_id:

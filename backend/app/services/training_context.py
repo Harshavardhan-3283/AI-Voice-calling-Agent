@@ -9,6 +9,8 @@ placeholder CRM account label.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from typing import Any, Dict, Optional, Tuple
 
@@ -132,9 +134,10 @@ def resolve_call_training(db: Session, org_id: str, project_id: Optional[str]) -
     )
 
     source = None
+    is_non_default_project = bool(project is not None and not getattr(project, "is_default", False))
     if project_cfg and not _blank_or_stock(project_cfg.system_instructions, STOCK_INSTRUCTIONS):
         source = project_cfg
-    elif org_cfg and not _blank_or_stock(org_cfg.system_instructions, STOCK_INSTRUCTIONS):
+    elif not is_non_default_project and org_cfg and not _blank_or_stock(org_cfg.system_instructions, STOCK_INSTRUCTIONS):
         source = org_cfg
 
     concept = (source.system_instructions or "").strip() if source else ""
@@ -158,7 +161,7 @@ def resolve_call_training(db: Session, org_id: str, project_id: Optional[str]) -
         joined_docs = "\n\n".join(extra_docs)
         concept = f"{concept}\n\n{joined_docs}".strip() if concept else joined_docs
 
-    name_cfg = project_cfg or source
+    name_cfg = project_cfg or (None if is_non_default_project else source)
     agent_name = (name_cfg.name or "").strip() if name_cfg else ""
     if agent_name == STOCK_AGENT_NAME:
         agent_name = ""
@@ -166,7 +169,7 @@ def resolve_call_training(db: Session, org_id: str, project_id: Optional[str]) -
     greeting = ""
     if project_cfg and not _blank_or_stock(project_cfg.greeting_text, STOCK_GREETING):
         greeting = (project_cfg.greeting_text or "").strip()
-    elif source and not _blank_or_stock(source.greeting_text, STOCK_GREETING):
+    elif not is_non_default_project and source and not _blank_or_stock(source.greeting_text, STOCK_GREETING):
         greeting = (source.greeting_text or "").strip()
 
     welcome = _welcome_from_profile(project) or greeting
@@ -192,6 +195,7 @@ def resolve_call_training(db: Session, org_id: str, project_id: Optional[str]) -
         company_name=company_name,
         project_name=spoken_project,
         language=(source.language if source else None),
+        organization_id=org_id,
     )
 
     return {
@@ -201,7 +205,14 @@ def resolve_call_training(db: Session, org_id: str, project_id: Optional[str]) -
         "project_name": spoken_project,
         "company_name": company_name,
         "training_spec": training_spec,
+        "training_version": training_spec.get("training_version"),
+        "facts_hash": training_spec.get("facts_hash"),
     }
+
+
+def _compute_spec_hash(payload: Dict[str, Any]) -> str:
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def build_training_spec(
@@ -210,8 +221,9 @@ def build_training_spec(
     company_name: str = "",
     project_name: str = "",
     language: Optional[str] = None,
+    organization_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Structured Step 1/2/3 Training Room metadata for runtime tool gating and guardrails."""
+    """Structured Step 1/2/3 Training Room metadata for runtime tool gating, stages, and claim validation."""
     profile = project.training_profile if isinstance(getattr(project, "training_profile", None), dict) else {}
     data = profile.get("training_data") if isinstance(profile.get("training_data"), dict) else {}
     step1 = data.get("step1") if isinstance(data.get("step1"), dict) else {}
@@ -221,20 +233,75 @@ def build_training_spec(
     wh = step1.get("working_hours") if isinstance(step1.get("working_hours"), dict) else {}
     wh_str = ""
     if wh:
-        parts = [str(wh.get("days") or "").strip(), f"{wh.get('start_time') or ''}-{wh.get('end_time') or ''}".strip("-"), str(wh.get("timezone") or "").strip()]
+        parts = [
+            str(wh.get("days") or "").strip(),
+            f"{wh.get('start_time') or ''}-{wh.get('end_time') or ''}".strip("-"),
+            str(wh.get("timezone") or "").strip(),
+        ]
         wh_str = " ".join(p for p in parts if p)
 
     booking_val = step3.get("appointment_booking_enabled")
     callback_val = step3.get("callback_scheduling_enabled")
+    transfer_val = step3.get("human_transfer_enabled")
 
-    return {
+    offerings_raw = step1.get("offerings") if isinstance(step1.get("offerings"), list) else []
+    offerings_clean = []
+    for item in offerings_raw:
+        if not isinstance(item, dict):
+            continue
+        feats = item.get("features") if isinstance(item.get("features"), list) else []
+        offerings_clean.append(
+            {
+                "id": str(item.get("id") or f"off_{len(offerings_clean) + 1}"),
+                "name": str(item.get("name") or "").strip(),
+                "price": str(item.get("price") or "").strip(),
+                "description": str(item.get("description") or "").strip(),
+                "features": [str(f).strip() for f in feats if str(f).strip()],
+            }
+        )
+
+    faqs_raw = step1.get("faqs") if isinstance(step1.get("faqs"), list) else []
+    faqs_clean = [
+        {
+            "question": str(f.get("question") or "").strip(),
+            "answer": str(f.get("answer") or "").strip(),
+        }
+        for f in faqs_raw
+        if isinstance(f, dict) and (str(f.get("question") or "").strip() or str(f.get("answer") or "").strip())
+    ]
+
+    stages_raw = step3.get("stages") if isinstance(step3.get("stages"), list) else []
+    stages_clean = [
+        {
+            "name": str(s.get("name") or "").strip(),
+            "instruction": str(s.get("instruction") or "").strip(),
+        }
+        for s in stages_raw
+        if isinstance(s, dict) and (str(s.get("name") or "").strip() or str(s.get("instruction") or "").strip())
+    ]
+
+    spec: Dict[str, Any] = {
+        "organization_id": organization_id or getattr(project, "organization_id", None) or "",
+        "crm_project_id": getattr(project, "id", None) or "",
+        "training_version": int(profile.get("training_version") or 1),
+        "published_at": str(profile.get("published_at") or "").strip(),
         "company_name": company_name or str(step1.get("business_name") or "").strip(),
         "project_name": project_name or (getattr(project, "name", None) or "").strip(),
         "industry": str(step1.get("industry") or getattr(project, "industry_vertical", "") or "").strip(),
-        "address_locations": str(step1.get("address_locations") or "").strip(),
+        "description": str(step1.get("description") or getattr(project, "description", "") or "").strip(),
+        "address_locations": str(step1.get("address_locations") or getattr(project, "location", "") or "").strip(),
         "working_hours": wh_str,
-        "offerings": step1.get("offerings") if isinstance(step1.get("offerings"), list) else [],
+        "working_hours_detail": wh,
+        "offerings_type": str(step1.get("offerings_type") or "").strip(),
+        "offerings": offerings_clean,
+        "benefits": str(step1.get("benefits") or "").strip(),
+        "terms_conditions": str(step1.get("terms_conditions") or "").strip(),
+        "faqs": faqs_clean,
         "links": step1.get("links") if isinstance(step1.get("links"), dict) else {},
+        "agent_name": str(step2.get("agent_name") or "").strip(),
+        "agent_role": str(step2.get("agent_role") or "").strip(),
+        "primary_objective": str(step2.get("primary_objective") or "").strip(),
+        "welcome_message": str(step2.get("welcome_message") or "").strip(),
         "rules": str(step2.get("rules") or "").strip(),
         "never_say_or_do": str(step2.get("never_say_or_do") or "").strip(),
         "unknown_response": str(step2.get("unknown_response") or "").strip(),
@@ -242,9 +309,16 @@ def build_training_spec(
         "questions_to_ask": step2.get("questions_to_ask") if isinstance(step2.get("questions_to_ask"), list) else [],
         "collected_fields": step2.get("collected_fields") if isinstance(step2.get("collected_fields"), list) else [],
         "language": str(language or step2.get("language") or "").strip(),
+        "opening_instructions": str(step3.get("opening_instructions") or "").strip(),
+        "stages": stages_clean,
+        "closing_instructions": str(step3.get("closing_instructions") or "").strip(),
         "appointment_booking_enabled": bool(booking_val) if isinstance(booking_val, bool) else True,
         "callback_scheduling_enabled": bool(callback_val) if isinstance(callback_val, bool) else True,
+        "human_transfer_enabled": bool(transfer_val) if isinstance(transfer_val, bool) else False,
+        "human_transfer_number": str(step3.get("human_transfer_number") or "").strip(),
     }
+    spec["facts_hash"] = _compute_spec_hash(spec)
+    return spec
 
 
 def _non_empty(val: Any) -> bool:

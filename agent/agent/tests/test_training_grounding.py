@@ -181,18 +181,25 @@ def test_localized_unknown_fallback_in_telugu_and_hindi():
 
 def test_stream_grounded_text_streams_sentence_by_sentence():
     async def _rest():
-        yield " 2 BHK is 95 lakhs."
         yield " Offer is 80 lakhs today."
         yield " Ignored tail."
 
-    async def _collect():
+    async def _collect(first: str, stream_fn):
         out = []
-        async for piece, blocked in stream_grounded_text("Welcome to our project.", _rest(), CONCEPT, language="te-IN"):
+        async for piece, blocked in stream_grounded_text(first, stream_fn(), CONCEPT, language="te-IN"):
             out.append((piece, blocked))
         return out
 
-    items = asyncio.run(_collect())
+    # Non-factual greeting streams immediately while unvalidated factual tail blocks before leak
+    items = asyncio.run(_collect("Welcome to our project.", _rest))
     assert items[0] == ("Welcome to our project.", False)
-    assert items[1] == ("2 BHK is 95 lakhs.", False)
-    assert items[2] == (DEFAULT_UNKNOWN_BY_LANG["te"], True)
-    assert len(items) == 3
+    assert items[1] == (DEFAULT_UNKNOWN_BY_LANG["te"], True)
+    assert len(items) == 2
+
+    # Validated grounded pricing claim passes after full turn check
+    async def _rest_valid():
+        yield " 2 BHK is 95 lakhs."
+
+    items_valid = asyncio.run(_collect("Welcome to our project.", _rest_valid))
+    assert items_valid[0] == ("Welcome to our project.", False)
+    assert items_valid[1] == ("2 BHK is 95 lakhs.", False)

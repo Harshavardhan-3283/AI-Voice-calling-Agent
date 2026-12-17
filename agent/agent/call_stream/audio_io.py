@@ -177,6 +177,8 @@ class StreamAudioOutput(io.AudioOutput):
         self._worker_task: Optional[asyncio.Task[None]] = None
         self._closed = False
         self._is_playing = False
+        self.last_cancel_latency_ms: Optional[float] = None
+        self.clear_calls: int = 0
 
         # Current utterance: when its playback started and how much audio the carrier has received.
         self._playback_t0: Optional[float] = None
@@ -374,6 +376,7 @@ class StreamAudioOutput(io.AudioOutput):
 
     def clear_buffer(self) -> None:
         """Barge-in / interruption: drops queued chunks and sends clear to the carrier."""
+        t0 = time.perf_counter()
         super().clear_buffer()
 
         played_sec = self._played_bytes() / BYTES_PER_SECOND
@@ -383,6 +386,7 @@ class StreamAudioOutput(io.AudioOutput):
         self._finish_utterance()
         self._playing.set()
         self._buffer.clear()
+        self.clear_calls += 1
 
         # Drain pending queue
         while not self._out_queue.empty():
@@ -403,6 +407,8 @@ class StreamAudioOutput(io.AudioOutput):
             self._is_playing = False
             # What the caller actually heard, so the agent knows where it was cut off
             self.on_playback_finished(playback_position=played_sec, interrupted=True)
+
+        self.last_cancel_latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
 
         if self.on_interruption_fn:
             self.on_interruption_fn()

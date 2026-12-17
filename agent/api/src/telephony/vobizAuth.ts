@@ -133,3 +133,19 @@ export function vobizHangupXml(message?: string): string {
   const speak = message ? `<Speak language="en-US">${xmlAttr(message)}</Speak>` : "";
   return `<?xml version="1.0" encoding="UTF-8"?><Response>${speak}<Hangup/></Response>`;
 }
+
+/** VobizXML <Dial> transfer response connecting caller to a human destination number. */
+export function vobizTransferXml(options: {
+  targetNumber: string;
+  callerId?: string | null;
+  speakText?: string | null;
+  actionUrl?: string | null;
+}): string {
+  const speak = options.speakText ? `<Speak language="en-US">${xmlAttr(options.speakText)}</Speak>` : "";
+  const callerAttr = options.callerId ? ` callerId="${xmlAttr(options.callerId)}"` : "";
+  const actionAttr = options.actionUrl ? ` action="${xmlAttr(options.actionUrl)}" method="POST"` : "";
+  return (
+    `<?xml version="1.0" encoding="UTF-8"?><Response>` +
+    `${speak}<Dial${callerAttr}${actionAttr}><Number>${xmlAttr(options.targetNumber)}</Number></Dial></Response>`
+  );
+}

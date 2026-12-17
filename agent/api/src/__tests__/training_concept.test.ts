@@ -80,7 +80,7 @@ describe("CRM Training Room Dynamic Concept Sync", () => {
     expect(agent.project_name).toBe("జేఈఈ & నీట్ కోచింగ్");
     expect(agent.project_facts).toBe(conceptText);
     expect(agent.system_prompt).toContain("శ్రీ చైతన్య ఐఐటీ అకాడమీ");
-    expect(agent.system_prompt).toContain("STRICT TELUGU SCRIPT ONLY");
+    expect(agent.system_prompt).toContain("conversational Telugu-English");
   });
 
   it("getCallContext dynamically returns the Training Room concept instead of hardcoded Vennela Heights", async () => {

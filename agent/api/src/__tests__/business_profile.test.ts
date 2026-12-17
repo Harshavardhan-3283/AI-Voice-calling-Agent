@@ -172,8 +172,8 @@ describe("Business Profile & Voice Agent Context (Prompt 27)", () => {
     }
   }, 30000);
 
-  // 8.2 (Continued): Cross-organization project isolation
-  it("8.2 Cross-org project isolation: lead of Org A with project_id of Org B falls back to Org A default project", async () => {
+  // 8.2 (Continued): Cross-organization project isolation (fail closed)
+  it("8.2 Cross-org project isolation: lead of Org A with project_id of Org B fails closed (returns null)", async () => {
     const orgARes = await query<{ id: string }>(
       "INSERT INTO tenants (name) VALUES ('Org Alpha') RETURNING id"
     );
@@ -234,14 +234,8 @@ describe("Business Profile & Voice Agent Context (Prompt 27)", () => {
     ).rows[0];
 
     const ctx = await getCallContext(call.id);
-    expect(ctx).not.toBeNull();
-    if (!ctx) return;
-
-    // Must use Org A's default project, never Org B's facts
-    expect(ctx.project).toBe("ఆల్ఫా హైట్స్");
-    expect(ctx.company_name).toBe("ఆల్ఫా ప్రాజెక్ట్స్");
-    expect(ctx.project_facts).toContain("ఆల్ఫా హైట్స్");
-    expect(ctx.project_facts).not.toContain("బీటా సీక్రెట్");
+    // Must fail closed instead of substituting Org A's default project or leaking Org B's project
+    expect(ctx).toBeNull();
   });
 
   // 8.3 Prompt Injection Defense

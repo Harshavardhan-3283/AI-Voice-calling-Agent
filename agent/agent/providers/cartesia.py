@@ -11,7 +11,7 @@ import re
 from typing import Optional
 
 import aiohttp
-from livekit.agents import tts, utils
+from livekit.agents import tokenize, tts, utils
 from livekit.plugins import cartesia
 
 from .base import TTSProvider
@@ -176,25 +176,31 @@ class CartesiaTTSProvider(TTSProvider):
         output_audio_codec: Optional[str] = None,
         enable_preprocessing: Optional[bool] = None,
     ) -> tts.TTS:
-        # Sarvam pace, temperature, codec, and text-cleaning knobs are accepted by the
-        # shared TTS interface and intentionally not forwarded. Cartesia speed is a
-        # different scale, and Bulbul preprocessing does not apply here.
-        _ = (pace, temperature, output_audio_codec, enable_preprocessing)
+        # Bulbul-specific temperature, codec, and preprocessing flags do not apply to Cartesia.
+        _ = (temperature, output_audio_codec, enable_preprocessing)
         model = (os.environ.get("CARTESIA_MODEL") or "sonic-3.6").strip()
         raw_lang = (language or os.environ.get("CARTESIA_LANGUAGE") or "te").strip().lower()
         target_lang = LANGUAGE_MAP.get(raw_lang, raw_lang[:2] if len(raw_lang) >= 2 else "te")
 
         # A Sarvam speaker name such as kavitha_te_conversation is not a Cartesia voice id.
         selected_voice = voice_for_cartesia_language(target_lang, voice)
-        sr = sample_rate if sample_rate is not None else 8000
+        sr = sample_rate if sample_rate is not None else int(os.environ.get("TTS_SAMPLE_RATE", "8000"))
         session = self._get_http_session()
 
+        # Cartesia Sonic 3.6 accepts speed in [0.6, 2.0].
+        env_speed = os.environ.get("CARTESIA_SPEED")
+        raw_speed = float(env_speed) if env_speed else (float(pace) if pace is not None else 1.0)
+        speed = max(0.6, min(2.0, raw_speed))
+        pronunciation_dict_id = (os.environ.get("CARTESIA_PRONUNCIATION_DICT_ID") or "").strip() or None
+
         logger.info(
-            "[Cartesia TTS] Initializing %s (voice=%s, language=%s, sample_rate=%d)",
+            "[Cartesia TTS] Initializing %s (voice=%s, language=%s, sample_rate=%d, speed=%.2f, dict=%s)",
             model,
             selected_voice,
             target_lang,
             sr,
+            speed,
+            "configured" if pronunciation_dict_id else "none",
         )
 
         kwargs: dict = {
@@ -205,14 +211,28 @@ class CartesiaTTSProvider(TTSProvider):
             "voice": selected_voice,
             "sample_rate": sr,
             "word_timestamps": False,
+            "tokenizer": tokenize.basic.SentenceTokenizer(min_sentence_len=1),
         }
+        if model.startswith("sonic-3"):
+            kwargs["speed"] = speed
+        if pronunciation_dict_id:
+            kwargs["pronunciation_dict_id"] = pronunciation_dict_id
         if session is not None:
             kwargs["http_session"] = session
+
+        primary_tts = cartesia.TTS(**kwargs)
+        allow_fallback = os.environ.get("TTS_ALLOW_PROVIDER_FALLBACK", "false").strip().lower() in (
+            "true",
+            "1",
+            "yes",
+        )
+        if not allow_fallback:
+            return primary_tts
 
         from .fallback_tts import wrap_cartesia_with_sarvam
 
         return wrap_cartesia_with_sarvam(
-            cartesia.TTS(**kwargs),
+            primary_tts,
             voice=voice,
             sample_rate=sr,
             pace=pace,

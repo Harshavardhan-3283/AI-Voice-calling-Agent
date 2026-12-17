@@ -115,6 +115,22 @@ def test_9_15_phone_number_normalization():
     assert normalize_from_phone(None) is None  # type: ignore
 
 
+@pytest.mark.asyncio
+async def test_micro_ack_plays_by_default_while_response_is_pending(monkeypatch):
+    monkeypatch.delenv("ENABLE_MICRO_ACK", raising=False)
+    session = CallStreamSession(ws=FakeWS())
+    session._is_greeting_playing = False
+    session._has_pending_user_turn = True
+    session._caller_turn_ended_at = asyncio.get_running_loop().time()
+    session.agent_session = MagicMock()
+
+    session._schedule_micro_ack()
+    await asyncio.sleep(0.65)
+
+    session.agent_session.say.assert_called_once_with("సరే అండి...", allow_interruptions=True, add_to_chat_ctx=False)
+    session._cancel_micro_ack()
+
+
 # ---------------------------------------------------------------------------
 # R4 & R8: Parity with Browser Calls (TeluguVoiceAgent, VAD, Text Pipeline)
 # ---------------------------------------------------------------------------
@@ -207,7 +223,7 @@ async def test_r4_and_r8_stream_session_parity(monkeypatch):
     assert "ఇంకేమైనా వివరాలు కావాలా అండి?" not in stripped
     assert count == 1
 
-    session.close()
+    await session.aclose()
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,76 @@
+flowchart TD
+    %% Training Room Data Flow: Frontend Steps 1/2/3 -> Backend -> Voice API -> Runtime Grounding & TTS
+
+    subgraph FRONTEND["1. Client Portal (frontend/src/pages/TrainingRoomPage.tsx)"]
+        S1["Step 01: Business Knowledge & Offerings\nbusiness_name, industry, description,\naddress_locations, working_hours,\nofferings[{name, price, description, features}],\nbenefits, terms_conditions, faqs, links"]:::green
+        S2["Step 02: Persona, Lead Capture & Guardrails\nagent_name, agent_role, agentLanguage,\nprimary_objective, welcome_message,\nquestions_to_ask, collected_fields,\nrules, never_say_or_do, unknown_response,\nobjection_handling"]:::green
+        S3["Step 03: Conversation Flow & Actions\nopening_instructions, stages[{name, instruction}],\nclosing_instructions,\nappointment_booking_enabled,\ncallback_scheduling_enabled"]:::green
+        HT_UI["Step 03 UI: human_transfer_enabled & E.164\nhuman_transfer_number exposed in TrainingRoomPage.tsx;\nvalidated (422) in backend & preserved in training_spec"]:::green
+        COMB["buildConceptText() -> Markdown String\npayloadTrainingData = {step1, step2, step3}\n(Includes Step 03 transfer settings & offering IDs)"]:::green
+        S1 --> COMB
+        S2 --> COMB
+        S3 --> COMB
+    end
+
+    subgraph BACKEND["2. CRM Backend (backend/app/)"]
+        API_PUT["api/v1/agent.py: PUT /agent/training\n- Increments profile_project.training_version\n- Stamps published_at UTC\n- Writes AgentConfig (concept, name, language, voice_id)"]:::green
+        API_GET_WARN["agent.py: _resolve_training_config()\nStrict isolation: returns None + missing_project_configuration\nfor unconfigured non-default or foreign projects"]:::green
+        CTX_BUILD["services/training_context.py\nresolve_call_training() + build_training_spec()\n- Extracts structured step1/step2/step3 + KnowledgeDocuments\n- Computes SHA-256 facts_hash\n- Strict: blocks non-default fallback to org_cfg"]:::green
+        SYNC_OUT["voice_service_client.py\nsync_training_concept() / sync_inbound_training()"]:::green
+
+        COMB -->|"saveMyTrainingConcept()"| API_PUT
+        API_PUT --> CTX_BUILD
+        CTX_BUILD --> SYNC_OUT
+    end
+
+    subgraph VOICE_STORAGE["3. Voice Platform Persistence (agent/api/)"]
+        TR_SVC["services/trainingConceptService.ts\nsaveTrainingConcept()\nbuildDynamicBusinessSystemPrompt()"]:::green
+        VP_TABLES[("Postgres :5434\n- project_training_profiles (per tenant_id, crm_project_id)\n- calls (frozen snapshot: training_concept,\n  training_spec_json, facts_hash)\n- agents (default project only)")]:::green
+        PROMPT_BUILD["prompts/dynamic_business_prompt.ts\nbuildDynamicBusinessSystemPrompt()\nLanguage-aware (Tenglish vs English-only) +\nStep 3 stage + price isolation mandate"]:::green
+        GET_CTX["services/callService.ts: getCallContext()\nBuilds CallContext {tenant_id, crm_project_id,\ntraining_spec, training_version, project_facts,\nsystem_prompt, language_mode}"]:::green
+
+        SYNC_OUT --> TR_SVC
+        TR_SVC --> PROMPT_BUILD
+        TR_SVC --> VP_TABLES
+        VP_TABLES --> GET_CTX
+    end
+
+    subgraph RUNTIME_VOBIZ["4A. Vobiz Stream Path (agent/agent/call_stream/session.py)"]
+        VOBIZ_INIT["CallStreamSession._init_agent_session()\nPasses BOTH instructions AND context=self.context"]:::green
+        PARSE_JSON["training_spec.py: parse_training_spec(context)\nConsumes structured offerings[], faqs[], stages[],\nunknown_strategy, never_say, org/project IDs, version"]:::green
+    end
+
+    subgraph RUNTIME_LIVEKIT["4B. LiveKit Browser/SIP Path (agent/agent/main.py:entrypoint) [UNIFIED]"]
+        LK_INIT["entrypoint() uses shared build_voice_agent() &\ncreate_call_safety_manager(TimingConfig.from_env())"]:::green
+        PARSE_TXT["parse_training_spec(context)\nPreserves offerings[].id, human_transfer, StageController;\nmulti-line Offering N: parser fallback also supported"]:::green
+    end
+
+    subgraph RUNTIME_CONTROLS["5. Response Pipeline (agent/agent/)"]
+        LANG_CTL["language_controller.py: LanguageController\nEnforces Step 02 language + explicit switches"]:::green
+        STAGE_CTL["conversation_state.py: ConversationStageController\nEnforces Step 03 stages & ConversationMemory"]:::green
+        LLM_GEN["Sarvam LLM (sarvam-105b-conversations)\nvia TeluguVoiceAgent.llm_node() (turn_id fenced)"]:::green
+        VAL_GW["training_grounding.py: validate_response_claims()\nChecks: demo leak, Never-Say, contacts/URLs,\ndiscounts/guarantees, offering-ID/paraphrase/pronoun\nprice isolation. Holds factual claims atomically."]:::green
+        FALLBACK_UNK["On Violation: Replaces entire block with\nspec.unknown_strategy (if lang matches)\nelse unknown_line()"]:::green
+        NORM_OUT["normalizer.py + speech_normalizer.py\nnormalize_speech() for te-IN / en-IN / hi-IN"]:::green
+        TTS_OUT["Cartesia Sonic 3.6 TTS\n(Opt-in fallback disabled by default)"]:::green
+
+        PARSE_JSON --> LANG_CTL
+        PARSE_JSON --> STAGE_CTL
+        PARSE_TXT -.->|"Degraded: missing structured JSON"| STAGE_CTL
+        LANG_CTL --> LLM_GEN
+        STAGE_CTL --> LLM_GEN
+        LLM_GEN --> VAL_GW
+        VAL_GW -->|Approved| NORM_OUT
+        VAL_GW -->|Blocked| FALLBACK_UNK
+        FALLBACK_UNK --> NORM_OUT
+        NORM_OUT --> TTS_OUT
+    end
+
+    GET_CTX -->|"Vobiz PSTN Calls"| VOBIZ_INIT
+    GET_CTX -.->|"LiveKit Room Calls"| LK_INIT
+    VOBIZ_INIT --> PARSE_JSON
+    LK_INIT --> PARSE_TXT
+
+    classDef green fill:#e6f4ea,stroke:#1e8e3e,stroke-width:2px,color:#0d471f;
+    classDef amber fill:#fef7e0,stroke:#f9ab00,stroke-width:2px,color:#5f4300;
+    classDef red fill:#fce8e6,stroke:#d93025,stroke-width:2px,color:#6b140e;

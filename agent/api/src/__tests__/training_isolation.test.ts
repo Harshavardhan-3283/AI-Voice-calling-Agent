@@ -467,4 +467,154 @@ describe("Training Room Multi-Project Isolation & Prompt Cleanliness", () => {
     expect(callInsertParams[0]).toContain("proj-dental-2");
     expect(callInsertParams[0]).toContain("Sunrise Dental");
   });
+
+  it("getCallContext rejects foreign project IDs and refuses fallback when org has only non-default projects", async () => {
+    // Case A: call belongs to tenant-A, crm_project_id belongs to tenant-B -> MUST return null (no default fallback)
+    dbMocks.query.mockImplementation(async (sql: string) => {
+      if (sql.includes("FROM calls c")) {
+        return {
+          rows: [
+            {
+              call_id: "call-foreign",
+              tenant_id: "tenant-A",
+              status: "queued",
+              direction: "outbound",
+              call_type: "manual_entry",
+              source: "manual",
+              provider_call_id: "prov-f1",
+              profile_version_id: null,
+              profile_project_id: null,
+              facts_hash: null,
+              lead_id: "lead-f1",
+              lead_name: "Lead",
+              name_telugu: null,
+              phone: "+919876543210",
+              crm_project_id: "foreign-proj-B",
+              call_crm_project_id: "foreign-proj-B",
+              lead_source: "manual",
+              agent_name: "Maya",
+              voice: "kavitha_te_conversation",
+              language_mode: "te-IN",
+              system_prompt: null,
+              greeting_templates: null,
+              agent_id: "agent-A",
+              project_facts: "Tenant A Legacy Facts",
+              agent_company_name: "Tenant A Builders",
+              agent_project_name: "Tenant A Default",
+              project_interest: null,
+              training_concept: null,
+              training_welcome: null,
+              training_agent_name: null,
+              call_company_name: null,
+              call_project_name: null,
+              call_training_spec_json: null,
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("SELECT active_profile_version_id FROM tenants")) {
+        return { rows: [{ active_profile_version_id: "ver-A" }], rowCount: 1 };
+      }
+      if (sql.includes("SELECT * FROM business_profile_versions")) {
+        return {
+          rows: [{ id: "ver-A", tenant_id: "tenant-A", company_name_te: "Tenant A", agent_name: "Maya", call_goal: "site_visit" }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("SELECT * FROM profile_projects WHERE version_id")) {
+        return {
+          rows: [
+            {
+              id: "pp-A-def",
+              version_id: "ver-A",
+              crm_project_id: "proj-A-def",
+              name_te: "A Default",
+              facts_te: "1. A Default facts",
+              is_default: true,
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+
+    const ctxForeign = await getCallContext("call-foreign");
+    expect(ctxForeign).toBeNull();
+
+    // Case B: missing project ID when org ONLY has non-default projects (no is_default=true) -> MUST return null
+    dbMocks.query.mockImplementation(async (sql: string) => {
+      if (sql.includes("FROM calls c")) {
+        return {
+          rows: [
+            {
+              call_id: "call-no-def",
+              tenant_id: "tenant-A",
+              status: "queued",
+              direction: "outbound",
+              call_type: "manual_entry",
+              source: "manual",
+              provider_call_id: "prov-nd1",
+              profile_version_id: null,
+              profile_project_id: null,
+              facts_hash: null,
+              lead_id: "lead-nd1",
+              lead_name: "Lead",
+              name_telugu: null,
+              phone: "+919876543210",
+              crm_project_id: null,
+              call_crm_project_id: null,
+              lead_source: "manual",
+              agent_name: "Maya",
+              voice: "kavitha_te_conversation",
+              language_mode: "te-IN",
+              system_prompt: null,
+              greeting_templates: null,
+              agent_id: null,
+              project_facts: null,
+              agent_company_name: null,
+              agent_project_name: null,
+              project_interest: null,
+              training_concept: null,
+              training_welcome: null,
+              training_agent_name: null,
+              call_company_name: null,
+              call_project_name: null,
+              call_training_spec_json: null,
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("SELECT active_profile_version_id FROM tenants")) {
+        return { rows: [{ active_profile_version_id: "ver-A" }], rowCount: 1 };
+      }
+      if (sql.includes("SELECT * FROM business_profile_versions")) {
+        return {
+          rows: [{ id: "ver-A", tenant_id: "tenant-A", company_name_te: "Tenant A", agent_name: "Maya", call_goal: "site_visit" }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("SELECT * FROM profile_projects WHERE version_id")) {
+        return {
+          rows: [
+            {
+              id: "pp-A-nondef",
+              version_id: "ver-A",
+              crm_project_id: "proj-A-branch-2",
+              name_te: "Branch 2",
+              facts_te: "1. Branch 2 secret facts",
+              is_default: false,
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+
+    const ctxNoDefault = await getCallContext("call-no-def");
+    expect(ctxNoDefault).toBeNull();
+  });
 });

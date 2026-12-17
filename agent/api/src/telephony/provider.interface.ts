@@ -27,10 +27,24 @@ export interface ProviderCallDetails {
   durationSeconds?: number;
 }
 
+export interface TransferCallParams {
+  callId: string;
+  providerCallId: string;
+  targetNumber: string;
+  callerId?: string | null;
+}
+
+export interface TransferCallResult {
+  ok: boolean;
+  reason?: string;
+}
+
 export interface TelephonyProvider {
   name: string;
   startOutboundCall(params: StartOutboundCallParams): Promise<{ providerCallId: string }>;
   hangup(providerCallId: string): Promise<void>;
   /** Read-only call details used to reconcile calls whose API request timed out. */
   getCallDetails?(providerCallId: string): Promise<ProviderCallDetails | null>;
+  /** Live carrier-side call transfer / bridge to a human destination number. */
+  transferCall?(params: TransferCallParams): Promise<TransferCallResult>;
 }

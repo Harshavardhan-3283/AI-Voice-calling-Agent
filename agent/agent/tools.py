@@ -567,11 +567,19 @@ def create_call_tools(
         ctx.booking_state["time_slot"] = time_display
         ctx.booking_state["datetime"] = iso_dt
         logger.info("[Tool: book_appointment] Booking confirmed for call %s on %s (%s)", call_id, iso_dt, apt_type_norm)
-        await api_client.record_call_action(
+        action_res = await api_client.record_call_action(
             call_id,
             "site_visit_booked" if apt_type_norm == "SITE_VISIT" else "appointment_booked",
             payload_action,
         )
+        if action_res is False or (isinstance(action_res, dict) and action_res.get("ok") is False):
+            ctx.booking_state["has_booked"] = False
+            logger.error("[Tool: book_appointment] Backend rejected appointment booking for call %s", call_id)
+            if not ctx.is_telugu():
+                return say_in_call_language(
+                    "I could not confirm that appointment right now; let us try another time or schedule a callback."
+                )
+            return "ప్రస్తుతం అపాయింట్‌మెంట్ కన్ఫర్మ్ అవ్వలేదు అండి, దయచేసి మరొక సమయం చెప్పండి."
         location_on_whatsapp = "location" in ctx.whatsapp_items_requested
         details_on_whatsapp = bool(ctx.whatsapp_items_requested.intersection({"details", "packages", "package_details", "syllabus", "quotation"}))
         if not ctx.is_telugu():
@@ -687,7 +695,7 @@ def create_call_tools(
         ctx.callback_state["time"] = formatted_time
         ctx.callback_state["datetime"] = iso_cb
         logger.info("[Tool: request_callback] Callback requested for call %s at %s", call_id, iso_cb)
-        await api_client.record_call_action(
+        cb_res = await api_client.record_call_action(
             call_id,
             "callback_requested",
             {
@@ -697,6 +705,14 @@ def create_call_tools(
                 "requested_for": iso_cb,
             },
         )
+        if cb_res is False or (isinstance(cb_res, dict) and cb_res.get("ok") is False):
+            ctx.callback_state["has_callback"] = False
+            logger.error("[Tool: request_callback] Backend rejected callback request for call %s", call_id)
+            if not ctx.is_telugu():
+                return say_in_call_language(
+                    "I could not schedule the callback right now; our team will follow up through the registered workflow."
+                )
+            return "ప్రస్తుతం కాల్‌బ్యాక్ షెడ్యూల్ అవ్వలేదు అండి, మా టీమ్ తర్వాత మిమ్మల్ని సంప్రదిస్తారు."
         now = ctx.now_fn()
         # Natural spoken date and time representation for confirmation
         if cb_dt.date() == now.date():
@@ -766,25 +782,59 @@ def create_call_tools(
         )
         await _notify_tool_started("transfer_to_human")
         ctx.tools_called_in_turn.append("transfer_to_human")
-        ctx.terminal_flow_active = True
 
-        await api_client.record_call_action(
+        spec = parse_training_spec(ctx.project_context or {})
+        destination = (spec.human_transfer_number or "").strip()
+        if not spec.human_transfer_enabled or not re.match(r"^\+[1-9]\d{6,14}$", destination):
+            reason = "human_transfer_not_configured" if not spec.human_transfer_enabled else "invalid_transfer_destination"
+            await api_client.record_call_action(
+                call_id,
+                "transfer_unavailable",
+                {"department": department, "reason": reason},
+            )
+            if callback_allowed:
+                if not ctx.is_telugu():
+                    return say_in_call_language(
+                        "Live call transfer is not available right now, but I can schedule a callback from our team representative for you."
+                    )
+                return "ప్రస్తుతం లైవ్ ట్రాన్స్‌ఫర్ అందుబాటులో లేదు అండి, కావాలంటే మా ప్రతినిధితో కాల్‌బ్యాక్ షెడ్యూల్ చేస్తాను."
+            if not ctx.is_telugu():
+                return say_in_call_language(
+                    "Live call transfer is not enabled for this line right now."
+                )
+            return "ప్రస్తుతం ఈ లైన్‌లో లైవ్ ట్రాన్స్‌ఫర్ అందుబాటులో లేదు అండి."
+
+        tx_res = await api_client.transfer_call(
             call_id,
-            "transfer_requested",
-            {
-                "department": department,
-                "urgency": urgency,
-                "whisper_summary": whisper_summary,
-            },
+            target_number=destination,
+            department=department,
+            urgency=urgency,
+            whisper_summary=whisper_summary,
         )
+        if not isinstance(tx_res, dict) or tx_res.get("ok") is not True:
+            fail_reason = tx_res.get("reason") if isinstance(tx_res, dict) else "transfer_failed"
+            logger.warning("[Tool: transfer_to_human] Carrier transfer failed for call %s: %s", call_id, fail_reason)
+            if callback_allowed:
+                if not ctx.is_telugu():
+                    return say_in_call_language(
+                        "I could not connect the live transfer right now; would you like me to schedule a callback instead?"
+                    )
+                return "ప్రస్తుతం ట్రాన్స్‌ఫర్ కనెక్ట్ అవ్వలేదు అండి, కాల్‌బ్యాక్ షెడ్యూల్ చేయమంటారా?"
+            if not ctx.is_telugu():
+                return say_in_call_language(
+                    "I am unable to complete the live transfer right now. Please try again shortly."
+                )
+            return "ప్రస్తుతం లైవ్ ట్రాన్స్‌ఫర్ కనెక్ట్ అవ్వలేదు అండి, దయచేసి కొద్దిసేపటి తర్వాత ప్రయత్నించండి."
+
+        ctx.terminal_flow_active = True
         if on_end_call_requested:
-            on_end_call_requested("transferred")
+            on_end_call_requested("transfer_initiated")
 
         if not ctx.is_telugu():
             return say_in_call_language(
-                "Please hold on for a moment while I transfer your call to our specialist."
+                "Please hold on while I try connecting your call to our specialist."
             )
-        return "ఒక్క నిమిషం లైన్‌లో ఉండండి అండి, మా సీనియర్ ఎగ్జిక్యూటివ్‌కి కాల్ కనెక్ట్ చేస్తున్నాను."
+        return "దయచేసి ఒక్క నిమిషం లైన్‌లో ఉండండి అండి, మా సీనియర్ ఎగ్జిక్యూటివ్‌కు కాల్ కనెక్ట్ చేస్తున్నాను."
 
     @function_tool
     async def mark_not_interested() -> str:
@@ -1006,8 +1056,28 @@ def create_call_tools(
         ctx.tools_called_in_turn.append("check_catalog_or_eligibility")
         ctx.tools_called_in_turn.append("get_property_detail")
         raw_facts = (ctx.project_context or {}).get("project_facts") or ""
+        spec = parse_training_spec(ctx.project_context or {})
         lang = "te-IN" if ctx.is_telugu() else "en-IN"
+        structured_hits: List[str] = []
+        for off in spec.offerings:
+            hay = off.searchable_text().lower()
+            if not clean_topic or any(tok in hay for tok in clean_topic.split() if len(tok) > 2):
+                line = off.name
+                if off.price:
+                    line += f" (Price: {off.price})"
+                if off.description:
+                    line += f": {off.description}"
+                if off.features:
+                    line += f" | Features: {', '.join(off.features)}"
+                structured_hits.append(line)
+        for faq in spec.faqs:
+            if not clean_topic or any(tok in f"{faq.question} {faq.answer}".lower() for tok in clean_topic.split() if len(tok) > 2):
+                structured_hits.append(f"Q: {faq.question} A: {faq.answer}")
+
         answer = retrieve(raw_facts, clean_topic, language=lang) if raw_facts else ""
+        if structured_hits:
+            structured_text = "\n".join(structured_hits[:6])
+            answer = f"{structured_text}\n{answer}".strip() if answer else structured_text
         if not answer:
             answer = unknown_line(raw_facts, language=lang)
         return (

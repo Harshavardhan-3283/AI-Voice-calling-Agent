@@ -21,6 +21,9 @@ import {
   getLeadProfileByCallId,
 } from "../services/callService";
 import { startStreamCall } from "../services/streamStartService";
+import { getTelephonyProvider } from "../telephony/index";
+import { last4 } from "../utils/phone";
+import { isTerminalStatus } from "../services/telephonyStatusService";
 import { clearProviderCreditBlock, isProviderCreditBlocked } from "../dialer/providerHealth";
 import { query } from "../db/index";
 import { config } from "../config";
@@ -70,6 +73,118 @@ router.get("/calls/:id/context", async (req: Request, res: Response, next: NextF
       return;
     }
     res.status(200).json(context);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /internal/calls/:id/transfer
+ * Executes carrier-side live call transfer after validating authorization and E.164 destination.
+ */
+const TransferCallSchema = z.object({
+  target_number: z.string().max(32).optional().nullable(),
+  department: z.string().max(64).optional(),
+  urgency: z.string().max(32).optional(),
+  whisper_summary: z.string().max(500).optional(),
+});
+
+router.post("/calls/:id/transfer", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const id = paramString(req);
+    const body = TransferCallSchema.parse(req.body || {});
+    const callRes = await query<{
+      id: string;
+      tenant_id: string;
+      lead_id: string;
+      status: string;
+      provider_call_id: string | null;
+      from_number: string | null;
+      crm_project_id: string | null;
+      training_spec_json: Record<string, any> | null;
+    }>(
+      `SELECT id, tenant_id, lead_id, status, provider_call_id, from_number, crm_project_id, training_spec_json
+       FROM calls WHERE id = $1`,
+      [id]
+    );
+    if (callRes.rows.length === 0) {
+      res.status(404).json({ ok: false, reason: "call_not_found" });
+      return;
+    }
+    const call = callRes.rows[0];
+    if (isTerminalStatus(call.status)) {
+      res.status(409).json({ ok: false, reason: "call_already_ended" });
+      return;
+    }
+
+    let spec = call.training_spec_json && typeof call.training_spec_json === "object" ? call.training_spec_json : null;
+    if (!spec && call.crm_project_id) {
+      const ptpRes = await query<{ training_spec_json: Record<string, any> | null }>(
+        `SELECT training_spec_json FROM project_training_profiles WHERE tenant_id = $1 AND crm_project_id = $2 LIMIT 1`,
+        [call.tenant_id, call.crm_project_id]
+      );
+      spec = ptpRes.rows[0]?.training_spec_json || null;
+    }
+
+    if (!spec || spec.human_transfer_enabled !== true) {
+      await logCallEvent(id, "transfer_rejected", { reason: "human_transfer_not_enabled" });
+      res.status(422).json({ ok: false, reason: "human_transfer_not_enabled" });
+      return;
+    }
+
+    const destination = String(body.target_number || spec.human_transfer_number || "").trim();
+    if (!/^\+[1-9]\d{6,14}$/.test(destination)) {
+      await logCallEvent(id, "transfer_failed", { reason: "invalid_transfer_destination" });
+      res.status(422).json({ ok: false, reason: "invalid_transfer_destination" });
+      return;
+    }
+
+    const provider = getTelephonyProvider();
+    if (!provider.transferCall) {
+      await logCallEvent(id, "transfer_failed", { reason: "provider_transfer_unsupported", provider: provider.name });
+      res.status(501).json({ ok: false, reason: "provider_transfer_unsupported" });
+      return;
+    }
+
+    const providerCallId = String(call.provider_call_id || "").trim();
+    if (!providerCallId && provider.name === "vobiz_stream") {
+      await logCallEvent(id, "transfer_failed", { reason: "missing_provider_call_id" });
+      res.status(422).json({ ok: false, reason: "missing_provider_call_id" });
+      return;
+    }
+
+    await logCallEvent(id, "transfer_requested", {
+      department: body.department || "sales",
+      urgency: body.urgency || "normal",
+      whisper_summary: body.whisper_summary || "",
+      target_last4: last4(destination),
+    });
+
+    const txResult = await provider.transferCall({
+      callId: id,
+      providerCallId: providerCallId || id,
+      targetNumber: destination,
+      callerId: call.from_number,
+    });
+
+    if (!txResult.ok) {
+      await logCallEvent(id, "transfer_failed", {
+        reason: txResult.reason || "carrier_rejected",
+        target_last4: last4(destination),
+      });
+      const status = txResult.reason === "carrier_timeout" ? 504 : 502;
+      res.status(status).json({ ok: false, state: "transfer_failed", reason: txResult.reason || "carrier_rejected" });
+      return;
+    }
+
+    await recordCallAction(id, "transfer_accepted", {
+      department: body.department || "sales",
+      urgency: body.urgency || "normal",
+      whisper_summary: body.whisper_summary || "",
+      target_last4: last4(destination),
+      carrier_accepted: true,
+    });
+    res.status(200).json({ ok: true, state: "transfer_accepted", transferred_to_last4: last4(destination) });
   } catch (err) {
     next(err);
   }
@@ -162,6 +277,12 @@ router.get("/telephony/readiness", async (_req: Request, res: Response, next: Ne
       telephony_provider: config.telephonyProvider,
       vobiz_from_in_phone_numbers: vobizFromInPhoneNumbers,
       vobiz_missing: missingVobizConfig(process.env),
+      crm_event_signing_secret_configured: Boolean(process.env.VOICE_WEBHOOK_SECRET || process.env.VOICE_SERVICE_KEY),
+      internal_api_token_configured: Boolean(config.internalApiToken),
+      platform_webhook_api_key_configured: Boolean(config.webhookApiKey),
+      telephony_webhook_secret_configured: Boolean(config.telephonyWebhookSecret),
+      crm_service_api_configured: Boolean(config.voiceServiceKey),
+      crm_integration_api_configured: Boolean(config.crmApiToken),
       credit_blocked: await isProviderCreditBlocked(),
     });
   } catch (err) {

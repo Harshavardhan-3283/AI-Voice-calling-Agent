@@ -75,6 +75,10 @@ export function resolveRequestTenant(req: Request, res: Response): string {
  * Accepts 'x-internal-token' or 'Authorization: Bearer <token>'.
  */
 export function requireInternalToken(req: Request, res: Response, next: NextFunction): void {
+  if (!config.internalApiToken) {
+    res.status(503).json({ error: "INTERNAL_API_DISABLED", message: "INTERNAL_API_TOKEN is not configured." });
+    return;
+  }
   const providedToken = extractHeaderOrBearer(req, "x-internal-token");
 
   if (!providedToken || !digestEqual(providedToken, config.internalApiToken)) {
@@ -93,12 +97,17 @@ export function requireInternalToken(req: Request, res: Response, next: NextFunc
  * Accepts 'x-telephony-secret' header, or '?secret=' / '?token=' query parameter, or body field.
  */
 export function requireTelephonySecret(req: Request, res: Response, next: NextFunction): void {
+  if (!config.telephonyWebhookSecret) {
+    res.status(503).json({ error: "TELEPHONY_WEBHOOK_DISABLED", message: "TELEPHONY_WEBHOOK_SECRET is not configured." });
+    return;
+  }
   const secretHeader = req.header("x-telephony-secret");
-  const querySecret = (req.query.secret || req.query.token) as string | undefined;
-  const bodySecret = req.body?.secret as string | undefined;
+  const queryValue = req.query.secret || req.query.token;
+  const querySecret = typeof queryValue === "string" ? queryValue : undefined;
+  const bodySecret = typeof req.body?.secret === "string" ? req.body.secret : undefined;
   const provided = secretHeader || querySecret || bodySecret;
 
-  if (!provided || provided.trim() !== config.telephonyWebhookSecret) {
+  if (!provided || !digestEqual(provided.trim(), config.telephonyWebhookSecret)) {
     res.status(401).json({
       error: "UNAUTHORIZED",
       message: "Invalid or missing telephony secret header or query parameter.",

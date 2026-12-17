@@ -33,10 +33,8 @@ import {
 } from './services/clientAccess';
 import { api } from './services/api';
 import { PROJECTS_LIST_CHANGED_EVENT } from './services/clientContext';
-import { useVisitEpoch } from './hooks/useVisitEpoch';
 
 export function App() {
-  const visitEpoch = useVisitEpoch();
   const getInitialClientPage = (): string => {
     try {
       const user = getAuthUser();
@@ -464,7 +462,7 @@ export function App() {
           />
 
           <main
-            key={`${projectWorkspaceKey}-${currentPage.startsWith('instant-call') ? 'instant-call' : currentPage}-${visitEpoch}`}
+            key={`${projectWorkspaceKey}-${currentPage.startsWith('instant-call') ? 'instant-call' : currentPage}`}
             className="flex-1 p-4 sm:p-6 md:p-8 w-full mx-auto relative max-w-7xl"
           >
             {renderPage()}

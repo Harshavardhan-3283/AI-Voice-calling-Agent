@@ -58,7 +58,11 @@ export async function deliverPendingCrmEvents(limit: number = 20): Promise<{ del
   let failedCount = 0;
 
   const crmBaseUrl = process.env.CRM_BACKEND_URL || "http://127.0.0.1:8000";
-  const secret = process.env.VOICE_WEBHOOK_SECRET || process.env.VOICE_SERVICE_KEY || "fallback-voice-webhook-secret";
+  const secret = process.env.VOICE_WEBHOOK_SECRET || process.env.VOICE_SERVICE_KEY;
+  if (!secret) {
+    console.error("[crm-outbox] delivery skipped: configure VOICE_WEBHOOK_SECRET or VOICE_SERVICE_KEY");
+    return { delivered: 0, failed: pending.rows.length };
+  }
 
   for (const row of pending.rows) {
     const eventBody = {
@@ -91,12 +95,11 @@ export async function deliverPendingCrmEvents(limit: number = 20): Promise<{ del
         );
         deliveredCount++;
       } else {
-        const errorText = await response.text();
-        await _handleDeliveryFailure(row, `HTTP ${response.status}: ${errorText.slice(0, 300)}`);
+        await _handleDeliveryFailure(row, `HTTP ${response.status}`);
         failedCount++;
       }
     } catch (err: any) {
-      await _handleDeliveryFailure(row, err?.message || "Network delivery error");
+      await _handleDeliveryFailure(row, err?.name || "Network delivery error");
       failedCount++;
     }
   }

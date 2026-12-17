@@ -121,6 +121,8 @@ interface Step3State {
   stages: ConversationStage[];
   appointment_booking_enabled: boolean;
   callback_scheduling_enabled: boolean;
+  human_transfer_enabled: boolean;
+  human_transfer_number: string;
   closing_instructions: string;
   selected_scenario: string;
 }
@@ -227,6 +229,8 @@ const createDefaultStep3 = (): Step3State => ({
   ],
   appointment_booking_enabled: true,
   callback_scheduling_enabled: true,
+  human_transfer_enabled: false,
+  human_transfer_number: '',
   closing_instructions: 'Summarize next steps clearly, confirm date/time if booked, express gratitude and conclude professionally.',
   selected_scenario: TEST_SCENARIOS[0].id,
 });
@@ -490,7 +494,7 @@ ${stagesSummary}
 
 Closing Protocol:
 ${step3.closing_instructions}
-Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled' : 'Disabled'} | Callback Scheduling ${step3.callback_scheduling_enabled ? 'Enabled' : 'Disabled'}${linksLines ? `\n\nReference Links:\n${linksLines}` : ''}${docsSummary ? `\n\nKnowledge Notes:\n${docsSummary}` : ''}
+Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled' : 'Disabled'} | Callback Scheduling ${step3.callback_scheduling_enabled ? 'Enabled' : 'Disabled'} | Human Transfer ${step3.human_transfer_enabled ? 'Enabled' : 'Disabled'}${linksLines ? `\n\nReference Links:\n${linksLines}` : ''}${docsSummary ? `\n\nKnowledge Notes:\n${docsSummary}` : ''}
 `;
   }, [projects, selectedProjectId, step1, step2, step3, knowledgeDocs]);
 
@@ -624,6 +628,15 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
       }
       if (!step3.closing_instructions.trim()) {
         return { message: 'Call Closing Instructions in Step 03 is required.', step: 3 };
+      }
+      if (
+        step3.human_transfer_enabled &&
+        !/^\+[1-9]\d{6,14}$/.test(step3.human_transfer_number.trim())
+      ) {
+        return {
+          message: 'Human Transfer Destination Number in Step 03 must be in valid E.164 format (e.g. +919876543210).',
+          step: 3,
+        };
       }
     }
 
@@ -2407,6 +2420,35 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
                       className="w-4 h-4 accent-[#111113]"
                     />
                   </label>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[#f6eee7] border border-[#e6d8ce] space-y-2.5">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <div>
+                      <div className="text-xs font-bold text-[#111113]">Enable Live Human Transfer</div>
+                      <div className="text-[11px] text-[#716a65]">Allow carrier transfer to a live specialist when caller requests a human representative</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={step3.human_transfer_enabled}
+                      onChange={(e) => setStep3({ ...step3, human_transfer_enabled: e.target.checked })}
+                      className="w-4 h-4 accent-[#111113]"
+                    />
+                  </label>
+                  {step3.human_transfer_enabled && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#38332f] mb-1">
+                        Human Transfer Destination Number (E.164) <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        type="tel"
+                        value={step3.human_transfer_number}
+                        onChange={(e) => setStep3({ ...step3, human_transfer_number: e.target.value })}
+                        placeholder="+919876543210"
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-[#d6c7bc] text-xs text-[#111113] focus:outline-none focus:border-[#111113]"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div>

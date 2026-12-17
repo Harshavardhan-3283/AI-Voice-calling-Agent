@@ -114,12 +114,19 @@ function buildCallContextPayload(
     Partial<
       Pick<
         CallContext,
-        "call_type" | "profile_version_id" | "profile_project_id" | "facts_hash" | "crm_project_id" | "training_spec"
+        | "call_type"
+        | "profile_version_id"
+        | "profile_project_id"
+        | "facts_hash"
+        | "crm_project_id"
+        | "training_spec"
+        | "training_version"
       >
     >
 ): CallContext {
   return {
     call_id: row.call_id,
+    tenant_id: row.tenant_id,
     lead_id: row.lead_id,
     lead_name: leadName,
     phone: row.phone,
@@ -323,7 +330,16 @@ export async function updateCallOutcome(
       SET status = $1
       WHERE id = $2
       `,
-      [data.outcome === "dnc" ? "dnc" : "completed", currentCall.lead_id]
+      [
+        data.outcome === "dnc"
+          ? "dnc"
+          : data.outcome === "transfer_initiated"
+            ? "transfer_accepted"
+            : data.outcome === "transfer_failed"
+              ? "transfer_failed"
+              : "completed",
+        currentCall.lead_id,
+      ]
     );
 
     const outcomeData = data as any;
@@ -505,6 +521,7 @@ export async function updateCallStatus(callId: string, status: string): Promise<
 
 export interface CallContext {
   call_id: string;
+  tenant_id?: string;
   lead_id: string;
   lead_name: string;
   phone: string;
@@ -523,6 +540,7 @@ export interface CallContext {
   channel?: string;
   crm_project_id?: string | null;
   training_spec?: Record<string, any> | null;
+  training_version?: number | string | null;
   profile_version_id?: string;
   profile_project_id?: string;
   facts_hash?: string;
@@ -713,6 +731,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       callType,
       appointmentBookingEnabled: bookingEnabled,
       callbackSchedulingEnabled: callbackEnabled,
+      industryVertical: trainingSpec?.industry,
     });
 
     const rawTemplates = buildDynamicGreetingTemplates(row.language_mode);
@@ -731,6 +750,7 @@ export async function getCallContext(callId: string): Promise<CallContext | null
       greeting_templates: greetingTemplates,
       crm_project_id: effectiveCrmProjectId,
       training_spec: trainingSpec,
+      training_version: trainingSpec?.training_version ?? null,
       facts_hash: factsHash,
     });
   }
@@ -791,12 +811,13 @@ export async function getCallContext(callId: string): Promise<CallContext | null
         const projects = projRes.rows;
 
         if (projects.length > 0) {
-          // Select project strictly when effectiveCrmProjectId is set (fail closed if missing!)
+          // Select project strictly when effectiveCrmProjectId is set; fail closed on missing or foreign project IDs
+          // rather than falling back to another project or organization default.
           if (effectiveCrmProjectId) {
             selectedProject = projects.find((p) => p.crm_project_id === effectiveCrmProjectId) || null;
           } else {
-            // Legacy/tenant-wide call without a project id: pick default or first project
-            selectedProject = projects.find((p) => p.is_default) || projects[0] || null;
+            // Tenant-wide call with no project ID: load ONLY an explicit default project (fail closed if none)
+            selectedProject = projects.find((p) => p.is_default) || null;
           }
 
           if (selectedProject) {
@@ -929,8 +950,12 @@ export async function recordCallAction(
     action === "appointment_updated"
   ) {
     leadStatus = "converted";
-  } else if (action === "transfer_requested") {
+  } else if (action === "transfer_accepted") {
+    leadStatus = "transfer_accepted";
+  } else if (action === "transfer_completed") {
     leadStatus = "transferred";
+  } else if (action === "transfer_requested") {
+    leadStatus = "transfer_requested";
   } else if (action === "callback_requested") {
     leadStatus = "callback_requested";
 

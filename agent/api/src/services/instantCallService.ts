@@ -255,18 +255,6 @@ export async function placeInstantCall(
       overrideNow,
       { hasTrainingConcept: Boolean(trainingConcept), crmProjectId }
     );
-    if (!gate.allowed && gate.action === "retry_10s") {
-      const callRes = await client.query<{ id: string }>(
-        `INSERT INTO calls (tenant_id, lead_id, agent_id, status, source, call_type, crm_call_id, language_mode, from_number,
-                            training_concept, training_welcome, training_agent_name, crm_project_id, company_name, project_name, training_spec_json)
-         VALUES ($1, $2, $3, 'scheduled', 'crm_instant', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb) RETURNING id`,
-        [
-          tenantId, leadId, agent.id, resolvedCallType, input.crm_call_id, input.language_mode || null, fromNumber,
-          trainingConcept, trainingWelcome, trainingAgentName, crmProjectId, callCompanyName, callProjectName, trainingSpecParam,
-        ]
-      );
-      return { callId: callRes.rows[0].id, leadId, deferred: true };
-    }
     if (!gate.allowed) {
       const reason = GATE_REASON_MAP[gate.reason] || "not_allowlisted";
       const callRes = await client.query<{ id: string }>(

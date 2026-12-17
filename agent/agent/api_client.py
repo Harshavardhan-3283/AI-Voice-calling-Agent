@@ -37,7 +37,7 @@ class ApiClient:
     ):
         self.base_url = (base_url or os.environ.get("API_BASE_URL", "http://localhost:3000")).rstrip("/")
         self.internal_token = internal_token or os.environ.get(
-            "INTERNAL_API_TOKEN", "your_internal_worker_secret_token"
+            "INTERNAL_API_TOKEN", ""
         )
         self.max_retries = max_retries
         self.initial_backoff = initial_backoff
@@ -60,7 +60,7 @@ class ApiClient:
             try:
                 await asyncio.wait(list(self._in_flight), timeout=timeout)
             except Exception as e:
-                logger.warning("[API Client] Error draining in-flight requests: %s", e)
+                logger.warning("[API Client] Error draining in-flight requests (%s)", type(e).__name__)
 
     async def close(self) -> None:
         """Finish posting all events before closing the API client session."""
@@ -112,29 +112,22 @@ class ApiClient:
                     error_text = await resp.text()
                     last_error = f"HTTP {resp.status}: {error_text}"
                     logger.warning(
-                        "[API Client] Request to %s failed (attempt %d/%d): %s",
-                        path,
+                        "[API Client] Request failed (status=%d, attempt %d/%d)",
+                        resp.status,
                         attempt,
                         self.max_retries,
-                        last_error,
                     )
             except Exception as e:
                 last_error = str(e)
-                logger.warning(
-                    "[API Client] Connection error on %s (attempt %d/%d): %s",
-                    path,
-                    attempt,
-                    self.max_retries,
-                    e,
-                )
+                logger.warning("[API Client] Connection error (%s, attempt %d/%d)", type(e).__name__, attempt, self.max_retries)
 
             if attempt < self.max_retries:
                 await asyncio.sleep(self.initial_backoff * (2 ** (attempt - 1)))
 
         if is_critical:
-            raise RuntimeError(f"Critical API request failed to {path}: {last_error}")
+            raise RuntimeError(f"Critical API request failed (method={method}, retries={self.max_retries})")
 
-        logger.error("[API Client] Non-critical request to %s failed permanently: %s", path, last_error)
+        logger.error("[API Client] Non-critical request failed permanently (method=%s)", method)
         return None
 
     async def get_call_context(self, call_id: str) -> Dict[str, Any]:
@@ -260,7 +253,7 @@ class ApiClient:
         """Save lead profile, score, reasons, and summary to backend.
 
         Retries up to max_retries with backoff.
-        If all retries fail, writes fallback to agent/failed_profiles/{call_id}.json and logs error.
+        If all retries fail, report the failure without persisting caller data on local disk.
         """
         try:
             res = await self._request(
@@ -272,26 +265,9 @@ class ApiClient:
             if res is not None:
                 return True
         except Exception as e:
-            logger.error("[API Client] Error saving lead profile for call %s: %s", call_id, e)
+            logger.error("[API Client] Error saving lead profile for call %s (%s)", call_id, type(e).__name__)
 
-        # Fallback to local file agent/failed_profiles/{call_id}.json
-        try:
-            failed_dir = os.path.join(os.path.dirname(__file__), "failed_profiles")
-            os.makedirs(failed_dir, exist_ok=True)
-            file_path = os.path.join(failed_dir, f"{call_id}.json")
-            with open(file_path, "w", encoding="utf-8") as f:
-                json.dump(profile_payload, f, ensure_ascii=False, indent=2)
-            logger.error(
-                "[API Client] Failed saving profile to API for call %s; written fallback to %s",
-                call_id,
-                file_path,
-            )
-        except Exception as file_err:
-            logger.error(
-                "[API Client] Failed writing fallback profile file for call %s: %s",
-                call_id,
-                file_err,
-            )
+        logger.error("[API Client] Profile persistence failed for call %s; no local transcript/profile copy was retained", call_id)
 
         return False
 
@@ -305,19 +281,34 @@ class ApiClient:
     async def transfer_call(
         self,
         call_id: str,
+        target_number: str = "",
         department: str = "sales",
         urgency: str = "normal",
         whisper_summary: str = "",
-    ) -> Optional[Dict[str, Any]]:
-        """Initiate warm transfer via service endpoint."""
-        return await self._request(
-            "POST",
-            "/service/transfer-call",
-            json_data={
-                "call_id": call_id,
-                "department": department,
-                "urgency": urgency,
-                "whisper_summary": whisper_summary,
-            },
-            is_critical=False,
-        )
+    ) -> Dict[str, Any]:
+        """Execute carrier-side warm transfer via /internal/calls/:id/transfer."""
+        url = f"{self.base_url}/internal/calls/{call_id}/transfer"
+        payload = {
+            "target_number": target_number or None,
+            "department": department,
+            "urgency": urgency,
+            "whisper_summary": whisper_summary,
+        }
+        try:
+            session = await self.get_session()
+            async with session.post(url, json=payload) as resp:
+                try:
+                    data = await resp.json()
+                except Exception:
+                    data = {}
+                if 200 <= resp.status < 300 and isinstance(data, dict) and data.get("ok") is True:
+                    return data
+                return {
+                    "ok": False,
+                    "status": resp.status,
+                    "reason": (data.get("reason") if isinstance(data, dict) else None) or f"http_{resp.status}",
+                }
+        except asyncio.TimeoutError:
+            return {"ok": False, "reason": "carrier_timeout"}
+        except Exception as err:
+            return {"ok": False, "reason": str(err)}

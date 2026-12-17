@@ -230,19 +230,18 @@ class TurnMetricsTracker:
         """Logs an ignored turn in the required format and cleans up false user state."""
         self.turn_count += 1
         clean = clean_plain_text(caller_text)
-        print(f'[turn {self.turn_count}] heard: "{clean}" | ignored({reason}) | total latency 0ms', flush=True)
+        print(f'[turn {self.turn_count}] ignored({reason}) | total latency 0ms', flush=True)
         if agent_speaking is not None or speech_duration is not None or word_count is not None:
             logger.info(
-                '[turn %d] heard: "%s" | ignored(%s) (agent_speaking=%s, duration=%.2fs, words=%d) | total latency 0ms',
+                '[turn %d] ignored(%s) (agent_speaking=%s, duration=%.2fs, words=%d) | total latency 0ms',
                 self.turn_count,
-                clean,
                 reason,
                 agent_speaking if agent_speaking is not None else False,
                 speech_duration if speech_duration is not None else 0.0,
                 word_count if word_count is not None else len(clean.split()),
             )
         else:
-            logger.info('[turn %d] heard: "%s" | ignored(%s) | total latency 0ms', self.turn_count, clean, reason)
+            logger.info('[turn %d] ignored(%s) | total latency 0ms', self.turn_count, reason)
         self.cancel_interruption()
 
     def on_live_tts(self, text: str) -> None:
@@ -421,7 +420,7 @@ class TurnMetricsTracker:
             f"[turn {self.turn_count}] eou={timing.eou_delay_ms}ms stt={timing.stt_delay_ms}ms "
             f"llm_ttft={timing.llm_ttft_ms}ms tts_ttfb={timing.tts_ttfb_ms}ms "
             f"total={total_latency_ms}ms time_to_first_audio={time_to_first_audio_ms}ms{ack_label} "
-            f'first_chunk="{first_chunk_text}"{ack_str} tool={tool_str} '
+            f'{ack_str} tool={tool_str} '
             f"[llm tokens: in={timing.llm_prompt_tokens} (cached={timing.llm_cached_tokens}, uncached={turn_uncached}) out={timing.llm_completion_tokens}]",
             flush=True,
         )
@@ -503,7 +502,7 @@ class TurnMetricsTracker:
         }
 
         logger.info(
-            '[turn %d] eou=%dms stt=%dms llm_ttft=%dms tts_ttfb=%dms total=%dms time_to_first_audio=%dms%s first_chunk="%s"%s tool=%s [llm: in=%d, cached=%d, uncached=%d, out=%d] | caller: "%s" | agent: "%s"',
+            '[turn %d] eou=%dms stt=%dms llm_ttft=%dms tts_ttfb=%dms total=%dms time_to_first_audio=%dms%s tool=%s [llm: in=%d, cached=%d, uncached=%d, out=%d]',
             self.turn_count,
             timing.eou_delay_ms,
             timing.stt_delay_ms,
@@ -512,15 +511,11 @@ class TurnMetricsTracker:
             total_latency_ms,
             time_to_first_audio_ms,
             ack_label,
-            first_chunk_text,
-            ack_str,
             tool_str,
             timing.llm_prompt_tokens,
             timing.llm_cached_tokens,
             turn_uncached,
             timing.llm_completion_tokens,
-            caller_plain,
-            agent_plain,
         )
 
         await self.api_client.log_call_event(self.call_id, "turn_completed", payload)

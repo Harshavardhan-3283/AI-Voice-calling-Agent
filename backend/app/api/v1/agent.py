@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -269,6 +270,13 @@ def _training_view(db: Session, org_id: str, pid: Optional[str], config: Optiona
         "agent_name": config.name if config else None,
         "concept": concept,
         "has_concept": bool(concept.strip()),
+        "project_configured": config is not None,
+        "missing_project_configuration": config is None,
+        "missing_configuration_message": (
+            "Project Training Room configuration is missing. Please configure and publish this project."
+            if config is None
+            else None
+        ),
         "training_complete": len(missing_fields) == 0,
         "missing_fields": missing_fields,
         "updated_at": config.updated_at.isoformat() if config and config.updated_at else None,
@@ -284,7 +292,13 @@ def _resolve_training_config(db: Session, org_id: str, pid: Optional[str]) -> Op
             .order_by(AgentConfig.updated_at.desc())
             .first()
         )
-        return cfg or _org_config(db, org_id)
+        if cfg is not None:
+            return cfg
+        project = db.query(Project).filter(Project.id == pid, Project.organization_id == org_id).first()
+        # Never leak org-level config into an unconfigured non-default or foreign project
+        if project is None or not getattr(project, "is_default", False):
+            return None
+        return _org_config(db, org_id)
     return _org_config(db, org_id)
 
 
@@ -396,10 +410,25 @@ async def save_my_training_concept(
         profile_project.updated_at = datetime.now(timezone.utc)
 
     if profile_project is not None and payload.training_data is not None:
+        step3_in = (payload.training_data or {}).get("step3") if isinstance(payload.training_data, dict) else None
+        if isinstance(step3_in, dict) and bool(step3_in.get("human_transfer_enabled", False)):
+            tx_num = str(step3_in.get("human_transfer_number") or "").strip()
+            if not re.match(r"^\+[1-9]\d{6,14}$", tx_num):
+                raise HTTPException(
+                    status_code=422,
+                    detail="human_transfer_number must be a valid E.164 phone number when human_transfer_enabled is true.",
+                )
         profile = dict(profile_project.training_profile or {})
         profile["training_data"] = payload.training_data
+        profile["training_version"] = int(profile.get("training_version") or 0) + 1
+        profile["published_at"] = datetime.now(timezone.utc).isoformat()
         profile_project.training_profile = profile
         profile_project.updated_at = datetime.now(timezone.utc)
+    elif profile_project is not None and (s1 or s2 or s3):
+        profile = dict(profile_project.training_profile or {})
+        profile["training_version"] = int(profile.get("training_version") or 0) + 1
+        profile["published_at"] = datetime.now(timezone.utc).isoformat()
+        profile_project.training_profile = profile
 
     config = None
     previous = ""
@@ -463,6 +492,14 @@ async def save_my_training_concept(
             ))
     else:
         config = _resolve_training_config(db, org_id, pid)
+        if config and s2:
+            if payload.agent_name is not None and payload.agent_name.strip():
+                config.name = payload.agent_name.strip()[:120]
+            if payload.language is not None and payload.language.strip():
+                config.language = payload.language.strip()[:64]
+            if payload.voice_id is not None and payload.voice_id.strip():
+                config.voice_id = payload.voice_id.strip()[:120]
+            config.updated_at = datetime.now(timezone.utc)
 
     db.commit()
     if config:
@@ -471,7 +508,7 @@ async def save_my_training_concept(
     # Sync training concept to the voice platform for every project (default updates shared row; non-default stores isolated project_training_profiles).
     synced_to_voice = False
     voice_sync_error: Optional[str] = None
-    if s3 and config and voice_service_client.is_enabled():
+    if (s1 or s2 or s3) and config and voice_service_client.is_enabled():
         from app.services.training_context import resolve_call_training
 
         target_pid = profile_project.id if profile_project else pid

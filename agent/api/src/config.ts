@@ -84,15 +84,15 @@ export const config = {
   port: parseInt(process.env.PORT || "3000", 10),
   databaseUrl: isTest ? testDatabaseUrl : devDatabaseUrl,
   redisUrl: process.env.REDIS_URL || "redis://localhost:6379",
-  webhookApiKey: process.env.API_KEY_FOR_WEBHOOKS || "your_webhook_api_key_secret",
-  internalApiToken: process.env.INTERNAL_API_TOKEN || "your_internal_worker_secret_token",
+  webhookApiKey: process.env.API_KEY_FOR_WEBHOOKS || "",
+  internalApiToken: process.env.INTERNAL_API_TOKEN || "",
   // Service token for the CRM integration API (/crm/v1). Empty = integration disabled (503).
   crmApiToken: process.env.CRM_API_TOKEN || "",
   // Service key for the CRM service API (/service, header X-Service-Key). Empty = /service disabled (503).
   voiceServiceKey: process.env.VOICE_SERVICE_KEY || "",
   recordingsDir,
   recordingRetentionDays: Number.isFinite(rawRetention) && rawRetention > 0 ? rawRetention : 30,
-  telephonyWebhookSecret: process.env.TELEPHONY_WEBHOOK_SECRET || "your_telephony_webhook_secret",
+  telephonyWebhookSecret: process.env.TELEPHONY_WEBHOOK_SECRET || "",
   telephonyProvider: process.env.TELEPHONY_PROVIDER || "mock",
   maxConcurrentCalls: parseInt(process.env.MAX_CONCURRENT_CALLS || "5", 10),
   callWindowStart: process.env.CALL_WINDOW_START || "09:00",

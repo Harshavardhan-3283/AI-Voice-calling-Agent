@@ -280,10 +280,12 @@ async def test_d3_stt_mixed_script_mismatch_event():
         )
 
 
-def test_d3_sarvam_stt_codemix_mode():
-    """R3.1: Explicitly set language to te-IN and mode to 'codemix'."""
+def test_d3_sarvam_stt_codemix_mode(monkeypatch):
+    """R3.1: Explicitly verify saaras:v3 STTRealtime codemix mode when STT_ENGINE=realtime."""
     from agent.providers.sarvam import SarvamSTTProvider
 
+    monkeypatch.setenv("STT_ENGINE", "realtime")
+    monkeypatch.setenv("STT_MODE", "codemix")
     provider = SarvamSTTProvider(api_key="fake-key-for-test")
     with patch("livekit.plugins.sarvam.STTRealtime") as mock_stt:
         provider.create_stt(language="te-IN", sample_rate=16000)

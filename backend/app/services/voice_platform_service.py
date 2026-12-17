@@ -181,6 +181,7 @@ async def dial_lead(
     agent_name: Optional[str] = None,
     crm_project_id: Optional[str] = None,
     call_type: Optional[str] = None,
+    training_spec: Optional[Dict[str, Any]] = None,
 ) -> VoiceResult:
     """POST /crm/v1/dial. Never raises; returns the result (2xx = queued or already queued)."""
     body = {
@@ -204,6 +205,8 @@ async def dial_lead(
         body["agent_name"] = agent_name[:255]
     if crm_project_id:
         body["crm_project_id"] = crm_project_id[:128]
+    if training_spec:
+        body["training_spec"] = training_spec
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(f"{settings.VOICE_PLATFORM_URL}/crm/v1/dial", json=body, headers=_headers())
