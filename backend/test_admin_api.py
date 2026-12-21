@@ -129,11 +129,35 @@ def test_company_admin_endpoints():
     print("[PASS] /api/v1/company/finance/margin-analysis passed")
 
     # 10. Integrations
-    res = client.get("/api/v1/company/integrations", headers=headers)
-    assert res.status_code == 200
-    integs = res.json()
-    assert len(integs) >= 1
-    print(f"[PASS] /api/v1/company/integrations passed: {len(integs)} provider cards")
+    from app.core.database import SessionLocal
+    from app.models.models import IntegrationConfig
+
+    seeded_integration_id = None
+    with SessionLocal() as db_sess:
+        if db_sess.query(IntegrationConfig).count() == 0:
+            row = IntegrationConfig(
+                category="Telephony",
+                provider="Vobiz",
+                status="CONNECTED",
+                config_masked={},
+                is_enabled=True,
+            )
+            db_sess.add(row)
+            db_sess.commit()
+            db_sess.refresh(row)
+            seeded_integration_id = row.id
+
+    try:
+        res = client.get("/api/v1/company/integrations", headers=headers)
+        assert res.status_code == 200
+        integs = res.json()
+        assert len(integs) >= 1
+        print(f"[PASS] /api/v1/company/integrations passed: {len(integs)} provider cards")
+    finally:
+        if seeded_integration_id is not None:
+            with SessionLocal() as db_sess:
+                db_sess.query(IntegrationConfig).filter(IntegrationConfig.id == seeded_integration_id).delete()
+                db_sess.commit()
 
     # 11. Audit Logs
     res = client.get("/api/v1/company/audit-logs", headers=headers)

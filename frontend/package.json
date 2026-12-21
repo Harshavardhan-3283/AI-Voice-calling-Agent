@@ -13,13 +13,13 @@
   },
   "dependencies": {
     "clsx": "^2.1.1",
-    "firebase": "^12.19.0",
     "lucide-react": "^1.48.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "read-excel-file": "^9.3.29",
     "recharts": "^3.10.1",
     "tailwind-merge": "^3.7.0",
-    "xlsx": "^0.18.5"
+    "write-excel-file": "^4.1.17"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",

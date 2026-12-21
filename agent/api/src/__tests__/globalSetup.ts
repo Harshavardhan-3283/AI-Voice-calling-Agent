@@ -1,6 +1,30 @@
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
+import fs from "fs";
 import path from "path";
 import dotenv from "dotenv";
+import { Client } from "pg";
+
+async function ensureTestDatabaseExists(testDbUrl: string) {
+  const parsed = new URL(testDbUrl);
+  const dbName = parsed.pathname.replace(/^\//, "");
+  if (!dbName || !/^[a-zA-Z0-9_]+$/.test(dbName)) {
+    throw new Error(`Invalid test database name: ${dbName}`);
+  }
+  const adminUrl = new URL(testDbUrl);
+  adminUrl.pathname = "/postgres";
+
+  const client = new Client({ connectionString: adminUrl.toString() });
+  await client.connect();
+  try {
+    const res = await client.query("SELECT 1 FROM pg_database WHERE datname = $1", [dbName]);
+    if (res.rowCount === 0) {
+      await client.query(`CREATE DATABASE "${dbName}"`);
+      console.log(`[Test Setup] Created isolated test database: ${dbName}`);
+    }
+  } finally {
+    await client.end();
+  }
+}
 
 export default async function globalSetup() {
   process.env.NODE_ENV = "test";
@@ -19,15 +43,29 @@ export default async function globalSetup() {
 
   process.env.DATABASE_URL = testDbUrl;
 
-  console.log(`\n[Test Setup] Ensuring test database is migrated at: ${testDbUrl}`);
+  const redactedUrl = testDbUrl.replace(/:[^:@]+@/, ":****@");
+  console.log(`\n[Test Setup] Ensuring test database is migrated at: ${redactedUrl}`);
 
   try {
-    // Run migrations on test database (cross-platform env passing)
-    execSync("npx node-pg-migrate up", {
-      stdio: "pipe",
-      cwd: path.resolve(__dirname, "../.."),
-      env: { ...process.env, DATABASE_URL: testDbUrl },
-    });
+    await ensureTestDatabaseExists(testDbUrl);
+    const apiRoot = path.resolve(__dirname, "../..");
+    const localMigrateBin = path.resolve(apiRoot, "node_modules/node-pg-migrate/bin/node-pg-migrate.js");
+    const env = { ...process.env, DATABASE_URL: testDbUrl };
+
+    if (fs.existsSync(localMigrateBin)) {
+      execFileSync(process.execPath, [localMigrateBin, "up"], {
+        stdio: "pipe",
+        cwd: apiRoot,
+        env,
+      });
+    } else {
+      execFileSync(process.platform === "win32" ? "npx.cmd" : "npx", ["node-pg-migrate", "up"], {
+        stdio: "pipe",
+        cwd: apiRoot,
+        env,
+        shell: process.platform === "win32",
+      });
+    }
     console.log("[Test Setup] Test database migrations applied successfully.");
   } catch (err: any) {
     console.error("[Test Setup] Failed to run migrations on test database:", err.message);

@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Copy,
   ChevronDown,
-  ChevronLeft,
   Filter,
   KeyRound,
   Layers,
@@ -22,12 +21,9 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  User,
   UserCheck,
-  UserPlus,
   Users,
   X,
-  Zap,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { getAuthUser } from '../services/authContext';
@@ -51,7 +47,6 @@ import {
   validatePhoneField,
 } from '../utils/validation';
 import type {
-  PermissionCatalogItem,
   ProjectItem,
   TeamOverview,
   TeamPermissions,
@@ -759,7 +754,7 @@ function PermissionsCheckboxes({
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                {projects.map((p, idx) => {
+                {projects.map((p) => {
                   const isChecked = selectedProjectIds.includes(p.id);
                   return (
                     <label
@@ -1764,7 +1759,6 @@ export const TeamPage = () => {
                   {filteredUsers.map((u) => {
                     const isSuper = u.is_super_admin;
                     const hasOverrides = Boolean(u.permission_overrides);
-                    const isMenuOpen = menuAnchor?.id === u.id;
 
                     return (
                       <tr key={u.id} className="hover:bg-zinc-50/70 transition">
@@ -1950,8 +1944,6 @@ export const TeamPage = () => {
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
                   {(data?.roles || []).map((r) => {
-                    const isMenuOpen = menuAnchor?.id === r.id;
-
                     return (
                       <tr key={r.id} className="hover:bg-zinc-50/70 transition">
                         {/* ROLE badge */}

@@ -935,7 +935,40 @@ export async function recordCallAction(
   action: string,
   payload: Record<string, any>
 ): Promise<{ success: boolean; action: string; event: CallEvent }> {
-  const { tenant_id, lead_id } = await requireCallSummary(callId);
+  const callMetaRes = await query<{
+    id: string;
+    tenant_id: string;
+    lead_id: string;
+    training_spec_json: Record<string, any> | null;
+  }>(
+    "SELECT id, tenant_id, lead_id, training_spec_json FROM calls WHERE id = $1",
+    [callId]
+  );
+  if (callMetaRes.rows.length === 0) {
+    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
+  }
+  const { tenant_id, lead_id, training_spec_json: trainingSpec } = callMetaRes.rows[0];
+
+  // Server-side tool authorization check against frozen per-call Training Room policy
+  const isBookingAction =
+    action === "site_visit_booked" ||
+    action === "site_visit_updated" ||
+    action === "appointment_booked" ||
+    action === "appointment_updated";
+  if (isBookingAction && trainingSpec && trainingSpec.appointment_booking_enabled === false) {
+    throw new AppError(
+      "Appointment booking is disabled for this project.",
+      403,
+      "TOOL_NOT_ALLOWED"
+    );
+  }
+  if (action === "callback_requested" && trainingSpec && trainingSpec.callback_scheduling_enabled === false) {
+    throw new AppError(
+      "Callback scheduling is disabled for this project.",
+      403,
+      "TOOL_NOT_ALLOWED"
+    );
+  }
 
   // 1. Log the call event
   const event = await logCallEvent(callId, action, payload);

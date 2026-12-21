@@ -23,6 +23,7 @@ import {
   getAuthUser,
   isAuthenticated,
   mustChangePassword,
+  persistSession,
   updateAuthUser,
   type AuthUser,
 } from './services/authContext';
@@ -123,21 +124,55 @@ export function App() {
       hash.includes('login') ||
       searchParams.get('mode') === 'login';
 
-    // Explicit /login must always ask for credentials — never resume a prior session
-    if (isLoginPath) {
-      void clearSession();
-      setLoggedIn(false);
-      setSessionUser(null);
-      setNeedsPasswordChange(false);
-      setAuthReady(true);
-      return;
-    }
+    let cancelled = false;
+    (async () => {
+      // Explicit /login must always ask for credentials — never resume a prior session
+      if (isLoginPath) {
+        void clearSession();
+        if (!cancelled) {
+          setLoggedIn(false);
+          setSessionUser(null);
+          setNeedsPasswordChange(false);
+          setAuthReady(true);
+        }
+        return;
+      }
 
-    const ok = isAuthenticated();
+      if (isAuthenticated()) {
+        if (!cancelled) {
+          setLoggedIn(true);
+          setNeedsPasswordChange(mustChangePassword());
+          setAuthReady(true);
+        }
+        return;
+      }
 
-    setLoggedIn(ok);
-    setNeedsPasswordChange(ok && mustChangePassword());
-    setAuthReady(true);
+      // Access tokens stay in JS memory; on page reload silently refresh via HttpOnly cookie.
+      try {
+        const refreshed = await api.refreshClientSession();
+        if (!cancelled && refreshed?.access_token && refreshed?.user) {
+          persistSession(refreshed);
+          setLoggedIn(true);
+          setSessionUser(refreshed.user);
+          setNeedsPasswordChange(Boolean(refreshed.must_change_password));
+          setAuthReady(true);
+          return;
+        }
+      } catch {
+        /* no active cookie session */
+      }
+
+      if (!cancelled) {
+        setLoggedIn(false);
+        setSessionUser(null);
+        setNeedsPasswordChange(false);
+        setAuthReady(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Guard against browser bfcache + back/forward re-entering the portal after logout
@@ -242,6 +277,7 @@ export function App() {
 
   const handleLogout = async () => {
     try {
+      await api.logoutClient().catch(() => {});
       await clearSession();
     } catch (e) {
       console.error('Logout error:', e);

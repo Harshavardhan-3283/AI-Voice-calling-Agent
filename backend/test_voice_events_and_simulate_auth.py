@@ -131,6 +131,7 @@ def test_voice_events_rejects_fallback_secret_when_no_secret_set(client, db_sess
     """Requests signed with the removed fallback secret must fail closed when no secret is set."""
     monkeypatch.delenv("VOICE_WEBHOOK_SECRET", raising=False)
     monkeypatch.delenv("VOICE_SERVICE_KEY", raising=False)
+    monkeypatch.setattr(settings, "VOICE_WEBHOOK_SECRET", "")
     monkeypatch.setattr(settings, "VOICE_SERVICE_KEY", "")
 
     raw_body = json.dumps({"type": "call.completed", "payload": {}}).encode("utf-8")
@@ -144,6 +145,7 @@ def test_voice_events_requires_configured_secret_and_rejects_fallback_even_when_
     client, db_session, monkeypatch
 ):
     monkeypatch.delenv("VOICE_WEBHOOK_SECRET", raising=False)
+    monkeypatch.setattr(settings, "VOICE_WEBHOOK_SECRET", "")
     monkeypatch.setattr(settings, "VOICE_SERVICE_KEY", "real-configured-secret")
 
     raw_body = json.dumps({"type": "call.completed", "payload": {}}).encode("utf-8")

@@ -8,5 +8,6 @@ os.environ.setdefault("ADMIN_BOOTSTRAP_PASSWORD", "test-admin-" + secrets.token_
 os.environ.setdefault("SECRET_KEY", secrets.token_urlsafe(48))
 os.environ.setdefault("VOICE_WEBHOOK_SECRET", secrets.token_urlsafe(32))
 os.environ.setdefault("CALL_QUEUE_WORKER_ENABLED", "false")
+os.environ.setdefault("AUTH_DEV_EXPOSE_OTP", "true")
 # Each pytest process gets a new bootstrap password. Sync it onto the test admin.
 os.environ.setdefault("ADMIN_BOOTSTRAP_FORCE_SYNC", "1")

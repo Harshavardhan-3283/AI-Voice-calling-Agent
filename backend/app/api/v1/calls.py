@@ -9,10 +9,10 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_client_org_id
 from app.services.duration_utils import call_talk_seconds, prefer_talk_seconds
-from app.models.models import CallSession, ConversationMessage, CallRecording, CallOutcomeIntelligence, Lead, Application, User, FollowUpMessage, Appointment
+from app.models.models import CallSession, ConversationMessage, CallOutcomeIntelligence, Lead, Application, User, Appointment
 from app.schemas.schemas import (
     CallSessionOut, CallSessionDetailOut, ConversationMessageOut,
-    SignedRecordingUrlOut, FormSubmissionDetails, WhatsAppDispatchDetails
+    SignedRecordingUrlOut, FormSubmissionDetails
 )
 from app.services.duration_utils import (
     prefer_talk_seconds,
@@ -270,7 +270,6 @@ def _apply_call_labels(item, call: CallSession, names: Optional[dict[str, str]] 
 
 def _sync_voice_snapshot(db: Session, call: CallSession, payload: dict) -> None:
     """Persist the final voice-owned result once; never make the browser a service client."""
-    first_final = not call.voice_snapshot
     status = str(payload.get("status") or call.status).upper()
     call.status = status
     call.outcome = _outcome_from_payload(payload, call.outcome)

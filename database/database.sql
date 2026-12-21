@@ -108,6 +108,8 @@ CREATE TABLE IF NOT EXISTS organizations (
 	monthly_budget_inr FLOAT, 
 	daily_call_quota INTEGER, 
 	concurrency_limit INTEGER, 
+	daily_spend_limit FLOAT, 
+	monthly_spend_limit FLOAT, 
 	billing_status VARCHAR(32), 
 	status VARCHAR(32), 
 	contact_name VARCHAR(255), 

@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Building2,
   Search,
   Eye,
   Power,
@@ -20,12 +19,6 @@ import {
   Tag,
   Settings,
   Save,
-  Sparkles,
-  Send,
-  Globe,
-  FileText,
-  Copy,
-  Check
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { PlatformPermissionsPanel } from '../../components/PlatformPermissionsPanel';
@@ -44,8 +37,6 @@ import {
   MasterClientItem,
   ClientFullDetailsData,
   PlatformPermissions,
-  BillingHistoryRow,
-  PermissionHistoryRow,
 } from '../../types';
 
 function hydrateEditablePermissions(raw?: Partial<PlatformPermissions> | null): PlatformPermissions {
@@ -82,9 +73,6 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [clientDetails, setClientDetails] = useState<ClientFullDetailsData | null>(null);
   const [detailsLoading, setDetailsLoading] = useState<boolean>(false);
-  const [activeDrawerView, setActiveDrawerView] = useState<'view' | 'configure'>('view');
-  const [configTab, setConfigTab] = useState<'ai' | 'crm' | 'profile' | 'permissions'>('permissions');
-  const [copiedKey, setCopiedKey] = useState<boolean>(false);
 
   // Configuration Form State
   const [configForm, setConfigForm] = useState({
@@ -138,7 +126,6 @@ export const MasterClientsPage: React.FC<MasterClientsPageProps> = () => {
 
   const handleOpenDetails = async (client: MasterClientItem) => {
     setSelectedClientId(client.id);
-    setActiveDrawerView('view');
     setSaveSuccess(null);
 
     const businessName = client.business_name || client.name || client.client_name || '';

@@ -26,6 +26,13 @@ export const AdminProfilePage: React.FC = () => {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [pwdLoading, setPwdLoading] = useState(false);
   const [pwdMsg, setPwdMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [mfaSetupSecret, setMfaSetupSecret] = useState<string | null>(null);
+  const [mfaSetupUri, setMfaSetupUri] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaDisablePwd, setMfaDisablePwd] = useState('');
+  const [mfaRecoveryCodes, setMfaRecoveryCodes] = useState<string[] | null>(null);
+  const [mfaLoading, setMfaLoading] = useState(false);
+  const [mfaMsg, setMfaMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const loadProfile = async () => {
     setLoading(true);
@@ -39,6 +46,7 @@ export const AdminProfilePage: React.FC = () => {
         role: me.role,
         status: (me as any).status,
         portal: 'admin',
+        mfa_enabled: Boolean((me as any).mfa_enabled),
       };
       setAdmin(next);
       const token = getAdminToken();
@@ -58,8 +66,8 @@ export const AdminProfilePage: React.FC = () => {
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwdMsg(null);
-    if (newPassword.length < 8) {
-      setPwdMsg({ type: 'err', text: 'New password must be at least 8 characters.' });
+    if (newPassword.length < 12) {
+      setPwdMsg({ type: 'err', text: 'Admin password must be at least 12 characters with uppercase, lowercase, number, and symbol.' });
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -77,6 +85,69 @@ export const AdminProfilePage: React.FC = () => {
       setPwdMsg({ type: 'err', text: err?.message || 'Failed to update password' });
     } finally {
       setPwdLoading(false);
+    }
+  };
+
+  const handleStartMfaSetup = async () => {
+    setMfaMsg(null);
+    setMfaRecoveryCodes(null);
+    setMfaLoading(true);
+    try {
+      const res = await api.adminMfaSetup();
+      setMfaSetupSecret(res.secret);
+      setMfaSetupUri(res.otpauth_uri);
+      setMfaCode('');
+    } catch (err: any) {
+      setMfaMsg({ type: 'err', text: err?.message || 'Could not start MFA setup.' });
+    } finally {
+      setMfaLoading(false);
+    }
+  };
+
+  const handleEnableMfa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMfaMsg(null);
+    setMfaLoading(true);
+    try {
+      const res = await api.adminMfaEnable(mfaCode.trim());
+      setMfaRecoveryCodes(res.recovery_codes || []);
+      setMfaSetupSecret(null);
+      setMfaSetupUri(null);
+      setMfaCode('');
+      if (admin) {
+        const next = { ...admin, mfa_enabled: true };
+        setAdmin(next);
+        const token = getAdminToken();
+        if (token) persistAdminSession(token, next);
+      }
+      setMfaMsg({ type: 'ok', text: 'Admin TOTP MFA enabled. Save your recovery codes below.' });
+    } catch (err: any) {
+      setMfaMsg({ type: 'err', text: err?.message || 'Invalid MFA code.' });
+    } finally {
+      setMfaLoading(false);
+    }
+  };
+
+  const handleDisableMfa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMfaMsg(null);
+    setMfaLoading(true);
+    try {
+      await api.adminMfaDisable(mfaDisablePwd, mfaCode.trim());
+      setMfaDisablePwd('');
+      setMfaCode('');
+      setMfaRecoveryCodes(null);
+      if (admin) {
+        const next = { ...admin, mfa_enabled: false };
+        setAdmin(next);
+        const token = getAdminToken();
+        if (token) persistAdminSession(token, next);
+      }
+      setMfaMsg({ type: 'ok', text: 'Admin TOTP MFA disabled.' });
+    } catch (err: any) {
+      setMfaMsg({ type: 'err', text: err?.message || 'Could not disable MFA.' });
+    } finally {
+      setMfaLoading(false);
     }
   };
 
@@ -233,6 +304,120 @@ export const AdminProfilePage: React.FC = () => {
             {pwdLoading ? 'Updating…' : 'Update password'}
           </button>
         </form>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-zinc-200 p-5 shadow-xs space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            Two-Factor Authentication (TOTP)
+          </h2>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+              admin?.mfa_enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-zinc-100 text-zinc-600'
+            }`}
+          >
+            {admin?.mfa_enabled ? 'Enabled' : 'Disabled'}
+          </span>
+        </div>
+
+        {mfaMsg && (
+          <div
+            className={`px-3 py-2 rounded-xl text-xs ${
+              mfaMsg.type === 'ok'
+                ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border border-rose-200 text-rose-700'
+            }`}
+          >
+            {mfaMsg.text}
+          </div>
+        )}
+
+        {mfaRecoveryCodes && mfaRecoveryCodes.length > 0 && (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
+            <p className="text-xs font-semibold text-amber-900">One-Time Recovery Codes (store safely):</p>
+            <div className="grid grid-cols-2 gap-1 font-mono text-[11px] text-amber-950">
+              {mfaRecoveryCodes.map((c) => (
+                <span key={c}>{c}</span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {!admin?.mfa_enabled && !mfaSetupSecret && (
+          <button
+            type="button"
+            disabled={mfaLoading}
+            onClick={handleStartMfaSetup}
+            className="px-4 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold hover:bg-zinc-800 disabled:opacity-50"
+          >
+            {mfaLoading ? 'Preparing…' : 'Set up Admin MFA'}
+          </button>
+        )}
+
+        {!admin?.mfa_enabled && mfaSetupSecret && (
+          <form onSubmit={handleEnableMfa} className="space-y-3">
+            <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 space-y-1">
+              <p className="text-[11px] text-zinc-600">Secret key for your authenticator app:</p>
+              <p className="font-mono text-xs font-semibold text-zinc-900 break-all">{mfaSetupSecret}</p>
+              {mfaSetupUri && (
+                <p className="font-mono text-[10px] text-zinc-500 break-all">{mfaSetupUri}</p>
+              )}
+            </div>
+            <input
+              type="text"
+              required
+              value={mfaCode}
+              onChange={(e) => setMfaCode(e.target.value)}
+              placeholder="Enter 6-digit verification code"
+              className="w-full px-3 py-2 rounded-xl border border-zinc-200 text-sm focus:outline-none focus:ring-1 focus:ring-zinc-400"
+            />
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={mfaLoading}
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {mfaLoading ? 'Verifying…' : 'Verify & Enable'}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMfaSetupSecret(null); setMfaSetupUri(null); }}
+                className="px-3 py-2 rounded-xl border border-zinc-200 text-zinc-600 text-xs"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
+        {admin?.mfa_enabled && (
+          <form onSubmit={handleDisableMfa} className="space-y-2.5">
+            <input
+              type="password"
+              required
+              value={mfaDisablePwd}
+              onChange={(e) => setMfaDisablePwd(e.target.value)}
+              placeholder="Current admin password"
+              className="w-full px-3 py-2 rounded-xl border border-zinc-200 text-sm"
+            />
+            <input
+              type="text"
+              required
+              value={mfaCode}
+              onChange={(e) => setMfaCode(e.target.value)}
+              placeholder="6-digit TOTP or recovery code"
+              className="w-full px-3 py-2 rounded-xl border border-zinc-200 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={mfaLoading}
+              className="px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-semibold hover:bg-rose-600 disabled:opacity-50"
+            >
+              {mfaLoading ? 'Disabling…' : 'Disable Admin MFA'}
+            </button>
+          </form>
+        )}
       </div>
     </div>
   );

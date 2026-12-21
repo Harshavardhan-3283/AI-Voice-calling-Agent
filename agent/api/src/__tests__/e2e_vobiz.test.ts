@@ -26,7 +26,9 @@ import { createLeadAndEnqueueDial } from "../services/leadService";
 import { upsertPhoneNumber } from "../services/phoneNumberService";
 
 const ROOT = path.resolve(__dirname, "../../..");
-const PYTHON = path.join(ROOT, process.platform === "win32" ? "agent/.venv/Scripts/python.exe" : "agent/.venv/bin/python");
+const PYTHON = fs.existsSync(path.join(ROOT, "agent/.venv/Scripts/python.exe"))
+  ? path.join(ROOT, "agent/.venv/Scripts/python.exe")
+  : path.join(ROOT, "agent/.venv/bin/python");
 const FIXTURES = path.join(ROOT, "agent/tests/fixtures");
 const VOBIZ_FROM = "+918071387423";
 const UNKNOWN_TO = "+918071300999";

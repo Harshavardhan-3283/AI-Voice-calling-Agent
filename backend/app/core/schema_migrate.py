@@ -32,6 +32,10 @@ _USER_AUTH_COLUMNS = {
     "password_hash": "ALTER TABLE users ADD COLUMN password_hash VARCHAR(255)",
     "must_change_password": "ALTER TABLE users ADD COLUMN must_change_password BOOLEAN DEFAULT 1",
     "password_changed_at": "ALTER TABLE users ADD COLUMN password_changed_at DATETIME",
+    "token_version": "ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 1",
+    "mfa_enabled": "ALTER TABLE users ADD COLUMN mfa_enabled BOOLEAN DEFAULT 0",
+    "mfa_secret_encrypted": "ALTER TABLE users ADD COLUMN mfa_secret_encrypted TEXT",
+    "mfa_recovery_hashes": "ALTER TABLE users ADD COLUMN mfa_recovery_hashes JSON",
     "last_login": "ALTER TABLE users ADD COLUMN last_login DATETIME",
     "phone": "ALTER TABLE users ADD COLUMN phone VARCHAR(32)",
     "status": "ALTER TABLE users ADD COLUMN status VARCHAR(32) DEFAULT 'ACTIVE'",
@@ -47,6 +51,17 @@ _INTEGRATION_COLUMNS = {
 
 _ADMIN_USER_COLUMNS = {
     "password_hash": "ALTER TABLE admin_users ADD COLUMN password_hash VARCHAR(255)",
+    "token_version": "ALTER TABLE admin_users ADD COLUMN token_version INTEGER DEFAULT 1",
+    "mfa_enabled": "ALTER TABLE admin_users ADD COLUMN mfa_enabled BOOLEAN DEFAULT 0",
+    "mfa_secret_encrypted": "ALTER TABLE admin_users ADD COLUMN mfa_secret_encrypted TEXT",
+    "mfa_recovery_hashes": "ALTER TABLE admin_users ADD COLUMN mfa_recovery_hashes JSON",
+}
+
+_AUDIT_LOG_COLUMNS = {
+    "ip_address": "ALTER TABLE audit_logs ADD COLUMN ip_address VARCHAR(64)",
+    "user_agent": "ALTER TABLE audit_logs ADD COLUMN user_agent VARCHAR(512)",
+    "resource_id": "ALTER TABLE audit_logs ADD COLUMN resource_id VARCHAR(128)",
+    "status": "ALTER TABLE audit_logs ADD COLUMN status VARCHAR(32) DEFAULT 'SUCCESS'",
 }
 
 _VOICE_CALL_COLUMNS = {
@@ -212,6 +227,8 @@ _ORGANIZATION_ENQUIRY_COLUMNS = {
     "billing_mode": "ALTER TABLE organizations ADD COLUMN billing_mode VARCHAR(32) DEFAULT 'PAYG'",
     "included_minutes": "ALTER TABLE organizations ADD COLUMN included_minutes INTEGER",
     "subscription_activated_at": "ALTER TABLE organizations ADD COLUMN subscription_activated_at DATETIME",
+    "daily_spend_limit": "ALTER TABLE organizations ADD COLUMN daily_spend_limit FLOAT",
+    "monthly_spend_limit": "ALTER TABLE organizations ADD COLUMN monthly_spend_limit FLOAT",
 }
 
 _SUBSCRIPTION_ENQUIRY_COLUMNS = {
@@ -571,8 +588,22 @@ def ensure_all_schema() -> None:
     ensure_multilingual_schema()
     ensure_multi_industry_schema()
     try:
-        from app.models.models import DeletedCallUsage
+        from app.models.models import DeletedCallUsage, PasswordResetToken, UserSession
 
         DeletedCallUsage.__table__.create(bind=engine, checkfirst=True)
+        UserSession.__table__.create(bind=engine, checkfirst=True)
+        PasswordResetToken.__table__.create(bind=engine, checkfirst=True)
     except Exception:
-        logger.exception("[schema] Failed to ensure deleted_call_usages table")
+        logger.exception("[schema] Failed to ensure deleted_call_usages / security tables")
+
+    try:
+        insp = inspect(engine)
+        if "audit_logs" in insp.get_table_names():
+            existing_audit = {c["name"] for c in insp.get_columns("audit_logs")}
+            with engine.begin() as conn:
+                for col, ddl in _AUDIT_LOG_COLUMNS.items():
+                    if col not in existing_audit:
+                        conn.execute(text(_normalize_ddl(ddl)))
+                        logger.info("[schema] Added audit_logs.%s", col)
+    except Exception:
+        logger.exception("[schema] Failed to ensure audit_logs columns")

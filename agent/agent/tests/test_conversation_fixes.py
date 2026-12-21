@@ -281,18 +281,34 @@ async def test_d3_stt_mixed_script_mismatch_event():
 
 
 def test_d3_sarvam_stt_codemix_mode(monkeypatch):
-    """R3.1: Explicitly verify saaras:v3 STTRealtime codemix mode when STT_ENGINE=realtime."""
+    """R3.1: Unset/auto language uses 'codemix', locked te-IN defaults to 'transcribe', and explicit STT_MODE='codemix' works under STT_ENGINE=realtime."""
     from agent.providers.sarvam import SarvamSTTProvider
 
     monkeypatch.setenv("STT_ENGINE", "realtime")
-    monkeypatch.setenv("STT_MODE", "codemix")
+    monkeypatch.delenv("STT_MODE", raising=False)
     provider = SarvamSTTProvider(api_key="fake-key-for-test")
-    with patch("livekit.plugins.sarvam.STTRealtime") as mock_stt:
-        provider.create_stt(language="te-IN", sample_rate=16000)
-        mock_stt.assert_called_once()
-        kwargs = mock_stt.call_args.kwargs
-        assert kwargs.get("language") == "te-IN"
-        assert kwargs.get("mode") == "codemix"
+    with patch.dict("os.environ", {"STT_ENGINE": "realtime"}, clear=False):
+        with patch("livekit.plugins.sarvam.STTRealtime") as mock_stt:
+            provider.create_stt(language="auto", sample_rate=16000)
+            mock_stt.assert_called_once()
+            kwargs = mock_stt.call_args.kwargs
+            assert kwargs.get("language") == "auto"
+            assert kwargs.get("mode") == "codemix"
+
+        with patch("livekit.plugins.sarvam.STTRealtime") as mock_stt_te:
+            provider.create_stt(language="te-IN", sample_rate=16000)
+            mock_stt_te.assert_called_once()
+            kwargs_te = mock_stt_te.call_args.kwargs
+            assert kwargs_te.get("language") == "te-IN"
+            assert kwargs_te.get("mode") == "transcribe"
+
+        monkeypatch.setenv("STT_MODE", "codemix")
+        with patch("livekit.plugins.sarvam.STTRealtime") as mock_stt_explicit:
+            provider.create_stt(language="te-IN", sample_rate=16000)
+            mock_stt_explicit.assert_called_once()
+            kwargs_explicit = mock_stt_explicit.call_args.kwargs
+            assert kwargs_explicit.get("language") == "te-IN"
+            assert kwargs_explicit.get("mode") == "codemix"
 
 
 # ============================================================================

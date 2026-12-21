@@ -75,7 +75,10 @@ CALL MODE: AUTO FORM SUBMISSION (${callType}) — CUSTOMER SUBMITTED AN ENQUIRY 
 
   let catalogFacts = "";
   if (params.offeringMetadata && Object.keys(params.offeringMetadata).length > 0) {
-    catalogFacts = `\nOFFERING CATALOG / PRODUCT METADATA:\n` + JSON.stringify(params.offeringMetadata, null, 2) + "\n";
+    catalogFacts =
+      `\n<offering_catalog_data>\n` +
+      JSON.stringify(params.offeringMetadata, null, 2) +
+      `\n</offering_catalog_data>\n`;
   }
 
   const personaLine = isTeluguPrimary

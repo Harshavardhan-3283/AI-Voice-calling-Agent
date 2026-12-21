@@ -23,6 +23,7 @@ import {
   clearAdminSession,
   getAdminUser,
   isAdminAuthenticated,
+  persistAdminSession,
 } from './services/adminAuth';
 import { api } from './services/api';
 
@@ -67,6 +68,18 @@ export function CompanyAdminApp() {
     let cancelled = false;
     (async () => {
       if (!isAdminAuthenticated()) {
+        try {
+          const refreshed = await api.refreshAdminSession();
+          if (!cancelled && refreshed?.access_token && refreshed?.admin) {
+            persistAdminSession(refreshed.access_token, refreshed.admin);
+            setLoggedIn(true);
+            setAdminName(refreshed.admin.name || refreshed.admin.email);
+            setAuthReady(true);
+            return;
+          }
+        } catch {
+          /* no active admin cookie session */
+        }
         if (!cancelled) {
           setLoggedIn(false);
           setAuthReady(true);
@@ -134,7 +147,8 @@ export function CompanyAdminApp() {
     };
   }, []);
 
-  const handleAdminLogout = () => {
+  const handleAdminLogout = async () => {
+    await api.logoutAdmin().catch(() => {});
     clearAdminSession();
     try {
       sessionStorage.clear();

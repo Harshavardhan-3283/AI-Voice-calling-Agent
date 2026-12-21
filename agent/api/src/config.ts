@@ -86,6 +86,10 @@ export const config = {
   redisUrl: process.env.REDIS_URL || "redis://localhost:6379",
   webhookApiKey: (process.env.API_KEY_FOR_WEBHOOKS || "").trim(),
   internalApiToken: (process.env.INTERNAL_API_TOKEN || "").trim(),
+  allowedOrigins: (process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean),
   // Service token for the CRM integration API (/crm/v1). Empty = integration disabled (503).
   crmApiToken: process.env.CRM_API_TOKEN || "",
   // Service key for the CRM service API (/service, header X-Service-Key). Empty = /service disabled (503).

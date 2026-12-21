@@ -104,7 +104,19 @@ class Settings(BaseModel):
         else ""
     )
     APP_ENV: str = (os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "development").strip().lower()
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30") or "30")
+    REFRESH_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("REFRESH_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)) or str(60 * 24 * 7))
+    COOKIE_SECURE: bool = os.getenv("COOKIE_SECURE", "").lower() in ("true", "1", "yes") or (
+        (os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "development").strip().lower() == "production"
+    )
+    AUTH_ENUMERATION_STRICT: bool = os.getenv("AUTH_ENUMERATION_STRICT", "true").lower() in ("true", "1", "yes")
+    LOGIN_MAX_ATTEMPTS: int = int(os.getenv("LOGIN_MAX_ATTEMPTS", "5") or "5")
+    LOGIN_LOCKOUT_SECONDS: int = int(os.getenv("LOGIN_LOCKOUT_SECONDS", "900") or "900")
+    LOGIN_IP_RATE_PER_MIN: int = int(os.getenv("LOGIN_IP_RATE_PER_MIN", "20") or "20")
+    MFA_ENFORCE_ADMIN: bool = os.getenv("MFA_ENFORCE_ADMIN", "false").lower() in ("true", "1", "yes")
+    REDIS_URL: str = (os.getenv("REDIS_URL") or "").strip()
+    RETENTION_RECORDING_DAYS: int = int(os.getenv("RETENTION_RECORDING_DAYS", "90") or "90")
+    RETENTION_TRANSCRIPT_DAYS: int = int(os.getenv("RETENTION_TRANSCRIPT_DAYS", "180") or "180")
     # Client CRM portal (local default :3002; Voice API uses :3000)
     FRONTEND_CLIENT_URL: str = os.getenv("FRONTEND_CLIENT_URL", "http://localhost:3002")
     FRONTEND_ADMIN_URL: str = os.getenv("FRONTEND_ADMIN_URL", "http://localhost:3001")
@@ -156,7 +168,7 @@ class Settings(BaseModel):
     SMTP_FROM: str = os.getenv("SMTP_FROM", "")
     SMTP_USE_TLS: bool = os.getenv("SMTP_USE_TLS", "true").lower() in ("true", "1", "yes")
     SUPPORT_EMAIL: str = os.getenv("SUPPORT_EMAIL", "support@karncy.com")
-    AUTH_DEV_EXPOSE_OTP: bool = os.getenv("AUTH_DEV_EXPOSE_OTP", "true").lower() in ("true", "1", "yes")
+    AUTH_DEV_EXPOSE_OTP: bool = os.getenv("AUTH_DEV_EXPOSE_OTP", "false").lower() in ("true", "1", "yes")
     # When true, skips outbound mail; credentials remain viewable in local email_outbox and UI
     SKIP_ONBOARDING_EMAIL: bool = os.getenv("SKIP_ONBOARDING_EMAIL", "false").lower() in ("true", "1", "yes")
     
@@ -167,6 +179,11 @@ class Settings(BaseModel):
     # Storage configuration for recordings
     RECORDING_STORAGE_TYPE: str = os.getenv("RECORDING_STORAGE_TYPE", "simulated_s3")
     RECORDING_BASE_URL: str = "/api/v1/storage/recordings"
+    RECORDING_ALLOWED_HOSTS: str = (os.getenv("RECORDING_ALLOWED_HOSTS") or "").strip()
+
+    # Edge HTTP limits
+    MAX_REQUEST_BODY_BYTES: int = int(os.getenv("MAX_REQUEST_BODY_BYTES", str(2 * 1024 * 1024)) or str(2 * 1024 * 1024))
+    GLOBAL_RATE_LIMIT_PER_MIN: int = int(os.getenv("GLOBAL_RATE_LIMIT_PER_MIN", "300") or "300")
     
     # Firebase unused — PostgreSQL is the CRM system of record
     FIREBASE_PROJECT_ID: str = os.getenv("FIREBASE_PROJECT_ID", "")
@@ -253,6 +270,12 @@ def production_problems(s: "Settings" = settings, env: "os._Environ[str] | dict"
     admin_pwd = (env.get("ADMIN_BOOTSTRAP_PASSWORD") or "").strip()
     if admin_pwd and (len(admin_pwd) < 12 or is_leaked_default(admin_pwd)):
         problems.append("ADMIN_BOOTSTRAP_PASSWORD (at least 12 characters, not a former default)")
+    db_url = (getattr(s, "DATABASE_URL", "") or "").lower()
+    if "sslmode=disable" in db_url:
+        problems.append("DATABASE_URL (sslmode=disable is forbidden in production)")
+    redis_url = (getattr(s, "REDIS_URL", "") or "").strip().lower()
+    if redis_url and redis_url.startswith("redis://") and "localhost" not in redis_url and "127.0.0.1" not in redis_url:
+        problems.append("REDIS_URL (use rediss:// TLS for non-local Redis in production)")
     return problems
 
 
@@ -281,6 +304,10 @@ def check_startup_settings(s: "Settings" = settings, env: "Optional[Any]" = None
         if admin_pwd and (len(admin_pwd) < 12 or is_leaked_default(admin_pwd)):
             raise RuntimeError(
                 f"Refusing to start in {env_name}: ADMIN_BOOTSTRAP_PASSWORD is too short (min 12 chars) or a former default password."
+            )
+        if getattr(s, "AUTH_DEV_EXPOSE_OTP", False):
+            raise RuntimeError(
+                f"Refusing to start in {env_name}: AUTH_DEV_EXPOSE_OTP must be false outside development."
             )
         if env_name == "production":
             problems = production_problems(s, env)

@@ -7,14 +7,7 @@ import { AuthUser, getAuthUser } from './authContext';
 
 export type TrainingStepKey = 'step1' | 'step2' | 'step3';
 
-/** Training Room UI tabs map to platform permission steps. */
-export const TRAINING_TAB_TO_STEP: Record<'profile' | 'leads' | 'concept', TrainingStepKey> = {
-  profile: 'step1',
-  leads: 'step2',
-  concept: 'step3',
-};
-
-export function getPlatformPermissions(
+function getPlatformPermissions(
   user: AuthUser | null = getAuthUser()
 ): PlatformPermissions | null {
   if (!user?.platform_permissions || typeof user.platform_permissions !== 'object') {
@@ -75,10 +68,6 @@ export function canManageSubUsers(user: AuthUser | null = getAuthUser()): boolea
   return false;
 }
 
-export function canUseWhatsApp(_user: AuthUser | null = getAuthUser()): boolean {
-  return false;
-}
-
 /** Website form API keys — linked with Enquiry Calls. */
 export function canUseWebsiteIntegrations(user: AuthUser | null = getAuthUser()): boolean {
   const p = getPlatformPermissions(user);
@@ -91,7 +80,7 @@ export function canUseWebsiteIntegrations(user: AuthUser | null = getAuthUser())
   return true;
 }
 
-export function canAccessTrainingStep(
+function canAccessTrainingStep(
   _step: TrainingStepKey,
   _user: AuthUser | null = getAuthUser()
 ): boolean {
@@ -118,12 +107,3 @@ export function firstAllowedTrainingTab(
 
 export const DENIED_PROJECT_CREATE =
   'Project creation is not enabled for your account. Please contact your administrator.';
-
-export const DENIED_TRAINING_STEP =
-  'This Training Room step is not enabled for your account. Please contact your administrator.';
-
-export const DENIED_BULK =
-  'Bulk calling is not enabled for your account. Please contact your administrator.';
-
-export const DENIED_SUB_USERS =
-  'Sub-user management is not enabled for your account. Please contact your administrator.';

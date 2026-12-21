@@ -322,7 +322,7 @@ router.post("/business-profiles", async (req: Request, res: Response, next: Next
  * GET /service/business-profiles/active
  * Returns the active business profile version and projects for the calling organization.
  */
-router.get("/business-profiles/active", async (req: Request, res: Response, next: NextFunction) => {
+router.get("/business-profiles/active", async (_req: Request, res: Response, next: NextFunction) => {
   try {
     const tenantId = res.locals.serviceTenantId as string;
     const active = await getActiveBusinessProfile(tenantId);

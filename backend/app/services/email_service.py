@@ -526,3 +526,34 @@ def send_test_email(to_email: str) -> Tuple[bool, str]:
         temp_password="DemoPass123!@",
         login_url=settings.FRONTEND_CLIENT_URL,
     )
+
+
+def send_password_reset_email(
+    *,
+    to_email: str,
+    recipient_name: str,
+    reset_url: str,
+    expires_minutes: int = 15,
+) -> Tuple[bool, str]:
+    """Send a time-bound, single-use self-service password reset email."""
+    import html as html_lib
+
+    safe_name = html_lib.escape((recipient_name or "there").strip())
+    safe_url = html_lib.escape(reset_url)
+    subject = f"{PLATFORM_NAME} — Password Reset Request"
+    text = (
+        f"Hello {recipient_name or 'there'},\n\n"
+        f"We received a request to reset your {PLATFORM_NAME} password.\n"
+        f"Reset link (expires in {expires_minutes} minutes, single use):\n{reset_url}\n\n"
+        "If you did not request this change, you can ignore this email.\n"
+    )
+    html = (
+        f"<div style='font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#111'>"
+        f"<h2 style='margin-bottom:8px'>{PLATFORM_NAME} Password Reset</h2>"
+        f"<p>Hello {safe_name},</p>"
+        f"<p>We received a request to reset your password. This link expires in <strong>{expires_minutes} minutes</strong> and can be used once:</p>"
+        f"<p style='margin:20px 0'><a href='{safe_url}' style='background:#18181b;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600'>Reset Password</a></p>"
+        f"<p style='font-size:12px;color:#52525b'>If you did not request this change, no further action is needed.</p>"
+        f"</div>"
+    )
+    return _dispatch_email(to_email=to_email, subject=subject, text=text, html=html)

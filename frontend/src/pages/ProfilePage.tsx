@@ -58,6 +58,74 @@ export const ProfilePage: React.FC = () => {
   const [pwdMsg, setPwdMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [googleLinkLoading, setGoogleLinkLoading] = useState(false);
   const [googleLinkMsg, setGoogleLinkMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [mfaSetupSecret, setMfaSetupSecret] = useState<string | null>(null);
+  const [mfaSetupUri, setMfaSetupUri] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaDisablePassword, setMfaDisablePassword] = useState('');
+  const [mfaRecoveryCodes, setMfaRecoveryCodes] = useState<string[] | null>(null);
+  const [mfaLoading, setMfaLoading] = useState(false);
+  const [mfaMsg, setMfaMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const handleStartMfaSetup = async () => {
+    setMfaMsg(null);
+    setMfaRecoveryCodes(null);
+    setMfaLoading(true);
+    try {
+      const res = await api.mfaSetup();
+      setMfaSetupSecret(res.secret);
+      setMfaSetupUri(res.otpauth_uri);
+      setMfaCode('');
+    } catch (err: any) {
+      setMfaMsg({ type: 'err', text: err?.message || 'Unable to start MFA setup.' });
+    } finally {
+      setMfaLoading(false);
+    }
+  };
+
+  const handleEnableMfa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMfaMsg(null);
+    setMfaLoading(true);
+    try {
+      const res = await api.mfaEnable(mfaCode.trim());
+      setMfaRecoveryCodes(res.recovery_codes || []);
+      setMfaSetupSecret(null);
+      setMfaSetupUri(null);
+      setMfaCode('');
+      if (user) {
+        const nextUser = { ...user, mfa_enabled: true };
+        setUser(nextUser);
+        updateAuthUser(nextUser);
+      }
+      setMfaMsg({ type: 'ok', text: 'Two-factor authentication enabled. Save your recovery codes below.' });
+    } catch (err: any) {
+      setMfaMsg({ type: 'err', text: err?.message || 'Invalid verification code.' });
+    } finally {
+      setMfaLoading(false);
+    }
+  };
+
+  const handleDisableMfa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMfaMsg(null);
+    setMfaLoading(true);
+    try {
+      await api.mfaDisable(mfaDisablePassword, mfaCode.trim());
+      setMfaDisablePassword('');
+      setMfaCode('');
+      setMfaRecoveryCodes(null);
+      if (user) {
+        const nextUser = { ...user, mfa_enabled: false };
+        setUser(nextUser);
+        updateAuthUser(nextUser);
+      }
+      setMfaMsg({ type: 'ok', text: 'Two-factor authentication disabled.' });
+    } catch (err: any) {
+      setMfaMsg({ type: 'err', text: err?.message || 'Unable to disable MFA.' });
+    } finally {
+      setMfaLoading(false);
+    }
+  };
 
   const loadProfile = async () => {
     setLoading(true);
@@ -413,6 +481,128 @@ export const ProfilePage: React.FC = () => {
             {pwdLoading ? 'Updating…' : 'Update password'}
           </button>
         </form>
+      </div>
+
+      {/* Two-Factor Authentication (TOTP) */}
+      <div className="bg-[#fdfaf7] rounded-3xl border border-[#e6d8ce] shadow-xs overflow-hidden">
+        <div className="px-4 py-3 border-b border-[#ede0d5] flex items-center justify-between">
+          <div>
+            <h3 className="text-xs font-bold text-[#111113] flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+              Two-Factor Authentication (TOTP)
+            </h3>
+            <p className="text-[11px] text-[#716a65]">
+              Protect sign-in with an authenticator app and one-time recovery codes
+            </p>
+          </div>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+              user?.mfa_enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-zinc-100 text-zinc-600'
+            }`}
+          >
+            {user?.mfa_enabled ? 'Enabled' : 'Disabled'}
+          </span>
+        </div>
+
+        <div className="p-4 space-y-3 max-w-md text-xs">
+          {mfaMsg && (
+            <div
+              className={`p-2 rounded-lg text-[11px] flex items-center gap-2 border ${
+                mfaMsg.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-red-50 border-red-200 text-red-800'
+              }`}
+            >
+              {mfaMsg.text}
+            </div>
+          )}
+
+          {mfaRecoveryCodes && mfaRecoveryCodes.length > 0 && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5">
+              <p className="font-semibold text-amber-900">One-Time Recovery Codes (store safely):</p>
+              <div className="grid grid-cols-2 gap-1 font-mono text-[11px] text-amber-950">
+                {mfaRecoveryCodes.map((c) => (
+                  <span key={c}>{c}</span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {!user?.mfa_enabled && !mfaSetupSecret && (
+            <button
+              type="button"
+              disabled={mfaLoading}
+              onClick={handleStartMfaSetup}
+              className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+            >
+              {mfaLoading ? 'Preparing…' : 'Set up Authenticator App'}
+            </button>
+          )}
+
+          {!user?.mfa_enabled && mfaSetupSecret && (
+            <form onSubmit={handleEnableMfa} className="space-y-2.5">
+              <div className="p-2.5 rounded-xl bg-white border border-zinc-200 space-y-1">
+                <p className="text-[11px] text-zinc-600">Add this secret key in Google Authenticator / Authy:</p>
+                <p className="font-mono text-xs font-semibold text-zinc-900 break-all">{mfaSetupSecret}</p>
+                {mfaSetupUri && (
+                  <p className="font-mono text-[10px] text-zinc-500 break-all">{mfaSetupUri}</p>
+                )}
+              </div>
+              <input
+                type="text"
+                required
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+                placeholder="Enter 6-digit code from app"
+                className="w-full px-3 py-2 rounded-lg border border-[#dfd2c6] bg-white text-xs"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={mfaLoading}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  {mfaLoading ? 'Verifying…' : 'Verify & Enable'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMfaSetupSecret(null); setMfaSetupUri(null); }}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-200 text-zinc-600 text-xs cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {user?.mfa_enabled && (
+            <form onSubmit={handleDisableMfa} className="space-y-2.5">
+              <input
+                type="password"
+                required
+                value={mfaDisablePassword}
+                onChange={(e) => setMfaDisablePassword(e.target.value)}
+                placeholder="Current password"
+                className="w-full px-3 py-2 rounded-lg border border-[#dfd2c6] bg-white text-xs"
+              />
+              <input
+                type="text"
+                required
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+                placeholder="6-digit TOTP or recovery code"
+                className="w-full px-3 py-2 rounded-lg border border-[#dfd2c6] bg-white text-xs"
+              />
+              <button
+                type="submit"
+                disabled={mfaLoading}
+                className="px-3.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                {mfaLoading ? 'Disabling…' : 'Disable MFA'}
+              </button>
+            </form>
+          )}
+        </div>
       </div>
     </div>
   );

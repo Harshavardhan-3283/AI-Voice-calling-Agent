@@ -24,4 +24,7 @@ from app.models.models import (
     CallJob,
     RateHistory,
     CallingSettings,
+    DeletedCallUsage,
+    UserSession,
+    PasswordResetToken,
 )

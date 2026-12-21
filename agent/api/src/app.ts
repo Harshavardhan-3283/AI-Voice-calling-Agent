@@ -1,5 +1,8 @@
 import express, { Request, Response } from "express";
 import cors from "cors";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
+import { config } from "./config";
 import healthRouter from "./routes/health";
 import webhooksRouter from "./routes/webhooks";
 import leadsRouter from "./routes/leads";
@@ -16,19 +19,57 @@ import { ListCallbacksQuerySchema } from "./schemas/index";
 
 export const app = express();
 
-// CRM service API: server-to-server only, mounted before CORS so browsers never get CORS headers for it.
-app.use("/service", express.json(), serviceRouter);
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+    frameguard: { action: "deny" },
+  })
+);
 
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-app.use(express.text({ type: ["text/csv", "text/plain"] }));
+// CRM service API: server-to-server only, mounted before CORS so browsers never get CORS headers for it.
+app.use("/service", express.json({ limit: "256kb" }), serviceRouter);
+
+const corsOriginValidator: cors.CorsOptions["origin"] = (origin, callback) => {
+  // Server-to-server requests (webhooks, curl, supertest) have no Origin header
+  if (!origin) return callback(null, true);
+  if (config.allowedOrigins.includes(origin)) return callback(null, true);
+  if (!config.isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+    return callback(null, true);
+  }
+  return callback(null, false);
+};
+
+app.use(cors({ origin: corsOriginValidator, methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] }));
+app.use(express.json({ limit: "256kb" }));
+app.use(express.urlencoded({ extended: true, limit: "256kb" }));
+app.use(express.text({ type: ["text/csv", "text/plain"], limit: "2mb" }));
+
+const isTestEnv = config.nodeEnv === "test";
+const leadsRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => isTestEnv && !req.header("x-enforce-rate-limit"),
+});
+const webhooksRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => isTestEnv && !req.header("x-enforce-rate-limit"),
+});
 
 // Mount Routes
 app.use("/health", healthRouter);
-app.use("/webhooks/vobiz", vobizRouter);
-app.use("/webhooks", webhooksRouter);
-app.use("/leads", leadsRouter);
+app.use("/webhooks/vobiz", webhooksRateLimiter, vobizRouter);
+app.use("/webhooks", webhooksRateLimiter, webhooksRouter);
+app.use("/leads", leadsRateLimiter, leadsRouter);
 app.use("/calls", callsRouter);
 app.use("/internal", internalRouter);
 app.use("/dnc", dncRouter);

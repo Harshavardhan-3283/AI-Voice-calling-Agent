@@ -1,6 +1,6 @@
 """Client-portal Projects API — multi-project workspace inside one Organization."""
 import re
-from typing import List, Optional
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel

@@ -49,6 +49,32 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [mode, setMode] = useState<'login' | 'mfa' | 'forgot' | 'reset'>(() => {
+    try {
+      const rt = new URLSearchParams(window.location.search).get('reset_token');
+      return rt ? 'reset' : 'login';
+    } catch {
+      return 'login';
+    }
+  });
+  const [challengeToken, setChallengeToken] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [resetToken, setResetToken] = useState(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const rt = sp.get('reset_token') || '';
+      if (rt) {
+        sp.delete('reset_token');
+        window.history.replaceState({}, '', `${window.location.pathname}${sp.toString() ? `?${sp}` : ''}${window.location.hash}`);
+      }
+      return rt;
+    } catch {
+      return '';
+    }
+  });
+  const [resetNewPwd, setResetNewPwd] = useState('');
+  const [resetConfirmPwd, setResetConfirmPwd] = useState('');
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(() => {
     try {
       const reason = sessionStorage.getItem('client_deactivated_reason');
@@ -111,13 +137,77 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfoMsg(null);
     setLoading(true);
     try {
       const res = await api.login(email.trim(), password);
+      if (res?.mfa_required && res?.challenge_token) {
+        setChallengeToken(res.challenge_token);
+        setMfaCode('');
+        setMode('mfa');
+        return;
+      }
       persistSession(res);
       onLoggedIn(Boolean(res.must_change_password));
     } catch (err: any) {
       setError(err?.message || 'Login failed. Check your email and password.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleMfaVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await api.verifyMfa(challengeToken, mfaCode.trim());
+      persistSession(res);
+      onLoggedIn(Boolean(res.must_change_password));
+    } catch (err: any) {
+      setError(err?.message || 'Invalid MFA verification code.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setInfoMsg(null);
+    setLoading(true);
+    try {
+      const res = await api.forgotPassword(email.trim());
+      setInfoMsg(res?.message || 'If an active account exists for that email, password reset instructions have been sent.');
+    } catch (err: any) {
+      setError(err?.message || 'Could not process password reset request.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setInfoMsg(null);
+    if (resetNewPwd.length < 8) {
+      setError('New password must be at least 8 characters.');
+      return;
+    }
+    if (resetNewPwd !== resetConfirmPwd) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await api.resetPassword(resetToken.trim(), resetNewPwd);
+      setInfoMsg(res?.message || 'Password reset successfully. Please sign in.');
+      setResetToken('');
+      setResetNewPwd('');
+      setResetConfirmPwd('');
+      setMode('login');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to reset password.');
     } finally {
       setLoading(false);
     }
@@ -144,12 +234,147 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
           </p>
         </div>
 
+        {infoMsg && (
+          <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2.5 leading-relaxed">
+            {infoMsg}
+          </div>
+        )}
+
         {error && (
           <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2.5 leading-relaxed">
             {error}
           </div>
         )}
 
+        {mode === 'mfa' && (
+          <form onSubmit={handleMfaVerify} className="space-y-4">
+            <p className="text-xs text-zinc-600">
+              Enter the 6-digit code from your authenticator app or an unused recovery code.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Verification Code</label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+                placeholder="123456 or XXXX-XXXX"
+                className="w-full px-3 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition cursor-pointer"
+            >
+              {loading ? 'Verifying…' : 'Verify & Sign In'}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMode('login'); setError(null); setChallengeToken(''); }}
+              className="w-full text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer"
+            >
+              ← Back to Sign In
+            </button>
+          </form>
+        )}
+
+        {mode === 'forgot' && (
+          <form onSubmit={handleForgotPassword} className="space-y-4">
+            <p className="text-xs text-zinc-600">
+              Enter your registered email to receive a one-time password reset link.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Email</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="login@yourcompany.com"
+                className="w-full px-3 py-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition cursor-pointer"
+            >
+              {loading ? 'Sending…' : 'Send Reset Link'}
+            </button>
+            <div className="flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={() => { setMode('login'); setError(null); }}
+                className="text-zinc-500 hover:text-zinc-900 cursor-pointer"
+              >
+                ← Back to Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMode('reset'); setError(null); }}
+                className="text-zinc-700 hover:text-zinc-900 font-medium cursor-pointer"
+              >
+                Have a reset token?
+              </button>
+            </div>
+          </form>
+        )}
+
+        {mode === 'reset' && (
+          <form onSubmit={handleResetPassword} className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Reset Token</label>
+              <input
+                type="text"
+                required
+                value={resetToken}
+                onChange={(e) => setResetToken(e.target.value)}
+                placeholder="Paste token from reset email"
+                className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">New Password</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={resetNewPwd}
+                onChange={(e) => setResetNewPwd(e.target.value)}
+                className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Confirm New Password</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={resetConfirmPwd}
+                onChange={(e) => setResetConfirmPwd(e.target.value)}
+                className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition cursor-pointer"
+            >
+              {loading ? 'Resetting…' : 'Set New Password'}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMode('login'); setError(null); }}
+              className="w-full text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer"
+            >
+              ← Back to Sign In
+            </button>
+          </form>
+        )}
+
+        {mode === 'login' && (
         <form onSubmit={handleLogin} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Email</label>
@@ -167,7 +392,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Password</label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-semibold text-zinc-700">Password</label>
+              <button
+                type="button"
+                onClick={() => { setMode('forgot'); setError(null); setInfoMsg(null); }}
+                className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 cursor-pointer"
+              >
+                Forgot password?
+              </button>
+            </div>
             <div className="relative">
               <Lock className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -215,6 +449,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn }) => {
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

@@ -1,26 +1,15 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   PhoneCall,
-  PhoneIncoming,
-  PhoneOutgoing,
   Search,
   RefreshCw,
   AlertCircle,
   Eye,
-  IndianRupee,
-  Clock,
-  CheckCircle2,
-  AlertTriangle,
-  CreditCard,
   CalendarDays,
 } from 'lucide-react';
 import { CallSession, OverallDashboardResponse } from '../types';
 import { api } from '../services/api';
 import {
-  CallOutputBadge,
-  CallStatusBadge,
-  CALL_OUTPUT_FILTER_OPTIONS,
-  CALL_STATUS_FILTER_OPTIONS,
   normalizeCallOutput,
   normalizeCallStatus,
   PlatformCallStatus,
@@ -29,11 +18,8 @@ import {
 import { CALL_RECORD_UPDATED_EVENT, CallRecordUpdate } from '../components/calls/CallDetailDrawer';
 import {
   getClientOrganizationId,
-  callSourceLabel,
   formatCallDuration,
-  formatDateTime,
   calculateBillAmount,
-  formatBillAmount,
   compareCallsByTime,
 } from '../services/clientContext';
 import { clientHasBilling, getAuthUser } from '../services/authContext';
@@ -207,7 +193,7 @@ function monthLastDay(year: number, month: number) {
  * - Monthly: year + month dropdown → top = that month stats, bottom = that month's all calls
  * - Yearly: year-wise summary rows
  */
-export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
+export const CallsPage: React.FC<CallsPageProps> = () => {
   const orgId = getClientOrganizationId();
   const authUser = getAuthUser();
   // Subscription plan clients: no ₹ bill / Paid-Pending-Overdue — only minute quotas
@@ -226,11 +212,11 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
   const [monthDetail, setMonthDetail] = useState<'month' | 'days'>('month');
   const [selectedDay, setSelectedDay] = useState(() => localYMD());
-  const [sourceFilter, setSourceFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | PlatformCallStatus>('ALL');
-  const [outputFilter, setOutputFilter] = useState<'ALL' | PlatformCallOutput>('ALL');
+  const [sourceFilter] = useState('ALL');
+  const [statusFilter] = useState<'ALL' | PlatformCallStatus>('ALL');
+  const [outputFilter] = useState<'ALL' | PlatformCallOutput>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [paymentTick, setPaymentTick] = useState(0);
+  const [paymentTick] = useState(0);
   const [paymentMap, setPaymentMap] = useState<Record<string, PaymentStatus>>({});
 
   const selectedMonthKey =
@@ -402,16 +388,6 @@ export const CallsPage: React.FC<CallsPageProps> = ({ onSelectCall }) => {
       cancelled = true;
     };
   }, [orgId, paymentTick]);
-
-  const handlePeriodModeChange = (mode: PeriodMode) => {
-    setPeriodMode(mode);
-    const n = new Date();
-    // Always reset month filter to None when switching Daily / Monthly / Yearly
-    setSelectedMonth(null);
-    setMonthDetail('month');
-    if (mode === 'daily') setSelectedDay(localYMD(n));
-    if (mode === 'monthly' || mode === 'yearly') setSelectedYear(n.getFullYear());
-  };
 
   const hasCallTime = (c: CallSession) => Boolean(callInstant(c));
   const unfiltered = statusFilter === 'ALL' && outputFilter === 'ALL' && !searchQuery.trim() && sourceFilter === 'ALL';

@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -334,7 +334,7 @@ def submit_subscription_enquiry(
             org_id = org.id
             org_plan_hint = org.plan_tier
 
-    from app.services.plan_quota_service import is_payg_org, is_subscription_org
+    from app.services.plan_quota_service import is_subscription_org
 
     # Strict: one email → one client account (allow the logged-in user's own email)
     assert_unique_client_email(
@@ -552,7 +552,7 @@ def change_my_subscription_plan(
     Already-active tenants: only updates the enquiry preference — entitlements and
     all CRM data stay on the current plan until admin Activate. Never deletes data.
     """
-    from app.services.plan_quota_service import apply_subscription_plan, is_payg_org, is_subscription_org
+    from app.services.plan_quota_service import apply_subscription_plan, is_subscription_org
 
     org = current_user.organization
     if org is None and current_user.organization_id:
@@ -581,7 +581,6 @@ def change_my_subscription_plan(
         )
 
     approved = bool(getattr(org, "is_access_approved", False))
-    sub_status = (getattr(org, "subscription_status", None) or "").upper()
 
     # Locked while a completed request is awaiting admin (first-time or upgrade)
     if enquiry_is_locked_pending(enquiry):

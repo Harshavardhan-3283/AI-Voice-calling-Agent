@@ -4,9 +4,9 @@ import logging
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -20,7 +20,6 @@ from app.models.models import (
     CallSession,
     DncAuditLog,
     Lead,
-    Organization,
     User,
     WebhookEvent,
 )
@@ -124,9 +123,8 @@ async def receive_voice_platform_event(
     db.add(webhook_rec)
 
     # Dispatch event handlers
-    completed_call_id: Optional[str] = None
     if event_type == "call.completed":
-        completed_call_id = _handle_call_completed(db, payload)
+        _handle_call_completed(db, payload)
     elif event_type == "lead.dnc":
         _handle_lead_dnc(db, payload)
     else:
@@ -404,7 +402,6 @@ async def remove_phone_from_dnc(
     if len(clean_phone) != 10:
         raise HTTPException(status_code=422, detail="Invalid 10-digit Indian mobile number")
 
-    now = datetime.now(timezone.utc)
     leads = db.query(Lead).filter(
         Lead.organization_id == org_id,
         Lead.phone.in_([clean_phone, f"+91{clean_phone}"]),

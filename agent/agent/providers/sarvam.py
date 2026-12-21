@@ -256,7 +256,7 @@ class SarvamLLMProvider(LLMProvider):
             model=env_model,
             base_url=self.base_url,
             api_key=self.api_key,
-            timeout=httpx.Timeout(timeout_ms / 1000.0, connect=2.0),
+            timeout=timeout_ms / 1000.0,
             parallel_tool_calls=False,
             max_completion_tokens=max_tokens,
         )
