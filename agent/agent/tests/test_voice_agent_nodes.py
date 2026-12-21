@@ -26,7 +26,12 @@ def agent_setup(tmp_path):
     session_mock.agent_state = "listening"
 
     agent = TeluguVoiceAgent(
-        instructions="Test prompt",
+        instructions=(
+            "Test prompt\n<<<FACTS\n"
+            "ఆరుణ్య డెవలపర్స్ నుంచి మాయ, ఏఐ అసిస్టెంట్ మాట్లాడుతున్నారు.\n"
+            "కోటి లోపు బడ్జెట్ లో ఫ్లాట్లు అందుబాటులో ఉన్నాయి. మీరు ఎప్పటిలోపు కొనాలని అనుకుంటున్నారు.\n"
+            "FACTS>>>"
+        ),
         call_id="test_node_call",
         api_client=api_client,
         echo_guard=echo_guard,

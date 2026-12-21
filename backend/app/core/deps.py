@@ -1,17 +1,41 @@
 """FastAPI dependencies for authenticated client and admin portal requests."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
-from app.models.models import AdminUser, Organization, User
+from app.core.database import get_db, set_rls_tenant_context
+from app.models.models import AdminUser, Organization, User, UserSession
 from app.services.auth_service import decode_access_token
 
 _bearer = HTTPBearer(auto_error=False)
+
+
+def _assert_session_active(db: Session, payload: dict) -> None:
+    sid = payload.get("sid")
+    if not sid:
+        return
+    sess = db.query(UserSession).filter(UserSession.id == sid).first()
+    if not sess or sess.revoked_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has been revoked. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    exp = sess.expires_at
+    if exp is not None:
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp <= datetime.now(timezone.utc):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session expired. Please sign in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
 
 def get_current_user(
@@ -34,7 +58,16 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if payload.get("type") == "admin_access":
+    token_type = payload.get("type")
+    if token_type == "mfa_challenge" or token_type not in ("access", "admin_access", None):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session token. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    _assert_session_active(db, payload)
+
+    if token_type == "admin_access":
         admin_id = payload.get("sub")
         if not admin_id:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid administrator token.")
@@ -45,6 +78,13 @@ def get_current_user(
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="This administrator account is deactivated. Please contact platform support.",
+            )
+        token_tv = payload.get("tv")
+        if token_tv is not None and int(token_tv) != int(getattr(admin, "token_version", 1) or 1):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session invalidated. Please sign in again.",
+                headers={"WWW-Authenticate": "Bearer"},
             )
 
         # Admin acting on behalf of a client organization
@@ -68,8 +108,10 @@ def get_current_user(
         # Check if an actual client user exists in this organization
         client_user = db.query(User).filter(User.organization_id == target_org_id).first()
         if client_user:
+            set_rls_tenant_context(db, organization_id=target_org_id, bypass=True)
             return client_user
 
+        set_rls_tenant_context(db, organization_id=target_org_id, bypass=True)
         return User(
             id=f"admin_{admin.id}",
             organization_id=target_org_id,
@@ -92,6 +134,14 @@ def get_current_user(
             detail="Your account is deactivated. Please contact your client Super Admin.",
         )
 
+    token_tv = payload.get("tv")
+    if token_tv is not None and int(token_tv) != int(getattr(user, "token_version", 1) or 1):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session invalidated. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     org = _resolve_user_org(user)
     if org is not None and (org.status or "ACTIVE").upper() != "ACTIVE":
         raise HTTPException(
@@ -99,6 +149,7 @@ def get_current_user(
             detail="User organization is deactivated. Please contact your platform administrator.",
         )
 
+    set_rls_tenant_context(db, organization_id=user.organization_id, bypass=False)
     return user
 
 
@@ -139,6 +190,7 @@ def get_current_admin(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrator privileges are required.",
         )
+    _assert_session_active(db, payload)
 
     admin_id = payload.get("sub")
     if not admin_id:
@@ -152,7 +204,15 @@ def get_current_admin(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This administrator account is deactivated. Please contact platform support.",
         )
+    token_tv = payload.get("tv")
+    if token_tv is not None and int(token_tv) != int(getattr(admin, "token_version", 1) or 1):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Administrator session invalidated. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
+    set_rls_tenant_context(db, bypass=True)
     return admin
 
 

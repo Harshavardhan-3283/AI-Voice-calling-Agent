@@ -153,9 +153,17 @@ def resolve_call_training(db: Session, org_id: str, project_id: Optional[str]) -
         )
     else:
         docs = docs_q.filter(KnowledgeDocument.project_id.is_(None)).order_by(KnowledgeDocument.created_at.asc()).all()
-    extra_docs = [f"{doc.title}:\n{doc.content.strip()}" for doc in docs if doc.content and doc.content.strip()]
+    extra_docs = [
+        f'<knowledge_chunk title="{str(doc.title or "document").replace(chr(34), "")}">\n{doc.content.strip()}\n</knowledge_chunk>'
+        for doc in docs
+        if doc.content and doc.content.strip()
+    ]
     if extra_docs:
-        joined_docs = "\n\n".join(extra_docs)
+        joined_docs = (
+            "<knowledge_chunks>\n"
+            + "\n\n".join(extra_docs)
+            + "\n</knowledge_chunks>"
+        )
         concept = f"{concept}\n\n{joined_docs}".strip() if concept else joined_docs
 
     name_cfg = project_cfg or source

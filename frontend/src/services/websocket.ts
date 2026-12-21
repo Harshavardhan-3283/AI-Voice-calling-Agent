@@ -1,4 +1,5 @@
 import { LiveCallState } from '../types';
+import { authGet } from './sessionVault';
 
 type MessageHandler = (event: {
   type: string;
@@ -23,19 +24,8 @@ class WebSocketClient {
       return;
     }
 
-    // The server requires a login token; browsers cannot send headers on WebSocket, so use ?token=
-    let token: string | null = null;
-    try {
-      token =
-        sessionStorage.getItem('admin_access_token') ||
-        sessionStorage.getItem('client_access_token') ||
-        null;
-      // Purge legacy durable tokens
-      localStorage.removeItem('admin_access_token');
-      localStorage.removeItem('client_access_token');
-    } catch {
-      token = null;
-    }
+    // The server requires a login token (memory-vault only); browsers cannot send custom WS headers, so pass ?token=
+    const token = authGet('admin_access_token') || authGet('client_access_token');
     if (!token) {
       this.reconnectTimeout = setTimeout(() => this.connect(), 3000);
       return;

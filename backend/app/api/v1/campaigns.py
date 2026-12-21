@@ -1,5 +1,5 @@
 """Outbound AI campaigns — persisted jobs only; no hardcoded campaign statistics."""
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
 from sqlalchemy.orm import Session

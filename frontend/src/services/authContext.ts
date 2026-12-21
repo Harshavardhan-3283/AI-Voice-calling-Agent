@@ -1,7 +1,6 @@
 /** Client portal auth session (JWT) — sessionStorage only (tab-lifetime). */
 
 import { setClientOrganizationId } from './clientContext';
-import { signOutFirebase } from './firebase';
 import { authGet, authRemove, authSet, wipeAuthKeys } from './sessionVault';
 
 const TOKEN_KEY = 'client_access_token';
@@ -29,6 +28,7 @@ export interface AuthUser {
   status?: string;
   /** True when this client user has a linked Google identity (sub+issuer). */
   google_linked?: boolean;
+  mfa_enabled?: boolean;
   is_super_admin?: boolean;
   client_role_id?: string | null;
   client_role_name?: string | null;
@@ -58,10 +58,12 @@ export interface AuthUser {
 }
 
 export interface LoginResponse {
-  access_token: string;
-  token_type: string;
-  must_change_password: boolean;
-  user: AuthUser;
+  access_token?: string;
+  token_type?: string;
+  must_change_password?: boolean;
+  mfa_required?: boolean;
+  challenge_token?: string;
+  user?: AuthUser;
 }
 
 export function getAccessToken(): string | null {
@@ -87,6 +89,7 @@ export function mustChangePassword(): boolean {
 }
 
 export function persistSession(data: LoginResponse): void {
+  if (!data.access_token || !data.user) return;
   authSet(TOKEN_KEY, data.access_token);
   authSet(USER_KEY, JSON.stringify(data.user));
   // Never keep admin + client sessions mixed in durable storage
@@ -136,12 +139,6 @@ export async function clearSession(): Promise<void> {
   } catch {
     /* ignore */
   }
-
-  try {
-    await signOutFirebase();
-  } catch {
-    /* ignore */
-  }
 }
 
 export function updateAuthUser(user: AuthUser): void {
@@ -151,24 +148,9 @@ export function updateAuthUser(user: AuthUser): void {
   }
 }
 
-/** Subscription plans are removed in Phase 1 (Pay as you go only). */
-export function isSubscriptionClient(_user: AuthUser | null = getAuthUser()): boolean {
-  return false;
-}
-
-/** True for Pay as you go (PAYG) accounts. */
-export function isPayAsYouGoClient(user: AuthUser | null = getAuthUser()): boolean {
-  return Boolean(user);
-}
-
-/** Self-signup subscription access gate is removed in Phase 1. */
-export function needsSubscriptionAccessGate(_user: AuthUser | null = getAuthUser()): boolean {
-  return false;
-}
-
 /** True for admin-created Pay-as-you-go clients (Bill / Paid / Pending / Overdue). */
 export function clientHasBilling(user: AuthUser | null = getAuthUser()): boolean {
-  return isPayAsYouGoClient(user);
+  return Boolean(user);
 }
 
 /**

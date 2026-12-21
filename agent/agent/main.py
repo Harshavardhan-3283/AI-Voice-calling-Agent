@@ -108,7 +108,6 @@ try:
         business_figures_from_caller,
         extract_facts,
         extract_prompt_facts,
-        ground_reply,
         retrieve,
         stream_grounded_text,
         unknown_line,
@@ -158,7 +157,6 @@ except ImportError:
         business_figures_from_caller,
         extract_facts,
         extract_prompt_facts,
-        ground_reply,
         retrieve,
         stream_grounded_text,
         unknown_line,
@@ -1143,7 +1141,7 @@ class TeluguVoiceAgent(Agent):
                 asyncio.get_running_loop().create_task(ws.send_str(payload))
                 logger.debug("[STT] Asked for the transcript without closing the stream")
                 return
-            if hasattr(stream, "_should_flush"):
+            if isinstance(getattr(stream, "_should_flush", None), bool):
                 stream._should_flush = True
                 return
             stream.flush()

@@ -7,15 +7,17 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
+from app.api.websocket import notify_ws_revocation
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_client_org_id
 from app.core.validation import normalize_email, normalize_phone, require_non_empty
 from app.models.models import ClientRole, Organization, Project, User
-from app.services.auth_service import hash_password
+from app.services.audit_service import log_audit_event
+from app.services.auth_service import hash_password, revoke_subject_sessions
 from app.services.team_service import (
     PAGE_CATALOG,
     allowed_project_ids,
@@ -23,7 +25,6 @@ from app.services.team_service import (
     ensure_system_role,
     is_super_admin,
     page_allowed_for_project,
-    resolve_permissions,
     sanitize_permissions,
     serialize_project_option,
     serialize_role,
@@ -231,6 +232,7 @@ def team_overview(
 @router.post("/roles")
 def create_role(
     payload: RolePayload,
+    request: Request,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
     current_user: User = Depends(get_current_user),
@@ -259,6 +261,18 @@ def create_role(
         is_system=False,
     )
     db.add(role)
+    log_audit_event(
+        db,
+        action="Role Created",
+        module="Team",
+        organization_id=org_id,
+        user_id=current_user.id,
+        user_name=current_user.name,
+        resource_id=role.id,
+        request=request,
+        new_value=role.name,
+        auto_commit=False,
+    )
     db.commit()
     db.refresh(role)
     return {"success": True, "role": serialize_role(db, role)}
@@ -268,6 +282,7 @@ def create_role(
 def update_role(
     role_id: str,
     payload: RolePayload,
+    request: Request,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
     current_user: User = Depends(get_current_user),
@@ -289,18 +304,39 @@ def update_role(
     )
     if dup:
         raise HTTPException(status_code=409, detail=f"A role named '{name}' already exists.")
+    prev_name = role.name
     role.name = name
     role.description = (payload.description or "").strip()
     role.permissions = _permissions_for_write(db, org_id, payload.permissions, current_user=current_user)
     role.updated_at = datetime.now(timezone.utc)
+    log_audit_event(
+        db,
+        action="Role Updated",
+        module="Team",
+        organization_id=org_id,
+        user_id=current_user.id,
+        user_name=current_user.name,
+        resource_id=role.id,
+        request=request,
+        previous_value=prev_name,
+        new_value=role.name,
+        auto_commit=False,
+    )
+    assigned_user_ids = [
+        row[0]
+        for row in db.query(User.id).filter(User.organization_id == org_id, User.client_role_id == role.id).all()
+    ]
     db.commit()
     db.refresh(role)
+    for uid in assigned_user_ids:
+        notify_ws_revocation(subject_id=uid, reason="Role permissions updated")
     return {"success": True, "role": serialize_role(db, role)}
 
 
 @router.delete("/roles/{role_id}")
 def delete_role(
     role_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
     current_user: User = Depends(get_current_user),
@@ -318,7 +354,20 @@ def delete_role(
             status_code=400,
             detail=f"{assigned} user(s) are still assigned to this role. Please reassign them before deleting.",
         )
+    role_name = role.name
     db.delete(role)
+    log_audit_event(
+        db,
+        action="Role Deleted",
+        module="Team",
+        organization_id=org_id,
+        user_id=current_user.id,
+        user_name=current_user.name,
+        resource_id=role_id,
+        request=request,
+        previous_value=role_name,
+        auto_commit=False,
+    )
     db.commit()
     return {"success": True, "message": "Role deleted"}
 
@@ -328,6 +377,7 @@ def delete_role(
 @router.post("/users")
 def create_user(
     payload: UserCreatePayload,
+    request: Request,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
     current_user: User = Depends(get_current_user),
@@ -374,6 +424,18 @@ def create_user(
         must_change_password=True,
     )
     db.add(user)
+    log_audit_event(
+        db,
+        action="Sub-Admin Created",
+        module="Team",
+        organization_id=org_id,
+        user_id=current_user.id,
+        user_name=current_user.name,
+        resource_id=user.id,
+        request=request,
+        details={"target_user_id": user.id, "role_id": role.id, "role_name": role.name},
+        auto_commit=False,
+    )
     db.commit()
     db.refresh(user)
 
@@ -418,6 +480,7 @@ def create_user(
 def update_user(
     user_id: str,
     payload: UserUpdatePayload,
+    request: Request,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
     current_user: User = Depends(get_current_user),
@@ -428,6 +491,7 @@ def update_user(
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
     target_is_super = is_super_admin(user)
+    revoked_or_perm_changed = False
     if payload.name is not None and payload.name.strip():
         user.name = payload.name.strip()
     if payload.phone is not None:
@@ -438,6 +502,11 @@ def update_user(
         status = payload.status.strip().upper()
         if status not in ("ACTIVE", "INACTIVE"):
             raise HTTPException(status_code=400, detail="User status must be ACTIVE or INACTIVE.")
+        if user.status != status and status != "ACTIVE":
+            user.token_version = (getattr(user, "token_version", 1) or 1) + 1
+            revoke_subject_sessions(db, subject_type="user", subject_id=user.id)
+        if user.status != status:
+            revoked_or_perm_changed = True
         user.status = status
     if payload.client_role_id is not None and not target_is_super:
         role = db.query(ClientRole).filter(ClientRole.id == payload.client_role_id, ClientRole.organization_id == org_id).first()
@@ -446,21 +515,40 @@ def update_user(
         if role.is_system:
             raise HTTPException(status_code=400, detail="The Super Admin role cannot be assigned to sub-admins.")
         _assert_permissions_within_caller_scope(db, current_user, sanitize_permissions(role.permissions))
+        if user.client_role_id != role.id:
+            revoked_or_perm_changed = True
         user.client_role_id = role.id
     if payload.clear_permission_overrides:
         user.permission_overrides = None
+        revoked_or_perm_changed = True
     elif payload.permissions is not None:
         if target_is_super:
             raise HTTPException(status_code=400, detail="Super Admin always has full access and permissions cannot be restricted.")
         user.permission_overrides = _permissions_for_write(db, org_id, payload.permissions, current_user=current_user)
+        revoked_or_perm_changed = True
+    log_audit_event(
+        db,
+        action="Sub-Admin Updated",
+        module="Team",
+        organization_id=org_id,
+        user_id=current_user.id,
+        user_name=current_user.name,
+        resource_id=user.id,
+        request=request,
+        details={"target_user_id": user.id, "status": user.status, "role_id": user.client_role_id},
+        auto_commit=False,
+    )
     db.commit()
     db.refresh(user)
+    if revoked_or_perm_changed:
+        notify_ws_revocation(subject_id=user.id, reason="Account status or permissions updated")
     return {"success": True, "user": serialize_user(db, user)}
 
 
 @router.delete("/users/{user_id}")
 def deactivate_user(
     user_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_client_org_id),
     current_user: User = Depends(get_current_user),
@@ -475,5 +563,20 @@ def deactivate_user(
     if user.id == current_user.id:
         raise HTTPException(status_code=400, detail="You cannot deactivate your own account.")
     user.status = "INACTIVE"
+    user.token_version = (getattr(user, "token_version", 1) or 1) + 1
+    revoke_subject_sessions(db, subject_type="user", subject_id=user.id, reason="user_deactivated")
+    log_audit_event(
+        db,
+        action="Sub-Admin Deactivated",
+        module="Team",
+        organization_id=org_id,
+        user_id=current_user.id,
+        user_name=current_user.name,
+        resource_id=user.id,
+        request=request,
+        details={"target_user_id": user.id},
+        auto_commit=False,
+    )
     db.commit()
+    notify_ws_revocation(subject_id=user.id, reason="User deactivated")
     return {"success": True, "message": "User deactivated"}

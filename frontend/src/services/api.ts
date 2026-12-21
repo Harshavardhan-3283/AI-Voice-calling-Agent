@@ -1,26 +1,14 @@
 import {
-  DashboardMetrics,
   AIPerformanceData,
   CallSession,
-  Lead,
-  LeadTimelineData,
-  Appointment,
-  AgentConfig,
   KnowledgeDocument,
-  Organization,
-  User,
-  FirebaseStatus,
-  FirestoreSyncResult,
-  Application,
-  ApplicationDetail,
   ApiKeyItem,
   AutoCallSettings,
   RecentApiSubmissionItem
 } from '../types';
-import { getClientOrganizationId } from './clientContext';
 
 import { getApiProjectId } from './clientContext';
-import { authGet, authRemove } from './sessionVault';
+import { authGet, authRemove, authSet, getCookieValue } from './sessionVault';
 
 const API_BASE = '/api/v1';
 
@@ -71,14 +59,95 @@ function authHeaders(url: string = ''): Record<string, string> {
   return {};
 }
 
-async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
+let clientRefreshInFlight: Promise<string | null> | null = null;
+let adminRefreshInFlight: Promise<string | null> | null = null;
+
+function isAdminPortalRequest(url: string): boolean {
+  if (url.includes('/company') || url.includes('/auth/admin')) return true;
+  if (url.includes('/auth/change-password') || url.includes('/auth/me') || url.includes('/auth/refresh')) return false;
+  return (
+    typeof window !== 'undefined' &&
+    (window.location.port === '3001' || window.location.pathname.startsWith('/admin'))
+  );
+}
+
+function csrfHeaders(method?: string): Record<string, string> {
+  const m = (method || 'GET').toUpperCase();
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return {};
+  const csrf = getCookieValue('crm_csrf_token');
+  return csrf ? { 'X-CSRF-Token': csrf } : {};
+}
+
+export async function refreshPortalAccessToken(kind: 'client' | 'admin'): Promise<string | null> {
+  if (kind === 'admin') {
+    if (adminRefreshInFlight) return adminRefreshInFlight;
+    adminRefreshInFlight = (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/auth/admin/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...csrfHeaders('POST'),
+          },
+          body: JSON.stringify({}),
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data?.access_token) {
+          authSet('admin_access_token', data.access_token);
+          if (data.admin) authSet('admin_user', JSON.stringify(data.admin));
+          return data.access_token as string;
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        adminRefreshInFlight = null;
+      }
+    })();
+    return adminRefreshInFlight;
+  }
+
+  if (clientRefreshInFlight) return clientRefreshInFlight;
+  clientRefreshInFlight = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...csrfHeaders('POST'),
+        },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data?.access_token) {
+        authSet('client_access_token', data.access_token);
+        if (data.user) authSet('client_auth_user', JSON.stringify(data.user));
+        return data.access_token as string;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      clientRefreshInFlight = null;
+    }
+  })();
+  return clientRefreshInFlight;
+}
+
+async function fetchJson<T>(url: string, options?: RequestInit, _retried = false): Promise<T> {
   const { headers: optionHeaders, ...rest } = options || {};
   let response: Response;
   try {
     response = await fetch(url, {
       ...rest,
+      credentials: rest.credentials ?? 'include',
       headers: {
         'Content-Type': 'application/json',
+        ...csrfHeaders(rest.method),
         ...authHeaders(url),
         ...(optionHeaders as Record<string, string> | undefined),
       },
@@ -87,6 +156,24 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
     throw new Error(
       'Cannot reach API. Start the backend (port 8000) and open Admin on http://localhost:3001 (npm run dev:admin).'
     );
+  }
+  const skipAutoRefresh =
+    _retried ||
+    url.includes('/auth/login') ||
+    url.includes('/auth/admin/login') ||
+    url.includes('/auth/refresh') ||
+    url.includes('/auth/admin/refresh') ||
+    url.includes('/auth/mfa/verify') ||
+    url.includes('/auth/forgot-password') ||
+    url.includes('/auth/reset-password') ||
+    url.includes('/auth/logout') ||
+    url.includes('/auth/admin/logout');
+  if (response.status === 401 && !skipAutoRefresh) {
+    const portalKind: 'admin' | 'client' = isAdminPortalRequest(url) ? 'admin' : 'client';
+    const nextToken = await refreshPortalAccessToken(portalKind);
+    if (nextToken) {
+      return fetchJson<T>(url, options, true);
+    }
   }
   if (!response.ok) {
     let detail = response.statusText;
@@ -280,6 +367,53 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
 
+  refreshClientSession: () =>
+    fetchJson<import('./authContext').LoginResponse>(`${API_BASE}/auth/refresh`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  logoutClient: () =>
+    fetchJson<{ success: boolean; message?: string }>(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  verifyMfa: (challenge_token: string, code: string) =>
+    fetchJson<any>(`${API_BASE}/auth/mfa/verify`, {
+      method: 'POST',
+      body: JSON.stringify({ challenge_token, code }),
+    }),
+
+  mfaSetup: () =>
+    fetchJson<{ secret: string; otpauth_uri: string }>(`${API_BASE}/auth/mfa/setup`, {
+      method: 'POST',
+    }),
+
+  mfaEnable: (code: string) =>
+    fetchJson<{ success: boolean; mfa_enabled: boolean; recovery_codes: string[] }>(`${API_BASE}/auth/mfa/enable`, {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+
+  mfaDisable: (current_password: string, code: string) =>
+    fetchJson<{ success: boolean; mfa_enabled: boolean }>(`${API_BASE}/auth/mfa/disable`, {
+      method: 'POST',
+      body: JSON.stringify({ current_password, code }),
+    }),
+
+  forgotPassword: (email: string) =>
+    fetchJson<{ success: boolean; message: string }>(`${API_BASE}/auth/forgot-password`, {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  resetPassword: (token: string, new_password: string) =>
+    fetchJson<{ success: boolean; message: string }>(`${API_BASE}/auth/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ token, new_password }),
+    }),
+
   signup: (payload: {
     email: string;
     password: string;
@@ -331,12 +465,47 @@ export const api = {
 
   adminLogin: (email: string, password: string) =>
     fetchJson<{
-      access_token: string;
-      token_type: string;
-      admin: { id: string; name: string; email: string; role: string; status?: string };
+      access_token?: string;
+      token_type?: string;
+      mfa_required?: boolean;
+      challenge_token?: string;
+      admin?: { id: string; name: string; email: string; role: string; status?: string; mfa_enabled?: boolean };
     }>(`${API_BASE}/auth/admin/login`, {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+    }),
+
+  refreshAdminSession: () =>
+    fetchJson<{
+      access_token: string;
+      token_type: string;
+      admin: { id: string; name: string; email: string; role: string; status?: string; mfa_enabled?: boolean };
+    }>(`${API_BASE}/auth/admin/refresh`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  logoutAdmin: () =>
+    fetchJson<{ success: boolean; message?: string }>(`${API_BASE}/auth/admin/logout`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  adminMfaSetup: () =>
+    fetchJson<{ secret: string; otpauth_uri: string }>(`${API_BASE}/auth/admin/mfa/setup`, {
+      method: 'POST',
+    }),
+
+  adminMfaEnable: (code: string) =>
+    fetchJson<{ success: boolean; mfa_enabled: boolean; recovery_codes: string[] }>(`${API_BASE}/auth/admin/mfa/enable`, {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+
+  adminMfaDisable: (current_password: string, code: string) =>
+    fetchJson<{ success: boolean; mfa_enabled: boolean }>(`${API_BASE}/auth/admin/mfa/disable`, {
+      method: 'POST',
+      body: JSON.stringify({ current_password, code }),
     }),
 
   adminMe: () =>
@@ -351,7 +520,14 @@ export const api = {
     }),
 
   changePassword: (current_password: string, new_password: string) =>
-    fetchJson<import('./authContext').LoginResponse & { success: boolean; message: string }>(
+    fetchJson<{
+      access_token: string;
+      token_type: string;
+      must_change_password: boolean;
+      user: import('./authContext').AuthUser;
+      success: boolean;
+      message: string;
+    }>(
       `${API_BASE}/auth/change-password`,
       {
         method: 'POST',
@@ -384,35 +560,6 @@ export const api = {
       } | null;
     }>(`${API_BASE}/auth/profile`),
 
-  // Post-Call Follow-up (client portal)
-  getFollowUpSettings: () =>
-    fetchJson<import('../types').FollowUpSettings>(`${API_BASE}/follow-up/settings`),
-  updateFollowUpSettings: (payload: Partial<import('../types').FollowUpSettingsUpdate>) =>
-    fetchJson<{ success: boolean; message: string; settings: import('../types').FollowUpSettings }>(
-      `${API_BASE}/follow-up/settings`,
-      { method: 'PUT', body: JSON.stringify(payload) }
-    ),
-  sendFollowUpTest: (payload: { channel: string; to_phone?: string; include_pdf?: boolean }) =>
-    fetchJson<{ success: boolean; results: any[]; error?: string }>(`${API_BASE}/follow-up/test`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  getFollowUpMessages: (limit = 50, callSessionId?: string) => {
-    const params = new URLSearchParams({ limit: String(limit) });
-    if (callSessionId) params.append('call_session_id', callSessionId);
-    return fetchJson<import('../types').FollowUpMessageItem[]>(
-      `${API_BASE}/follow-up/messages?${params.toString()}`
-    );
-  },
-
-  // Calling Settings (Auto-Call Failed Attempts & Retries)
-  getCallingSettings: () =>
-    fetchJson<import('../types').CallingSettings>(`${API_BASE}/settings/calling`),
-  updateCallingSettings: (payload: Partial<import('../types').CallingSettings>) =>
-    fetchJson<import('../types').CallingSettings>(`${API_BASE}/settings/calling`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
   retryCall: (callId: string) =>
     fetchJson<any>(`${API_BASE}/calls/${callId}/retry`, {
       method: 'POST',
@@ -424,8 +571,6 @@ export const api = {
     }),
 
   // Analytics
-  getOverview: (dateRange = 'last_30_days', agentId = 'all') =>
-    fetchJson<DashboardMetrics>(withProject(`${API_BASE}/analytics/overview?date_range=${dateRange}&agent_id=${agentId}`)),
   getAIPerformance: (dateRange = 'last_30_days') =>
     fetchJson<AIPerformanceData>(withProject(`${API_BASE}/analytics/ai-performance?date_range=${dateRange}`)),
   getOverallDashboard: (projectId = 'ALL', status = 'ALL', viewMode = 'monthly') => {
@@ -469,16 +614,6 @@ export const api = {
   },
   getCallDetails: (callId: string) =>
     fetchJson<CallSession>(`${API_BASE}/calls/${callId}`),
-  getRecordingUrl: (callId: string) =>
-    fetchJson<{
-      recording_id: string;
-      call_session_id: string;
-      download_url: string;
-      playback_url: string;
-      expires_at: string;
-      format: string;
-      duration_seconds: number;
-    }>(`${API_BASE}/calls/${callId}/recording`),
   getRecordingPlaybackUrl: async (callId: string): Promise<{ url: string; revokeWhenDone: boolean }> => {
     let response: Response;
     try {
@@ -497,23 +632,6 @@ export const api = {
   },
 
   // Leads
-  getLeads: (params?: { status?: string; search?: string; project_id?: string }) => {
-    const searchParams = new URLSearchParams();
-    if (params?.status) searchParams.append('status', params.status);
-    const pid = projParam(params);
-    if (pid) searchParams.append('project_id', pid);
-    if (params?.search) searchParams.append('search', params.search);
-    return fetchJson<Lead[]>(`${API_BASE}/leads?${searchParams.toString()}`);
-  },
-  getLead: (leadId: string) =>
-    fetchJson<Lead>(`${API_BASE}/leads/${leadId}`),
-  getLeadTimeline: (leadId: string) =>
-    fetchJson<LeadTimelineData>(`${API_BASE}/leads/${leadId}/timeline`),
-  createLead: (lead: Partial<Lead>) =>
-    fetchJson<Lead>(`${API_BASE}/leads`, {
-      method: 'POST',
-      body: JSON.stringify({ project_id: getApiProjectId(), ...lead }),
-    }),
   bulkImportLeads: (payload: {
     leads: any[];
     queue_calls?: boolean;
@@ -585,44 +703,7 @@ export const api = {
       }>;
     }>(`${API_BASE}/leads/bulk-batches/${encodeURIComponent(batchId)}`),
 
-  // Appointments
-  getAppointments: (params?: {
-    status?: string;
-    source?: string;
-    organization_id?: string;
-    project_id?: string;
-    call_flow?: string;
-    instant_source?: string;
-  }) => {
-    const searchParams = new URLSearchParams();
-    if (params?.status) searchParams.append('status', params.status);
-    if (params?.source) searchParams.append('source', params.source);
-    const pid = projParam(params);
-    if (pid) searchParams.append('project_id', pid);
-    if (params?.organization_id) searchParams.append('organization_id', params.organization_id);
-    if (params?.call_flow) searchParams.append('call_flow', params.call_flow);
-    if (params?.instant_source) searchParams.append('instant_source', params.instant_source);
-    return fetchJson<Appointment[]>(`${API_BASE}/appointments?${searchParams.toString()}`);
-  },
-  createAppointment: (apt: Partial<Appointment>) =>
-    fetchJson<Appointment>(`${API_BASE}/appointments`, {
-      method: 'POST',
-      body: JSON.stringify({ project_id: getApiProjectId(), ...apt }),
-    }),
-  updateAppointment: (id: string, apt: Partial<Appointment>) =>
-    fetchJson<Appointment>(`${API_BASE}/appointments/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(apt),
-    }),
-
-  // Agent & Knowledge Base (per-project when a project workspace is selected)
-  getAgentConfig: () =>
-    fetchJson<AgentConfig>(withProject(`${API_BASE}/agent/config`)),
-  updateAgentConfig: (config: Partial<AgentConfig>) =>
-    fetchJson<AgentConfig>(withProject(`${API_BASE}/agent/config`), {
-      method: 'PUT',
-      body: JSON.stringify(config),
-    }),
+  // Knowledge Base (per-project when a project workspace is selected)
   getKnowledgeDocs: (projectId?: string) =>
     fetchJson<KnowledgeDocument[]>(
       projectId ? `${API_BASE}/agent/knowledge?project_id=${encodeURIComponent(projectId)}` : withProject(`${API_BASE}/agent/knowledge`)
@@ -633,29 +714,7 @@ export const api = {
       body: JSON.stringify({ project_id: getApiProjectId(), ...doc }),
     }),
 
-  // Settings & Users
-  getOrganization: () =>
-    fetchJson<Organization>(`${API_BASE}/settings/organization`),
-  getUsers: () =>
-    fetchJson<User[]>(`${API_BASE}/settings/users`),
-  getAuditLogs: () =>
-    fetchJson<any[]>(`${API_BASE}/settings/audit-logs`),
-
-  // Firebase / Firestore Database
-  getFirebaseStatus: () =>
-    fetchJson<FirebaseStatus>(`${API_BASE}/firebase/status`),
-  testFirebaseConnection: (payload?: { project_id?: string }) =>
-    fetchJson<{ success: boolean; message: string; status: FirebaseStatus }>(`${API_BASE}/firebase/test-connection`, {
-      method: 'POST',
-      body: JSON.stringify(payload || {}),
-    }),
-  syncToFirestore: () =>
-    fetchJson<FirestoreSyncResult>(`${API_BASE}/firebase/sync`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
-
-  // Instant AI Calling & Integrations
+  // Instant AI Calling
   triggerInstantCall: (payload: {
     name: string;
     phone: string;
@@ -684,88 +743,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ project_id: getApiProjectId(), ...payload }),
     }),
-  getIntegrationsStatus: () =>
-    fetchJson<any>(`${API_BASE}/integrations/status`),
-
-  // Number Calls — receiving DID + inbound simulate
-  getReceivingNumber: (organizationId?: string) => {
-    const searchParams = new URLSearchParams();
-    if (organizationId) searchParams.append('organization_id', organizationId);
-    return fetchJson<{
-      organization_id: string;
-      organization_name: string;
-      receiving_phone_number?: string;
-      contact_phone?: string;
-    }>(`${API_BASE}/webhooks/telephony/receiving-number?${searchParams.toString()}`);
-  },
-  updateReceivingNumber: (payload: { organization_id?: string; receiving_phone_number: string }) =>
-    fetchJson<{ success: boolean; receiving_phone_number: string }>(
-      `${API_BASE}/webhooks/telephony/receiving-number`,
-      { method: 'PUT', body: JSON.stringify(payload) }
-    ),
-  simulateInboundCall: (payload: {
-    caller_number: string;
-    called_number?: string;
-    organization_id?: string;
-    caller_name?: string;
-    book_appointment?: boolean;
-  }) =>
-    fetchJson<any>(`${API_BASE}/webhooks/telephony/inbound-simulate`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
-  // Website Form Applications
-  getApplications: (status?: string, organizationId?: string, projectId?: string) => {
-    const searchParams = new URLSearchParams();
-    if (status && status !== 'ALL') searchParams.append('status', status);
-    const pid = projectId !== undefined ? projectId : getApiProjectId();
-    if (pid) searchParams.append('project_id', pid);
-    if (organizationId && organizationId !== 'ALL') searchParams.append('organization_id', organizationId);
-    return fetchJson<Application[]>(`${API_BASE}/applications?${searchParams.toString()}`);
-  },
-  getApplicationDetails: (id: string) =>
-    fetchJson<ApplicationDetail>(`${API_BASE}/applications/${id}`),
-  submitWebsiteForm: (payload: any) =>
-    fetchJson<any>(`${API_BASE}/applications/submit`, {
-      method: 'POST',
-      body: JSON.stringify({ project_id: getApiProjectId(), ...payload }),
-    }),
-  simulateWebsiteFormSubmission: (organizationId?: string) => {
-    const searchParams = new URLSearchParams();
-    if (organizationId) searchParams.append('organization_id', organizationId);
-    return fetchJson<any>(`${API_BASE}/applications/simulate?${searchParams.toString()}`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
-  },
-  getApiKeyInfo: (organizationId?: string) => {
-    const searchParams = new URLSearchParams();
-    if (organizationId) searchParams.append('organization_id', organizationId);
-    return fetchJson<{
-      organization_id: string;
-      organization_name: string;
-      api_key: string;
-      endpoint_url: string;
-      integration_guides: {
-        html_form: string;
-        javascript_fetch: string;
-        curl: string;
-      };
-    }>(`${API_BASE}/applications/api-key/info?${searchParams.toString()}`);
-  },
-  regenerateApiKey: (organizationId?: string) => {
-    const searchParams = new URLSearchParams();
-    if (organizationId) searchParams.append('organization_id', organizationId);
-    return fetchJson<{
-      success: boolean;
-      api_key: string;
-      message: string;
-    }>(`${API_BASE}/applications/api-key/regenerate?${searchParams.toString()}`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
-  },
 
   // Company Admin Dashboard (Internal Platform Management)
   getCompanyOverview: async (dateRange = 'this_month') => {
@@ -857,52 +834,6 @@ export const api = {
     return fetchJson<import('../types').ClientFullDetailsData>(`${API_BASE}/company/clients/${orgId}/details`);
   },
 
-  getRevisionBilling: async (clientId = 'ALL', viewMode = 'monthly') => {
-    return fetchJson<import('../types').RevisionBillingResponse>(
-      `${API_BASE}/company/revision-billing?client_id=${clientId}&view_mode=${viewMode}`
-    );
-  },
-
-  getRevisionData: async (clientId = 'ALL', dateRange = 'this_month') => {
-    return fetchJson<import('../types').RevisionDataResponse>(
-      `${API_BASE}/company/revision?client_id=${clientId}&date_range=${dateRange}`
-    );
-  },
-
-  getBillingOverview: async (period = 'current_month') => {
-    return fetchJson<import('../types').BillingOverviewResponse>(`${API_BASE}/company/billing?period=${period}`);
-  },
-
-  generateInvoice: async (payload: {
-    organization_id: string;
-    period_start: string;
-    period_end: string;
-    discount?: number;
-    additional_charges?: number;
-    notes?: string;
-  }) => {
-    return fetchJson<{ success: boolean; invoice_id: string; invoice_number: string; final_amount: number; message: string }>(
-      `${API_BASE}/company/invoices/generate`,
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    );
-  },
-
-  getInvoices: async (orgId?: string) => {
-    const searchParams = new URLSearchParams();
-    if (orgId && orgId !== 'ALL') searchParams.append('organization_id', orgId);
-    return fetchJson<import('../types').InvoiceItem[]>(`${API_BASE}/company/invoices?${searchParams.toString()}`);
-  },
-
-  updateInvoiceStatus: async (invoiceId: string, status: 'PAID' | 'PENDING' | 'OVERDUE') => {
-    return fetchJson<{ success: boolean; invoice_id: string; status: string; message: string }>(
-      `${API_BASE}/company/invoices/${invoiceId}/status?status=${status}`,
-      { method: 'PATCH' }
-    );
-  },
-
   // Training Room — client-owned AI speaking concept (scoped to own org + selected project)
   getMyTrainingConcept: async (projectId?: string) => {
     const url = projectId
@@ -949,126 +880,6 @@ export const api = {
       method: 'DELETE',
     }),
 
-  getFinanceRates: async () => {
-    return fetchJson<import('../types').FinanceRatesResponse>(`${API_BASE}/company/finance/rates`);
-  },
-
-  createFinanceRate: async (payload: {
-    service_name: string;
-    billing_unit: string;
-    client_rate: number;
-    internal_cost: number;
-    description?: string;
-    effective_from?: string;
-    created_by?: string;
-  }) => {
-    return fetchJson<{ success: boolean; rate_id: string; client_rate: number; internal_cost: number; message: string }>(
-      `${API_BASE}/company/finance/rates`,
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    );
-  },
-
-  updateFinanceRate: async (rateId: string, payload: {
-    service_name?: string;
-    billing_unit?: string;
-    client_rate?: number;
-    internal_cost?: number;
-    description?: string;
-  }) => {
-    return fetchJson<{ success: boolean; rate_id: string; message: string }>(
-      `${API_BASE}/company/finance/rates/${rateId}`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify(payload),
-      }
-    );
-  },
-
-  updateFinanceRateStatus: async (rateId: string, status: 'ACTIVE' | 'DEACTIVATED') => {
-    return fetchJson<{ success: boolean; rate_id: string; status: string; message: string }>(
-      `${API_BASE}/company/finance/rates/${rateId}/status?status=${status}`,
-      { method: 'PATCH' }
-    );
-  },
-
-  getFinanceMarginAnalysis: async () => {
-    return fetchJson<import('../types').FinanceMarginAnalysis>(`${API_BASE}/company/finance/margin-analysis`);
-  },
-
-  getCompanyIntegrations: async () => {
-    return fetchJson<import('../types').IntegrationCardItem[]>(`${API_BASE}/company/integrations`);
-  },
-
-  testCompanyIntegration: async (integrationId: string) => {
-    return fetchJson<{ success: boolean; provider: string; status: string; latency_ms: number; message: string }>(
-      `${API_BASE}/company/integrations/${integrationId}/test`,
-      { method: 'POST', body: JSON.stringify({}) }
-    );
-  },
-
-  updateCompanyIntegration: async (integrationId: string, payload: { is_enabled?: boolean; config?: any }) => {
-    return fetchJson<{
-      success: boolean;
-      provider: string;
-      is_enabled: boolean;
-      status?: string;
-      config_masked?: Record<string, any>;
-      message: string;
-    }>(`${API_BASE}/company/integrations/${integrationId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  getCompanyAuditLogs: async (module?: string) => {
-    const searchParams = new URLSearchParams();
-    if (module && module !== 'ALL') searchParams.append('module', module);
-    return fetchJson<import('../types').AuditLogItem[]>(`${API_BASE}/company/audit-logs?${searchParams.toString()}`);
-  },
-
-  getCompanyAdminSettings: async () => {
-    return fetchJson<import('../types').AdminSettingsData>(`${API_BASE}/company/settings`);
-  },
-
-  createAdminUser: async (payload: { name: string; email: string; role: string }) => {
-    return fetchJson<{ success: boolean; admin_id: string; message: string }>(`${API_BASE}/company/settings/admin-users`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  updateAdminUserStatus: async (adminId: string, status: 'ACTIVE' | 'DEACTIVATED') => {
-    return fetchJson<{ success: boolean; admin_id: string; status: string; message: string }>(
-      `${API_BASE}/company/settings/admin-users/${adminId}/status?status=${status}`,
-      { method: 'PATCH' }
-    );
-  },
-
-  updateCompanyProfile: async (payload: any) => {
-    return fetchJson<{ success: boolean; message: string }>(`${API_BASE}/company/settings/company`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  updateSecuritySettings: async (payload: any) => {
-    return fetchJson<{ success: boolean; message: string }>(`${API_BASE}/company/settings/security`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  updateNotificationSettings: async (payload: any) => {
-    return fetchJson<{ success: boolean; message: string }>(`${API_BASE}/company/settings/notifications`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-  },
-
-
   getBillingClients: async () => {
     return fetchJson<Array<{
       id: string;
@@ -1104,22 +915,6 @@ export const api = {
     }>(`${API_BASE}/company/clients/${orgId}/billing`);
   },
 
-  getAdminClientCalls: async (orgId: string, params?: {
-    search?: string;
-    call_source?: string;
-    date_from?: string;
-    date_to?: string;
-    limit?: number;
-  }) => {
-    const searchParams = new URLSearchParams();
-    if (params?.search) searchParams.append('search', params.search);
-    if (params?.call_source) searchParams.append('call_source', params.call_source);
-    if (params?.date_from) searchParams.append('date_from', params.date_from);
-    if (params?.date_to) searchParams.append('date_to', params.date_to);
-    if (params?.limit) searchParams.append('limit', String(params.limit));
-    return fetchJson<CallSession[]>(`${API_BASE}/company/clients/${orgId}/calls?${searchParams.toString()}`);
-  },
-
   getClientPaymentPeriods: async () => {
     return fetchJson<Array<{
       id: string;
@@ -1129,19 +924,6 @@ export const api = {
       status: string;
       updated_at?: string;
     }>>(`${API_BASE}/settings/payment-periods`);
-  },
-
-  getPaymentPeriods: async (organizationId?: string) => {
-    const searchParams = new URLSearchParams();
-    if (organizationId && organizationId !== 'ALL') searchParams.append('organization_id', organizationId);
-    return fetchJson<Array<{
-      id: string;
-      organization_id: string;
-      period_mode: string;
-      period_key: string;
-      status: string;
-      updated_at?: string;
-    }>>(`${API_BASE}/company/payment-periods?${searchParams.toString()}`);
   },
 
   upsertPaymentPeriod: async (payload: {
@@ -1154,258 +936,6 @@ export const api = {
       `${API_BASE}/company/payment-periods`,
       { method: 'PUT', body: JSON.stringify(payload) }
     );
-  },
-
-  submitEnquiry: async (payload: {
-    account_type?: 'COMPANY' | 'INDIVIDUAL';
-    entity_type?: 'COMPANY' | 'INDIVIDUAL';
-    company_name?: string;
-    contact_name?: string;
-    mobile_number?: string;
-    mobile?: string;
-    email_address?: string;
-    email?: string;
-    company_address?: string;
-    address?: string;
-    selected_plan?: string;
-    plan_name?: string;
-    plan_tier?: string;
-    subscription_amount?: string;
-    plan_amount?: string;
-    billing_period?: string;
-  }) => {
-    return fetchJson<{ success: boolean; message: string; enquiry_id: string; status: string }>(
-      `${API_BASE}/enquiries`,
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    );
-  },
-
-  getMyEnquiryStatus: async () => {
-    return fetchJson<{
-      is_access_approved: boolean;
-      subscription_status: string;
-      subscription_expired?: boolean;
-      plan_tier: string;
-      enquiry?: {
-        id: string;
-        account_type: string;
-        company_name?: string;
-        contact_name?: string;
-        mobile_number?: string;
-        email_address?: string;
-        company_address?: string;
-        selected_plan: string;
-        subscription_amount: string;
-        billing_period: string;
-        status: string;
-        admin_notes?: string;
-        created_at?: string;
-      };
-    }>(`${API_BASE}/enquiries/my-status`);
-  },
-
-  changeMySubscriptionPlan: async (payload: {
-    plan_tier?: string;
-    selected_plan?: string;
-    plan_name?: string;
-  }) => {
-    return fetchJson<{
-      success: boolean;
-      message: string;
-      plan_tier: string;
-      selected_plan: string;
-      subscription_amount: string;
-      is_access_approved: boolean;
-      enquiry_id?: string | null;
-      enquiry_status?: string | null;
-    }>(`${API_BASE}/enquiries/my-plan`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  getAdminEnquiries: async (params?: {
-    status?: string;
-    account_type?: string;
-    plan?: string;
-    search?: string;
-    page?: number;
-    page_size?: number;
-  }) => {
-    const sp = new URLSearchParams();
-    if (params?.status && params.status !== 'ALL') sp.append('status', params.status);
-    if (params?.account_type && params.account_type !== 'ALL') sp.append('account_type', params.account_type);
-    if (params?.plan && params.plan !== 'ALL') sp.append('plan', params.plan);
-    if (params?.search) sp.append('search', params.search);
-    if (params?.page) sp.append('page', String(params.page));
-    if (params?.page_size) sp.append('page_size', String(params.page_size));
-
-    return fetchJson<{
-      success: boolean;
-      statistics: {
-        total: number;
-        pending: number;
-        activate: number;
-        rejected: number;
-        plan_expired: number;
-        under_review?: number;
-        approved?: number;
-      };
-      enquiries: Array<{
-        id: string;
-        account_type: string;
-        company_name: string;
-        contact_name: string;
-        display_name: string;
-        mobile_number: string;
-        email_address: string;
-        company_address: string;
-        selected_plan: string;
-        subscription_amount: string;
-        billing_period: string;
-        status: 'PENDING' | 'ACTIVATE' | 'REJECTED' | 'PLAN_EXPIRED';
-        organization_id?: string;
-        user_id?: string;
-        admin_notes?: string;
-        reviewed_by?: string;
-        reviewed_at?: string;
-        created_at?: string;
-      }>;
-      pagination: {
-        total: number;
-        page: number;
-        page_size: number;
-        total_pages: number;
-      };
-    }>(`${API_BASE}/company/enquiries?${sp.toString()}`);
-  },
-
-  updateAdminEnquiryStatus: async (enquiryId: string, status: string, adminNotes?: string) => {
-    return fetchJson<{ success: boolean; message: string; enquiry_id: string; status: string }>(
-      `${API_BASE}/company/enquiries/${enquiryId}/status`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ status, admin_notes: adminNotes }),
-      }
-    );
-  },
-
-  approveAdminEnquiry: async (enquiryId: string) => {
-    return fetchJson<{ success: boolean; message: string; enquiry_id: string; status: string; organization_unlocked: boolean }>(
-      `${API_BASE}/company/enquiries/${enquiryId}/approve`,
-      { method: 'POST' }
-    );
-  },
-
-  getAdminBusinessEnquiries: async (params?: {
-    status?: string;
-    search?: string;
-    page?: number;
-    page_size?: number;
-  }) => {
-    const sp = new URLSearchParams();
-    if (params?.status && params.status !== 'ALL') sp.append('status', params.status);
-    if (params?.search) sp.append('search', params.search);
-    if (params?.page) sp.append('page', String(params.page));
-    if (params?.page_size) sp.append('page_size', String(params.page_size));
-    return fetchJson<{
-      success: boolean;
-      statistics: {
-        total: number;
-        pending: number;
-        active: number;
-        rejected: number;
-        expired: number;
-        reviewed?: number;
-        converted?: number;
-      };
-      enquiries: Array<{
-        id: string;
-        company_name: string;
-        business_address: string;
-        contact_name: string;
-        mobile_number: string;
-        email_address: string;
-        monthly_lead_volume: number;
-        status: string;
-        admin_notes?: string;
-        reviewed_by?: string;
-        reviewed_at?: string;
-        converted_organization_id?: string;
-        created_at?: string;
-        updated_at?: string;
-      }>;
-      pagination: {
-        total: number;
-        page: number;
-        page_size: number;
-        total_pages: number;
-      };
-    }>(`${API_BASE}/company/business-enquiries?${sp.toString()}`);
-  },
-
-  getAdminBusinessEnquiry: async (enquiryId: string) => {
-    return fetchJson<{ success: boolean; enquiry: any }>(
-      `${API_BASE}/company/business-enquiries/${enquiryId}`
-    );
-  },
-
-  updateAdminBusinessEnquiryStatus: async (
-    enquiryId: string,
-    status?: string,
-    adminNotes?: string
-  ) => {
-    return fetchJson<{ success: boolean; message: string; enquiry: any }>(
-      `${API_BASE}/company/business-enquiries/${enquiryId}/status`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ status, admin_notes: adminNotes }),
-      }
-    );
-  },
-
-  // Voice Agent Business Profile & Knowledge Pack (Prompt 27)
-  getBusinessProfile: async () => {
-    return fetchJson<any>(`${API_BASE}/business-profile`);
-  },
-
-  saveBusinessProfile: async (data: any) => {
-    return fetchJson<any>(`${API_BASE}/business-profile`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    });
-  },
-
-  generateProfileDraft: async (data?: any) => {
-    return fetchJson<any>(`${API_BASE}/business-profile/draft`, {
-      method: 'POST',
-      body: data ? JSON.stringify(data) : undefined,
-    });
-  },
-
-  publishBusinessProfile: async (approvalConfirmed: boolean) => {
-    return fetchJson<any>(`${API_BASE}/business-profile/publish`, {
-      method: 'POST',
-      body: JSON.stringify({ approval_confirmed: approvalConfirmed }),
-    });
-  },
-
-  getProfileVersionHistory: async () => {
-    return fetchJson<any[]>(`${API_BASE}/business-profile/history`);
-  },
-
-  rollbackProfileVersion: async (version: number) => {
-    return fetchJson<any>(`${API_BASE}/business-profile/rollback`, {
-      method: 'POST',
-      body: JSON.stringify({ version }),
-    });
-  },
-
-  previewProfileKnowledge: async () => {
-    return fetchJson<any>(`${API_BASE}/business-profile/preview`);
   },
 
   // API Keys & Website Intake (Prompt 28)
@@ -1462,32 +992,6 @@ export const api = {
     return fetchJson<RecentApiSubmissionItem[]>(
       projectId ? `${base}&project_id=${encodeURIComponent(projectId)}` : withProject(base)
     );
-  },
-
-  submitPublicLead: async (
-    payload: {
-      name: string;
-      phone: string;
-      email?: string;
-      requirement?: string;
-      notes?: string;
-      project_id?: string;
-      preferred_language?: string;
-      platform_source?: string;
-      consent_given: boolean;
-      consent_text: string;
-      source_url?: string;
-      hp?: string;
-    },
-    apiKey: string
-  ) => {
-    return fetchJson<any>(`${API_BASE}/public/leads`, {
-      method: 'POST',
-      headers: {
-        'X-Api-Key': apiKey,
-      },
-      body: JSON.stringify(payload),
-    });
   },
 };
 

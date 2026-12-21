@@ -45,6 +45,15 @@ export function errorHandler(
     return;
   }
 
+  // Handle body-parser / raw-body payload size limit errors
+  if (err?.type === "entity.too.large" || err?.status === 413 || err?.statusCode === 413) {
+    res.status(413).json({
+      error: "PAYLOAD_TOO_LARGE",
+      message: "Request payload exceeds maximum allowed size",
+    });
+    return;
+  }
+
   // Handle SyntaxError (e.g. invalid JSON payload)
   if (err instanceof SyntaxError && "body" in err) {
     res.status(400).json({

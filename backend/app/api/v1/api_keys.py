@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -392,11 +392,13 @@ def list_api_keys(
 @router.post("", response_model=ApiKeyCreateOut, status_code=status.HTTP_201_CREATED)
 def create_new_api_key(
     payload: ApiKeyCreateIn,
+    request: Request,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_website_org_id),
     current_user: User = Depends(get_current_user),
 ):
     """Create a new project-scoped API key. Raw key is returned ONLY once in this response."""
+    from app.services.audit_service import log_audit_event
     from app.services.team_service import allowed_project_ids
     from app.services.training_context import assert_project_training_complete
 
@@ -435,6 +437,18 @@ def create_new_api_key(
         status_c = 404 if "not found" in str(e).lower() else 400
         raise HTTPException(status_code=status_c, detail=str(e))
 
+    log_audit_event(
+        db,
+        action="API Key Created",
+        module="API Keys",
+        organization_id=org_id,
+        user_id=current_user.id if current_user else None,
+        user_name=current_user.name if current_user else None,
+        resource_id=record.id,
+        request=request,
+        details={"key_prefix": record.key_prefix, "key_type": record.key_type, "project_id": record.project_id},
+        auto_commit=True,
+    )
     out_dict = _serialize_api_keys(db, org_id, [record])[0]
     out_dict["raw_key"] = raw_key
     return out_dict
@@ -444,10 +458,14 @@ def create_new_api_key(
 def update_api_key(
     key_id: str,
     payload: ApiKeyUpdateIn,
+    request: Request,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_website_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     """Update API key name or allowed origins."""
+    from app.services.audit_service import log_audit_event
+
     key = (
         db.query(ApiKey)
         .filter(ApiKey.id == key_id, ApiKey.organization_id == org_id)
@@ -461,6 +479,18 @@ def update_api_key(
     if payload.allowed_origins is not None:
         key.allowed_origins = [o.strip() for o in payload.allowed_origins if o.strip()]
 
+    log_audit_event(
+        db,
+        action="API Key Updated",
+        module="API Keys",
+        organization_id=org_id,
+        user_id=current_user.id if current_user else None,
+        user_name=current_user.name if current_user else None,
+        resource_id=key.id,
+        request=request,
+        details={"key_prefix": key.key_prefix},
+        auto_commit=False,
+    )
     db.commit()
     db.refresh(key)
     return _serialize_api_keys(db, org_id, [key])[0]
@@ -469,12 +499,28 @@ def update_api_key(
 @router.post("/{key_id}/revoke", response_model=ApiKeyOut)
 def revoke_existing_key(
     key_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_website_org_id),
+    current_user: User = Depends(get_current_user),
 ):
     """Revoke an API key immediately."""
+    from app.services.audit_service import log_audit_event
+
     try:
         key = revoke_api_key(db=db, key_id=key_id, org_id=org_id)
+        log_audit_event(
+            db,
+            action="API Key Revoked",
+            module="API Keys",
+            organization_id=org_id,
+            user_id=current_user.id if current_user else None,
+            user_name=current_user.name if current_user else None,
+            resource_id=key.id,
+            request=request,
+            details={"key_prefix": key.key_prefix},
+            auto_commit=True,
+        )
         return _serialize_api_keys(db, org_id, [key])[0]
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -483,6 +529,7 @@ def revoke_existing_key(
 @router.post("/{key_id}/rotate", response_model=ApiKeyCreateOut)
 def rotate_existing_key(
     key_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     org_id: str = Depends(require_website_org_id),
     current_user: User = Depends(get_current_user),
@@ -490,6 +537,8 @@ def rotate_existing_key(
     """Rotate an API key. Old key enters a 24-hour grace period before expiry.
     Returns new API key with the replacement raw_key.
     """
+    from app.services.audit_service import log_audit_event
+
     try:
         new_record, raw_key = rotate_api_key(
             db=db,
@@ -501,6 +550,18 @@ def rotate_existing_key(
         status_c = 404 if "not found" in str(e).lower() else 400
         raise HTTPException(status_code=status_c, detail=str(e))
 
+    log_audit_event(
+        db,
+        action="API Key Rotated",
+        module="API Keys",
+        organization_id=org_id,
+        user_id=current_user.id if current_user else None,
+        user_name=current_user.name if current_user else None,
+        resource_id=new_record.id,
+        request=request,
+        details={"old_key_id": key_id, "new_key_prefix": new_record.key_prefix},
+        auto_commit=True,
+    )
     out_dict = _serialize_api_keys(db, org_id, [new_record])[0]
     out_dict["raw_key"] = raw_key
     return out_dict

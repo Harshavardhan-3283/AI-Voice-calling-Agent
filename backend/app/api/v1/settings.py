@@ -1,11 +1,10 @@
-from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from typing import List, Dict, Any
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import require_client_org_id, get_current_user
-from app.models.models import Organization, User, AuditLog, ClientPaymentPeriod
+from app.core.deps import require_client_org_id
+from app.models.models import Organization, User, ClientPaymentPeriod
 from app.schemas.schemas import OrganizationOut, UserOut
 
 router = APIRouter()

@@ -1,14 +1,14 @@
-# Exact versions from the working environment (2026-11-01). Every package the code imports directly is
-# listed, so a fresh install matches what the tests ran against (httpx used to be missing).
+# Exact compatible versions resolving security advisories (L-03: aiohttp & opentelemetry-api).
 python-dotenv==1.2.3
 tzdata>=2024.1; platform_system == "Windows"
-livekit-agents==1.8.3
-livekit-plugins-sarvam==1.8.3
-livekit-plugins-cartesia==1.8.3
-livekit-plugins-openai==1.8.3
-livekit-plugins-silero==1.8.3
-livekit-plugins-noise-cancellation==0.3.2
-aiohttp==3.14.3
+livekit-agents==1.9.4
+livekit-plugins-sarvam==1.9.4
+livekit-plugins-cartesia==1.9.4
+livekit-plugins-openai==1.9.4
+livekit-plugins-silero==1.9.4
+livekit-plugins-noise-cancellation==0.3.3
+aiohttp==3.14.5
+opentelemetry-api==1.45.3
 httpx==0.28.1
 numpy==2.4.6
 

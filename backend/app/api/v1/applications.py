@@ -1,17 +1,15 @@
-import os
 import time
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Header, Request, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
-from app.core.config import settings
 from app.core.deps import require_client_org_id, get_current_user
 from app.models.models import (
-    Application, CallSession, ConversationMessage, CallOutcomeIntelligence, Appointment, Organization, User
+    Application, CallSession, Organization, User
 )
 from app.services.lead_orchestrator import lead_orchestrator
 from app.services.platform_permissions import assert_website_integrations_enabled

@@ -79,6 +79,8 @@ class Organization(Base):
     monthly_budget_inr = Column(Float, nullable=True)
     daily_call_quota = Column(Integer, nullable=True)
     concurrency_limit = Column(Integer, nullable=True)
+    daily_spend_limit = Column(Float, nullable=True)
+    monthly_spend_limit = Column(Float, nullable=True)
     billing_status = Column(String(32), default="ACTIVE")
     status = Column(String(32), default="ACTIVE")
     contact_name = Column(String(255), nullable=True)
@@ -155,6 +157,10 @@ class User(Base):
     google_issuer = Column(String(255), nullable=True)
     must_change_password = Column(Boolean, default=True)
     password_changed_at = Column(DateTime, nullable=True)
+    token_version = Column(Integer, default=1)
+    mfa_enabled = Column(Boolean, default=False)
+    mfa_secret_encrypted = Column(Text, nullable=True)
+    mfa_recovery_hashes = Column(JSON, nullable=True)
     last_login = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
@@ -401,6 +407,10 @@ class AuditLog(Base):
     previous_value = Column(Text, nullable=True)
     new_value = Column(Text, nullable=True)
     details = Column(JSON, default=dict)
+    ip_address = Column(String(64), nullable=True)
+    user_agent = Column(String(512), nullable=True)
+    resource_id = Column(String(128), nullable=True)
+    status = Column(String(32), default="SUCCESS")
     created_at = Column(DateTime, default=utc_now)
 
 
@@ -468,6 +478,10 @@ class AdminUser(Base):
     password_hash = Column(String(255), nullable=True)
     role = Column(String(64), default="SUPER_ADMIN")  # SUPER_ADMIN, ADMIN, FINANCE_ADMIN, OPERATIONS_ADMIN
     status = Column(String(32), default="ACTIVE")  # ACTIVE, DEACTIVATED
+    token_version = Column(Integer, default=1)
+    mfa_enabled = Column(Boolean, default=False)
+    mfa_secret_encrypted = Column(Text, nullable=True)
+    mfa_recovery_hashes = Column(JSON, nullable=True)
     last_login = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
@@ -858,5 +872,38 @@ class DeletedCallUsage(Base):
     call_session_id = Column(String(64), nullable=True)
     duration_seconds = Column(Integer, nullable=False, default=0)
     started_at = Column(DateTime, nullable=False, default=utc_now, index=True)
+    created_at = Column(DateTime, default=utc_now)
+
+
+class UserSession(Base):
+    """Server-side refresh session & revocation family (H-05)."""
+    __tablename__ = "user_sessions"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    subject_type = Column(String(16), nullable=False, index=True)  # USER | ADMIN
+    subject_id = Column(String(64), nullable=False, index=True)
+    organization_id = Column(String(64), nullable=True, index=True)
+    family_id = Column(String(64), nullable=False, index=True)
+    refresh_token_hash = Column(String(128), nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime, nullable=True)
+    replaced_by_id = Column(String(64), nullable=True)
+    ip_address = Column(String(64), nullable=True)
+    user_agent = Column(String(512), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+
+class PasswordResetToken(Base):
+    """Single-use expiring self-service password reset token (H-03)."""
+    __tablename__ = "password_reset_tokens"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    subject_type = Column(String(16), nullable=False)  # USER | ADMIN
+    subject_id = Column(String(64), nullable=False, index=True)
+    email = Column(String(255), nullable=False, index=True)
+    token_hash = Column(String(128), nullable=False, unique=True, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    ip_address = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=utc_now)
 

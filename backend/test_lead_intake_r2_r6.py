@@ -93,6 +93,12 @@ def _complete_default_project(org_id: str) -> str:
 
 def _token_and_project(org_id: str = TEST_ORG, uid: str = "usr_lead_admin") -> tuple[str, str]:
     tok = _token(org_id, uid)
+    db = SessionLocal()
+    try:
+        db.query(ApiKey).filter(ApiKey.organization_id == org_id).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
     return tok, _complete_default_project(org_id)
 
 

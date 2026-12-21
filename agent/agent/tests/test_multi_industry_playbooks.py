@@ -152,7 +152,14 @@ async def test_extended_whatsapp_assets():
 async def test_check_catalog_or_eligibility():
     """Test catalog & eligibility lookup tool."""
     mock_api = AsyncMock(spec=ApiClient)
-    tools = create_call_tools("call_catalog", mock_api, now_fn=lambda: FIXED_NOW)
+    project_context = {
+        "project_facts": (
+            "పర్సనల్ లోన్ వడ్డీ రేట్లు 10.49% నుంచి, హోమ్ లోన్స్ 8.40% నుంచి ప్రారంభం అవుతాయి.\n"
+            "JEE మరియు NEET కోసం 2-ఇయర్ ఇంటిగ్రేటెడ్ మరియు 1-ఇయర్ రిపీటర్స్ ప్రోగ్రామ్స్ అందుబాటులో ఉన్నాయి.\n"
+            "పెట్రోల్, డీజిల్ మరియు EV వేరియంట్స్ అందుబాటులో ఉన్నాయి. మైలేజ్ 20.5 kmpl వరకు వస్తుంది."
+        )
+    }
+    tools = create_call_tools("call_catalog", mock_api, now_fn=lambda: FIXED_NOW, project_context=project_context)
     catalog_tool = next(t for t in tools if t.info.name == "check_catalog_or_eligibility")
 
     res_loan = await catalog_tool(topic="interest_rates")

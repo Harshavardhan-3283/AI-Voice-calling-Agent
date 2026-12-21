@@ -1,27 +1,24 @@
-import math
 import re
 import uuid
 import time
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, field_validator
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, desc
 import logging
 
 from app.core.database import get_db
 from app.core.deps import get_current_admin
-from app.services import voice_service_client
 from app.services.duration_utils import call_talk_seconds
 from app.services.plan_quota_service import total_duration_seconds
 from app.services.project_service import scope_calls_to_projects
 
 logger = logging.getLogger(__name__)
 from app.models.models import (
-    Organization, Application, CallSession, Appointment, Lead, ConversationMessage,
-    CallOutcomeIntelligence, FinanceRate, Invoice, IntegrationConfig, AdminUser, AuditLog,
-    AgentConfig, User, ClientPaymentPeriod, RateHistory, PermissionHistory, CallJob, Project,
+    Organization, CallSession, Appointment, Lead, FinanceRate, Invoice, IntegrationConfig, AdminUser, AuditLog,
+    AgentConfig, User, ClientPaymentPeriod, RateHistory, PermissionHistory, Project,
     SubscriptionEnquiry,
 )
 
@@ -254,7 +251,6 @@ def list_master_clients(
     from app.services.plan_quota_service import (
         counts_as_platform_client,
         is_active_platform_client,
-        is_subscription_calling_expired,
         is_subscription_org,
     )
 
@@ -550,12 +546,18 @@ def create_master_client(
 @router.patch("/clients/{org_id}/status")
 def update_client_account_status(
     org_id: str,
+    request: Request,
     status: str = Query(..., pattern="^(ACTIVE|DEACTIVATED)$"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_admin: AdminUser = Depends(get_current_admin),
 ) -> Dict[str, Any]:
     """
     Deactivates or Activates client account without deleting historical data.
     """
+    from app.api.websocket import notify_ws_revocation
+    from app.services.audit_service import log_audit_event
+    from app.services.auth_service import revoke_subject_sessions
+
     org = db.query(Organization).filter(Organization.id == org_id).first()
     if not org:
         raise HTTPException(status_code=404, detail="Client account not found")
@@ -564,20 +566,31 @@ def update_client_account_status(
     org.status = status
     now = datetime.now(timezone.utc)
 
-    log = AuditLog(
-        id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
-        organization_id=org.id,
-        user_name="Harsha Vardhan",
+    if status == "DEACTIVATED":
+        org_users = db.query(User).filter(User.organization_id == org.id).all()
+        for u in org_users:
+            u.token_version = (getattr(u, "token_version", 1) or 1) + 1
+            revoke_subject_sessions(db, subject_type="user", subject_id=u.id)
+
+    log_audit_event(
+        db,
         action="Client Deactivated" if status == "DEACTIVATED" else "Client Activated",
         module="Master",
+        organization_id=org.id,
+        user_id=current_admin.id,
+        user_name=current_admin.name,
         client_name=org.name,
+        resource_id=org.id,
+        request=request,
         previous_value=f"Status: {prev_status}",
         new_value=f"Status: {status}",
         details={"client_id": org.id, "changed_at": now.isoformat()},
-        created_at=now
+        auto_commit=False,
     )
-    db.add(log)
     db.commit()
+
+    if status == "DEACTIVATED":
+        notify_ws_revocation(organization_id=org.id, reason="Organization deactivated")
 
     return {
         "success": True,
@@ -590,7 +603,9 @@ def update_client_account_status(
 def update_client_details(
     org_id: str,
     payload: ClientUpdatePayload,
-    db: Session = Depends(get_db)
+    request: Request,
+    db: Session = Depends(get_db),
+    current_admin: AdminUser = Depends(get_current_admin),
 ) -> Dict[str, Any]:
     """
     Updates client details and logs audit trail.
@@ -705,19 +720,22 @@ def update_client_details(
 
     now = datetime.now(timezone.utc)
     if changes:
-        log = AuditLog(
-            id=f"log_{int(time.time())}_{uuid.uuid4().hex[:4]}",
-            organization_id=org.id,
-            user_name="Harsha Vardhan",
+        from app.services.audit_service import log_audit_event
+
+        log_audit_event(
+            db,
             action="Client Edited",
             module="Master",
+            organization_id=org.id,
+            user_id=current_admin.id,
+            user_name=current_admin.name,
             client_name=org.name,
-            previous_value=None,
+            resource_id=org.id,
+            request=request,
             new_value="; ".join(changes),
             details={"client_id": org.id, "updated_at": now.isoformat()},
-            created_at=now
+            auto_commit=False,
         )
-        db.add(log)
 
     db.commit()
 
@@ -1715,7 +1733,6 @@ def get_admin_overall_dashboard(
         org_rate = float(org_map[c.organization_id].rate_per_minute or 4.50) if c.organization_id in org_map else 4.50
         total_usage_sum += (dur / 60.0) * org_rate
 
-    total_calling_minutes = round(total_duration_sec / 60.0, 1)
     total_usage_charge = round(total_usage_sum, 2)
     total_tax = round(total_usage_charge * 0.18, 2)
     total_bill_amount = round(total_usage_charge + total_tax, 2)
@@ -1769,7 +1786,6 @@ def get_admin_overall_dashboard(
             o_rate = float(org_map[c.organization_id].rate_per_minute or 4.50) if c.organization_id in org_map else 4.50
             m_usage_raw += (dur / 60.0) * o_rate
 
-        m_mins = round(m_sec / 60.0, 1)
         m_usage = round(m_usage_raw, 2)
         m_bill = round(m_usage + round(m_usage * 0.18, 2), 2)
 
@@ -1853,11 +1869,9 @@ def get_admin_overall_dashboard(
             o_rate = float(org_map[c.organization_id].rate_per_minute or 4.50) if c.organization_id in org_map else 4.50
             y_usage_raw += (dur / 60.0) * o_rate
 
-        y_mins = round(y_sec / 60.0, 1)
         y_usage = round(y_usage_raw, 2)
         y_bill = round(y_usage + round(y_usage * 0.18, 2), 2)
 
-        is_current_year = yr == current_year
         if active_company_id != "ALL":
             explicit_st = period_status_map.get(f"{active_company_id}:yearly:{y_key}")
             y_status = resolve_period_status(explicit_st, current_year - yr, y_bill)

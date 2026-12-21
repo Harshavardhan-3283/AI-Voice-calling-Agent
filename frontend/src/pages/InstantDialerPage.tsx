@@ -11,8 +11,6 @@ import {
   Upload,
   Download,
   FileSpreadsheet,
-  Clock,
-  RotateCcw,
   Pencil,
   X,
 } from 'lucide-react';
@@ -23,7 +21,6 @@ import {
   CallStatusBadge,
   CALL_OUTPUT_FILTER_OPTIONS,
   CALL_STATUS_FILTER_OPTIONS,
-  isRetryableCallStatus,
   normalizeCallOutput,
   normalizeCallStatus,
 } from '../components/calls/CallStatusBadge';
@@ -135,7 +132,6 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
   initialOption = 'auto',
   activePage,
   onOptionChange,
-  onAutoSubModeChange,
 }) => {
   const orgId = getClientOrganizationId();
   const hasBilling = clientHasBilling();
@@ -1945,8 +1941,6 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
     setRecordError(null);
     setRecordPanel(null);
   };
-
-  const uploadKey = (phone: string) => phoneTail(phone);
 
   const toggleUploadRow = (id: string) => {
     setSelectedUploadIds((prev) => {

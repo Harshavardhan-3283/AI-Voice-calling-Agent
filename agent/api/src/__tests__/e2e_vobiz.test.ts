@@ -26,7 +26,9 @@ import { createLeadAndEnqueueDial } from "../services/leadService";
 import { upsertPhoneNumber } from "../services/phoneNumberService";
 
 const ROOT = path.resolve(__dirname, "../../..");
-const PYTHON = path.join(ROOT, "agent/.venv/bin/python");
+const PYTHON = fs.existsSync(path.join(ROOT, "agent/.venv/Scripts/python.exe"))
+  ? path.join(ROOT, "agent/.venv/Scripts/python.exe")
+  : path.join(ROOT, "agent/.venv/bin/python");
 const FIXTURES = path.join(ROOT, "agent/tests/fixtures");
 const VOBIZ_FROM = "+918071387423";
 const UNKNOWN_TO = "+918071300999";
@@ -206,7 +208,7 @@ describe("E2E: Vobiz outbound and inbound through fake Vobiz", () => {
     const ev = await eventTypes(call.id);
     // (no call_ringing: the dialer already set 'ringing', so the Ring callback is an ignored duplicate)
     for (const t of ["vobiz_dial_initiated", "stream_started", "site_visit_booked"]) expect(ev).toContain(t);
-    expect(call.outcome).toBe("caller_hung_up");
+    expect(call.outcome).toBe("appointment_booked");
     expect(Number(call.cost_telephony)).toBeGreaterThan(0);
 
     const state = await fake("/_control/state");

@@ -1,14 +1,12 @@
-import os
 import time
 import uuid
 import logging
 import random
 from datetime import datetime, timezone, timedelta
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, Optional, Tuple
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.models.models import (
     Lead,
     CallSession,

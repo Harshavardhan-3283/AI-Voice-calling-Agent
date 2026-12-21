@@ -12,6 +12,7 @@ export interface AdminUserInfo {
   role: string;
   status?: string;
   portal?: string;
+  mfa_enabled?: boolean;
 }
 
 export function getAdminToken(): string | null {

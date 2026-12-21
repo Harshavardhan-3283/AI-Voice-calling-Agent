@@ -1,10 +1,12 @@
+import threading
 import time
 from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 
-# Sliding window rate limiter in memory (resets on restart; suitable for single-instance backend)
+# Sliding window rate limiter in memory (fallback when Redis is unavailable)
 # Keys: (type, identifier) -> list of timestamps
 _WINDOWS: Dict[str, List[float]] = defaultdict(list)
+_LOCK = threading.Lock()
 
 
 def check_rate_limit(
@@ -16,23 +18,31 @@ def check_rate_limit(
     """Check if identifier exceeded limit in window_seconds.
     Returns (allowed: bool, retry_after_seconds: int).
     """
+    if limit <= 0:
+        return True, 0
+
     now = time.time()
     bucket_key = f"{key_prefix}:{identifier}"
-    timestamps = _WINDOWS[bucket_key]
+    with _LOCK:
+        timestamps = _WINDOWS[bucket_key]
+        cutoff = now - window_seconds
+        valid = [ts for ts in timestamps if ts > cutoff]
+        _WINDOWS[bucket_key] = valid
 
-    # Purge old timestamps
-    cutoff = now - window_seconds
-    valid = [ts for ts in timestamps if ts > cutoff]
-    _WINDOWS[bucket_key] = valid
+        if len(valid) >= limit:
+            oldest = valid[0]
+            retry_after = max(1, int(oldest + window_seconds - now))
+            return False, retry_after
 
-    if len(valid) >= limit:
-        oldest = valid[0]
-        retry_after = max(1, int(oldest + window_seconds - now))
-        return False, retry_after
-
-    valid.append(now)
-    _WINDOWS[bucket_key] = valid
+        valid.append(now)
+        _WINDOWS[bucket_key] = valid
     return True, 0
+
+
+def reset_rate_limit(key_prefix: str, identifier: str) -> None:
+    bucket_key = f"{key_prefix}:{identifier}"
+    with _LOCK:
+        _WINDOWS.pop(bucket_key, None)
 
 
 def check_lead_intake_rate_limits(

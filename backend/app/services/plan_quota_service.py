@@ -372,14 +372,73 @@ def quota_snapshot(db: Session, org: Organization) -> Dict[str, Any]:
     }
 
 
+def org_spend_today_and_month(
+    db: Session,
+    org: Organization,
+    *,
+    now: Optional[datetime] = None,
+) -> Tuple[float, float]:
+    """Return (today_spend_inr, month_spend_inr) from billable talk time at org rate_per_minute."""
+    current = _as_utc(now) or datetime.now(timezone.utc)
+    rate = float(getattr(org, "rate_per_minute", None) or 0.0)
+    if rate <= 0:
+        return (0.0, 0.0)
+    day_start = datetime(current.year, current.month, current.day, tzinfo=timezone.utc)
+    day_end = day_start + timedelta(days=1)
+    month_start, month_end = month_bounds_utc(current)
+    day_sec = total_duration_seconds(db, org.id, start=day_start, end=day_end)
+    month_sec = total_duration_seconds(db, org.id, start=month_start, end=month_end)
+    return (
+        round((float(day_sec) / 60.0) * rate, 2),
+        round((float(month_sec) / 60.0) * rate, 2),
+    )
+
+
+def assert_org_spend_limits(db: Session, org: Organization) -> None:
+    """Atomically lock the org row (on PostgreSQL) and enforce daily/monthly spending caps."""
+    daily_cap = getattr(org, "daily_spend_limit", None)
+    monthly_cap = getattr(org, "monthly_spend_limit", None)
+    if daily_cap is None and monthly_cap is None:
+        return
+
+    # Lock organization row cleanly on dialects supporting FOR UPDATE so concurrent bursts cannot overshoot
+    locked_org = org
+    try:
+        bind = db.get_bind()
+        if bind is not None and bind.dialect.name != "sqlite":
+            row = (
+                db.query(Organization)
+                .filter(Organization.id == org.id)
+                .with_for_update()
+                .first()
+            )
+            if row is not None:
+                locked_org = row
+    except Exception:
+        locked_org = org
+
+    day_spend, month_spend = org_spend_today_and_month(db, locked_org)
+    if daily_cap is not None and float(daily_cap) > 0 and day_spend >= float(daily_cap):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Daily calling spend limit reached (Rs {day_spend:.2f} / Rs {float(daily_cap):.2f}). New calls are paused.",
+        )
+    if monthly_cap is not None and float(monthly_cap) > 0 and month_spend >= float(monthly_cap):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Monthly calling spend limit reached (Rs {month_spend:.2f} / Rs {float(monthly_cap):.2f}). New calls are paused.",
+        )
+
+
 def assert_org_can_place_calls(db: Session, org: Organization) -> Dict[str, Any]:
-    """Raise 403 when subscription 30-day window expired or minutes are exhausted.
+    """Raise 403 when subscription 30-day window expired, minutes are exhausted, or spend limits exceeded.
 
     Blocks both inbound and outbound AI calling. Does not deactivate the org or CRM.
     """
     if (org.status or "ACTIVE").upper() != "ACTIVE":
         raise HTTPException(status_code=403, detail="This client account is deactivated.")
 
+    assert_org_spend_limits(db, org)
     ensure_subscription_calling_window(db, org)
     snap = quota_snapshot(db, org)
 

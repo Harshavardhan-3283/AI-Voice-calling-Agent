@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { KeyRound, ShieldCheck, Eye, EyeOff } from 'lucide-react';
 import { api } from '../services/api';
 import { clearSession, getAuthUser, persistSession } from '../services/authContext';
+import { authRemove } from '../services/sessionVault';
 
 interface ChangePasswordPageProps {
   onPasswordChanged: () => void;
@@ -42,14 +43,8 @@ export const ChangePasswordPage: React.FC<ChangePasswordPageProps> = ({
     setLoading(true);
     try {
       if (typeof window !== 'undefined' && window.location.port !== '3001') {
-        try {
-          sessionStorage.removeItem('admin_access_token');
-          sessionStorage.removeItem('admin_user');
-          localStorage.removeItem('admin_access_token');
-          localStorage.removeItem('admin_user');
-        } catch {
-          /* ignore */
-        }
+        authRemove('admin_access_token');
+        authRemove('admin_user');
       }
       const res = await api.changePassword(currentPassword, newPassword);
       persistSession({

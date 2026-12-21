@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Play, Pause, RotateCcw, Volume2, VolumeX, Download, FastForward } from 'lucide-react';
+import { Play, Pause, RotateCcw, Volume2, VolumeX, Download } from 'lucide-react';
 import { AudioWaveform } from './AudioWaveform';
 
 interface AudioPlayerProps {

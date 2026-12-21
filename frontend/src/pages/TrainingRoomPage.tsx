@@ -240,7 +240,6 @@ const AGENT_LANGUAGES = ['Telugu', 'English', 'Hindi', 'Tamil', 'Kannada'];
 export const TrainingRoomPage: React.FC = () => {
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [selectedProjectId, setSelectedProjectIdState] = useState<string | null>(null);
-  const [loadingProjects, setLoadingProjects] = useState(true);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showValidation, setShowValidation] = useState(false);
@@ -272,15 +271,9 @@ export const TrainingRoomPage: React.FC = () => {
   // Step 3 State
   const [step3, setStep3] = useState<Step3State>(createDefaultStep3);
 
-  // Simulator State
-  const [simMessages, setSimMessages] = useState<{ sender: 'ai' | 'user'; text: string; time: string }[]>([]);
-  const [userInput, setUserInput] = useState('');
-  const [simRunning, setSimRunning] = useState(false);
-
   // Load projects list
   const loadProjects = useCallback(async () => {
     try {
-      setLoadingProjects(true);
       const items: ProjectItem[] = await api.getProjects(false);
       setProjects(items || []);
 
@@ -296,8 +289,6 @@ export const TrainingRoomPage: React.FC = () => {
     } catch (err: any) {
       console.error('Failed to load projects in TrainingRoom:', err);
       setStatusMessage({ type: 'error', text: 'Failed to load projects list.' });
-    } finally {
-      setLoadingProjects(false);
     }
   }, []);
 
@@ -372,27 +363,6 @@ export const TrainingRoomPage: React.FC = () => {
   }, [selectedProjectId, loadTrainingData]);
 
   // Reset simulator when scenario changes
-  useEffect(() => {
-    const scenario = TEST_SCENARIOS.find((s) => s.id === step3.selected_scenario) || TEST_SCENARIOS[0];
-    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const formattedWelcome = (step2.welcome_message || '')
-      .replaceAll('[Business Name]', step1.business_name || 'our company')
-      .replaceAll('[Agent Name]', step2.agent_name || 'Tara')
-      .replaceAll('[Customer Name]', 'Ravi');
-    setSimMessages([
-      {
-        sender: 'ai',
-        text: formattedWelcome,
-        time: now,
-      },
-      {
-        sender: 'user',
-        text: scenario.initialUserMsg,
-        time: now,
-      },
-    ]);
-  }, [step3.selected_scenario, step2.welcome_message, step2.agent_name, step1.business_name]);
-
   // Synthesize concept text from steps 1, 2, and 3
   const buildConceptText = useCallback((): string => {
     const offeringsSummary = step1.offerings
@@ -747,37 +717,6 @@ Call Actions: Appointment Booking ${step3.appointment_booking_enabled ? 'Enabled
     } catch (err: any) {
       setStatusMessage({ type: 'error', text: err?.message || 'Failed to delete knowledge note.' });
     }
-  };
-
-  // Helper for simulating user interaction
-  const handleSendSimulatorMessage = () => {
-    if (!userInput.trim()) return;
-    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const userTxt = userInput.trim();
-    setUserInput('');
-
-    setSimMessages((prev) => [...prev, { sender: 'user', text: userTxt, time: now }]);
-    setSimRunning(true);
-
-    setTimeout(() => {
-      let aiReply = '';
-      const lower = userTxt.toLowerCase();
-
-      if (lower.includes('price') || lower.includes('cost') || lower.includes('discount')) {
-        const sampleOff = step1.offerings.find((o) => o.price) || step1.offerings[0];
-        aiReply = `Our pricing for ${sampleOff?.name || 'our standard package'} starts at ${sampleOff?.price || 'competitive rates'}. ${step2.objection_handling.split('\n')[0] || 'We would love to invite you for a direct consultation.'}`;
-      } else if (lower.includes('visit') || lower.includes('appointment') || lower.includes('saturday') || lower.includes('slot')) {
-        aiReply = `Certainly! I would be delighted to schedule a convenient appointment for you at our office located at ${step1.address_locations || 'our main location'}. Does morning or afternoon suit you better?`;
-      } else if (lower.includes('who') || lower.includes('name')) {
-        aiReply = `I am ${step2.agent_name}, ${step2.agent_role} at ${step1.business_name || 'our company'}.`;
-      } else {
-        aiReply = `Thank you for sharing that. ${step2.unknown_response} Would you also like me to book a quick callback with our project manager?`;
-      }
-
-      const replyTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      setSimMessages((prev) => [...prev, { sender: 'ai', text: aiReply, time: replyTime }]);
-      setSimRunning(false);
-    }, 700);
   };
 
   // Offering helpers

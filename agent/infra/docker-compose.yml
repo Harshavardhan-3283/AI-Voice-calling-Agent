@@ -3,16 +3,20 @@ services:
     image: postgres:16-alpine
     container_name: voice_agent_postgres
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: voice_agent
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-voice_agent}
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks:
+      - dev_internal
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d voice_agent"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-voice_agent}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -21,15 +25,23 @@ services:
     image: redis:7-alpine
     container_name: voice_agent_redis
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
+    networks:
+      - dev_internal
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5
+
+networks:
+  dev_internal:
+    driver: bridge
 
 volumes:
   postgres_data:

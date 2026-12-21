@@ -1,6 +1,4 @@
-import os
 import logging
-import base64
 from typing import Dict, Any, List, Optional
 import httpx
 from app.core.config import settings

@@ -71,7 +71,6 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
   callData,
   onClose,
   onOpenLead,
-  onSelectCall,
 }) => {
   const [activeCallId, setActiveCallId] = useState<string | null>(callId);
   const [pinnedAttemptId, setPinnedAttemptId] = useState<string | null>(callId);

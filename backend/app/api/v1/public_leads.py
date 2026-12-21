@@ -6,12 +6,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.config import settings
-from app.models.models import ApiKey, Lead, Organization
+from app.models.models import Lead, Organization
 from app.services.api_key_service import verify_api_key
 from app.services.platform_permissions import assert_website_integrations_enabled
 from app.services.rate_limiter import check_lead_intake_rate_limits

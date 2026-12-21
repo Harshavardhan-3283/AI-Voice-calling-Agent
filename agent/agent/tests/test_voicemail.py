@@ -70,12 +70,12 @@ async def test_no_response_when_nobody_speaks_after_disclosure():
     async def mock_end(outcome: str):
         outcomes.append(outcome)
 
-    # Use fast safety manager for unit test
+    # Use fast safety manager for unit test (margin accounts for Windows timer tick resolution)
     safety = CallSafetyManager(
         call_id="call_no_resp_test",
         say_fnc=mock_say,
         end_call_fnc=mock_end,
-        silence_timeout=0.04,
+        silence_timeout=0.05,
         max_call_seconds=5.0,
     )
 
@@ -84,20 +84,20 @@ async def test_no_response_when_nobody_speaks_after_disclosure():
     # Disclosure greeting finishes, caller is silent
     safety.on_agent_speech_finished()
 
-    # First silence interval (0.04s): agent asks "హలో అండి, వినిపిస్తుందా?"
-    await asyncio.sleep(0.06)
+    # First silence interval (0.05s): agent asks "హలో అండి, వినిపిస్తుందా?"
+    await asyncio.sleep(0.09)
     assert len(spoken) == 1
     assert spoken[0] == SILENCE_PROMPT_TEXT
     assert outcomes == []
 
-    # Second silence interval (another 0.04s): second silence prompt (prompt 2/2)
-    await asyncio.sleep(0.06)
+    # Second silence interval (another 0.05s): second silence prompt (prompt 2/2)
+    await asyncio.sleep(0.09)
     assert len(spoken) == 2
     assert spoken[1] == SILENCE_PROMPT_TEXT
     assert outcomes == []
 
     # Third silence interval: nobody speaks -> polite farewell and end call with "no_response"
-    await asyncio.sleep(0.06)
+    await asyncio.sleep(0.09)
     assert len(spoken) == 3
     assert spoken[2] == SILENCE_FAREWELL_TEXT
     assert outcomes == ["no_response"]

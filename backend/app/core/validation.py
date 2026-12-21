@@ -48,3 +48,31 @@ def require_non_empty(value: Optional[str], field_name: str = "This field") -> s
     if not text:
         raise ValueError(f"{field_name} is required")
     return text
+
+
+def validate_password_strength(
+    password: str,
+    *,
+    min_len: int = 8,
+    require_complexity: bool = False,
+    current_password: Optional[str] = None,
+) -> None:
+    """Enforce password length, character complexity, and non-reuse checks."""
+    pwd = (password or "").strip()
+    if len(pwd) < min_len:
+        raise ValueError(f"Password must be at least {min_len} characters long.")
+    if current_password is not None and password == current_password:
+        raise ValueError("New password must be different from your current password.")
+    if require_complexity:
+        classes = sum(
+            [
+                any(c.isupper() for c in pwd),
+                any(c.islower() for c in pwd),
+                any(c.isdigit() for c in pwd),
+                any(not c.isalnum() for c in pwd),
+            ]
+        )
+        if classes < 3:
+            raise ValueError(
+                "Password must include at least 3 of: uppercase letters, lowercase letters, numbers, and symbols."
+            )

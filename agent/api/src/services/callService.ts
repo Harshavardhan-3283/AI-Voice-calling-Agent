@@ -13,7 +13,6 @@ import {
   DEMO_AGENT,
   DEMO_TENANT,
   DEFAULT_GREETING_TEMPLATES,
-  REAL_ESTATE_SYSTEM_PROMPT,
   VENNELA_HEIGHTS_PROJECT_FACTS,
   buildProfileSystemPrompt,
   formatGreetingTemplates,
@@ -791,9 +790,22 @@ export async function getCallContext(callId: string): Promise<CallContext | null
         const projects = projRes.rows;
 
         if (projects.length > 0) {
-          // Select project strictly when effectiveCrmProjectId is set (fail closed if missing!)
+          // Select project strictly when effectiveCrmProjectId is set (fail closed if missing within tenant),
+          // while falling back to this tenant's default project if effectiveCrmProjectId belongs to another tenant.
           if (effectiveCrmProjectId) {
             selectedProject = projects.find((p) => p.crm_project_id === effectiveCrmProjectId) || null;
+            if (!selectedProject) {
+              const crossTenantRef = await query<{ id: string }>(
+                `SELECT pp.id FROM profile_projects pp
+                 JOIN business_profile_versions bv ON bv.id = pp.version_id
+                 WHERE pp.crm_project_id = $1 AND bv.tenant_id <> $2
+                 LIMIT 1`,
+                [effectiveCrmProjectId, row.tenant_id]
+              );
+              if (crossTenantRef.rows.length > 0) {
+                selectedProject = projects.find((p) => p.is_default) || projects[0] || null;
+              }
+            }
           } else {
             // Legacy/tenant-wide call without a project id: pick default or first project
             selectedProject = projects.find((p) => p.is_default) || projects[0] || null;
@@ -915,7 +927,40 @@ export async function recordCallAction(
   action: string,
   payload: Record<string, any>
 ): Promise<{ success: boolean; action: string; event: CallEvent }> {
-  const { tenant_id, lead_id } = await requireCallSummary(callId);
+  const callMetaRes = await query<{
+    id: string;
+    tenant_id: string;
+    lead_id: string;
+    training_spec_json: Record<string, any> | null;
+  }>(
+    "SELECT id, tenant_id, lead_id, training_spec_json FROM calls WHERE id = $1",
+    [callId]
+  );
+  if (callMetaRes.rows.length === 0) {
+    throw new AppError("Call not found", 404, "CALL_NOT_FOUND");
+  }
+  const { tenant_id, lead_id, training_spec_json: trainingSpec } = callMetaRes.rows[0];
+
+  // Server-side tool authorization check against frozen per-call Training Room policy
+  const isBookingAction =
+    action === "site_visit_booked" ||
+    action === "site_visit_updated" ||
+    action === "appointment_booked" ||
+    action === "appointment_updated";
+  if (isBookingAction && trainingSpec && trainingSpec.appointment_booking_enabled === false) {
+    throw new AppError(
+      "Appointment booking is disabled for this project.",
+      403,
+      "TOOL_NOT_ALLOWED"
+    );
+  }
+  if (action === "callback_requested" && trainingSpec && trainingSpec.callback_scheduling_enabled === false) {
+    throw new AppError(
+      "Callback scheduling is disabled for this project.",
+      403,
+      "TOOL_NOT_ALLOWED"
+    );
+  }
 
   // 1. Log the call event
   const event = await logCallEvent(callId, action, payload);

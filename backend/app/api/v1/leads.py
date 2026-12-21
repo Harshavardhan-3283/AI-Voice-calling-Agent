@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_client_org_id
 from app.models.models import Lead, CallSession, Appointment, Application, Organization, Project, User
-from app.schemas.schemas import LeadOut, LeadCreate, LeadUpdate, LeadTimelineOut, LeadTimelineEvent
 from app.services.team_service import allowed_when_unscoped
 
 router = APIRouter()
