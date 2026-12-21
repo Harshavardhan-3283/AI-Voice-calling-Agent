@@ -2648,6 +2648,17 @@ def format_system_prompt(context: dict, now: Optional[datetime] = None) -> str:
             "(\"ఆహా, సరే అండి. సరే అండి\" is wrong; say the acknowledgement once)."
         )
 
+    if "VOICE-READY WRITING OVERRIDE" not in formatted_prompt:
+        formatted_prompt += (
+            "\n\nVOICE-READY WRITING OVERRIDE (use this when older prompt rules conflict): Everything you write is "
+            "spoken aloud on a phone call. Use everyday spoken Telugu, "
+            "not bookish Telugu. Write Telugu words and common English loanwords in Telugu script (సైట్ విజిట్, "
+            "బడ్జెట్, లొకేషన్). Write numbers, currency, dates, and times in conventional written form for TTS "
+            "normalization (for example ₹1,25,00,000, 8.05%, 4:30 PM, 98765 43210); never alter their values. "
+            "Write బీహెచ్కే and స్క్వేర్ ఫీట్ in Telugu script. Do not use markdown, lists, or emojis. Keep each turn "
+            "to one or two short sentences."
+        )
+
     caller_mem = context.get("caller_memory") or {}
     prev_summary = caller_mem.get("previous_summary") or context.get("previous_summary")
     extracted_data = caller_mem.get("extracted_data") or context.get("extracted_data")

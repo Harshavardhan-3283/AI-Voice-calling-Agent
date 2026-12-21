@@ -103,14 +103,8 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
 
     const isFinal = (status?: string) =>
       ['completed', 'failed', 'busy', 'no-answer', 'no_answer', 'blocked', 'cancelled'].includes((status || '').toLowerCase());
-    const hasRecording = (data: CallSession) => {
-      const snap = data.voice_snapshot
-      const rec = snap?.recording as { available?: boolean } | null | undefined
-      if (data.recording_id || rec?.available === true) return true
-      // A saved snapshot that does not mark a file means there is no audio to fetch.
-      if (snap && rec?.available !== true) return false
-      return false
-    }
+    const hasRecording = (data: CallSession) =>
+      Boolean(data.recording_id || data.voice_snapshot?.recording?.available === true);
     const loadRecording = async (data: CallSession) => {
       if (!hasRecording(data)) return;
       if (loadedRecordingCallIdRef.current === data.id && recordingUrl) return;
@@ -330,7 +324,7 @@ export const CallDetailDrawer: React.FC<CallDetailDrawerProps> = ({
                 />
               ) : panelReady ? (
                 <p className="rounded-2xl border border-[#e6d8ce] bg-[#fdfaf7] p-4 text-xs text-[#716a65]">
-                  {(call?.voice_snapshot?.recording as { available?: boolean } | undefined)?.available
+                  {call?.voice_snapshot?.recording?.available === true
                     ? 'The recording is saved. Refresh this call to play it.'
                     : 'No recording for this call.'}
                 </p>

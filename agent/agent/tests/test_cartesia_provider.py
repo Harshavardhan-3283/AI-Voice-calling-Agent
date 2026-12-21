@@ -2,6 +2,8 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from agent.providers import CartesiaTTSProvider, SarvamTTSProvider, get_tts_provider
 from agent.providers.cartesia import (
     DEFAULT_CARTESIA_VOICES,
@@ -11,6 +13,19 @@ from agent.providers.cartesia import (
     voice_for_cartesia_language,
 )
 from agent.providers.sarvam import switch_tts_language
+
+
+@pytest.fixture(autouse=True)
+def _clear_cartesia_voice_environment(monkeypatch):
+    """Keep default voice and language-switch tests independent of the developer's .env file."""
+    for name in (
+        "CARTESIA_VOICE",
+        "CARTESIA_VOICE_TE",
+        "CARTESIA_VOICE_HI",
+        "CARTESIA_VOICE_EN",
+        "CARTESIA_LANGUAGE",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_uuid_validation():
@@ -33,6 +48,13 @@ def test_voice_for_cartesia_language():
     assert voice_for_cartesia_language("hi") == DEFAULT_CARTESIA_VOICES["hi"]
     # English default
     assert voice_for_cartesia_language("en") == DEFAULT_CARTESIA_VOICES["en"]
+
+
+def test_language_specific_voice_does_not_override_other_languages(monkeypatch):
+    monkeypatch.setenv("CARTESIA_VOICE_TE", "03d50989-32d3-43e8-a1b5-623316649d29")
+    assert voice_for_cartesia_language("te-IN") == "03d50989-32d3-43e8-a1b5-623316649d29"
+    assert voice_for_cartesia_language("hi-IN") == DEFAULT_CARTESIA_VOICES["hi"]
+    assert voice_for_cartesia_language("en-IN") == DEFAULT_CARTESIA_VOICES["en"]
 
 
 def test_language_map():

@@ -8,10 +8,10 @@ One repo for a Telugu-first AI voice agent for real-estate builders (AP/Telangan
 
 | Folder | What | Owner |
 |---|---|---|
-| `backend/` | CRM backend (FastAPI, SQLite `voice_crm.db` by default), port 8000 | Harshavardhan-3283 (partner) |
+| `backend/` | CRM backend (FastAPI, PostgreSQL `voice_crm` by default on port 5432), port 8000 | Harshavardhan-3283 (partner) |
 | `frontend/` | CRM frontend (React + Vite), port 3001 via `start-all.sh` | Harshavardhan-3283 (partner) |
 | `agent/` | Voice platform: `api/` (Node/TS API + dialer, port 3000), `agent/` (Python voice worker, Vobiz call stream server port 8765), `infra/`, `scripts/`, `docs/` | Sai Gagan |
-| `database/` | SQL schema / seed / recreate scripts for both databases (voice Postgres, CRM SQLite) | shared |
+| `database/` | SQL schema / seed / recreate scripts for both PostgreSQL databases (voice and CRM) | shared |
 
 GitHub: https://github.com/Harshavardhan-3283/Agent (`main`).
 

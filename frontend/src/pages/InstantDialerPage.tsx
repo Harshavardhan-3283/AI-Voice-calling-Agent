@@ -468,7 +468,6 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           }
           if (prev.status === 'Queued' || prev.status === 'Processing') {
             const status = jobFailures > 0 ? (jobPlaced > 0 ? 'Partial' : 'Failed') : 'Completed';
-            if (prev.status === status) return prev;
             return { ...prev, status };
           }
           return prev;
@@ -3284,7 +3283,7 @@ export const InstantDialerPage: React.FC<InstantDialerPageProps> = ({
           <div className="p-12 text-center text-xs text-red-600 flex flex-col items-center gap-2">
             <AlertCircle className="w-5 h-5" />
             {error}
-            <button onClick={loadCalls} className="mt-2 px-3 py-1.5 rounded-lg border border-zinc-200">
+            <button onClick={() => void loadCalls()} className="mt-2 px-3 py-1.5 rounded-lg border border-zinc-200">
               Retry
             </button>
           </div>

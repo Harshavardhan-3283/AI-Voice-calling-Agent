@@ -224,7 +224,10 @@ export interface CallSession {
   form_submission_id?: string;
   idempotency_key?: string;
   voice_call_id?: string;
-  voice_snapshot?: Record<string, any>;
+  voice_snapshot?: {
+    recording?: { available?: boolean } | null;
+    [key: string]: unknown;
+  };
   voice_snapshot_at?: string;
   started_at: string;
   answered_at?: string;

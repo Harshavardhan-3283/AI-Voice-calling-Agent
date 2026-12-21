@@ -145,7 +145,7 @@ export async function startStreamCall(input: StreamStartInput): Promise<StreamSt
      FROM phone_numbers WHERE id = $1`,
     [number.id]
   );
-  let snapshot = trained.rows[0] || null;
+  const snapshot = trained.rows[0] || null;
   const crmProjectId = snapshot?.crm_project_id?.trim() || null;
   let resolvedConcept = snapshot?.training_concept?.trim() || null;
   let resolvedWelcome = snapshot?.training_welcome?.trim() || null;

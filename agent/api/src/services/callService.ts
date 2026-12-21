@@ -13,7 +13,6 @@ import {
   DEMO_AGENT,
   DEMO_TENANT,
   DEFAULT_GREETING_TEMPLATES,
-  REAL_ESTATE_SYSTEM_PROMPT,
   VENNELA_HEIGHTS_PROJECT_FACTS,
   buildProfileSystemPrompt,
   formatGreetingTemplates,

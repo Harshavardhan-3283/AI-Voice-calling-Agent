@@ -75,10 +75,13 @@ def test_currency_and_standalone_numbers():
 
 
 def test_pincode_and_phone_protection():
-    # Pincodes should be spoken digit by digit, not converted to five lakhs
-    pin_text = normalize_standalone_numbers_and_currency("మా ఆఫీస్ హైదరాబాద్ 500081 లో ఉంది.")
-    assert "ఐదు సున్నా సున్నా సున్నా ఎనిమిది ఒకటి" in pin_text
-    assert "లక్ష" not in pin_text
+    # A six-digit amount is not guessed to be a pincode without an explicit label.
+    amount_text = normalize_standalone_numbers_and_currency("మా బడ్జెట్ 500081 రూపాయలు.")
+    assert "ఐదు సున్నా సున్నా సున్నా ఎనిమిది ఒకటి" not in amount_text
+
+    # Explicitly labelled pincodes are spoken digit by digit.
+    pin_text = normalize_standalone_numbers_and_currency("మా ఆఫీస్ పిన్ కోడ్ 500081.")
+    assert " ".join(pin_text.split()) == "మా ఆఫీస్ పిన్ కోడ్ ఐదు సున్నా సున్నా సున్నా ఎనిమిది ఒకటి."
 
 
 def test_multi_industry_dictionaries():

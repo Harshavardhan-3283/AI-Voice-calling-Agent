@@ -130,6 +130,24 @@ def test_format_system_prompt_adds_direct_outreach_guidance_when_missing():
     assert "NEVER say 'you enquired'" in prompt
 
 
+def test_format_system_prompt_adds_voice_ready_writing_guidance():
+    ctx = {
+        "lead_name": "Ravi",
+        "lead_source": "Manual Lead Entry",
+        "call_type": "manual_entry",
+        "language_mode": "te-IN",
+        "company_name": "Arunya Developers",
+        "agent_name": "Tara",
+        "project": "AI Voice Agent",
+        "system_prompt": "You are {agent_name} from {company_name} helping with {project_name}.",
+        "project_facts": "AI Voice Agent for businesses.",
+    }
+    prompt = format_system_prompt(ctx)
+    assert "VOICE-READY WRITING OVERRIDE" in prompt
+    assert "conventional written form for TTS normalization" in prompt
+    assert "Do not use markdown, lists, or emojis" in prompt
+
+
 def test_manual_pickup_says_the_offer_and_a_clinic_does_not_ask_for_a_site_visit():
     facts = (
         "Company Name: Arunya Clinics\n"

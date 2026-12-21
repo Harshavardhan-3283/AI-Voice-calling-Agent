@@ -12,6 +12,7 @@ from agent.normalizer import (
     normalize_times,
     normalizer_transform,
     number_to_telugu,
+    speak_phone_numbers,
 )
 
 
@@ -79,6 +80,11 @@ def test_price_expressions():
     assert "ఒక కోటి ఐదు లక్షలు" in normalize_prices("1 crore 5 lakhs")
     assert "ఒక కోటి ముప్పై లక్షలు" in normalize_prices("1 crore 30 lakhs")
     assert "రెండు కోట్లు" in normalize_prices("2 crores")
+    # Decimal lakh prices retain all fractional digits instead of rounding to tenths.
+    assert normalize_prices("1.25 lakhs") == "ఒక లక్ష ఇరవై ఐదు వేలు"
+    assert normalize_prices("1.75 lakhs") == "ఒక లక్ష డెబ్బై ఐదు వేలు"
+    assert normalize_prices("2.95 lakhs") == "రెండు లక్షల తొంభై ఐదు వేలు"
+    assert normalize_prices("1.5 lakhs") == "ఒకటిన్నర లక్షలు"
     # Telugu script price expressions with digits & ranges
     assert "యాభై లక్షలు" in normalize_prices("50 లక్షలు")
     assert "ఒక కోటి యాభై లక్షలు" in normalize_prices("1.5 కోట్లు")
@@ -99,6 +105,27 @@ def test_number_to_telugu():
     assert number_to_telugu(1950) == "వెయ్యి తొమ్మిది వందల యాభై"
     assert number_to_telugu(2028) == "రెండు వేల ఇరవై ఎనిమిది"
     assert number_to_telugu(7600) == "ఏడు వేల ఆరు వందలు"
+    assert number_to_telugu(100000) == "ఒక లక్ష"
+    assert number_to_telugu(125000) == "ఒక లక్ష ఇరవై ఐదు వేలు"
+
+
+def test_phone_numbers_are_grouped_and_amounts_stay_numeric():
+    expected = "నైన్ త్రీ, ఫోర్ సెవెన్, డబుల్ ఎయిట్, టూ ఫైవ్, వన్ ఫైవ్"
+    assert speak_phone_numbers("9347882515") == expected
+    assert speak_phone_numbers("+91 93478-82515") == expected
+    assert normalize_text("నా ఫోన్ నంబర్ 9347882515") == f"నా ఫోన్ నంబర్ {expected}"
+    assert speak_phone_numbers("8979549588") == (
+        "ఎయిట్ నైన్, సెవెన్ నైన్, ఫైవ్ ఫోర్, నైన్ ఫైవ్, డబుల్ ఎయిట్"
+    )
+    assert speak_phone_numbers("0 80196-62340") == (
+        "ఎయిట్ జీరో, వన్ నైన్, డబుల్ సిక్స్, టూ త్రీ, ఫోర్ జీరో"
+    )
+    assert speak_phone_numbers("+91 77021 45986") == (
+        "డబుల్ సెవెన్, జీరో టూ, వన్ ఫోర్, ఫైవ్ నైన్, ఎయిట్ సిక్స్"
+    )
+    assert speak_phone_numbers("₹1,25,00,000") == "₹1,25,00,000"
+    assert speak_phone_numbers("500081") == "500081"
+    assert "ఒక లక్ష ఇరవై ఐదు వేల" in normalize_text("మా బడ్జెట్ 125000 రూపాయలు")
 
 
 # 31-35: Square feet, percentages, and measurements
@@ -334,6 +361,16 @@ async def test_first_phrase_is_released_at_the_first_comma():
     chunks = [c async for c in normalizer_transform(tokens())]
     assert chunks[0] == "సరే అండి,"
     assert "ఫ్లాట్లు ఉన్నాయి." in chunks[-1]
+
+
+@pytest.mark.asyncio
+async def test_phone_number_is_not_split_at_a_streaming_length_boundary():
+    async def tokens():
+        for token in ["మా ఫోన్ నంబర్ స్పష్టంగా చెప్పాలంటే 93477 ", "88255 కదా అండి? "]:
+            yield token
+
+    chunks = [chunk async for chunk in normalizer_transform(tokens())]
+    assert "నైన్ త్రీ, ఫోర్ సెవెన్, సెవెన్ ఎయిట్, ఎయిట్ టూ, డబుల్ ఫైవ్" in " ".join(chunks)
 
 
 @pytest.mark.asyncio

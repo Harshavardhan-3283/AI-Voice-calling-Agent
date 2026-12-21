@@ -1,6 +1,7 @@
 """WhatsApp Business Cloud API helper for post-call follow-ups."""
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 import re
@@ -11,6 +12,10 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 logger = logging.getLogger(__name__)
+
+
+class WhatsAppWebhookConfigurationError(RuntimeError):
+    """Raised when webhook verification is requested without a configured token."""
 
 GRAPH_VERSION = os.getenv("WHATSAPP_GRAPH_VERSION", "v25.0")
 
@@ -28,11 +33,21 @@ class WhatsAppService:
         self.meta_access_token = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
         self.meta_business_account_id = os.getenv("WHATSAPP_BUSINESS_ACCOUNT_ID", "")
         self.app_secret = os.getenv("WHATSAPP_APP_SECRET", "")
-        self.webhook_verify_token = os.getenv("WHATSAPP_WEBHOOK_VERIFY_TOKEN", "kn_wa_verify")
+        self.webhook_verify_token = (os.getenv("WHATSAPP_WEBHOOK_VERIFY_TOKEN") or "").strip()
         self.template_brochure = os.getenv("WHATSAPP_TEMPLATE_BROCHURE", "")
         self.template_location = os.getenv("WHATSAPP_TEMPLATE_LOCATION", "")
         self.template_site_visit = os.getenv("WHATSAPP_TEMPLATE_SITE_VISIT", "")
         self.template_language = os.getenv("WHATSAPP_TEMPLATE_LANGUAGE", "en")
+
+    def verify_webhook_challenge(self, mode: str, provided_token: str) -> bool:
+        """Validate Meta's webhook subscription challenge without accepting an implicit default."""
+        configured_token = (self.webhook_verify_token or "").strip()
+        if not configured_token:
+            logger.error("WhatsApp webhook verification unavailable: WHATSAPP_WEBHOOK_VERIFY_TOKEN is not configured")
+            raise WhatsAppWebhookConfigurationError("WhatsApp webhook verification is not configured.")
+        if mode != "subscribe" or not provided_token:
+            return False
+        return hmac.compare_digest(provided_token.encode("utf-8"), configured_token.encode("utf-8"))
 
     def is_configured(
         self,

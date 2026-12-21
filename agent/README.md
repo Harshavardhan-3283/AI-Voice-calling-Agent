@@ -29,7 +29,7 @@ Inside `agent/` (all commands in this README run from here unless noted):
 │   ├── tsconfig.json
 │   ├── nodemon.json
 │   └── eslint.config.mjs
-├── agent/                    # Python 3.11 Voice Worker (LiveKit Agents, Sarvam STT/LLM/TTS)
+├── agent/                    # Python voice runtime: Vobiz WebSocket, Sarvam STT/LLM, Cartesia TTS
 │   ├── main.py
 │   ├── call_stream/          # Call stream server (Vobiz WebSocket stream)
 │   ├── pyproject.toml

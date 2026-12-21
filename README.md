@@ -75,7 +75,7 @@ Unlike traditional sales pipeline CRMs, this portal is purpose-built as an **AI 
 
 ## 🛠️ Tech Stack
 
-* **Backend**: Python 3.14+, **FastAPI**, **SQLAlchemy ORM** (Development: SQLite, Production: PostgreSQL), **Pydantic v2**, **WebSockets**, **Asyncio**
+* **Backend**: Python 3.14+, **FastAPI**, **SQLAlchemy ORM** (PostgreSQL for local and production CRM deployments; SQLite only when explicitly selected for isolated tests), **Pydantic v2**, **WebSockets**, **Asyncio**
 * **Frontend**: **React 18/19**, **TypeScript**, **Vite**, **Tailwind CSS**, **Lucide Icons**, **Recharts**
 * **Design Aesthetic**: Minimal, dark/light enterprise monochrome (Linear / Vercel / Stripe design language)
 

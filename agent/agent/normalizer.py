@@ -514,10 +514,8 @@ def number_to_telugu(n: int) -> str:
         rem = n % 100000
         l_str = (
             "ఒక లక్ష"
-            if lakhs == 1 and rem == 0
-            else f"{number_to_telugu(lakhs)} లక్షల"
-            if rem > 0
-            else f"{number_to_telugu(lakhs)} లక్షలు"
+            if lakhs == 1
+            else f"{number_to_telugu(lakhs)} {'లక్షల' if rem else 'లక్షలు'}"
         )
         if rem == 0:
             return l_str
@@ -603,15 +601,19 @@ def normalize_standalone_numbers_and_currency(text: str, lang: str = "te-IN") ->
     curr_pattern = re.compile(r"(?:₹|rs\.?|inr)\s*(\d{1,3}(?:,\d{2,3})*(?:\.\d+)?)", re.IGNORECASE)
     text = curr_pattern.sub(_replace_currency, text)
 
-    # 3. Protect 6-digit pincodes: e.g. 500081 -> spoken digit by digit (exclude round amounts like 100000, 500000)
+    # 3. Read a six-digit value as a pincode only when the caller labels it as one.
     def _replace_pincode(m: re.Match) -> str:
-        pin = m.group(1)
-        if len(pin) == 6 and pin[0] in "12345678" and not pin.endswith("0000"):
-            digits_tel = " ".join(TELUGU_UNITS[int(d)] for d in pin)
-            return digits_tel
-        return m.group(0)
+        prefix = m.group(1)
+        pin = m.group(3)
+        digits_tel = " ".join(TELUGU_UNITS[int(d)] for d in pin)
+        return f"{prefix.rstrip()} {digits_tel}"
 
-    text = re.sub(r"(?<!\d)([1-8]\d{5})(?!\d)", _replace_pincode, text)
+    # Six digits are ambiguous: only read them digit by digit when explicitly labelled as a pincode.
+    text = re.sub(
+        r"(?i)(\b(?:pincode|pin\s*code)\b|పిన్\s*కోడ్)(\s*[:#-]?\s*)([1-8]\d{5})(?!\d)",
+        _replace_pincode,
+        text,
+    )
 
     # 4. Standalone integers with commas: 25,000 -> ఇరవై ఐదు వేలు
     def _replace_comma_int(m: re.Match) -> str:
@@ -932,11 +934,10 @@ def normalize_prices(text: str) -> str:
         if "." in raw_val:
             val = float(raw_val)
             int_part = int(val)
-            dec_part = int(round((val - int_part) * 10))
-            if dec_part == 5:
+            if int_part > 0 and val - int_part == 0.5:
                 res = f"{number_to_telugu(int_part)}న్నర లక్షలు"
             else:
-                res = f"{number_to_telugu(int_part)} పాయింట్ {number_to_telugu(dec_part)} లక్షలు"
+                res = number_to_telugu(round(val * 100000))
         else:
             int_val = int(raw_val)
             res = "ఒక లక్ష" if int_val == 1 else f"{number_to_telugu(int_val)} లక్షలు"
@@ -963,6 +964,27 @@ def normalize_prices(text: str) -> str:
     text = curr_pattern.sub(_replace_currency, text)
 
     return normalize_amount_units(text)
+
+
+EN_DIGITS = "జీరో వన్ టూ త్రీ ఫోర్ ఫైవ్ సిక్స్ సెవెన్ ఎయిట్ నైన్".split()
+PHONE = re.compile(r"(?<![\d,.₹])(?:\+?91[\s-]?|0[\s-]?)?([6-9](?:[\s-]?\d){9})(?![\s-]?\d|[.,]\d)")
+
+
+def _say_group(group: str) -> str:
+    """Speak an Indian mobile-number group using English digit names in Telugu script."""
+    return " ".join(
+        f"డబుల్ {EN_DIGITS[int(match[1])]}" if len(match[0]) == 2 else EN_DIGITS[int(match[1])]
+        for match in re.finditer(r"(\d)\1?", group)
+    )
+
+
+def speak_phone_numbers(text: str) -> str:
+    """Read Indian mobile numbers as five two-digit groups without affecting prices or pincodes."""
+    def speak(match: re.Match[str]) -> str:
+        digits = re.sub(r"\D", "", match[1])
+        return ", ".join(_say_group(digits[i:i + 2]) for i in range(0, len(digits), 2))
+
+    return PHONE.sub(speak, text)
 
 
 # English number words before an amount unit ("seven lakhs", "twenty five thousand"): turned into digits so
@@ -1263,7 +1285,11 @@ def normalize_plain_numbers(text: str) -> str:
     """Converts remaining standalone numbers (like flat numbers, years, counts) to Telugu words."""
 
     def _replace_num(m: re.Match) -> str:
-        val = int(m.group(0).replace(",", ""))
+        raw = m.group(0)
+        digits = raw.replace(",", "")
+        if "," not in raw and (len(digits) >= 10 or (len(digits) > 1 and digits.startswith("0"))):
+            return " ".join(TELUGU_UNITS[int(d)] for d in digits)
+        val = int(digits)
         return number_to_telugu(val)
 
     # Match numbers with optional comma separators
@@ -1360,6 +1386,7 @@ def normalize_text(text: str) -> str:
 
     # 0. Sanitize markdown / JSON / raw artifacts and scrub literal translation idioms
     text = sanitize_for_tts(text)
+    text = speak_phone_numbers(text)
     text = normalize_phrase_idioms(text)
 
     lang = detect_text_language(text, default="te-IN")
@@ -1526,7 +1553,11 @@ async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable
 
         # If buffer ends at a clause boundary (commas, semicolons, dashes)
         # Allows first phrase to emit from 8 chars (e.g. "సరే అండి,") so speech begins immediately
-        if len(buffer) >= (8 if not emitted_any else 35) and any(buffer.rstrip().endswith(p) for p in clause_endings):
+        if (
+            len(buffer) >= (8 if not emitted_any else 35)
+            and any(buffer.rstrip().endswith(p) for p in clause_endings)
+            and not re.search(r"\d[\d\s,+-]*$", buffer)
+        ):
             if not buffer or (buffer[-1] not in TELUGU_COMBINING_MARKS and buffer[-1] != "\u0C4D"):
                 normalized = normalize_text(buffer)
                 if normalized:
@@ -1549,7 +1580,7 @@ async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable
         # If buffer gets long without punctuation (>= 35 chars for opening phrase, >= 75 for later phrases),
         # split at the last safe word boundary to avoid dead air
         threshold = 35 if not emitted_any else 75
-        if len(buffer) >= threshold and " " in buffer:
+        if len(buffer) >= threshold and " " in buffer and not re.search(r"\d[\d\s,+-]*$", buffer):
             last_space = buffer.rfind(" ")
             split_idx = _safe_split_boundary(buffer, last_space)
             clause = buffer[:split_idx]

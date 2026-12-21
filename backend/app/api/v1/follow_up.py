@@ -1,4 +1,4 @@
-"""Post-Call Follow-up webhooks (WhatsApp routes & actions removed in Phase 1)."""
+"""Post-call follow-up APIs: SMS callbacks and WhatsApp setup verification only in Phase 1."""
 from __future__ import annotations
 
 import base64
@@ -10,16 +10,39 @@ from typing import Any, Dict, Mapping
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.services.follow_up_service import follow_up_service
+from app.services.whatsapp_service import WhatsAppWebhookConfigurationError, whatsapp_service
 
 router = APIRouter(tags=["Post-Call Follow-up"])
 
 _ALLOWED_SMS_PROVIDERS = {"TWILIO", "MSG91"}
 _ALLOWED_DELIVERY_STATUSES = {"QUEUED", "SENT", "DELIVERED", "READ", "FAILED", "UNDELIVERED"}
+
+
+@router.get("/webhooks/whatsapp", response_class=PlainTextResponse)
+def verify_whatsapp_webhook(
+    request: Request,
+) -> PlainTextResponse:
+    """Handle Meta's webhook setup handshake; no event-delivery webhook is enabled in Phase 1."""
+    query = request.query_params
+    mode = query.get("hub.mode", "")
+    verify_token = query.get("hub.verify_token", "")
+    challenge = query.get("hub.challenge", "")
+    # Meta requires the token in the query string. Clear it before the request completes so
+    # ASGI access logging cannot emit the verification token.
+    request.scope["query_string"] = b""
+    try:
+        accepted = whatsapp_service.verify_webhook_challenge(mode, verify_token)
+    except WhatsAppWebhookConfigurationError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    if not accepted:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid WhatsApp webhook verification.")
+    return PlainTextResponse(content=challenge)
 
 
 def _verify_twilio_signature(request: Request, params: Mapping[str, Any], auth_token: str) -> bool:
