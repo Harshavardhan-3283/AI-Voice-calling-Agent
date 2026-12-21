@@ -369,16 +369,23 @@ async def test_site_visit_confirmation_follows_a_whatsapp_location_request(monke
 async def test_get_property_detail_tool():
     """Tests dynamic in-memory lookup for property details (pricing, floor plans, amenities, location, rera)."""
     mock_api = AsyncMock(spec=ApiClient)
-    project_context = {
-        "project_facts": (
-            "2BHK ధర ₹95 లక్షల నుంచి ₹1.05 కోట్ల వరకు, బేస్ రేట్ చ.అ.కి ₹7600.\n"
-            "2BHK సైజులు 1245 నుంచి 1340 స్క్వేర్ ఫీట్, ఈస్ట్ మరియు నార్త్ ఫేసింగ్ అందుబాటులో ఉన్నాయి.\n"
-            "40,000 చ.అ. గ్రాండ్ క్లబ్‌హౌస్, స్విమ్మింగ్ పూల్ ఉన్నాయి.\n"
-            "తెల్లాపూర్ - ఉస్మాన్ నగర్ మెయిన్ రోడ్డు వద్ద ఉంది. ఓఆర్ఆర్ ఎగ్జిట్ 3కి 10 నిమిషాలు.\n"
-            "పొసెషన్ డిసెంబర్ 2028. ప్రాజెక్ట్ కి HMDA మరియు తెలంగాణ RERA అప్రూవల్స్ ఉన్నాయి."
-        )
-    }
-    tools = create_call_tools("call_detail_test", mock_api, now_fn=lambda: FIXED_NOW, project_context=project_context)
+    re_facts = (
+        "<<<FACTS\n"
+        "Company Name: SkyLine Homes\n"
+        "Industry: REAL_ESTATE\n"
+        "Address / Locations: తెల్లాపూర్, ఓఆర్ఆర్ Exit 2 వద్ద\n"
+        "Key Offerings & Pricing:\n"
+        "- 2BHK ఫ్లాట్: 95 లక్షల నుంచి (7600 per sq ft), 1245 మరియు 1340 sq ft, ఈస్ట్ ఫేసింగ్\n"
+        "- Amenities: క్లబ్‌హౌస్, స్విమ్మింగ్ పూల్\n"
+        "- Possession & RERA: 2028, RERA రెరా నమోదు పూర్తయింది\n"
+        "FACTS>>>"
+    )
+    tools = create_call_tools(
+        "call_detail_test",
+        mock_api,
+        now_fn=lambda: FIXED_NOW,
+        project_context={"project_facts": re_facts},
+    )
     detail_tool = next(t for t in tools if t.info.name == "get_property_detail")
 
     # 1. Pricing lookup

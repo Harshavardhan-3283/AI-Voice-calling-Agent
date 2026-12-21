@@ -31,6 +31,10 @@ REQUIRED_VARS_VOBIZ = [
     "DATABASE_URL",
     "REDIS_URL",
     "INTERNAL_API_TOKEN",
+    "API_KEY_FOR_WEBHOOKS",
+    "TELEPHONY_WEBHOOK_SECRET",
+    "VOICE_SERVICE_KEY",
+    "CRM_API_TOKEN",
     "API_BASE_URL",
     "SARVAM_API_KEY",
     "TELEPHONY_PROVIDER",
@@ -243,6 +247,21 @@ def check_credit_block(r: Report, readiness: dict | None, err: str) -> None:
     r.item("no provider credit block", not blocked, "run with --clear-credit-block after topping up" if blocked else "")
 
 
+def check_service_auth(r: Report, readiness: dict | None, err: str) -> None:
+    if readiness is None:
+        r.item("service auth secrets configured", False, err)
+        return
+    for key, env_name in (
+        ("internal_api_token_configured", "INTERNAL_API_TOKEN"),
+        ("platform_webhook_api_key_configured", "API_KEY_FOR_WEBHOOKS"),
+        ("telephony_webhook_secret_configured", "TELEPHONY_WEBHOOK_SECRET"),
+        ("crm_service_api_configured", "VOICE_SERVICE_KEY"),
+        ("crm_integration_api_configured", "CRM_API_TOKEN"),
+        ("crm_event_signing_secret_configured", "VOICE_WEBHOOK_SECRET or VOICE_SERVICE_KEY"),
+    ):
+        r.item(f"{env_name} configured", bool(readiness.get(key)))
+
+
 def inside_window(now: datetime | None = None) -> bool:
     tz = ZoneInfo("Asia/Kolkata")
     now = (now or datetime.now(tz)).astimezone(tz)
@@ -279,6 +298,7 @@ def main() -> int:
     check_public_api(r)
     check_vobiz_phone_numbers(r, readiness, err)
     check_credit_block(r, readiness, err)
+    check_service_auth(r, readiness, err)
     r.info(
         "calling window (dialer only; scripts/vobiz_test_call.py bypasses it)",
         ("inside" if inside_window() else "outside") + " " + datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%H:%M IST"),

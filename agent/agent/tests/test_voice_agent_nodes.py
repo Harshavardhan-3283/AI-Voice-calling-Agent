@@ -58,7 +58,10 @@ async def test_agent_flush_stt(agent_setup):
 
 @pytest.mark.asyncio
 async def test_tts_node_uncached_utterance(agent_setup):
+    from agent.training_spec import parse_training_spec
+
     agent, tracker = agent_setup
+    agent._training_spec = parse_training_spec("<<<FACTS\nCompany Name: ఆరుణ్య డెవలపర్స్\nFACTS>>>")
 
     greeting = "నమస్తే అండి, నేను ఆరుణ్య డెవలపర్స్ నుంచి మాయ, ఏఐ అసిస్టెంట్ని."
 
@@ -882,6 +885,7 @@ async def test_llm_node_ignores_short_english_or_stray_indic_script_noise(agent_
     async def run_turn(text: str):
         ctx = llm.ChatContext()
         ctx.add_message(role="user", content=text)
+        await agent.on_user_turn_completed(ctx, ctx.items[-1])
 
         async def fake_super(*args, **kwargs):
             yield "ok"

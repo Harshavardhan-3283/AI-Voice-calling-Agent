@@ -1,4 +1,4 @@
-import { TelephonyProvider, StartOutboundCallParams, ProviderCallDetails } from "./provider.interface";
+import { TelephonyProvider, StartOutboundCallParams, ProviderCallDetails, TransferCallParams, TransferCallResult } from "./provider.interface";
 import { ProviderConfigError, ProviderCreditError, ProviderPermanentError, ProviderTimeoutError } from "./errors";
 import { vobizStreamToken } from "./vobizAuth";
 import { config } from "../config";
@@ -77,9 +77,13 @@ export class VobizStreamProvider implements TelephonyProvider {
   }
 
   /** Webhook URL with the call id and the per-call token (exported for tests). */
-  public webhookUrl(pathname: "answer" | "status", callId: string): string {
+  public webhookUrl(
+    pathname: "answer" | "status" | "transfer" | "transfer-status",
+    callId: string,
+    extra?: Record<string, string>
+  ): string {
     const token = vobizStreamToken(this.cfg.authToken, callId, "outbound");
-    const qs = new URLSearchParams({ call_id: callId, token }).toString();
+    const qs = new URLSearchParams({ call_id: callId, token, ...(extra || {}) }).toString();
     return `${this.cfg.publicApiUrl}/webhooks/vobiz/${pathname}?${qs}`;
   }
 
@@ -195,6 +199,46 @@ export class VobizStreamProvider implements TelephonyProvider {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Live call transfer via Vobiz Call Management API:
+   *   POST .../Account/{authId}/Call/{providerCallId}/ { url: .../webhooks/vobiz/transfer?..., method: "POST" }
+   */
+  public async transferCall(params: TransferCallParams): Promise<TransferCallResult> {
+    const target = (params.targetNumber || "").trim();
+    if (!/^\+[1-9]\d{6,14}$/.test(target)) {
+      return { ok: false, reason: "invalid_destination" };
+    }
+    if (!params.providerCallId) {
+      return { ok: false, reason: "missing_provider_call_id" };
+    }
+    const callerId = (params.callerId || this.cfg.fromNumber || "").trim();
+    const extra: Record<string, string> = { to: target };
+    if (callerId) extra.caller_id = callerId;
+    const transferUrl = this.webhookUrl("transfer", params.callId, extra);
+
+    let status: number;
+    let body: any;
+    try {
+      ({ status, body } = await this.request(this.callUrl(params.providerCallId), {
+        method: "POST",
+        headers: this.headers(true),
+        body: JSON.stringify({ url: transferUrl, method: "POST" }),
+      }));
+    } catch (err: any) {
+      if (err?.name === "AbortError") {
+        return { ok: false, reason: "carrier_timeout" };
+      }
+      return { ok: false, reason: err?.message || "carrier_request_failed" };
+    }
+
+    if (status < 200 || status >= 300) {
+      const text = errorText(body);
+      console.warn(`[VobizStreamProvider] transfer rejected HTTP ${status} for call=${params.callId}`);
+      return { ok: false, reason: text ? `http_${status}:${text}` : `http_${status}` };
+    }
+    return { ok: true };
   }
 
   /** DELETE .../Call/{uuid}/ (204). Used after the agent ended a call; an already ended call is fine. */

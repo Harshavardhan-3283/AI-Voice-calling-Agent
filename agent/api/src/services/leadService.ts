@@ -87,6 +87,7 @@ export async function createLeadAndEnqueueDial(params: {
   trainingWelcome?: string;
   trainingAgentName?: string;
   crmProjectId?: string;
+  trainingSpec?: Record<string, any> | null;
 }): Promise<CreateLeadResult> {
   const {
     tenantId,
@@ -102,6 +103,7 @@ export async function createLeadAndEnqueueDial(params: {
     trainingWelcome,
     trainingAgentName,
     crmProjectId,
+    trainingSpec,
   } = params;
 
   // 1. Phone number validation & normalization
@@ -170,6 +172,8 @@ export async function createLeadAndEnqueueDial(params: {
     trainingConcept: trainingConcept || null,
     trainingWelcome: trainingWelcome || null,
     trainingAgentName: trainingAgentName || null,
+    crmProjectId: crmProjectId || null,
+    trainingSpec: trainingSpec || null,
   });
 
   return {

@@ -94,8 +94,9 @@ async def test_universal_book_appointment_tool():
 
 @pytest.mark.asyncio
 async def test_transfer_to_human_tool():
-    """Test transfer_to_human triggers live warm transfer action and signals termination."""
+    """Test transfer_to_human confirms carrier transfer before signaling termination."""
     mock_api = AsyncMock(spec=ApiClient)
+    mock_api.transfer_call = AsyncMock(return_value={"ok": True, "transferred_to_last4": "0001"})
     end_requested = []
 
     def on_end(reason):
@@ -106,6 +107,12 @@ async def test_transfer_to_human_tool():
         mock_api,
         on_end_call_requested=on_end,
         now_fn=lambda: FIXED_NOW,
+        project_context={
+            "training_spec": {
+                "human_transfer_enabled": True,
+                "human_transfer_number": "+919800000001",
+            }
+        },
     )
     transfer_tool = next(t for t in tools if t.info.name == "transfer_to_human")
 
@@ -114,17 +121,15 @@ async def test_transfer_to_human_tool():
         urgency="high",
         whisper_summary="Customer earns 1.2L/mo, needs 25L home loan immediately.",
     )
-    assert "కాల్ కనెక్ట్ చేస్తున్నాను" in res
-    assert end_requested == ["transferred"]
+    assert "కనెక్ట్ చేస్తున్నాను" in res
+    assert end_requested == ["transfer_initiated"]
 
-    mock_api.record_call_action.assert_called_once_with(
+    mock_api.transfer_call.assert_called_once_with(
         "call_transfer_test",
-        "transfer_requested",
-        {
-            "department": "loans",
-            "urgency": "high",
-            "whisper_summary": "Customer earns 1.2L/mo, needs 25L home loan immediately.",
-        },
+        target_number="+919800000001",
+        department="loans",
+        urgency="high",
+        whisper_summary="Customer earns 1.2L/mo, needs 25L home loan immediately.",
     )
 
 
@@ -152,14 +157,20 @@ async def test_extended_whatsapp_assets():
 async def test_check_catalog_or_eligibility():
     """Test catalog & eligibility lookup tool."""
     mock_api = AsyncMock(spec=ApiClient)
-    project_context = {
-        "project_facts": (
-            "పర్సనల్ లోన్ వడ్డీ రేట్లు 10.49% నుంచి, హోమ్ లోన్స్ 8.40% నుంచి ప్రారంభం అవుతాయి.\n"
-            "JEE మరియు NEET కోసం 2-ఇయర్ ఇంటిగ్రేటెడ్ మరియు 1-ఇయర్ రిపీటర్స్ ప్రోగ్రామ్స్ అందుబాటులో ఉన్నాయి.\n"
-            "పెట్రోల్, డీజిల్ మరియు EV వేరియంట్స్ అందుబాటులో ఉన్నాయి. మైలేజ్ 20.5 kmpl వరకు వస్తుంది."
-        )
-    }
-    tools = create_call_tools("call_catalog", mock_api, now_fn=lambda: FIXED_NOW, project_context=project_context)
+    multi_project_facts = (
+        "<<<FACTS\n"
+        "Key Offerings & Pricing:\n"
+        "- పర్సనల్ లోన్ వడ్డీ రేట్లు: 10.5% per annum\n"
+        "- JEE / NEET Coaching Syllabus & Batches\n"
+        "- వాహన మైలేజ్ & వేరియంట్స్: 22 kmpl\n"
+        "FACTS>>>"
+    )
+    tools = create_call_tools(
+        "call_catalog",
+        mock_api,
+        now_fn=lambda: FIXED_NOW,
+        project_context={"project_facts": multi_project_facts},
+    )
     catalog_tool = next(t for t in tools if t.info.name == "check_catalog_or_eligibility")
 
     res_loan = await catalog_tool(topic="interest_rates")

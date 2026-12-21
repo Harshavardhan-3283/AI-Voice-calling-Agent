@@ -440,12 +440,13 @@ def test_voice_events_webhook_signature_and_processing():
     lead_id = f"lead_voice_webhook_{run_id}"
     now_ts = int(time.time())
 
-    secret_str = (
-        getattr(settings, "VOICE_WEBHOOK_SECRET", "")
-        or getattr(settings, "VOICE_SERVICE_KEY", "")
-    ).strip()
-    assert secret_str, "Test environment must configure VOICE_WEBHOOK_SECRET or VOICE_SERVICE_KEY"
-    secret = secret_str.encode("utf-8")
+    secret = (
+        getattr(settings, "VOICE_WEBHOOK_SECRET", None)
+        or getattr(settings, "VOICE_SERVICE_KEY", None)
+        or ""
+    ).strip().encode("utf-8")
+    if not secret:
+        pytest.skip("VOICE_WEBHOOK_SECRET or VOICE_SERVICE_KEY is not configured")
 
     db = SessionLocal()
     try:

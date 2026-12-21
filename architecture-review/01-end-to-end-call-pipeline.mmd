@@ -1,0 +1,109 @@
+flowchart LR
+    %% Color & Status Legend:
+    %% Green = Verified implemented and connected in live execution path
+    %% Amber = Partial implementation, path-dependent, or runtime-tunable
+    %% Red   = Confirmed blocker / missing integration / broken path
+    %% Grey  = External infrastructure or 3rd-party API/provider
+
+    subgraph CLIENT_PORTAL["Frontend & CRM Backend (backend/)"]
+        FE["TrainingRoomPage.tsx & Leads UI\n[React + Vite :3001/:3002]"]:::green
+        BE_LEADS["leads.py / public_leads.py\nPOST /api/v1/leads / instant calls\n[FastAPI]"]:::green
+        BE_TR["agent.py\nPUT/GET /api/v1/agent/training\nStrict _resolve_training_config()\nValidates E.164 transfer number"]:::green
+        BE_CTX["training_context.py\nresolve_call_training()\nbuild_training_spec()\n(No non-def org_cfg fallback)"]:::green
+        BE_ORCH["lead_orchestrator.py\n_dial_via_voice_platform()"]:::green
+        BE_VSC["voice_service_client.py\ncreate_instant_call()\nsync_training_concept()"]:::green
+        BE_CRM_DB[("CRM Postgres :5432\norganizations, projects,\nagent_configs, leads, calls")]:::grey
+
+        FE -->|"PUT /agent/training\nconcept + training_data"| BE_TR
+        BE_TR <-->|"SQL read/write\nStrict project isolation:\nnon-default unconfigured -> None"| BE_CRM_DB
+        BE_LEADS -->|"Lead creation / manual dial"| BE_CTX
+        BE_LEADS -->|"Async call orchestration"| BE_ORCH
+        BE_ORCH --> BE_CTX
+        BE_CTX -->|"training_spec + training_version\n+ facts_hash"| BE_ORCH
+        BE_TR -->|"HTTP POST /service/training-concept"| BE_VSC
+        BE_ORCH -->|"HTTP POST /crm/v1/dial\nvia voice_platform_service.py"| BE_VSC
+        BE_LEADS -->|"HTTP POST /service/instant-calls"| BE_VSC
+    end
+
+    subgraph VOICE_API["Voice Platform API & Dialer (agent/api/)"]
+        API_SVC["routes/service.ts\nPOST /service/instant-calls\nPOST /service/training-concept"]:::green
+        API_CRM["routes/crm.ts\nPOST /crm/v1/dial\ncreateLeadAndEnqueueDial()"]:::green
+        API_INST["instantCallService.ts\nplaceInstantCall()"]:::green
+        REDIS[("Redis :6379\nBullMQ dial-lead / dial-callback")]:::grey
+        VP_DB[("Voice Postgres :5434\ntenants, agents, leads, calls,\ncall_events, project_training_profiles,\nbusiness_profile_versions, profile_projects")]:::grey
+        DIALER["dialer/worker.ts\nprocessDialJob() / processCallbackJob()\n(Queries leads.crm_project_id)"]:::green
+        GATE["dialer/gate.ts\nevaluateDialGate()\nDNC / Hours / Allowlist / Project Profile"]:::green
+        DISPATCH["dialer/dispatch.ts\ndispatchOutboundCall()\n(Uses shared findPrimaryAgent for row FK)"]:::amber
+        TEL_PROV["telephony/vobiz_stream.provider.ts\nVobizStreamProvider.startOutboundCall()\n(Ignores agentConfig; passes call_id webhook)"]:::green
+        VOBIZ_WH["routes/vobiz.ts\nPOST /webhooks/vobiz/answer, /status,\n/transfer & /transfer-status (<Dial action>)"]:::green
+        STREAM_START["services/streamStartService.ts\nstartStreamCall()\nstatus='answered'"]:::green
+        CALL_CTX["services/callService.ts\ngetCallContext()\nbuildCallContextPayload()"]:::green
+        OUTCOME["services/callService.ts\nupdateCallOutcome() / recordCallAction()\ncrmOutboxService.ts"]:::green
+
+        API_SVC -->|"saveTrainingConcept()\nUpserts project_training_profiles"| VP_DB
+        API_SVC --> API_INST
+        API_INST --> GATE
+        API_INST -->|"Freezes training_concept + training_spec_json\nin calls row"| VP_DB
+        API_INST -->|"Async enqueue/dispatch"| TEL_PROV
+        API_CRM -->|"Enqueues BullMQ job\n(training_spec in job.data)"| REDIS
+        REDIS -->|"Async worker dequeue"| DIALER
+        DIALER -->|"Reads lead.crm_project_id"| VP_DB
+        DIALER --> GATE
+        GATE -->|Pass| DISPATCH
+        DISPATCH --> TEL_PROV
+        VOBIZ_WH -->|"Updates provider_call_id\nReturns Stream TwiML/XML"| TEL_PROV
+        STREAM_START --> CALL_CTX
+        CALL_CTX --> VP_DB
+    end
+
+    subgraph EXT_TEL["External Telephony (Grey)"]
+        VOBIZ_CLOUD(("Vobiz Telephony Cloud\nPSTN Outbound / Inbound / Transfer SIP\n8kHz G.711 mu-law\n(Live PSTN tests: UNVERIFIED)")):::amber
+    end
+
+    subgraph VOICE_WORKER["Agent Runtime & Call Stream (agent/agent/)"]
+        CS_SRV["call_stream/server.py\nCallStreamServer :8765\nWS /vobiz/stream"]:::green
+        CS_SESS["call_stream/session.py\nCallStreamSession\n1s stab -> _init_agent_session()"]:::green
+        AUDIO_IO["call_stream/audio_io.py\nStreamAudioInput / StreamAudioOutput\n8kHz PCM16 <-> mu-law, send_clear"]:::green
+        AGENT["main.py: TeluguVoiceAgent\nLanguageController + ConversationMemory\n+ ConversationStageController + CallStateMachine"]:::green
+        SAFETY["safety.py + echo_guard.py\nCallSafetyManager (Split TimingConfig)\nEchoGuard + classify_interruption_utterance()"]:::green
+        GROUND["training_grounding.py + training_spec.py\nvalidate_response_claims() (turn-atomic)\nstream_grounded_text()"]:::green
+        NORM["normalizer.py + speech_normalizer.py\nnormalize_speech() (te-IN, en-IN, hi-IN)"]:::green
+        TOOLS["tools.py + internal.ts\nbook_appointment / request_callback / add_to_dnc\ntransfer_to_human() -> /internal/calls/:id/transfer\n-> VobizStreamProvider.transferCall() (<Dial>)"]:::green
+        ENTRY_LK["main.py: entrypoint()\nLiveKit Browser/SIP path\nUnified build_voice_agent() +\ncreate_call_safety_manager(TimingConfig)"]:::green
+
+        CS_SRV -->|"handle_vobiz_stream()"| CS_SESS
+        CS_SESS <-->|"Streaming 20ms audio frames"| AUDIO_IO
+        CS_SESS -->|"Passes context=self.context"| AGENT
+        AGENT --> SAFETY
+        AGENT --> GROUND
+        GROUND --> NORM
+        AGENT --> TOOLS
+        TOOLS -.->|"POST /internal/calls/:id/transfer"| TEL_PROV
+    end
+
+    subgraph PROVIDERS["External AI Providers (Grey / Audited)"]
+        STT_P(("Sarvam STT\nsaarav:v4\nmodel='saaras:v4'\nsupports_prompt=False [SDK]")):::amber
+        LLM_P(("Sarvam LLM\nsarvam-105b-conversations\nreasoning=OFF")):::grey
+        TTS_P(("Cartesia TTS\nsonic-3.6\nspeed, pronunciation_dict_id\nNo silent fallback default")):::green
+    end
+
+    BE_VSC -->|"HTTPS / X-Service-Key"| API_SVC
+    BE_VSC -->|"HTTPS / Bearer"| API_CRM
+    TEL_PROV -->|"POST /Account/{id}/Call/"| VOBIZ_CLOUD
+    VOBIZ_CLOUD -->|"POST /webhooks/vobiz/answer & status"| VOBIZ_WH
+    VOBIZ_CLOUD <-->|"Bidirectional WS audio (8kHz mulaw)"| CS_SRV
+    CS_SESS <-->|"POST /internal/calls/stream-start\n(X-Internal-Token)"| STREAM_START
+    AUDIO_IO -->|"Streaming PCM frames"| STT_P
+    STT_P -->|"Transcript + confidence"| AGENT
+    AGENT -->|"Prompts + stage/language directive\n& strict facts"| LLM_P
+    LLM_P -->|"Token stream + tool calls"| AGENT
+    NORM -->|"Normalized plain speech"| TTS_P
+    TTS_P -->|"8kHz PCM16 audio frames"| AUDIO_IO
+    CS_SESS -.->|"Async: post actions, turns,\nrecording metadata, outcome"| OUTCOME
+    ENTRY_LK -.->|"GET /internal/calls/:id/context"| CALL_CTX
+    OUTCOME -.->|"Async crm_events_outbox\nPOST /api/v1/voice/events"| BE_VSC
+
+    classDef green fill:#e6f4ea,stroke:#1e8e3e,stroke-width:2px,color:#0d471f;
+    classDef amber fill:#fef7e0,stroke:#f9ab00,stroke-width:2px,color:#5f4300;
+    classDef red fill:#fce8e6,stroke:#d93025,stroke-width:2px,color:#6b140e;
+    classDef grey fill:#f1f3f4,stroke:#5f6368,stroke-width:1.5px,color:#202124;

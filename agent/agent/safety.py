@@ -13,8 +13,10 @@ import time
 from typing import Awaitable, Callable, Optional
 
 try:
+    from agent.call_lifecycle import TimingConfig
     from agent.spoken_lines import SILENCE_CHECK_INSTRUCTION, SILENCE_GOODBYE_INSTRUCTION, TIME_UP_INSTRUCTION
 except ImportError:
+    from call_lifecycle import TimingConfig
     from spoken_lines import SILENCE_CHECK_INSTRUCTION, SILENCE_GOODBYE_INSTRUCTION, TIME_UP_INSTRUCTION
 
 logger = logging.getLogger("voice_agent.safety")
@@ -97,16 +99,20 @@ class CallSafetyManager:
         max_call_seconds: Optional[float] = None,
         time_fn: Optional[Callable[[], float]] = None,
         check_interval: float = 0.1,
+        timing_config: Optional[TimingConfig] = None,
     ):
         self.call_id = call_id
         self.say_fnc = say_fnc
         self.end_call_fnc = end_call_fnc
         self.silence_timeout = silence_timeout
+        self.timing_config = timing_config
         self.max_call_seconds = max_call_seconds or float(os.environ.get("MAX_CALL_SECONDS", "360"))
         self._time_fn = time_fn or time.monotonic
         self.check_interval = min(check_interval, self.silence_timeout / 4.0 if self.silence_timeout > 0 else 0.05, 0.05)
 
         self.silence_prompts_count = 0
+        self.caller_engaged = False
+        self.customer_hold_active = False
         self._silence_task: Optional[asyncio.Task] = None
         self._max_duration_task: Optional[asyncio.Task] = None
         self._is_active = False
@@ -114,6 +120,34 @@ class CallSafetyManager:
         self.is_caller_speaking = False
         self.is_turn_processing = False
         self._silence_start_time: Optional[float] = None
+
+    def active_silence_threshold(self) -> float:
+        """Select separate silence timeout for hold, post-greeting, or mid-conversation phase."""
+        tc = self.timing_config
+        if tc is None:
+            return self.silence_timeout
+        if self.customer_hold_active:
+            return tc.customer_hold_timeout_s
+        if not self.caller_engaged:
+            if self.silence_prompts_count == 0:
+                return tc.post_greeting_silence_1_s
+            if self.silence_prompts_count == 1:
+                return tc.post_greeting_silence_2_s
+            return tc.post_greeting_silence_final_s
+        if self.silence_prompts_count == 0:
+            return tc.mid_call_silence_1_s
+        return tc.mid_call_silence_2_s
+
+    def enter_customer_hold(self) -> None:
+        """Switch silence threshold to extended customer-requested wait (20-30s)."""
+        self.customer_hold_active = True
+        self.silence_prompts_count = 1  # Give one polite check after wait timeout
+        self._check_silence_state()
+
+    def exit_customer_hold(self) -> None:
+        self.customer_hold_active = False
+        self.silence_prompts_count = 0
+        self._check_silence_state()
 
     def start(self) -> None:
         """Start watchdog timers."""
@@ -155,6 +189,8 @@ class CallSafetyManager:
     def on_caller_speech_started(self) -> None:
         """Called when caller begins speaking (VAD speech start)."""
         self.is_caller_speaking = True
+        self.caller_engaged = True
+        self.customer_hold_active = False
         self.silence_prompts_count = 0
         self._check_silence_state()
 
@@ -170,6 +206,8 @@ class CallSafetyManager:
 
     def on_transcript_received(self) -> None:
         """Called when a transcript arrives."""
+        self.caller_engaged = True
+        self.customer_hold_active = False
         self.silence_prompts_count = 0
         self._check_silence_state()
 
@@ -208,16 +246,19 @@ class CallSafetyManager:
                     continue
 
                 elapsed = now - self._silence_start_time
-                if elapsed >= self.silence_timeout:
+                threshold = self.active_silence_threshold()
+                if elapsed >= threshold:
                     self._silence_start_time = None
+                    was_hold = self.customer_hold_active
+                    self.customer_hold_active = False
 
                     if self.silence_prompts_count < 2:
                         self.silence_prompts_count += 1
                         logger.info(
-                            "[Silence Watchdog] Caller silent for %.1fs (prompt %d/2); prompting: %s",
-                            self.silence_timeout,
+                            "[Silence Watchdog] Caller silent for %.1fs (prompt %d/2, hold=%s); prompting",
+                            threshold,
                             self.silence_prompts_count,
-                            SILENCE_PROMPT_TEXT,
+                            was_hold,
                         )
                         await self.say_fnc(SILENCE_PROMPT_TEXT)
                     else:

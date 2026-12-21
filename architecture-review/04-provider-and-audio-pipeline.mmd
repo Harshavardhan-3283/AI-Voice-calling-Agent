@@ -1,0 +1,62 @@
+flowchart TB
+    %% Provider Configurations, Verified SDK Parameters, Audio Transport & Fallbacks
+
+    subgraph TRANSPORT["Telephony Transport (agent/agent/call_stream/)"]
+        VOBIZ_API["telephony/vobiz_stream.provider.ts\nVobiz Call API + WS Stream"]:::grey
+        VOBIZ_WS(("Vobiz WS Audio\nG.711 mu-law 8kHz\n(20ms frames)")):::grey
+        PROTO["protocols.py: VobizProtocol\nmulaw <-> PCM16 codec\nPer-call token + HMAC signature"]:::green
+        AIN["audio_io.py: StreamAudioInput\nSlices into 320-byte (20ms) frames\nRejects odd byte lengths"]:::green
+        AOUT["audio_io.py: StreamAudioOutput\nMIN_CHUNK_BYTES=3200, send_lead_ms=600\nmark checkpoints (5s timeout)\nclear_buffer() -> clearAudio + last_cancel_latency_ms +\non_interruption_fn() turn invalidation"]:::green
+        REC["recorder.py: CallRecorder\nStereo WAV (CUSTOMER left / AGENT right)\nDeleted if recording notice not played"]:::green
+
+        VOBIZ_API --> VOBIZ_WS
+        VOBIZ_WS <--> PROTO
+        PROTO -->|PCM16 8kHz| AIN
+        AOUT -->|PCM16 8kHz| PROTO
+        AIN -->|Customer tap| REC
+        AOUT -->|Agent tap| REC
+    end
+
+    subgraph STT_BOX["Speech-to-Text (agent/agent/providers/sarvam.py)"]
+        SARVAM_STT["SarvamSTTProvider.create_stt()\nSDK: livekit-plugins-sarvam==1.8.3\nclass: sarvam.STT\nmodel='saaras:v4', sample_rate=8000|16000\nhigh_vad_sensitivity=True, flush_signal=True"]:::green
+        STT_LANG["mode: 'transcribe' when language locked (te-IN/en-IN/hi-IN)\n'codemix' when auto/unknown or v3 realtime\n(v4 supports_prompt=False in SDK)"]:::amber
+        POST_STT["Post-STT Processing (main.py + providers/sarvam.py)\n- Reconnects WS stream on explicit switch (request_stt_reconnect)\n- apply_project_vocabulary() isolated per TrainingSpec\n- is_low_confidence_critical_turn() (< STT_MIN_CONFIDENCE=0.45)"]:::green
+
+        AIN --> SARVAM_STT
+        SARVAM_STT --- STT_LANG
+        SARVAM_STT --> POST_STT
+    end
+
+    subgraph LLM_BOX["LLM Orchestration (agent/agent/providers/sarvam.py + main.py)"]
+        SARVAM_LLM["SarvamLLMProvider.create_llm()\nopenai.LLM(base_url='https://api.sarvam.ai/v1')\nmodel=usable_llm_model() -> 'sarvam-105b-conversations'\n(Retired 30b/2b mapped -> 105b)\ntimeout=LLM_TIMEOUT_MS(4000ms), parallel_tool_calls=False"]:::green
+        LLM_FALL["create_fallback_llm()\nOnly active when LLM_FALLBACK_MODEL env set\nWrapped in LiveKit FallbackAdapter"]:::amber
+        BRAIN_INJECT["TeluguVoiceAgent.llm_node()\n- turn_id fencing (aborts superseded gen)\n- LanguageController.system_directive()\n- ConversationStageController.build_stage_directive()\n- retrieve() Training Room + known_facts_note()"]:::green
+
+        POST_STT --> BRAIN_INJECT
+        BRAIN_INJECT --> SARVAM_LLM
+        SARVAM_LLM -.->|"Optional Fallback (env gated)"| LLM_FALL
+    end
+
+    subgraph GROUND_NORM["Pre-Audio Gateways (agent/agent/)"]
+        VAL_GATE["training_grounding.py: validate_response_claims()\nBuffers factual claims atomically\nEnforces Step 02 unknown_strategy on violation"]:::green
+        NORM_ENG["normalizer.py + speech_normalizer.py\nnormalize_speech() for te-IN, en-IN, hi-IN\nIndian Rs/Lakhs/Crores, phones, dates, Markdown strip"]:::green
+
+        SARVAM_LLM --> VAL_GATE
+        VAL_GATE --> NORM_ENG
+    end
+
+    subgraph TTS_BOX["Text-to-Speech (agent/agent/providers/cartesia.py)"]
+        CARTESIA_TTS["CartesiaTTSProvider.create_tts()\nSDK: livekit-plugins-cartesia==1.8.3\nmodel='sonic-3.6', encoding='pcm_s16le', sample_rate=8000\nspeed=clamped [0.6..2.0], voice=UUID/alias lookup\ntokenizer=SentenceTokenizer(min_sentence_len=1)"]:::green
+        CARTESIA_DICT["pronunciation_dict_id\nPassed only when CARTESIA_PRONUNCIATION_DICT_ID set in env\n(Unset in default env; relies on speech_normalizer)"]:::amber
+        FALLBACK_TTS["providers/fallback_tts.py: CartesiaWithSarvamFallback\nTriggers on HTTP 402 / empty audio frames -> Sarvam Bulbul\nDISABLED by default (TTS_ALLOW_PROVIDER_FALLBACK='false')"]:::amber
+
+        NORM_ENG --> CARTESIA_TTS
+        CARTESIA_TTS --- CARTESIA_DICT
+        CARTESIA_TTS -.->|"Disabled unless\nTTS_ALLOW_PROVIDER_FALLBACK=true"| FALLBACK_TTS
+        CARTESIA_TTS --> AOUT
+    end
+
+    classDef green fill:#e6f4ea,stroke:#1e8e3e,stroke-width:2px,color:#0d471f;
+    classDef amber fill:#fef7e0,stroke:#f9ab00,stroke-width:2px,color:#5f4300;
+    classDef red fill:#fce8e6,stroke:#d93025,stroke-width:2px,color:#6b140e;
+    classDef grey fill:#f1f3f4,stroke:#5f6368,stroke-width:1.5px,color:#202124;

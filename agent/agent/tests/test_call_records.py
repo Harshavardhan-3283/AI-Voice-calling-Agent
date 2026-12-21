@@ -410,6 +410,7 @@ async def test_hangup_during_greeting_deletes_recording_and_marks_interrupted_tu
 ) -> None:
     monkeypatch.setenv("RECORD_CALLS", "true")
     monkeypatch.setenv("RECORDINGS_DIR", str(tmp_path))
+    monkeypatch.setenv("GREETING_STABILIZATION_SECONDS", "0")
     api = _api("call-rec-2")
     ws = FakeWS()
     session = CallStreamSession(

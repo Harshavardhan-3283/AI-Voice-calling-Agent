@@ -276,51 +276,55 @@ def main():
         webhook_secret = (
             getattr(settings, "VOICE_WEBHOOK_SECRET", None)
             or getattr(settings, "VOICE_SERVICE_KEY", None)
-            or "fallback-voice-webhook-secret"
-        ).encode("utf-8")
-        now_ts = int(time.time())
-        event_payload = {
-            "type": "call.completed",
-            "payload": {
-                "crm_lead_id": created_lead_id,
-                "crm_org_id": org_id,
-                "voice_call_id": f"call_{uuid.uuid4().hex[:8]}",
-                "status": "COMPLETED",
-                "outcome": "INTERESTED",
-                "duration_seconds": 92,
-                "summary": "Customer interested in 3BHK unit, requested brochure.",
-                "booking": None,
-                "transcript": [
-                    {"speaker": "AI", "text": "నమస్కారం అండి, వెన్నెల హైట్స్ నుండి మాట్లాడుతున్నాను.", "timestamp": 0.0},
-                    {"speaker": "LEAD", "text": "అవును, 3BHK వివరాలు కావాలి.", "timestamp": 4.5},
-                ],
-            },
-        }
-        body_bytes = json.dumps(event_payload).encode("utf-8")
-        signature = hmac.new(
-            webhook_secret,
-            f"{now_ts}.".encode("utf-8") + body_bytes,
-            hashlib.sha256,
-        ).hexdigest()
+            or ""
+        ).strip().encode("utf-8")
+        if not webhook_secret:
+            record("T12: Signed Voice Webhook Processing & Lead Status Update", False,
+                   "VOICE_WEBHOOK_SECRET or VOICE_SERVICE_KEY is not configured")
+        else:
+            now_ts = int(time.time())
+            event_payload = {
+                "type": "call.completed",
+                "payload": {
+                    "crm_lead_id": created_lead_id,
+                    "crm_org_id": org_id,
+                    "voice_call_id": f"call_{uuid.uuid4().hex[:8]}",
+                    "status": "COMPLETED",
+                    "outcome": "INTERESTED",
+                    "duration_seconds": 92,
+                    "summary": "Customer interested in 3BHK unit, requested brochure.",
+                    "booking": None,
+                    "transcript": [
+                        {"speaker": "AI", "text": "నమస్కారం అండి, వెన్నెల హైట్స్ నుండి మాట్లాడుతున్నాను.", "timestamp": 0.0},
+                        {"speaker": "LEAD", "text": "అవును, 3BHK వివరాలు కావాలి.", "timestamp": 4.5},
+                    ],
+                },
+            }
+            body_bytes = json.dumps(event_payload).encode("utf-8")
+            signature = hmac.new(
+                webhook_secret,
+                f"{now_ts}.".encode("utf-8") + body_bytes,
+                hashlib.sha256,
+            ).hexdigest()
 
-        res_webhook = client.post(
-            "/api/v1/voice/events",
-            content=body_bytes,
-            headers={
-                "Content-Type": "application/json",
-                "X-Voice-Event-Id": f"evt_{uuid.uuid4().hex[:12]}",
-                "X-Voice-Timestamp": str(now_ts),
-                "X-Voice-Signature": signature,
-            },
-        )
-        db.expire_all()
-        lead_db_refreshed = db.query(Lead).filter(Lead.id == created_lead_id).first()
-        t12_ok = res_webhook.status_code == 200 and lead_db_refreshed is not None and lead_db_refreshed.status == "INTERESTED"
-        record(
-            "T12: Signed Voice Webhook Processing & Lead Status Update",
-            t12_ok,
-            f"Status: {res_webhook.status_code}, Lead Status: {lead_db_refreshed.status if lead_db_refreshed else 'N/A'}",
-        )
+            res_webhook = client.post(
+                "/api/v1/voice/events",
+                content=body_bytes,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Voice-Event-Id": f"evt_{uuid.uuid4().hex[:12]}",
+                    "X-Voice-Timestamp": str(now_ts),
+                    "X-Voice-Signature": signature,
+                },
+            )
+            db.expire_all()
+            lead_db_refreshed = db.query(Lead).filter(Lead.id == created_lead_id).first()
+            t12_ok = res_webhook.status_code == 200 and lead_db_refreshed is not None and lead_db_refreshed.status == "INTERESTED"
+            record(
+                "T12: Signed Voice Webhook Processing & Lead Status Update",
+                t12_ok,
+                f"Status: {res_webhook.status_code}, Lead Status: {lead_db_refreshed.status if lead_db_refreshed else 'N/A'}",
+            )
 
     finally:
         if not args.keep_data:

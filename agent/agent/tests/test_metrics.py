@@ -467,6 +467,7 @@ def test_system_prompt_static_prefix_is_byte_identical_across_calls():
         cwd=api_dir,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     if res.returncode != 0:
         # Fallback to direct reading or tsx if dist not built
@@ -480,6 +481,7 @@ def test_system_prompt_static_prefix_is_byte_identical_across_calls():
             cwd=api_dir,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
 
     data = json.loads(res.stdout)

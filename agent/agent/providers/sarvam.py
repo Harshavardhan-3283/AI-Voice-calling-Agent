@@ -5,8 +5,10 @@ and TTS (Bulbul v3), and livekit-plugins-openai connected to Sarvam's OpenAI-com
 chat completions endpoint (with reasoning OFF).
 """
 
+import difflib
 import logging
 import os
+import re
 from typing import Any, Optional
 
 import httpx
@@ -61,7 +63,14 @@ def validate_model_configuration() -> None:
 
 
 class SarvamSTTProvider(STTProvider):
-    """Sarvam AI Streaming Speech-to-Text provider supporting multilingual Indian languages with code-switching."""
+    """Sarvam AI Streaming Speech-to-Text provider supporting multilingual Indian languages with code-switching.
+
+    SDK note (livekit-plugins-sarvam==1.8.3):
+      - `saaras:v4` sets `supports_prompt=False` in MODEL_CONFIGS and does not transmit WS prompt hints.
+      - Project vocabulary keyterms are therefore applied post-STT per project via
+        `apply_project_vocabulary()` without cross-project contamination.
+      - `supports_mode=True` (`transcribe`, `codemix`, ...), `supports_language=True`, `supports_vad_params=True`.
+    """
 
     def __init__(self, api_key: Optional[str] = None):
         self.api_key = api_key or os.environ.get("SARVAM_API_KEY")
@@ -73,18 +82,20 @@ class SarvamSTTProvider(STTProvider):
         stt_sample_rate = sample_rate if sample_rate in (8000, 16000) else (8000 if sample_rate == 8000 else 16000)
         env_lang = os.environ.get("STT_LANGUAGE")
         stt_lang = env_lang if env_lang else (language if language is not None else "te-IN")
+        # saaras:v4 is the more accurate phone model. STT_ENGINE=realtime keeps saaras:v3.
+        engine = os.environ.get("STT_ENGINE", "v4").strip().lower() or "v4"
         # codemix on a locked language writes Telugu in English letters and sometimes another script.
-        # transcribe keeps the call language. codemix stays only when the language is being guessed.
+        # transcribe keeps the call language. codemix stays when language is auto/unknown or explicitly on realtime v3.
         requested_mode = os.environ.get("STT_MODE", "").strip().lower()
         locked_language = stt_lang not in ("auto", "unknown", "")
         if not locked_language:
             stt_mode = requested_mode or "codemix"
-        elif requested_mode in ("verbatim", "translit", "translate", "transcribe"):
+        elif requested_mode in ("verbatim", "translit", "translate", "transcribe") or (
+            requested_mode == "codemix" and engine != "v4"
+        ):
             stt_mode = requested_mode
         else:
             stt_mode = "transcribe"
-        # saaras:v4 is the more accurate phone model. STT_ENGINE=realtime keeps saaras:v3.
-        engine = os.environ.get("STT_ENGINE", "v4").strip().lower() or "v4"
         # sarvam.STTRealtime (saaras:v3-realtime) expects "auto" for language detection,
         # whereas sarvam.STT (saaras:v4) expects "unknown".
         if engine == "v4" and stt_lang == "auto":
@@ -135,6 +146,85 @@ class SarvamSTTProvider(STTProvider):
             kwargs["vad_min_silence_ms"] = vad_min_silence_ms
             kwargs["vad_min_speech_ms"] = vad_min_speech_ms
         return sarvam.STTRealtime(**kwargs)
+
+
+_CRITICAL_VALUE_RE = re.compile(
+    r"(?:\d[\d,.\s\-]{1,}|@|\.\s*(?:com|in|org)|rupees?|lakhs?|crores?|thousand|lakh|crore|లక్ష|కోట్లు|రూపాయ|लाख|करोड़)",
+    re.IGNORECASE,
+)
+
+
+def switch_stt_language(stt_obj: Any, language: Optional[str]) -> bool:
+    """Update STT instance options for a new active call language and report whether it changed."""
+    if stt_obj is None or not language:
+        return False
+    target = str(language).strip()
+    opts = getattr(stt_obj, "_opts", None)
+    current = getattr(opts, "language", None)
+    if current == target:
+        return False
+    if hasattr(stt_obj, "update_options"):
+        try:
+            stt_obj.update_options(language=target)
+            return True
+        except Exception as err:
+            logger.debug("[Sarvam STT] update_options failed (%s); falling back to _opts mutation", err)
+    if opts is not None and hasattr(opts, "language"):
+        opts.language = target
+        return True
+    return False
+
+
+def is_low_confidence_critical_turn(
+    transcript: str,
+    confidence: float,
+    *,
+    threshold: Optional[float] = None,
+) -> bool:
+    """Return True when STT confidence is below threshold on a turn carrying critical values."""
+    if not transcript or not transcript.strip():
+        return False
+    if confidence <= 0.0:
+        # Provider did not emit a confidence metric for this chunk
+        return False
+    limit = threshold if threshold is not None else float(os.environ.get("STT_MIN_CONFIDENCE", "0.45"))
+    if confidence >= limit:
+        return False
+    return bool(_CRITICAL_VALUE_RE.search(transcript))
+
+
+def apply_project_vocabulary(transcript: str, vocab_terms: list[str]) -> str:
+    """Normalize phonetic ASR drift against this project's isolated Training Room vocabulary."""
+    text = (transcript or "").strip()
+    if not text or not vocab_terms:
+        return text
+    ascii_terms = [t.strip() for t in vocab_terms if t and re.search(r"[A-Za-z0-9]", t) and len(t.strip()) >= 4]
+    if not ascii_terms:
+        return text
+
+    words = text.split(" ")
+    corrected: list[str] = []
+    for tok in words:
+        stripped = tok.strip(".,?!;:\"'()")
+        if len(stripped) < 4 or not re.match(r"^[A-Za-z0-9\-]+$", stripped):
+            corrected.append(tok)
+            continue
+        best_term = None
+        best_ratio = 0.0
+        low_tok = stripped.lower()
+        for term in ascii_terms:
+            # Match single-word vocab terms cleanly; multi-word terms handled by phrase pass below
+            if " " in term:
+                continue
+            ratio = difflib.SequenceMatcher(None, low_tok, term.lower()).ratio()
+            if ratio >= 0.84 and ratio > best_ratio:
+                best_ratio = ratio
+                best_term = term
+        if best_term and low_tok != best_term.lower():
+            corrected.append(tok.replace(stripped, best_term))
+        else:
+            corrected.append(tok)
+    return " ".join(corrected)
 
 
 class SarvamLLMProvider(LLMProvider):

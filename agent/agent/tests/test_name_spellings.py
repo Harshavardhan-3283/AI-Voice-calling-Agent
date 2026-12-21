@@ -68,7 +68,8 @@ def test_leftover_english_words_are_logged(caplog):
     with caplog.at_level("INFO", logger="voice_agent.normalizer"):
         out = contextvars.copy_context().run(lambda: normalize_text("మా sales executive మీకు కాల్ చేస్తారు అండి."))
     assert "sales executive" in out
-    assert any("[Leftover English] sales executive" in r.getMessage() for r in caplog.records)
+    assert any("[Leftover English] count=2" in r.getMessage() for r in caplog.records)
+    assert "sales executive" not in caplog.text
 
 
 def test_acronym_transliteration():

@@ -108,11 +108,12 @@ export function requireTelephonySecret(req: Request, res: Response, next: NextFu
     return;
   }
   const secretHeader = req.header("x-telephony-secret");
-  const querySecret = (req.query.secret || req.query.token) as string | undefined;
-  const bodySecret = req.body?.secret as string | undefined;
+  const queryValue = req.query.secret || req.query.token;
+  const querySecret = typeof queryValue === "string" ? queryValue : undefined;
+  const bodySecret = typeof req.body?.secret === "string" ? req.body.secret : undefined;
   const provided = secretHeader || querySecret || bodySecret;
 
-  if (!provided || !digestEqual(String(provided).trim(), config.telephonyWebhookSecret)) {
+  if (!provided || !digestEqual(provided.trim(), config.telephonyWebhookSecret)) {
     res.status(401).json({
       error: "UNAUTHORIZED",
       message: "Invalid or missing telephony secret header or query parameter.",

@@ -63,9 +63,11 @@ async def test_no_response_when_nobody_speaks_after_disclosure():
     """Tests that if nobody speaks after the AI disclosure greeting, the call ends with outcome 'no_response'."""
     spoken = []
     outcomes = []
+    prompt_events = asyncio.Queue()
 
     async def mock_say(text: str):
         spoken.append(text)
+        prompt_events.put_nowait(text)
 
     async def mock_end(outcome: str):
         outcomes.append(outcome)
@@ -84,22 +86,26 @@ async def test_no_response_when_nobody_speaks_after_disclosure():
     # Disclosure greeting finishes, caller is silent
     safety.on_agent_speech_finished()
 
-    # First silence interval (0.05s): agent asks "హలో అండి, వినిపిస్తుందా?"
-    await asyncio.sleep(0.09)
+    async def wait_for_prompt(count: int) -> None:
+        await asyncio.wait_for(prompt_events.get(), timeout=1.0)
+        assert len(spoken) == count
+
+    # Wait for each watchdog action without assuming how the event loop schedules it.
+    await wait_for_prompt(1)
     assert len(spoken) == 1
     assert spoken[0] == SILENCE_PROMPT_TEXT
     assert outcomes == []
 
-    # Second silence interval (another 0.05s): second silence prompt (prompt 2/2)
-    await asyncio.sleep(0.09)
+    await wait_for_prompt(2)
     assert len(spoken) == 2
     assert spoken[1] == SILENCE_PROMPT_TEXT
     assert outcomes == []
 
     # Third silence interval: nobody speaks -> polite farewell and end call with "no_response"
-    await asyncio.sleep(0.09)
+    await wait_for_prompt(3)
     assert len(spoken) == 3
     assert spoken[2] == SILENCE_FAREWELL_TEXT
+    await asyncio.sleep(0)
     assert outcomes == ["no_response"]
 
     safety.stop()

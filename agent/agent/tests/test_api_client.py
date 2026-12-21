@@ -69,3 +69,19 @@ async def test_api_client_critical_failure_raises():
     with patch.object(client, "get_session", AsyncMock(return_value=mock_session)):
         with pytest.raises(RuntimeError, match="Critical API request failed"):
             await client.get_call_context("test_missing")
+
+
+@pytest.mark.asyncio
+async def test_failed_profile_write_does_not_spool_personal_data_to_disk(caplog):
+    client = ApiClient(base_url="http://localhost:3000", max_retries=1)
+    client._request = AsyncMock(return_value=None)
+    private_email = "caller.private@example.com"
+
+    saved = await client.save_lead_profile(
+        "call_private_test",
+        {"summary": "caller requested a callback", "email": private_email},
+    )
+
+    assert saved is False
+    assert private_email not in caplog.text
+    assert "no local transcript/profile copy was retained" in caplog.text

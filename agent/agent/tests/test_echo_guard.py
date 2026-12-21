@@ -328,8 +328,10 @@ async def test_metrics_tracker_turn_printing_and_cancellation(capsys):
     await tracker.complete_turn()
 
     captured = capsys.readouterr().out
-    assert '[turn 1] heard: "..." | ignored(empty) | total latency 0ms' in captured
-    assert '[turn 2] heard: "మనం ఈజీగా ఉంటాం కదా" | ignored(echo) | total latency 0ms' in captured
+    assert "[turn 1] ignored(empty) | total latency 0ms" in captured
+    assert "[turn 2] ignored(echo) | total latency 0ms" in captured
+    assert "మనం ఈజీగా ఉంటాం కదా" not in captured
+    assert "3BHK" not in captured
     assert "[turn 3] eou=" in captured and "stt=" in captured and "llm_ttft=" in captured and "tool=no" in captured
 
     # Finalize call

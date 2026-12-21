@@ -123,3 +123,116 @@ def test_build_agent_payload_and_resolve_call_training_isolate_project_knowledge
     finally:
         db.close()
         engine.dispose()
+
+
+def test_resolve_training_config_refuses_org_fallback_for_non_default_projects():
+    """Verify P0 isolation: non-default unconfigured projects do not inherit org-level Training Room."""
+    import asyncio
+    from fastapi import HTTPException
+    from app.api.v1.agent import (
+        TrainingConceptPayload,
+        _resolve_training_config,
+        _training_view,
+        save_my_training_concept,
+    )
+    from app.models.models import User
+
+    db, engine = _new_db()
+    try:
+        org = Organization(id="org_p0_iso", name="Iso Builder Corp", slug="iso-builder")
+        other_org = Organization(id="org_p0_foreign", name="Foreign Corp", slug="foreign-corp")
+        db.add_all([org, other_org])
+
+        proj_default = Project(id="proj_def_1", organization_id=org.id, name="Default Project", is_default=True)
+        proj_second = Project(id="proj_sec_2", organization_id=org.id, name="Second Tower", is_default=False)
+        proj_foreign = Project(id="proj_for_3", organization_id=other_org.id, name="Foreign Tower", is_default=True)
+        org_cfg = AgentConfig(
+            id="cfg_org_level",
+            organization_id=org.id,
+            project_id=None,
+            name="Default Org Agent",
+            language="Telugu",
+            voice_id="kavitha",
+            system_instructions="Company Name: Iso Builder Org Global Concept",
+        )
+        foreign_cfg = AgentConfig(
+            id="cfg_foreign",
+            organization_id=other_org.id,
+            project_id=proj_foreign.id,
+            name="Foreign Agent",
+            language="English",
+            voice_id="en",
+            system_instructions="Company Name: Foreign Secret Concept",
+        )
+        user = User(id="u_iso_1", organization_id=org.id, email="owner@iso.test", name="Owner", role="USER", password_hash="x")
+        db.add_all([proj_default, proj_second, proj_foreign, org_cfg, foreign_cfg, user])
+        db.commit()
+
+        # Default project can still fall back to legacy org-level config
+        assert _resolve_training_config(db, org.id, proj_default.id).id == org_cfg.id
+
+        # Non-default unconfigured project MUST NOT inherit org-level config
+        resolved_sec = _resolve_training_config(db, org.id, proj_second.id)
+        assert resolved_sec is None
+
+        view_sec = _training_view(db, org.id, proj_second.id, resolved_sec)
+        assert view_sec["project_configured"] is False
+        assert view_sec["missing_project_configuration"] is True
+        assert view_sec["concept"] == ""
+        assert "Second Tower" not in view_sec["concept"] and "Global Concept" not in view_sec["concept"]
+        assert "configure and publish" in view_sec["missing_configuration_message"].lower()
+
+        # Foreign tenant project config cannot be resolved under org.id
+        assert _resolve_training_config(db, org.id, proj_foreign.id) is None
+
+        # Validate E.164 check on save_my_training_concept when human_transfer_enabled=True
+        payload_bad_tx = TrainingConceptPayload(
+            concept="Company Name: Second Tower\nOffering 1: Studio Flat",
+            training_data={
+                "step1": {"business_name": "Second Tower"},
+                "step3": {"human_transfer_enabled": True, "human_transfer_number": "9876543210"},
+            },
+        )
+        try:
+            asyncio.run(
+                save_my_training_concept(
+                    payload_bad_tx,
+                    project_id=proj_second.id,
+                    db=db,
+                    org_id=org.id,
+                    current_user=user,
+                )
+            )
+            assert False, "Expected HTTPException 422 for non-E.164 human_transfer_number"
+        except HTTPException as exc:
+            assert exc.status_code == 422
+
+        # Valid E.164 saves Step 3 transfer config cleanly onto Project
+        payload_ok_tx = TrainingConceptPayload(
+            concept="Company Name: Second Tower\nOffering 1: Studio Flat",
+            training_data={
+                "step1": {
+                    "business_name": "Second Tower",
+                    "offerings": [{"name": "Studio Flat", "price": "Rs 45,00,000"}],
+                },
+                "step3": {"human_transfer_enabled": True, "human_transfer_number": "+919876543210"},
+            },
+        )
+        saved = asyncio.run(
+            save_my_training_concept(
+                payload_ok_tx,
+                project_id=proj_second.id,
+                db=db,
+                org_id=org.id,
+                current_user=user,
+            )
+        )
+        assert saved["project_configured"] is True
+        db.refresh(proj_second)
+        spec_sec = build_training_spec(proj_second, company_name="Second Tower")
+        assert spec_sec["human_transfer_enabled"] is True
+        assert spec_sec["human_transfer_number"] == "+919876543210"
+        assert spec_sec["offerings"][0]["id"] == "off_1"
+    finally:
+        db.close()
+        engine.dispose()

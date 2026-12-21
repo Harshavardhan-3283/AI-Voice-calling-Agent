@@ -43,6 +43,7 @@ const DialSchema = z.object({
   welcome_message: z.string().max(2000).optional(),
   agent_name: z.string().max(255).optional(),
   crm_project_id: z.string().max(128).optional(),
+  training_spec: z.record(z.string(), z.any()).optional(),
 });
 
 router.put("/tenants/:ref", async (req: Request, res: Response, next: NextFunction) => {
@@ -112,6 +113,7 @@ router.post("/dial", async (req: Request, res: Response, next: NextFunction) => 
         trainingWelcome: body.welcome_message,
         trainingAgentName: body.agent_name,
         crmProjectId: body.crm_project_id,
+        trainingSpec: body.training_spec,
       });
       res.status(202).json({ status: "queued", duplicate: false, lead_id: result.lead.id, job_id: result.jobId });
     } catch (err) {

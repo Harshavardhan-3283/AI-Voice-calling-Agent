@@ -1,6 +1,5 @@
 """Unit tests for lead profile capture, validation, evidence matching, deterministic scoring, and sales summary."""
 
-import json
 import os
 
 import pytest
@@ -423,7 +422,7 @@ def test_build_sales_lead_summary_full_stored_fields():
 # ==============================================================================
 
 @pytest.mark.asyncio
-async def test_save_lead_profile_fallback_file_on_api_failure():
+async def test_save_lead_profile_failure_does_not_write_personal_data_locally(caplog):
     # Use real ApiClient pointing to an invalid port to simulate network failure
     client = ApiClient(base_url="http://localhost:59999", max_retries=3, initial_backoff=0.01)
 
@@ -436,19 +435,10 @@ async def test_save_lead_profile_fallback_file_on_api_failure():
     }
 
     fallback_file = os.path.join(os.path.dirname(__file__), "..", "failed_profiles", f"{call_id}.json")
-    if os.path.exists(fallback_file):
-        os.remove(fallback_file)
-
     try:
         success = await client.save_lead_profile(call_id, payload)
         assert success is False
-        assert os.path.exists(fallback_file)
-
-        with open(fallback_file, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        assert data["score"] == "WARM"
-        assert data["profile"]["bhk"] == 2
+        assert not os.path.exists(fallback_file)
+        assert payload["last_summary"] not in caplog.text
     finally:
-        if os.path.exists(fallback_file):
-            os.remove(fallback_file)
         await client.close()

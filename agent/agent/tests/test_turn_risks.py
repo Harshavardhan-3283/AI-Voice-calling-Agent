@@ -136,5 +136,5 @@ def test_phone_path_uses_that_same_speech_start_listener():
     source = (Path(__file__).resolve().parents[1] / "call_stream" / "session.py").read_text(encoding="utf-8")
     assert "attach_session_event_handlers(" in source
     assert "user_state_changed" not in source
-    assert "TeluguVoiceAgent(" in source
+    assert "build_voice_agent(" in source
     assert "ground_reply" not in source

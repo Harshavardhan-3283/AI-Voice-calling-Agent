@@ -28,6 +28,10 @@ async function ensureTestDatabaseExists(testDbUrl: string) {
 
 export default async function globalSetup() {
   process.env.NODE_ENV = "test";
+  process.env.API_KEY_FOR_WEBHOOKS ||= "test-only-webhook-key";
+  process.env.INTERNAL_API_TOKEN ||= "test-only-internal-token";
+  process.env.TELEPHONY_WEBHOOK_SECRET ||= "test-only-telephony-token";
+  process.env.VOICE_WEBHOOK_SECRET ||= "test-only-voice-webhook-secret";
 
   // Load environment
   const rootEnv = path.resolve(process.cwd(), "../.env");

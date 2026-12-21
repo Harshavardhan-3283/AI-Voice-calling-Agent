@@ -26,7 +26,6 @@ import {
   persistAdminSession,
 } from './services/adminAuth';
 import { api } from './services/api';
-import { useVisitEpoch } from './hooks/useVisitEpoch';
 
 const VALID_ADMIN_PAGES = [
   'dashboard',
@@ -38,7 +37,6 @@ const VALID_ADMIN_PAGES = [
 ];
 
 export function CompanyAdminApp() {
-  const visitEpoch = useVisitEpoch();
   const getInitialAdminPage = (): string => {
     try {
       const hash = window.location.hash.replace('#', '');
@@ -535,9 +533,9 @@ export function CompanyAdminApp() {
           </div>
         </header>
 
-        {/* Page Content Body — remount on nav / tab return so lists refetch */}
+        {/* Keep page state alive when the user switches browser tabs. */}
         <main
-          key={`${currentPage}-${visitEpoch}`}
+          key={currentPage}
           className="flex-1 p-4 md:p-6 w-full max-w-full overflow-x-hidden box-border"
         >
           {renderPageContent()}

@@ -319,8 +319,8 @@ def test_short_latin_piece_follows_the_call_language():
         return ctx.run(run)
 
     assert in_call("te-IN", "70 lakhs,") == "డెబ్బై లక్షలు,"
-    assert in_call("en-IN", "70 lakhs,") == "70 lakhs,"  # an English call keeps English
-    assert in_call("en-IN", "Budget is around 70 lakhs.") == "Budget is around 70 lakhs."
+    assert in_call("en-IN", "70 lakhs,") == "seventy lakh rupees,"
+    assert in_call("en-IN", "Budget is around 70 lakhs.") == "Budget is around seventy lakh rupees."
 
 
 @pytest.mark.asyncio

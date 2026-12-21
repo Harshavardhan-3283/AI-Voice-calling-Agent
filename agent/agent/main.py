@@ -67,8 +67,16 @@ else:
 
 try:
     from agent.api_client import ApiClient
+    from agent.call_lifecycle import (
+        CallState,
+        CallStateMachine,
+        TimingConfig,
+        classify_interruption_utterance,
+    )
+    from agent.conversation_state import ConversationMemory, ConversationStageController
     from agent.echo_guard import EchoGuard, detect_non_telugu_indic_scripts, keep_call_script
     from agent.known_facts import known_facts_note
+    from agent.language_controller import LanguageController
     from agent.lead_scoring import build_sales_lead_summary, compute_lead_score
     from agent.metrics_tracker import TurnMetricsTracker, clean_plain_text
     from agent.normalizer import (
@@ -77,6 +85,7 @@ try:
         convert_loanwords_to_latin,
         detect_text_language,
         is_latin_english_words_enabled,
+        normalize_speech,
         normalize_telugu_speech,
         normalizer_transform,
     )
@@ -84,7 +93,10 @@ try:
     from agent.providers.sarvam import (
         SarvamLLMProvider,
         SarvamSTTProvider,
+        apply_project_vocabulary,
+        is_low_confidence_critical_turn,
         normalize_tts_language,
+        switch_stt_language,
         switch_tts_language,
         validate_model_configuration,
         validate_tts_pace,
@@ -116,8 +128,16 @@ try:
     from agent.tools import create_call_tools
 except ImportError:
     from api_client import ApiClient
+    from call_lifecycle import (
+        CallState,
+        CallStateMachine,
+        TimingConfig,
+        classify_interruption_utterance,
+    )
+    from conversation_state import ConversationMemory, ConversationStageController
     from echo_guard import EchoGuard, detect_non_telugu_indic_scripts, keep_call_script
     from known_facts import known_facts_note
+    from language_controller import LanguageController
     from lead_scoring import build_sales_lead_summary, compute_lead_score
     from metrics_tracker import TurnMetricsTracker, clean_plain_text
     from normalizer import (
@@ -126,6 +146,7 @@ except ImportError:
         convert_loanwords_to_latin,
         detect_text_language,
         is_latin_english_words_enabled,
+        normalize_speech,
         normalize_telugu_speech,
         normalizer_transform,
     )
@@ -133,7 +154,10 @@ except ImportError:
     from providers.sarvam import (
         SarvamLLMProvider,
         SarvamSTTProvider,
+        apply_project_vocabulary,
+        is_low_confidence_critical_turn,
         normalize_tts_language,
+        switch_stt_language,
         switch_tts_language,
         validate_model_configuration,
         validate_tts_pace,
@@ -773,7 +797,7 @@ def enforce_max_two_sentences(text: str) -> str:
     if is_question_sentence(s3) and not has_q and not is_forbidden_closing(s3):
         return " ".join(sentences[:3])
 
-    logger.info("[Style Enforcement] Dropped 3rd+ sentence(s) before TTS: '%s'", " ".join(sentences[2:]))
+    logger.info("[Style Enforcement] Dropped sentence_count=%d before TTS", len(sentences) - 2)
     return " ".join([s1, s2])
 
 
@@ -806,7 +830,7 @@ async def drop_repeated_opener(
         if not rest.strip():
             return buf if final else None  # wait for what follows the opener
         if _opener_key(buf) == previous:
-            logger.info("[Opener] dropped repeated opener: '%s'", m.group(1).strip())
+            logger.info("[Opener] dropped repeated opener")
             return rest.lstrip()
         return buf
 
@@ -1074,6 +1098,7 @@ class TeluguVoiceAgent(Agent):
         safety_manager: CallSafetyManager,
         session_ref: Any,
         tools: Optional[Any] = None,
+        context: Optional[dict] = None,
     ):
         super().__init__(instructions=instructions)
         self.call_id = call_id
@@ -1085,6 +1110,8 @@ class TeluguVoiceAgent(Agent):
         self._call_tools = tools
         self.tools_context = getattr(tools, "context", tools)
         self._active_stt_stream: Any = None
+        self._stt_reconnect_requested: bool = False
+        self._last_stt_confidence: float = 0.0
         self.caller_started_while_agent_speaking: bool = False
         self.consecutive_ignored_turns: int = 0
         self._unfinished_holds: int = 0
@@ -1093,7 +1120,8 @@ class TeluguVoiceAgent(Agent):
         self._last_caller_text: str = ""
         self._business_figures: set[str] = set()
         self._last_turn_was_grounded_blocked: bool = False
-        self._training_spec = parse_training_spec(instructions or "")
+        self._call_context: dict = dict(context or {})
+        self._training_spec = parse_training_spec(self._call_context or (instructions or ""))
         self._is_real_estate: bool = is_real_estate_vertical(
             self._training_spec.raw_facts,
             self._training_spec.industry,
@@ -1101,9 +1129,24 @@ class TeluguVoiceAgent(Agent):
         # None until the greeting has finished. A "tell me" that starts before then continues once.
         self.greeting_playout_finished_at: Optional[float] = None
         self._closing_question_exception_used: bool = False
-        self.language_mode: str = "te-IN"
+        primary_lang = (
+            self._training_spec.voice_language
+            or str(self._call_context.get("language_mode") or "")
+            or "te-IN"
+        )
+        self.language_controller = LanguageController(primary_language=primary_lang)
+        self.language_mode: str = self.language_controller.active_language
         self.telugu_voice: Optional[str] = None  # the tenant's voice; applies to Telugu speech only
         self.speech_language: Optional[dict] = None  # {"lang": ...} shared with the normalizer for this call
+        self.conversation_memory = ConversationMemory(
+            call_id=call_id or "",
+            tenant_id=self._training_spec.organization_id,
+            project_id=self._training_spec.crm_project_id,
+            training_version=self._training_spec.training_version,
+            current_language=self.language_controller.active_language,
+        )
+        self.stage_controller = ConversationStageController(self._training_spec)
+        self.call_state_machine = CallStateMachine(call_id=call_id or "")
 
     def current_language(self) -> str:
         """The language the agent is speaking now: follows an in-call switch, else the call's language."""
@@ -1129,14 +1172,28 @@ class TeluguVoiceAgent(Agent):
             return True
         return False
 
+    def request_stt_reconnect(self) -> None:
+        """Signal active stt_node stream to recycle so updated STT language options apply."""
+        self._stt_reconnect_requested = True
+        stream = self._active_stt_stream
+        if stream is None:
+            return
+        try:
+            end_fn = getattr(stream, "end_input", None)
+            if callable(end_fn):
+                end_fn()
+        except Exception as err:
+            logger.debug("[STT] request_stt_reconnect end_input error (non-fatal): %s", err)
+
     def flush_stt(self) -> None:
         """Ask Sarvam for the words said so far. stream.flush() ends the socket, and the transcript is then lost."""
         stream = self._active_stt_stream
         if not stream:
             return
         try:
-            ws = getattr(stream, "_ws", None)
-            if ws is not None and not getattr(ws, "closed", True):
+            ws = getattr(stream, "__dict__", {}).get("_ws")
+            ws_closed = getattr(ws, "closed", None) if ws is not None else None
+            if ws is not None and isinstance(ws_closed, bool) and not ws_closed:
                 payload = json.dumps({"type": "flush"})
                 asyncio.get_running_loop().create_task(ws.send_str(payload))
                 logger.debug("[STT] Asked for the transcript without closing the stream")
@@ -1222,8 +1279,21 @@ class TeluguVoiceAgent(Agent):
 
                         forward_task = asyncio.create_task(_forward_frames_to_stream(stream))
                         try:
+                            self._stt_reconnect_requested = False
                             async for event in stream:
+                                try:
+                                    ev_type = str(getattr(event, "type", "")).lower()
+                                    alts = getattr(event, "alternatives", None) or []
+                                    if alts and ("final" in ev_type or "speech" in ev_type):
+                                        conf = float(getattr(alts[0], "confidence", 0.0) or 0.0)
+                                        if conf > 0.0:
+                                            self._last_stt_confidence = conf
+                                except Exception:
+                                    pass
                                 yield event
+                                if getattr(self, "_stt_reconnect_requested", False):
+                                    logger.info("[STT] Reconnecting STT stream for updated language options")
+                                    break
                         finally:
                             await utils.aio.cancel_and_wait(forward_task)
                 except asyncio.CancelledError:
@@ -1273,24 +1343,40 @@ class TeluguVoiceAgent(Agent):
                 return
 
             self.tracker.on_llm_first_sentence_ready()
+            turn_id = self.call_state_machine.active_turn_id
+            self.call_state_machine.transition(CallState.RESPONSE_VALIDATING, f"turn_{turn_id}")
 
-            facts = extract_prompt_facts(getattr(self, "instructions", "") or "")
+            spec_or_facts = (
+                self._training_spec
+                if (getattr(self, "_training_spec", None) and (self._training_spec.raw_facts or self._training_spec.offerings))
+                else extract_prompt_facts(getattr(self, "instructions", "") or "")
+            )
             call_lang = (
-                getattr(self, "_caller_language", None)
-                or getattr(self, "language_mode", None)
-                or (getattr(self, "speech_language", None) or {}).get("lang")
+                self.language_controller.active_language
+                if hasattr(self, "language_controller")
+                else (
+                    getattr(self, "_caller_language", None)
+                    or getattr(self, "language_mode", None)
+                    or (getattr(self, "speech_language", None) or {}).get("lang")
+                )
             )
             first_was_grounded_fallback = False
             grounded_iter = stream_grounded_text(
                 first_chunk,
                 text_iter,
-                facts,
+                spec_or_facts,
                 language=call_lang,
                 business_figures=set(self._business_figures),
+                caller_text=self._last_caller_text,
+                active_offering=getattr(self.conversation_memory, "active_offering", ""),
+                atomic_turn=True,
             )
             try:
                 first_chunk, first_was_grounded_fallback = await grounded_iter.__anext__()
             except StopAsyncIteration:
+                return
+            if not self.call_state_machine.is_turn_current(turn_id):
+                logger.info("[TTS Node] Dropping stale turn_id=%d before audio", turn_id)
                 return
             if first_was_grounded_fallback:
                 self._last_turn_was_grounded_blocked = True
@@ -1298,9 +1384,16 @@ class TeluguVoiceAgent(Agent):
                     "[Training] call=%s reply replaced because it stated ungrounded details not in this project's Training Room",
                     self.call_id,
                 )
+            if self.conversation_memory.is_unnecessary_repetition(first_chunk):
+                logger.info("[Repetition] Detected semantically similar response in turn_id=%d", turn_id)
+
+            spoken_turn_buffer: list[str] = []
 
             async def _grounded_text_only():
                 async for chunk_txt, was_blocked in grounded_iter:
+                    if not self.call_state_machine.is_turn_current(turn_id):
+                        logger.info("[TTS Node] Aborting stale turn_id=%d mid-stream", turn_id)
+                        return
                     if was_blocked:
                         self._last_turn_was_grounded_blocked = True
                         logger.warning(
@@ -1311,13 +1404,20 @@ class TeluguVoiceAgent(Agent):
 
             text_iter = _grounded_text_only()
 
-            # Speak in the language/script of the text itself so Telugu Unicode is never fed to an English voice.
-            # _caller_language / call_lang only serve as fallback when first_chunk has no script/language cue.
-            pending_lang = getattr(self, "_caller_language", None)
-            fallback_lang = pending_lang or call_lang or "te-IN"
+            # Follow LanguageController state cleanly; only synchronize TTS language if out of sync
+            active_target_lang = (
+                self.language_controller.active_language
+                if hasattr(self, "language_controller")
+                else (getattr(self, "_caller_language", None) or call_lang or "te-IN")
+            )
+            fallback_lang = active_target_lang or "te-IN"
             detected_lang = detect_text_language(first_chunk, default="") or (
                 call_lang if first_was_grounded_fallback else None
             ) or fallback_lang
+            # Keep active language locked to explicit controller unless native Indic script requires matching TTS
+            desired_tts_lang = active_target_lang if active_target_lang else detected_lang
+            if detected_lang not in ("en-IN",) and active_target_lang == "en-IN" and not self.language_controller.allow_code_switching:
+                desired_tts_lang = "en-IN"
             active_tts = activity.tts
             opts = getattr(active_tts, "_opts", None)
             code = getattr(opts, "target_language_code", None)
@@ -1325,33 +1425,21 @@ class TeluguVoiceAgent(Agent):
                 lang_obj = getattr(opts, "language", None)
                 code = getattr(lang_obj, "language", None) or lang_obj
             current_lang = str(code or "")
-            caller_switched = bool(pending_lang) and detected_lang[:2] == pending_lang[:2] and current_lang[:2] != detected_lang[:2]
-            if (
-                opts is not None
-                and current_lang[:2] != detected_lang[:2]
-                and (caller_switched or len(first_chunk.split()) >= (4 if detected_lang.startswith("en") else 3))
-            ):
-                stt_opts = getattr(getattr(activity, "stt", None), "_opts", None)
-                if stt_opts is not None and hasattr(stt_opts, "language") and stt_opts.language != "auto":
-                    stt_opts.language = detected_lang
-                # Stay on the current TTS engine. Cartesia update_options changes language
-                # when that engine supports it. Do not construct Sarvam TTS here.
-                if switch_tts_language(active_tts, detected_lang, telugu_voice=self.telugu_voice):
+            if opts is not None and current_lang[:2] != desired_tts_lang[:2]:
+                if switch_tts_language(active_tts, desired_tts_lang, telugu_voice=self.telugu_voice):
                     if self.speech_language is not None:
-                        self.speech_language["lang"] = detected_lang  # the normalizer follows the switch
+                        self.speech_language["lang"] = desired_tts_lang
                     logger.info(
-                        "[TTS Language Switch] In-call switch: %s -> %s (model=%s, voice=%s, turn text: '%s')",
+                        "[TTS Language Switch] Synced TTS to active language: %s -> %s (model=%s)",
                         current_lang,
-                        detected_lang,
+                        desired_tts_lang,
                         getattr(getattr(active_tts, "_opts", None), "model", ""),
-                        getattr(getattr(active_tts, "_opts", None), "voice", None)
-                        or getattr(getattr(active_tts, "_opts", None), "speaker", ""),
-                        first_chunk[:40],
                     )
 
             allow_exception = self._can_use_closing_question_exception()
 
-            # Every reply is the LLM's text voiced live: no pre-recorded clips (owner's decision, 2026-11-01)
+            # Every reply is the LLM's text voiced live: no pre-recorded clips
+            self.call_state_machine.transition(CallState.TTS_GENERATING, f"turn_{turn_id}")
             self.tracker.on_first_tts_chunk(first_chunk)
             async with wrapped_tts.stream(conn_options=conn_options) as stream:
 
@@ -1363,25 +1451,23 @@ class TeluguVoiceAgent(Agent):
                             allow_exception=allow_exception,
                         )
                         async for chunk in merge_tts_chunks(chunk_gen, min_length=40, is_first_chunk_already_sent=False):
+                            if not self.call_state_machine.is_turn_current(turn_id):
+                                logger.info("[TTS Node] Stopping push for invalidated turn_id=%d", turn_id)
+                                break
                             clean_chunk = chunk.strip()
                             if clean_chunk:
+                                normalized_chunk = normalize_speech(clean_chunk, language=desired_tts_lang) or clean_chunk
+                                spoken_turn_buffer.append(clean_chunk)
                                 self.tracker.on_live_tts(clean_chunk)
                                 stream_session = getattr(self, "stream_session", None)
                                 if stream_session is not None:
                                     stream_session.note_agent_speech(clean_chunk)
-                                logger.info(
-                                    "[TTS Voice Chunk] length=%d, cached_ack=False: '%s'",
-                                    len(clean_chunk),
-                                    clean_chunk,
-                                )
+                                logger.debug("[TTS Voice Chunk] length=%d, cached_ack=False", len(clean_chunk))
                                 text_to_push = (
-                                    convert_loanwords_to_latin(clean_chunk)
+                                    convert_loanwords_to_latin(normalized_chunk)
                                     if is_latin_english_words_enabled()
-                                    else clean_chunk
+                                    else normalized_chunk
                                 )
-                                # Trailing space: pieces split inside a sentence must not glue two words together.
-                                # Never flush() mid-reply: Sarvam's stream ends at the flush and drops every
-                                # later word (call 5321fdef: "సరే అండి," spoken, the rest of the reply silent).
                                 tts_stream.push_text(text_to_push + " ")
                     except Exception as err:
                         logger.error("[TTS Node] Standard forwarding error: %s", err)
@@ -1392,12 +1478,21 @@ class TeluguVoiceAgent(Agent):
                 first_frame_recorded = False
                 try:
                     async for ev in stream:
+                        if not self.call_state_machine.is_turn_current(turn_id):
+                            break
                         if not first_frame_recorded:
+                            self.call_state_machine.transition(CallState.AGENT_SPEAKING, f"turn_{turn_id}")
                             self.tracker.on_tts_first_audio_byte()
                             first_frame_recorded = True
                         yield ev.frame
                 finally:
                     await utils.aio.cancel_and_wait(forward_task)
+                    full_spoken = " ".join(spoken_turn_buffer).strip()
+                    if full_spoken:
+                        completed = self.call_state_machine.is_turn_current(turn_id)
+                        self.conversation_memory.record_agent_response(full_spoken, completed=completed)
+                        if not completed:
+                            self.conversation_memory.mark_interrupted(full_spoken)
         finally:
             if temporary_adapter is not None:
                 await temporary_adapter.aclose()
@@ -1431,28 +1526,13 @@ class TeluguVoiceAgent(Agent):
                 logger.warning("[LLM Node] Suppressing generation: empty caller turn")
                 return
 
-            if last_user and not system_turn:
-                caller_text = getattr(last_user, "text_content", "") or ""
-                heard = detect_text_language(caller_text, default=self.language_mode or "te-IN")
-                cur_prefix = (self.language_mode or "te-IN")[:2].lower()
-                if heard and heard[:2].lower() != cur_prefix:
-                    words = re.findall(r"[A-Za-z]+", caller_text)
-                    # Require sustained evidence before flipping call language: avoid flipping on
-                    # 2-word code-switches ("Thank you") or stray STT script noise ("Joslin Ahmed ஐயா").
-                    should_switch = False
-                    if heard.startswith("en"):
-                        should_switch = len(words) >= 4
-                    else:
-                        rng = INDIC_SCRIPT_MAP.get(heard)
-                        if rng:
-                            indic_chars = sum(1 for ch in caller_text if rng[0] <= ord(ch) <= rng[1])
-                            should_switch = indic_chars >= 6 and len(caller_text.split()) >= 2
-                        else:
-                            should_switch = len(caller_text.split()) >= 4
-                    if should_switch:
-                        self._caller_language = heard
-                        self.language_mode = heard
-                        logger.info("[STT Language] caller language %s", heard)
+            turn_id = self.call_state_machine.begin_turn()
+            self.call_state_machine.transition(CallState.LLM_GENERATING, f"turn_{turn_id}")
+
+            # LanguageController maintains active language strictly: English code-switched terms inside Telugu
+            # conversation must NEVER auto-flip language without an explicit switch request.
+            self.language_mode = self.language_controller.active_language
+            self.conversation_memory.current_language = self.language_controller.active_language
 
             # Item 2: History pruning beyond 12 user turns
             user_indices = [
@@ -1468,6 +1548,8 @@ class TeluguVoiceAgent(Agent):
                     len(user_indices),
                 )
 
+            runtime_notes: list[str] = []
+
             # What the caller already said: from the whole call, pruned turns included
             note = known_facts_note(
                 (
@@ -1478,19 +1560,14 @@ class TeluguVoiceAgent(Agent):
                 is_real_estate=getattr(self, "_is_real_estate", True),
             )
             if note:
-                target_chat_ctx = target_chat_ctx.copy()
-                target_chat_ctx.add_message(role="system", content=note)
+                runtime_notes.append(note)
 
             if getattr(self, "_last_turn_was_grounded_blocked", False):
                 self._last_turn_was_grounded_blocked = False
-                target_chat_ctx = target_chat_ctx.copy()
-                target_chat_ctx.add_message(
-                    role="system",
-                    content=(
-                        "GROUNDING CORRECTION: Your previous draft reply mentioned an unsupported number, "
-                        "contact, URL, demo name, or forbidden claim outside FACTS and was blocked before audio. "
-                        "Strictly use only facts present in FACTS or the configured Unknown Question Response Strategy."
-                    ),
+                runtime_notes.append(
+                    "GROUNDING CORRECTION: Your previous draft reply mentioned an unsupported number, "
+                    "contact, URL, demo name, or forbidden claim outside FACTS and was blocked before audio. "
+                    "Strictly use only facts present in FACTS or the configured Unknown Question Response Strategy."
                 )
 
             active_lang = self.current_language()
@@ -1506,39 +1583,40 @@ class TeluguVoiceAgent(Agent):
                     if custom_unknown and "senior specialist shares the exact verified information" not in custom_unknown.lower()
                     else f"- Only if the caller asks a specific business detail/price/policy NOT in this text, reply naturally: {localized_unknown}"
                 )
-                target_chat_ctx = target_chat_ctx.copy()
-                target_chat_ctx.add_message(
-                    role="system",
-                    content=(
-                        "RETRIEVED TRAINING ROOM for this turn.\n"
-                        "- Answer business facts (prices, discounts, hours, address, services, contacts, policies) ONLY when this text contains them.\n"
-                        f"{unknown_rule}\n"
-                        "- If the caller asks an UNRELATED/OFF-TOPIC question (e.g. weather, personal chat, jokes) or says they didn't enquire / asks why you called, DO NOT use the unknown-detail line — answer warmly like a human in 1 short sentence and gently pivot back (or apologize & clarify).\n"
-                        f"{retrieved}"
-                    ),
+                runtime_notes.append(
+                    "RETRIEVED TRAINING ROOM for this turn.\n"
+                    "- Answer business facts (prices, discounts, hours, address, services, contacts, policies) ONLY when this text contains them.\n"
+                    f"{unknown_rule}\n"
+                    "- If the caller asks an UNRELATED/OFF-TOPIC question (e.g. weather, personal chat, jokes) or says they didn't enquire / asks why you called, DO NOT use the unknown-detail line — answer warmly like a human in 1 short sentence and gently pivot back (or apologize & clarify).\n"
+                    f"{retrieved}"
                 )
 
             if not system_turn:
-                effective_lang = getattr(self, "_caller_language", None) or self.language_mode or active_lang
-                if effective_lang and effective_lang.lower().startswith("en"):
-                    target_chat_ctx = target_chat_ctx.copy()
-                    target_chat_ctx.add_message(
-                        role="system",
-                        content=(
-                            "LANGUAGE OVERRIDE FOR THIS TURN: The caller is speaking English (en-IN). "
-                            "You MUST reply ONLY in natural, warm conversational Indian English (no Telugu or Indic script). "
-                            "Keep it short (1-2 sentences) and human."
-                        ),
-                    )
-                elif getattr(self, "_caller_language", None):
-                    target_chat_ctx = target_chat_ctx.copy()
-                    target_chat_ctx.add_message(
-                        role="system",
-                        content=(
-                            f"LANGUAGE OVERRIDE FOR THIS TURN: The caller switched to {language_name(effective_lang)} ({effective_lang}). "
-                            f"You MUST reply ONLY in natural spoken {language_name(effective_lang)} in its native script."
-                        ),
-                    )
+                runtime_notes.append(self.language_controller.system_directive())
+                stage_directive = self.stage_controller.build_stage_directive(self.conversation_memory)
+                if stage_directive:
+                    runtime_notes.append(stage_directive)
+
+            if runtime_notes:
+                target_chat_ctx = target_chat_ctx.copy()
+                last_user_pos = next(
+                    (
+                        i
+                        for i in range(len(target_chat_ctx.items) - 1, -1, -1)
+                        if is_chat_message(target_chat_ctx.items[i]) and getattr(target_chat_ctx.items[i], "role", None) == "user"
+                    ),
+                    None,
+                )
+                if system_turn or last_user_pos is None:
+                    for rn in runtime_notes:
+                        target_chat_ctx.add_message(role="system", content=rn)
+                else:
+                    prefix = list(target_chat_ctx.items[:last_user_pos])
+                    tail = list(target_chat_ctx.items[last_user_pos:])
+                    temp_sys = llm.ChatContext()
+                    for rn in runtime_notes:
+                        temp_sys.add_message(role="system", content=rn)
+                    target_chat_ctx = llm.ChatContext(items=[*prefix, *temp_sys.items, *tail])
 
             previous_reply = next(
                 (
@@ -1551,6 +1629,9 @@ class TeluguVoiceAgent(Agent):
             async for chunk in drop_repeated_opener(
                 Agent.default.llm_node(self, target_chat_ctx, tools, model_settings), previous_reply
             ):
+                if not self.call_state_machine.is_turn_current(turn_id):
+                    logger.info("[LLM Node] Stopping superseded generation turn_id=%d", turn_id)
+                    return
                 has_yielded = True
                 yield chunk
 
@@ -1568,13 +1649,47 @@ class TeluguVoiceAgent(Agent):
 
     async def on_user_turn_completed(self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage) -> None:
         raw_text = new_message.text_content or ""
+        # 0. Evaluate explicit language switch BEFORE keep_call_script removes non-active Indic scripts
+        lang_decision = self.language_controller.process_caller_turn(raw_text)
+        if lang_decision.switched:
+            new_lang = lang_decision.active_language
+            self._caller_language = new_lang
+            self.language_mode = new_lang
+            self.conversation_memory.current_language = new_lang
+            if self.speech_language is not None:
+                self.speech_language["lang"] = new_lang
+            try:
+                activity = self._get_activity_or_raise()
+                if switch_stt_language(getattr(activity, "stt", None), self.language_controller.stt_language):
+                    self.request_stt_reconnect()
+                switch_tts_language(getattr(activity, "tts", None), self.language_controller.tts_language, telugu_voice=self.telugu_voice)
+            except Exception as err:
+                logger.debug("[LanguageSwitch] runtime STT/TTS switch update skipped: %s", err)
+            logger.info("[LanguageSwitch] %s -> %s", lang_decision.previous_language, new_lang)
+
         clean_text = keep_call_script(raw_text, self.language_mode or "te-IN").strip()
+        if not clean_text and lang_decision.switched:
+            clean_text = raw_text.strip()
+        vocab_terms = self._training_spec.vocabulary_terms() if getattr(self, "_training_spec", None) else []
+        if vocab_terms:
+            clean_text = apply_project_vocabulary(clean_text, vocab_terms)
         if clean_text != raw_text.strip():
             new_message.content = [clean_text]
         clean_text = await handle_transcript_script_check(clean_text, self.call_id, self.api_client)
         word_count = len(clean_text.split())
         speech_duration = self.tracker.get_current_user_speech_duration()
         caller_start_time = self.tracker.t_user_speech_start
+
+        stt_conf = getattr(self, "_last_stt_confidence", 0.0)
+        self._last_stt_confidence = 0.0
+        if is_low_confidence_critical_turn(clean_text, stt_conf):
+            turn_ctx.add_message(
+                role="system",
+                content=(
+                    "LOW-CONFIDENCE TRANSCRIPTION ALERT: The caller stated a critical number, amount, phone, or email "
+                    "that was heard indistinctly. Politely ask them to confirm or repeat that specific detail cleanly."
+                ),
+            )
 
         session = self.session_ref()
         # Item 1: Track agent speaking directly from LiveKit session agent state, not custom flags
@@ -1585,6 +1700,12 @@ class TeluguVoiceAgent(Agent):
             self.caller_started_while_agent_speaking
             or getattr(new_message, "interrupted", False)
         )
+        if was_interruption:
+            barge_kind = classify_interruption_utterance(clean_text)
+            if barge_kind == "interruption":
+                self.call_state_machine.invalidate_turn("genuine_caller_interruption")
+                last_agent = self.tracker.get_last_agent_text() if hasattr(self.tracker, "get_last_agent_text") else ""
+                self.conversation_memory.mark_interrupted(last_agent or "")
 
         # Item 3: Safety net - if 2 caller turns in a row were ignored, stop ignoring and answer the next one
         if self.consecutive_ignored_turns >= 2 and not self.echo_guard.is_truly_empty(clean_text):
@@ -1632,12 +1753,12 @@ class TeluguVoiceAgent(Agent):
         # A network hold message is not the caller. Ignore it and keep the call open.
         from agent.safety import is_carrier_hold, is_voicemail_or_machine
         if is_carrier_hold(clean_text):
-            logger.info("[STT] Ignoring a network hold line: '%s'", clean_text[:80])
+            logger.info("[STT] Ignoring a network hold line")
             raise StopResponse()
 
         # Check Voicemail / Answering machine on first caller turn
         if self.tracker.turn_count == 0 and is_voicemail_or_machine(clean_text):
-            logger.warning("[Voicemail] Answering machine or voicemail detected in first caller turn: '%s'", clean_text)
+            logger.warning("[Voicemail] Answering machine or voicemail detected in first caller turn")
             await self.api_client.log_call_event(
                 self.call_id,
                 "voicemail_detected",
@@ -1697,16 +1818,52 @@ class TeluguVoiceAgent(Agent):
             )
             raise StopResponse()
 
+        # Merge related utterances if caller added speech while earlier turn was generating
+        clean_text = self.call_state_machine.append_utterance_and_merge_if_generating(clean_text) or clean_text
+
         # "నా బిజినెస్" then "clothing store" is one answer. The model hears both parts together.
         if self._pending_fragment and self._pending_fragment not in clean_text:
             clean_text = f"{self._pending_fragment} {clean_text}".strip()
-            new_message.content = [clean_text]
         self._pending_fragment = ""
+        new_message.content = [clean_text]
         self._last_caller_text = clean_text
         asked = self.tracker.get_last_agent_text() if hasattr(self.tracker, "get_last_agent_text") else ""
         self._business_figures |= business_figures_from_caller(clean_text, asked or "")
         # A new caller turn cancels a pending "please continue".
         self._continue_token += 1
+
+        turn_signals = self.conversation_memory.record_caller_turn(
+            clean_text,
+            spec=self._training_spec,
+            is_interruption=was_interruption,
+        )
+        self.stage_controller.advance_if_ready(self.conversation_memory, turn_signals)
+        if turn_signals.get("is_hold"):
+            self.safety_manager.enter_customer_hold()
+            self.call_state_machine.enter_customer_hold()
+            turn_ctx.add_message(
+                role="system",
+                content=(
+                    "CALLER REQUESTED HOLD/WAIT: Acknowledge very briefly in 2-4 words (e.g. 'Sure, take your time.' / "
+                    "'సరే అండి.') and STOP speaking completely until they return."
+                ),
+            )
+        else:
+            if self.call_state_machine.customer_hold_active:
+                self.safety_manager.exit_customer_hold()
+                self.call_state_machine.exit_customer_hold()
+            if turn_signals.get("wants_human"):
+                if self._training_spec.human_transfer_enabled:
+                    self.call_state_machine.transition(CallState.HUMAN_TRANSFER_PENDING, "caller_requested_human")
+                else:
+                    turn_ctx.add_message(
+                        role="system",
+                        content=(
+                            "HUMAN REPRESENTATIVE REQUESTED: Live warm transfer is NOT enabled for this project. "
+                            "Honestly tell the caller you cannot transfer live right now, and offer to schedule a callback "
+                            "if callback scheduling is authorized. NEVER claim you transferred or notified someone unless a tool succeeded."
+                        ),
+                    )
 
         # "ఆ చెప్పండి" before the greeting ends: one continuation, not a second copy of the question
         # and not silence. A question or "stop" during the greeting gets no such note and is answered.
@@ -1716,7 +1873,7 @@ class TeluguVoiceAgent(Agent):
         )
         note = greeting_turn_note(clean_text, said_before_greeting_ended)
         if note:
-            logger.info("[Turn] Greeting 'go ahead' continues once: '%s'", clean_text)
+            logger.info("[Turn] Greeting 'go ahead' continues once")
             turn_ctx.add_message(role="system", content=note)
 
         if caller_intent(clean_text) == "callback_requested":
@@ -1746,7 +1903,7 @@ class TeluguVoiceAgent(Agent):
             self._pending_fragment = clean_text
             self._continue_token += 1
             token = self._continue_token
-            logger.info("[Turn] Unfinished caller line; asking once after %.1fs: '%s'", CONTINUE_AFTER_SECONDS, clean_text)
+            logger.info("[Turn] Unfinished caller line; asking once after %.1fs", CONTINUE_AFTER_SECONDS)
 
             async def _ask() -> None:
                 session = self.session_ref() if self.session_ref else None
@@ -1763,7 +1920,7 @@ class TeluguVoiceAgent(Agent):
         # stops on their words), so it is always answered. Discarding it as a "weak interruption" left the call silent
         # until the caller spoke again. Echo of the agent's own voice is filtered above.
         if was_interruption:
-            logger.info("[Barge-in] Caller spoke over the agent: '%s' (%.2fs); answering", clean_text, speech_duration)
+            logger.info("[Barge-in] Caller spoke over the agent (%.2fs); answering", speech_duration)
 
         # Valid user turn: reset counters, notify safety manager and allow LLM generation
         self.consecutive_ignored_turns = 0
@@ -2506,6 +2663,70 @@ def format_system_prompt(context: dict, now: Optional[datetime] = None) -> str:
     return formatted_prompt
 
 
+def create_call_safety_manager(
+    call_id: str,
+    say_fnc: Callable[[str], Any],
+    end_call_fnc: Callable[[str], Any],
+    timing_config: Optional[TimingConfig] = None,
+) -> CallSafetyManager:
+    """Shared CallSafetyManager factory ensuring split telephony timers on all paths."""
+    return CallSafetyManager(
+        call_id=call_id,
+        say_fnc=say_fnc,
+        end_call_fnc=end_call_fnc,
+        timing_config=timing_config or TimingConfig.from_env(),
+    )
+
+
+def build_voice_agent(
+    context: dict[str, Any],
+    *,
+    call_id: str,
+    api_client: ApiClient,
+    echo_guard: EchoGuard,
+    tracker: TurnMetricsTracker,
+    safety_manager: CallSafetyManager,
+    session_ref: Any,
+    tools: Optional[Any] = None,
+    recorded: bool = True,
+    name_spellings: Optional[dict[str, str]] = None,
+    voice: Optional[str] = None,
+    speech_language: Optional[dict[str, Any]] = None,
+    bind_language_ctx: bool = True,
+) -> TeluguVoiceAgent:
+    """Shared TeluguVoiceAgent factory used by both Vobiz CallStreamSession and LiveKit entrypoint."""
+    greeting_text = get_greeting_text(context)
+    _opener, intro = split_greeting_text(greeting_text, context)
+    formatted_prompt = format_system_prompt(context)
+    if name_spellings:
+        formatted_prompt += name_spelling_note(name_spellings)
+    if intro:
+        formatted_prompt += opening_note(intro, recorded=recorded)
+
+    agent = TeluguVoiceAgent(
+        instructions=formatted_prompt,
+        call_id=call_id,
+        api_client=api_client,
+        echo_guard=echo_guard,
+        tracker=tracker,
+        safety_manager=safety_manager,
+        session_ref=session_ref,
+        tools=tools,
+        context=context,
+    )
+    resolved_voice = voice or str(context.get("voice") or os.environ.get("TTS_VOICE", "kavitha_te_conversation"))
+    agent.telugu_voice = resolved_voice
+    lang_holder = (
+        speech_language
+        if speech_language is not None
+        else {"lang": normalize_tts_language(agent.language_controller.active_language)}
+    )
+    agent.speech_language = lang_holder
+    if bind_language_ctx:
+        bind_speech_language(lang_holder)
+    return agent
+
+
 def build_turn_handling_options(
     min_endpointing_default: str = "0.3",
     max_endpointing_default: str = "1.2",
@@ -2840,7 +3061,7 @@ async def entrypoint(ctx: JobContext) -> None:
             try:
                 await api_client.save_lead_profile(call_id, profile_payload)
             except Exception as e:
-                logger.error("[Worker] Error saving lead profile for call %s: %s", call_id, e)
+                logger.error("[Worker] Error saving lead profile for call %s (%s)", call_id, type(e).__name__)
 
         if not tracker.is_finalized:
             await tracker.finalize_call(outcome, profile_data=profile_payload)
@@ -2919,7 +3140,7 @@ async def entrypoint(ctx: JobContext) -> None:
         # The LLM says it, in the call's language and its own words (no fixed line)
         await session.generate_reply(instructions=instruction)
 
-    safety_manager = CallSafetyManager(
+    safety_manager = create_call_safety_manager(
         call_id=call_id,
         say_fnc=say_callback,
         end_call_fnc=end_call_handler,
@@ -2928,6 +3149,10 @@ async def entrypoint(ctx: JobContext) -> None:
     # State tracking to protect non-interruptible greeting
     is_greeting_playing = True
     agent: Optional[TeluguVoiceAgent] = None
+
+    def _on_user_item() -> None:
+        if agent is not None and not agent.call_state_machine.greeting_triggered:
+            agent.call_state_machine.caller_spoke_before_greeting = True
 
     # 9. Register event listeners for metrics, transcripts, and barge-in
     attach_session_event_handlers(
@@ -2938,6 +3163,8 @@ async def entrypoint(ctx: JobContext) -> None:
         get_tools=lambda: tools,
         get_agent=lambda: agent,
         is_greeting_playing=lambda: is_greeting_playing,
+        on_user_item=_on_user_item,
+        format_customer_transcript=lambda txt: (txt or "").strip(),
     )
 
     # Room disconnection listeners to guarantee transcript and outcome are always saved
@@ -2954,9 +3181,9 @@ async def entrypoint(ctx: JobContext) -> None:
         if not call_ended.is_set():
             asyncio.create_task(end_call_handler("caller_hung_up"))
 
-    # 10. Instantiate TeluguVoiceAgent with echo guard & start agent session in room
-    agent = TeluguVoiceAgent(
-        instructions=formatted_prompt,
+    # 10. Instantiate TeluguVoiceAgent via shared runtime factory with structured context & LanguageController
+    agent = build_voice_agent(
+        context,
         call_id=call_id,
         api_client=api_client,
         echo_guard=echo_guard,
@@ -2964,11 +3191,9 @@ async def entrypoint(ctx: JobContext) -> None:
         safety_manager=safety_manager,
         session_ref=lambda: session,
         tools=tools,
+        recorded=True,
+        voice=voice,
     )
-    agent.language_mode = language_mode
-    agent.telugu_voice = voice
-    agent.speech_language = {"lang": normalize_tts_language(language_mode)}
-    bind_speech_language(agent.speech_language)
 
     nc_opts = get_noise_cancellation_processor(is_phone_call=is_phone_call)
     room_input_opts = room_io.RoomInputOptions(noise_cancellation=nc_opts) if nc_opts else None

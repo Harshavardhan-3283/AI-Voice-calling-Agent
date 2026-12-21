@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass, field
 from typing import AsyncGenerator, AsyncIterable, Optional, Union
 
 try:
@@ -94,6 +95,29 @@ _TE_NUMBER_WORDS = (
 )
 _CLOCK_RE = re.compile(r"\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*(?:am|pm)\b", re.IGNORECASE)
 _SENTENCE_END_RE = re.compile(r"[.?!।\n]")
+
+_DISCOUNT_CLAIM_RE = re.compile(
+    r"\b(?:\d{1,3}\s*%\s*(?:off|discount|cashback|waiver)|"
+    r"discount|cashback|waiver|complimentary|free\s+(?:trial|setup|domain|hosting|consultation|maintenance))\b|"
+    r"డిస్కౌంట్|తగ్గింపు|ఉచిత|छूट|मुफ़्त",
+    re.IGNORECASE,
+)
+_GUARANTEE_CLAIM_RE = re.compile(
+    r"\b(?:100%\s*(?:guarantee|assured|refund)|money[\-\s]*back|"
+    r"guaranteed\s+(?:return|approval|roi|placement|delivery|profit)|"
+    r"lifetime\s+warranty|no[\-\s]*risk\s+guarantee)\b|"
+    r"గ్యారెంటీ|ఖచ్చితమైన\s+లాభం|गारंटी",
+    re.IGNORECASE,
+)
+_EMI_CLAIM_RE = re.compile(
+    r"\b(?:no[\-\s]*cost\s+emi|easy\s+emi|monthly\s+installments?|installments?|per\s+month\s+emi|"
+    r"emi\s+(?:starts?|available|option|facility|plan)|monthly\s+emi)\b|\bemi\b|ఈఎంఐ|ईएमआई",
+    re.IGNORECASE,
+)
+_OTHER_ONE_RE = re.compile(
+    r"\b(?:other\s+one|second\s+one|another\s+one|the\s+other)\b|రెండోది|వేరేది|दूसरा\s+वाला",
+    re.IGNORECASE,
+)
 
 # Cross-lingual intent concept groups so e.g. a Telugu question matches English Training Room headers
 _CROSS_LINGUAL_GROUPS: tuple[tuple[str, ...], ...] = (
@@ -369,6 +393,12 @@ def _figure_key(number: str, unit: str) -> str:
 def _money_numbers(text: str) -> set[str]:
     """Money mentions as 'number unit', supporting ranges and 50k/1.5L/2Cr shorthand."""
     stripped = _CLOCK_RE.sub(" ", text or "")
+    stripped = re.sub(
+        r"(?i)((?:₹|rs\.?|inr)\s*)(\d{1,3}(?:\.\d{3})+)(?!\d)",
+        lambda m: m.group(1) + m.group(2).replace(".", ""),
+        stripped,
+    )
+    stripped = re.sub(r"(?<!\d)(\d{1,3}(?:\.000)+)(?!\d)", lambda m: m.group(1).replace(".", ""), stripped)
     found: set[str] = set()
     for match in _AMOUNT_RE.finditer(stripped):
         if match.group("prefixed"):
@@ -431,6 +461,297 @@ def _violates_demo_or_never_say(spoken: str, spec: TrainingSpec) -> Optional[str
     return None
 
 
+@dataclass
+class ClaimValidationResult:
+    approved: bool
+    spoken: str
+    blocked: bool
+    reasons: list[str] = field(default_factory=list)
+
+
+def _combined_facts_text(spec: TrainingSpec) -> str:
+    """Build combined searchable authorized text from raw_facts + structured TrainingSpec fields."""
+    parts = [spec.raw_facts or ""]
+    if spec.company_name:
+        parts.append(spec.company_name)
+    if spec.project_name:
+        parts.append(spec.project_name)
+    if spec.description:
+        parts.append(spec.description)
+    if spec.address_locations:
+        parts.append(spec.address_locations)
+    if spec.working_hours:
+        parts.append(spec.working_hours)
+    if spec.benefits:
+        parts.append(spec.benefits)
+    if spec.terms_conditions:
+        parts.append(spec.terms_conditions)
+    for off in spec.offerings:
+        parts.append(off.searchable_text())
+    for faq in spec.faqs:
+        parts.append(f"{faq.question} {faq.answer}")
+    return "\n".join(p for p in parts if p).strip()
+
+
+_PRONOUN_REF_RE = re.compile(
+    r"\b(?:it|that|this|its|their|they|one|package|plan|service)\b|దీని|దాని|ఇది|అది|इसकी|उसकी",
+    re.IGNORECASE,
+)
+
+
+def _match_offerings_in_text(text: str, spec: TrainingSpec) -> list[tuple[str, set[str]]]:
+    """Identify offerings referenced in text via exact name, paraphrased stems, or unique feature keywords."""
+    clean_low = (text or "").lower()
+    if not clean_low or not spec.offerings:
+        return []
+
+    items: list[tuple[str, set[str], set[str]]] = []
+    for off in spec.offerings:
+        figs = _money_numbers(f"{off.price} {off.description}")
+        if figs:
+            items.append((off.name.strip().lower(), figs, off.match_tokens()))
+
+    # Count token uniqueness across offerings so shared words like 'system' don't trigger ambiguity
+    token_freq: dict[str, int] = {}
+    for _, _, toks in items:
+        for t in toks:
+            token_freq[t] = token_freq.get(t, 0) + 1
+
+    # 1. Exact substring match takes precedence
+    exact = [(name, figs) for name, figs, _ in items if name and name in clean_low]
+    if exact:
+        return exact
+
+    # 2. Score unique keyword/paraphrase overlap per offering
+    text_toks = set(re.findall(r"[a-z0-9]{2,}", clean_low))
+    scored: list[tuple[int, str, set[str]]] = []
+    for name, figs, toks in items:
+        unique_toks = {t for t in toks if token_freq.get(t, 0) == 1}
+        uniq_hits = sum(1 for t in unique_toks if t in text_toks)
+        all_hits = sum(1 for t in toks if t in text_toks)
+        if uniq_hits >= 1 or all_hits >= 2:
+            scored.append((uniq_hits * 3 + all_hits, name, figs))
+    if not scored:
+        return []
+    top_score = max(s for s, _, _ in scored)
+    return [(name, figs) for s, name, figs in scored if s == top_score]
+
+
+def _check_offering_price_association(
+    spoken: str,
+    spec: TrainingSpec,
+    caller_text: str = "",
+    active_offering: str = "",
+) -> Optional[str]:
+    """Ensure price figures mentioned alongside Offering A (or via pronoun/comparison/continuity) do not come exclusively from Offering B."""
+    if len(spec.offerings) < 2:
+        return None
+    offering_amounts: list[tuple[str, set[str]]] = []
+    for off in spec.offerings:
+        figs = _money_numbers(f"{off.price} {off.description}")
+        if figs:
+            offering_amounts.append((off.name.strip().lower(), figs))
+    if len(offering_amounts) < 2:
+        return None
+
+    caller_matches = _match_offerings_in_text(caller_text, spec) if caller_text else []
+    if not caller_matches and active_offering:
+        if caller_text and _OTHER_ONE_RE.search(caller_text):
+            others = [(n, f) for n, f in offering_amounts if n != active_offering.strip().lower()]
+            if len(others) == 1:
+                caller_matches = others
+        if not caller_matches:
+            caller_matches = [(n, f) for n, f in offering_amounts if n == active_offering.strip().lower()]
+
+    last_clause_offering: list[tuple[str, set[str]]] = []
+    # Split on sentence boundaries, conjunctions, semicolons, and prose commas (NEVER commas inside Indian numbers like 1,50,000)
+    clauses = re.split(
+        r"[.?!।\n]+|(?<!\d),|,(?!\d)|;|\b(?:while|whereas|and|but)\b|మరియు|కానీ",
+        spoken,
+        flags=re.IGNORECASE,
+    )
+    for clause in clauses:
+        s_clean = clause.strip()
+        if not s_clean:
+            continue
+        clause_mentioned = _match_offerings_in_text(s_clean, spec)
+        if len(clause_mentioned) == 1:
+            last_clause_offering = clause_mentioned
+        sent_figs = _money_numbers(s_clean)
+        if not sent_figs:
+            continue
+        mentioned = clause_mentioned
+        if not mentioned and len(last_clause_offering) == 1 and _PRONOUN_REF_RE.search(s_clean):
+            mentioned = last_clause_offering
+        elif not mentioned and len(caller_matches) == 1:
+            mentioned = caller_matches
+        elif not mentioned and len(last_clause_offering) == 1:
+            mentioned = last_clause_offering
+        if len(mentioned) != 1:
+            continue
+        target_name, target_figs = mentioned[0]
+        other_figs: set[str] = set()
+        for name, figs in offering_amounts:
+            if name != target_name:
+                other_figs.update(figs)
+        # Disallow figures that exist ONLY on other offerings and NOT on the mentioned offering
+        leaked_cross = (sent_figs - target_figs) & other_figs
+        if leaked_cross:
+            return f"offering_price_mismatch:{target_name}:{','.join(sorted(leaked_cross))}"
+    return None
+
+
+def _unsupported_discount_or_guarantee(spoken: str, facts_blob: str) -> Optional[str]:
+    facts_low = (facts_blob or "").lower()
+    if _DISCOUNT_CLAIM_RE.search(spoken):
+        if not _DISCOUNT_CLAIM_RE.search(facts_low):
+            return "unsupported_discount"
+    if _GUARANTEE_CLAIM_RE.search(spoken):
+        if not _GUARANTEE_CLAIM_RE.search(facts_low):
+            return "unsupported_guarantee"
+    if _EMI_CLAIM_RE.search(spoken):
+        if not _EMI_CLAIM_RE.search(facts_low) and not _RATE_CLAIM.search(facts_low):
+            return "unsupported_emi"
+    return None
+
+
+def has_factual_claims(text: str) -> bool:
+    """Return True if text asserts prices, percentages, numbers, contacts, discounts, EMI, or guarantees."""
+    spoken = (text or "").strip()
+    if not spoken:
+        return False
+    if _money_numbers(spoken) or _OUR_CHARGE.search(spoken) or _is_rate_or_percent(spoken):
+        return True
+    if _EMAIL_RE.search(spoken) or _URL_RE.search(spoken) or _PHONE_RE.search(spoken):
+        return True
+    if _DISCOUNT_CLAIM_RE.search(spoken) or _GUARANTEE_CLAIM_RE.search(spoken) or _EMI_CLAIM_RE.search(spoken):
+        return True
+    return False
+
+
+def validate_response_claims(
+    reply: str,
+    concept: Union[str, TrainingSpec],
+    language: Optional[str] = None,
+    business_figures: Optional[set[str]] = None,
+    caller_text: str = "",
+    agent_asked: str = "",
+    *,
+    localized_unknown: Optional[str] = None,
+    active_offering: str = "",
+) -> ClaimValidationResult:
+    """Claim-level validation gateway executed before any response reaches TTS."""
+    if isinstance(concept, TrainingSpec):
+        spec = concept
+        facts = _combined_facts_text(spec)
+    else:
+        raw_facts = extract_facts(concept)
+        spec = parse_training_spec(raw_facts)
+        facts = _combined_facts_text(spec) or raw_facts
+
+    spoken = (reply or "").strip()
+    if not spoken:
+        return ClaimValidationResult(approved=True, spoken=spoken, blocked=False)
+
+    stored = set(business_figures) if business_figures is not None else business_figures_from_caller(
+        caller_text, agent_asked
+    )
+    effective_override = localized_unknown
+    if not effective_override and spec.unknown_strategy and not _STOCK_STIFF_UNKNOWN_RE.search(spec.unknown_strategy):
+        strategy_lang = "en" if spec.unknown_strategy.isascii() else (
+            "te" if re.search(r"[\u0C00-\u0C7F]", spec.unknown_strategy) else (
+                "hi" if re.search(r"[\u0900-\u097F]", spec.unknown_strategy) else ""
+            )
+        )
+        req_lang2 = (language or "")[:2].lower()
+        if not req_lang2 or not strategy_lang or req_lang2 == strategy_lang:
+            effective_override = spec.unknown_strategy
+    replacement = unknown_line(spec.raw_facts or facts, language=language, localized_override=effective_override)
+    reasons: list[str] = []
+
+    if not facts:
+        unsupported_amount = _money_numbers(spoken) - stored
+        spelled_amount = bool(number_words_in(spoken) and _MONEY_UNIT_WORD.search(spoken))
+        if _OUR_CHARGE.search(spoken) or _is_rate_or_percent(spoken) or unsupported_amount or spelled_amount:
+            reasons.append("empty_training_room_claim")
+            return ClaimValidationResult(approved=False, spoken=replacement, blocked=True, reasons=reasons)
+        disc_or_guar = _unsupported_discount_or_guarantee(spoken, "")
+        if disc_or_guar:
+            reasons.append(disc_or_guar)
+            return ClaimValidationResult(approved=False, spoken=replacement, blocked=True, reasons=reasons)
+        return ClaimValidationResult(approved=True, spoken=spoken, blocked=False)
+
+    leak = _violates_demo_or_never_say(spoken, spec)
+    if leak:
+        logger.warning("[Training] blocked reply reason=%s", leak.split(":", 1)[0])
+        return ClaimValidationResult(approved=False, spoken=replacement, blocked=True, reasons=[leak])
+
+    bad_contact = _ungrounded_contact_or_url(spoken, spec, caller_text)
+    if bad_contact:
+        logger.warning("[Training] ungrounded contact or URL blocked")
+        return ClaimValidationResult(approved=False, spoken=replacement, blocked=True, reasons=[bad_contact])
+
+    disc_or_guar = _unsupported_discount_or_guarantee(spoken, facts)
+    if disc_or_guar:
+        logger.warning("[Training] blocked unsupported claim reason=%s", disc_or_guar.split(":", 1)[0])
+        return ClaimValidationResult(approved=False, spoken=replacement, blocked=True, reasons=[disc_or_guar])
+
+    mismatch = _check_offering_price_association(
+        spoken, spec, caller_text=caller_text, active_offering=active_offering
+    )
+    if mismatch:
+        logger.warning("[Training] blocked cross-offering price mismatch")
+        return ClaimValidationResult(approved=False, spoken=replacement, blocked=True, reasons=[mismatch])
+
+    # Interest, EMI, and percentages are never proved by the caller's turnover or requirement.
+    facts_nums = _money_numbers(facts)
+    if _is_rate_or_percent(spoken):
+        invented = _money_numbers(spoken) - facts_nums
+        if invented:
+            logger.info("[Training] ungrounded rate or percentage blocked")
+            return ClaimValidationResult(
+                approved=False,
+                spoken=replacement,
+                blocked=True,
+                reasons=[f"ungrounded_rate:{','.join(sorted(invented))}"],
+            )
+        return ClaimValidationResult(approved=True, spoken=spoken, blocked=False)
+
+    if _OUR_CHARGE.search(spoken):
+        missing_words = [
+            word for word in number_words_in(spoken)
+            if word.lower() not in facts.lower() and word not in facts
+        ]
+        invented = _money_numbers(spoken) - facts_nums
+        if missing_words or invented:
+            logger.info(
+                "[Training] price sentence is not in this project's Training Room (words=%s amounts=%s)",
+                ",".join(missing_words),
+                ",".join(sorted(invented)),
+            )
+            return ClaimValidationResult(
+                approved=False,
+                spoken=replacement,
+                blocked=True,
+                reasons=[f"ungrounded_price:{','.join(sorted(invented))}"],
+            )
+        return ClaimValidationResult(approved=True, spoken=spoken, blocked=False)
+
+    invented = _money_numbers(spoken) - facts_nums
+    if not invented or invented <= stored:
+        return ClaimValidationResult(approved=True, spoken=spoken, blocked=False)
+    logger.info(
+        "[Training] unsupported amount %s is not in this project's Training Room",
+        ",".join(sorted(invented)),
+    )
+    return ClaimValidationResult(
+        approved=False,
+        spoken=replacement,
+        blocked=True,
+        reasons=[f"ungrounded_amount:{','.join(sorted(invented))}"],
+    )
+
+
 def ground_reply(
     reply: str,
     concept: Union[str, TrainingSpec],
@@ -440,77 +761,20 @@ def ground_reply(
     agent_asked: str = "",
     *,
     localized_unknown: Optional[str] = None,
+    active_offering: str = "",
 ) -> tuple[str, bool]:
-    """Return the reply, or the unknown line when it states ungrounded money, contacts, or forbidden claims."""
-    if isinstance(concept, TrainingSpec):
-        spec = concept
-        facts = spec.raw_facts
-    else:
-        facts = extract_facts(concept)
-        spec = parse_training_spec(facts)
-
-    spoken = (reply or "").strip()
-    if not spoken:
-        return spoken, False
-
-    stored = set(business_figures) if business_figures is not None else business_figures_from_caller(
-        caller_text, agent_asked
+    """Return the reply, or the unknown line when it states ungrounded claims."""
+    result = validate_response_claims(
+        reply,
+        concept,
+        language=language,
+        business_figures=business_figures,
+        caller_text=caller_text,
+        agent_asked=agent_asked,
+        localized_unknown=localized_unknown,
+        active_offering=active_offering,
     )
-    replacement = unknown_line(facts, language=language, localized_override=localized_unknown)
-
-    if not facts:
-        unsupported_amount = _money_numbers(spoken) - stored
-        spelled_amount = bool(number_words_in(spoken) and _MONEY_UNIT_WORD.search(spoken))
-        if _OUR_CHARGE.search(spoken) or _is_rate_or_percent(spoken) or unsupported_amount or spelled_amount:
-            return replacement, True
-        return spoken, False
-
-    # Block cross-tenant demo leaks, ungrounded contact/URL inventions, and explicit Never-Say rules
-    # whenever this call has a configured Training Room context.
-    leak = _violates_demo_or_never_say(spoken, spec)
-    if leak:
-        logger.warning("[Training] blocked reply (%s)", leak)
-        return replacement, True
-
-    bad_contact = _ungrounded_contact_or_url(spoken, spec, caller_text)
-    if bad_contact:
-        logger.warning("[Training] ungrounded contact/url (%s) is not in Training Room", bad_contact)
-        return replacement, True
-
-    # Interest, EMI, and percentages are never proved by the caller's turnover or requirement.
-    if _is_rate_or_percent(spoken):
-        invented = _money_numbers(spoken) - _money_numbers(facts)
-        if invented:
-            logger.info(
-                "[Training] rate or percentage %s is not in this project's Training Room",
-                ",".join(sorted(invented)),
-            )
-            return replacement, True
-        return spoken, False
-
-    if _OUR_CHARGE.search(spoken):
-        missing_words = [
-            word for word in number_words_in(spoken)
-            if word.lower() not in facts.lower() and word not in facts
-        ]
-        invented = _money_numbers(spoken) - _money_numbers(facts)
-        if missing_words or invented:
-            logger.info(
-                "[Training] price sentence is not in this project's Training Room (words=%s amounts=%s)",
-                ",".join(missing_words),
-                ",".join(sorted(invented)),
-            )
-            return replacement, True
-        return spoken, False
-
-    invented = _money_numbers(spoken) - _money_numbers(facts)
-    if not invented or invented <= stored:
-        return spoken, False
-    logger.info(
-        "[Training] unsupported amount %s is not in this project's Training Room",
-        ",".join(sorted(invented)),
-    )
-    return replacement, True
+    return result.spoken, result.blocked
 
 
 async def stream_grounded_text(
@@ -521,33 +785,73 @@ async def stream_grounded_text(
     business_figures: Optional[set[str]] = None,
     *,
     localized_unknown: Optional[str] = None,
+    caller_text: str = "",
+    agent_asked: str = "",
+    active_offering: str = "",
+    atomic_turn: bool = False,
 ) -> AsyncGenerator[tuple[str, bool], None]:
-    """Stream LLM text sentence-by-sentence, grounding each sentence without draining the full reply."""
-    buf = first_chunk or ""
+    """Validate LLM text strictly before audio playback so unvalidated factual claims never stream.
 
-    async def _flush_completed_sentences() -> AsyncGenerator[tuple[str, bool], None]:
-        nonlocal buf
+    When atomic_turn=True (live runtime default), the complete turn response is validated as a
+    single whole before any part reaches TTS so an intro sentence can never precede a blocked claim.
+    """
+    buf = first_chunk or ""
+    yielded_any = False
+
+    if atomic_turn:
+        async for chunk in rest:
+            if chunk:
+                buf += chunk
+        if buf.strip():
+            result = validate_response_claims(
+                buf,
+                facts,
+                language=language,
+                business_figures=business_figures,
+                caller_text=caller_text,
+                agent_asked=agent_asked,
+                localized_unknown=localized_unknown,
+                active_offering=active_offering,
+            )
+            yield result.spoken, result.blocked
+        return
+
+    async def _flush_safe_sentences() -> AsyncGenerator[tuple[str, bool], None]:
+        nonlocal buf, yielded_any
         while True:
             match = _SENTENCE_END_RE.search(buf)
             if not match:
                 break
             end_idx = match.end()
             sentence = buf[:end_idx]
-            buf = buf[end_idx:]
-            if sentence.strip():
-                safe, blocked = ground_reply(
-                    sentence,
-                    facts,
-                    language=language,
-                    business_figures=business_figures,
-                    localized_unknown=localized_unknown,
-                )
-                yield safe, blocked
-                if blocked:
-                    buf = ""
-                    return
+            rest_buf = buf[end_idx:]
+            if not sentence.strip():
+                buf = rest_buf
+                continue
+            # Never emit sentences containing factual claims before the full turn is validated;
+            # holding here guarantees cross-offering checks and later sentences cannot contradict it.
+            if has_factual_claims(sentence):
+                return
+            result = validate_response_claims(
+                sentence,
+                facts,
+                language=language,
+                business_figures=business_figures,
+                caller_text=caller_text,
+                agent_asked=agent_asked,
+                localized_unknown=localized_unknown,
+                active_offering=active_offering,
+            )
+            if result.blocked:
+                buf = ""
+                yielded_any = True
+                yield result.spoken, True
+                return
+            buf = rest_buf
+            yielded_any = True
+            yield result.spoken, False
 
-    async for item, blocked in _flush_completed_sentences():
+    async for item, blocked in _flush_safe_sentences():
         yield item, blocked
         if blocked:
             return
@@ -556,17 +860,21 @@ async def stream_grounded_text(
         if not chunk:
             continue
         buf += chunk
-        async for item, blocked in _flush_completed_sentences():
-            yield item, blocked
-            if blocked:
-                return
+        if not has_factual_claims(buf):
+            async for item, blocked in _flush_safe_sentences():
+                yield item, blocked
+                if blocked:
+                    return
 
     if buf.strip():
-        safe, blocked = ground_reply(
+        result = validate_response_claims(
             buf,
             facts,
             language=language,
             business_figures=business_figures,
+            caller_text=caller_text,
+            agent_asked=agent_asked,
             localized_unknown=localized_unknown,
+            active_offering=active_offering,
         )
-        yield safe, blocked
+        yield result.spoken, result.blocked

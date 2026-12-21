@@ -63,7 +63,6 @@ def test_get_tts_provider_factory(monkeypatch):
 
 
 _SARVAM_ONLY = {
-    "speed",
     "pace",
     "temperature",
     "enable_preprocessing",
@@ -105,6 +104,7 @@ def test_cartesia_tts_creation(mock_tts, monkeypatch):
     assert call_kwargs["voice"] == "292708e4-1200-4214-a3b7-f522a88c7284"
     assert call_kwargs["sample_rate"] == 8000
     assert call_kwargs["word_timestamps"] is False
+    assert call_kwargs["speed"] == 1.05
     assert _SARVAM_ONLY.isdisjoint(call_kwargs)
 
 
@@ -131,6 +131,7 @@ def test_cartesia_phone_defaults_are_sonic_kavitha_telugu_8k(mock_tts, monkeypat
     assert call_kwargs["voice"] == KAVITHA_VOICE_ID
     assert call_kwargs["sample_rate"] == 8000
     assert call_kwargs["encoding"] == "pcm_s16le"
+    assert call_kwargs["speed"] == 0.98
     assert _SARVAM_ONLY.isdisjoint(call_kwargs)
 
 

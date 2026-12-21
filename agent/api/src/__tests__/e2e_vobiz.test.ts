@@ -164,6 +164,7 @@ describe("E2E: Vobiz outbound and inbound through fake Vobiz", () => {
       API_BASE_URL: `http://127.0.0.1:${apiPort}`,
       INTERNAL_API_TOKEN: config.internalApiToken,
       MAX_CONCURRENT_CALLS: "20",
+      GREETING_STABILIZATION_SECONDS: "0.2",
     });
     startChild(
       "fake_vobiz",

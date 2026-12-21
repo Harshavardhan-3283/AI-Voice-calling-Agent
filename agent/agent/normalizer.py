@@ -14,6 +14,23 @@ from collections.abc import AsyncIterable
 from contextvars import ContextVar
 from typing import Dict, List, Optional, Tuple
 
+try:
+    from agent.speech_normalizer import (
+        clean_price_punctuation,
+        currency_to_words,
+        indian_integer_to_words,
+        normalize_indian_speech,
+        sanitize_for_tts,
+    )
+except ImportError:
+    from speech_normalizer import (
+        clean_price_punctuation,
+        currency_to_words,
+        indian_integer_to_words,
+        normalize_indian_speech,
+        sanitize_for_tts,
+    )
+
 logger = logging.getLogger("voice_agent.normalizer")
 
 # Digits to Telugu words
@@ -546,6 +563,7 @@ def normalize_standalone_numbers_and_currency(text: str, lang: str = "te-IN") ->
     """
     if not text:
         return ""
+    text = clean_price_punctuation(text, language=lang or "te-IN")
 
     # 1. Score patterns (e.g. CIBIL 750, cibil score 720, సిబిల్ 750)
     def _replace_score(m: re.Match) -> str:
@@ -585,10 +603,10 @@ def normalize_standalone_numbers_and_currency(text: str, lang: str = "te-IN") ->
     curr_pattern = re.compile(r"(?:₹|rs\.?|inr)\s*(\d{1,3}(?:,\d{2,3})*(?:\.\d+)?)", re.IGNORECASE)
     text = curr_pattern.sub(_replace_currency, text)
 
-    # 3. Protect 6-digit pincodes: e.g. 500081 -> spoken digit by digit
+    # 3. Protect 6-digit pincodes: e.g. 500081 -> spoken digit by digit (exclude round amounts like 100000, 500000)
     def _replace_pincode(m: re.Match) -> str:
         pin = m.group(1)
-        if len(pin) == 6 and pin[0] in "12345678":
+        if len(pin) == 6 and pin[0] in "12345678" and not pin.endswith("0000"):
             digits_tel = " ".join(TELUGU_UNITS[int(d)] for d in pin)
             return digits_tel
         return m.group(0)
@@ -1340,7 +1358,8 @@ def normalize_text(text: str) -> str:
     if not text:
         return ""
 
-    # 0. Always scrub robotic literal translation phrase idioms across all languages first
+    # 0. Sanitize markdown / JSON / raw artifacts and scrub literal translation idioms
+    text = sanitize_for_tts(text)
     text = normalize_phrase_idioms(text)
 
     lang = detect_text_language(text, default="te-IN")
@@ -1355,10 +1374,11 @@ def normalize_text(text: str) -> str:
     elif call_lang and not call_lang.lower().startswith("te") and not re.search(r"[\u0C00-\u0C7F]", text):
         lang = call_lang  # an English (or other) call: never turn its words into Telugu script
     if lang != "te-IN":
-        # Non-Telugu: Clean up double spaces without corrupting words or numbers
+        if lang.lower().startswith(("en", "hi")):
+            return normalize_indian_speech(text, lang)
         return re.sub(r"\s+", " ", text).strip()
 
-    normalized = text.strip()
+    normalized = clean_price_punctuation(text.strip(), language="te-IN")
 
     # 1. Normalize BHK configurations first
     normalized = normalize_bhk(normalized)
@@ -1402,17 +1422,29 @@ def normalize_text(text: str) -> str:
     # Clean up double spaces
     normalized = re.sub(r"\s+", " ", normalized).strip()
 
-    # English words still in a Telugu reply make the voice switch accent: logged so the dictionary above can
-    # grow from real calls (grep "[Leftover English]")
+    # English words still in a Telugu reply make the voice switch accent. Keep logs content-free.
     leftover = re.findall(r"[A-Za-z][A-Za-z'-]*", normalized)
     if leftover:
-        logger.info("[Leftover English] %s in: %s", " ".join(leftover), normalized[:80])
+        logger.info("[Leftover English] count=%d", len(leftover))
 
     return normalized
 
 
-# Convenience alias for speech normalization
+# Convenience aliases for speech normalization
 normalize_telugu_speech = normalize_text
+
+
+def normalize_speech(text: str, language: Optional[str] = None) -> str:
+    """Normalize text for TTS in the specified language without altering underlying data."""
+    if not text:
+        return ""
+    lang = (language or _call_language() or "te-IN").strip()
+    cleaned_input = clean_price_punctuation(text, language=lang)
+    if lang.lower().startswith("te"):
+        return normalize_text(cleaned_input)
+    if lang.lower().startswith(("en", "hi")):
+        return normalize_indian_speech(cleaned_input, lang)
+    return sanitize_for_tts(cleaned_input)
 
 
 TELUGU_COMBINING_MARKS = {
