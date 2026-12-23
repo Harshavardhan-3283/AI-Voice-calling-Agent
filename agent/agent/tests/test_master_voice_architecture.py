@@ -8,7 +8,6 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from agent.call_lifecycle import (
     CallState,
     CallStateMachine,
@@ -293,6 +292,7 @@ def test_sarvam_stt_vocabulary_confidence_and_switch():
 
 
 def test_cartesia_sonic_36_speed_dict_and_no_silent_fallback(monkeypatch):
+    monkeypatch.delenv("NODE_ENV", raising=False)
     monkeypatch.setenv("CARTESIA_API_KEY", "k")
     monkeypatch.setenv("CARTESIA_MODEL", "sonic-3.6")
     monkeypatch.setenv("CARTESIA_PRONUNCIATION_DICT_ID", "dict-123")
@@ -825,3 +825,46 @@ def test_dot_thousands_and_indian_price_suffix_normalization():
     ]
     spec = parse_training_spec(ctx)
     assert validate_response_claims("Starter Site costs Rs 25,000.", spec, language="en-IN").approved is True
+
+
+def test_training_room_followups_and_product_changes():
+    from agent.training_spec import OfferingSpec, TrainingSpec
+
+    spec = TrainingSpec(offerings=[
+        OfferingSpec("Invoice Financing", description="Approved invoices"),
+        OfferingSpec("Project Joint Venture", description="Capital released in stages"),
+        OfferingSpec("Early-stage Startup Funding", description="For early businesses"),
+    ])
+    memory = ConversationMemory(call_id="case")
+    memory.record_caller_turn("83 లక్షలు జాయింట్ వెంచర్", spec)
+    assert memory.active_offering == "Project Joint Venture"
+    query, focus = memory.training_focus("అది ఎలా పనిచేస్తుంది?", spec)
+    assert "Project Joint Venture" in query
+    assert "in stages" in focus and "Approved invoices" not in focus
+    memory.record_caller_turn("joint venture కాదు, ఇన్వాయిస్ ఫైనాన్సింగ్", spec)
+    assert memory.active_offering == "Invoice Financing"
+    assert "Approved invoices" in memory.training_focus("How does it work?", spec)[1]
+    memory.record_caller_turn("Compare startup funding and invoice financing", spec)
+    assert not memory.active_offering
+    assert not memory.training_focus("How does it work?", TrainingSpec())[1]
+
+
+def test_unclear_funding_audio_does_not_invent_service():
+    from agent.training_grounding import finance_answer
+
+    facts = "Invoice Financing. Project Joint Venture. Our funding team reviews applications."
+    result = finance_answer("83 లక్షలు. జాగ్రత్తగా చూడు.", facts, "te-IN")
+    assert "మరోసారి" in result and "వెంచర్" not in result
+    assert finance_answer("83 లక్షలు జాయింట్ వెంచర్", facts, "te-IN") is None
+    assert finance_answer("83 లక్షలు", facts, "te-IN", active_service="Project Joint Venture") is None
+    details = "Capital for one project in tranches with active oversight."
+    assert "దశలవారీగా" in finance_answer("83,00,000 జాయింట్ వెంచర్.", facts, "te-IN",
+                                          active_service="Project Joint Venture", service_details=details)
+    assert finance_answer("దాని వడ్డీ ఎంత?", facts, "te-IN", active_service="Invoice Financing") is None
+    assert "దరఖాస్తు" in finance_answer("దాని వడ్డీ ఎంత?", facts, "te-IN", active_service="Invoice Financing",
+                                       service_details="Rate is confirmed by the funding team on the application.")
+    answer = finance_answer("అది ఎలా పనిచేస్తుంది?", facts, "te-IN",
+                            active_service="Project Joint Venture", service_details=details)
+    assert "విడతలుగా" in answer and "83" not in answer
+    assert finance_answer("అది ఎలా పనిచేస్తుంది?", facts, "te-IN",
+                          active_service="Invoice Financing", service_details=details) is None

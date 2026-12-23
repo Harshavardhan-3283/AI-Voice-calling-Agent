@@ -57,7 +57,7 @@ class TimingConfig:
     """Separate telephony timing budgets (Section 33) configurable via environment."""
 
     greeting_stabilization_s: float = 0.5
-    post_greeting_silence_1_s: float = 3.0
+    post_greeting_silence_1_s: float = 5.0
     post_greeting_silence_2_s: float = 5.0
     post_greeting_silence_final_s: float = 5.0
     mid_call_silence_1_s: float = 4.5
@@ -92,7 +92,7 @@ class TimingConfig:
 
         return cls(
             greeting_stabilization_s=_flt("GREETING_STABILIZATION_SECONDS", 0.5),
-            post_greeting_silence_1_s=_flt("POST_GREETING_SILENCE_FIRST_SECONDS", 3.0),
+            post_greeting_silence_1_s=_flt("POST_GREETING_SILENCE_FIRST_SECONDS", 5.0),
             post_greeting_silence_2_s=_flt("POST_GREETING_SILENCE_SECOND_SECONDS", 5.0),
             post_greeting_silence_final_s=_flt("POST_GREETING_SILENCE_FINAL_SECONDS", 5.0),
             mid_call_silence_1_s=_flt("MID_CALL_SILENCE_FIRST_SECONDS", 4.5),

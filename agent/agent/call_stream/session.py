@@ -30,18 +30,16 @@ try:
     from agent.call_stream.protocols import StreamProtocol, VobizProtocol
     from agent.call_stream.recorder import AGENT, CUSTOMER, CallRecorder, recording_enabled
     from agent.call_stream.transcript_writer import TranscriptWriter
-    from agent.echo_guard import EchoGuard, keep_call_script
+    from agent.echo_guard import EchoGuard
     from agent.lead_scoring import build_sales_lead_summary, compute_lead_score
     from agent.main import (
         TeluguVoiceAgent,
         attach_session_event_handlers,
         build_turn_handling_options,
         build_voice_agent,
-        create_call_safety_manager,
-        format_system_prompt,
         caller_intent,
+        create_call_safety_manager,
         get_greeting_text,
-        name_spelling_note,
         split_greeting_text,
         spoken_name_spellings,
     )
@@ -49,9 +47,10 @@ try:
     from agent.normalizer import (
         bind_call_names,
         bind_speech_language,
-        normalizer_transform,
+        live_speech_transform,
     )
     from agent.providers import get_tts_provider
+    from agent.providers.cartesia import call_pace, call_voice, local_speaker_context
     from agent.providers.sarvam import (
         SarvamLLMProvider,
         SarvamSTTProvider,
@@ -64,7 +63,6 @@ try:
         greeting_instruction,
         has_said_goodbye,
         mentions_recording_notice,
-        opening_note,
         rejection_prompt,
     )
     from agent.tools import create_call_tools
@@ -81,18 +79,16 @@ except ImportError:
     from call_stream.protocols import StreamProtocol, VobizProtocol
     from call_stream.recorder import AGENT, CUSTOMER, CallRecorder, recording_enabled
     from call_stream.transcript_writer import TranscriptWriter
-    from echo_guard import EchoGuard, keep_call_script
+    from echo_guard import EchoGuard
     from lead_scoring import build_sales_lead_summary, compute_lead_score
     from main import (
         TeluguVoiceAgent,
         attach_session_event_handlers,
         build_turn_handling_options,
         build_voice_agent,
-        create_call_safety_manager,
-        format_system_prompt,
         caller_intent,
+        create_call_safety_manager,
         get_greeting_text,
-        name_spelling_note,
         split_greeting_text,
         spoken_name_spellings,
     )
@@ -100,9 +96,10 @@ except ImportError:
     from normalizer import (
         bind_call_names,
         bind_speech_language,
-        normalizer_transform,
+        live_speech_transform,
     )
     from providers import get_tts_provider
+    from providers.cartesia import call_pace, call_voice, local_speaker_context
     from providers.sarvam import (
         SarvamLLMProvider,
         SarvamSTTProvider,
@@ -115,7 +112,6 @@ except ImportError:
         greeting_instruction,
         has_said_goodbye,
         mentions_recording_notice,
-        opening_note,
         rejection_prompt,
     )
     from tools import create_call_tools
@@ -249,6 +245,7 @@ class CallStreamSession:
         self._closed = False
         self._last_filler_played_at: float = 0.0
         self._micro_ack_task: Optional[asyncio.Task[None]] = None
+        self._reply_watch: Optional[asyncio.Task[None]] = None
         self._assistant_spoke_in_current_turn: bool = False
         self._has_pending_user_turn: bool = False
         self._greeting_finished_wall: Optional[float] = None
@@ -257,6 +254,7 @@ class CallStreamSession:
         self.transcript_writer: Optional[TranscriptWriter] = None
         self.recorder: Optional[CallRecorder] = None
         self.recording_notice_played = False
+        self._tts_unavailable = False
         self._call_t0_wall: Optional[float] = None
         self._spoken_parts: list[str] = []
 
@@ -316,6 +314,36 @@ class CallStreamSession:
             "max_ms": max(values) if values else None,
         }
 
+    def _cancel_reply_watch(self) -> None:
+        if self._reply_watch and not self._reply_watch.done():
+            self._reply_watch.cancel()
+        self._reply_watch = None
+
+    async def _recover_missing_reply(self, delay: float = 5.0) -> None:
+        """One recovery per committed caller turn, without repeating any tool actions."""
+        await asyncio.sleep(delay)
+        session = self.agent_session
+        if (not self._running or self._finalized or self.ws.closed or not session
+                or not self._has_pending_user_turn or self._is_greeting_playing
+                or session.user_state == "speaking" or session.agent_state == "speaking"):
+            return
+        lang = self._language().lower()
+        if not lang.startswith(("te", "en")):
+            return
+        ctx = self.tools.context
+        saved = ctx.callback_state
+        line = saved.get("confirmation") if saved.get("turn") == ctx.current_turn_number else None
+        if not line:
+            line = ("క్షమించండి, మళ్ళీ చెప్తారా అండి?" if lang.startswith("te")
+                    else "Sorry, could you repeat that, please?")
+        try:
+            # Stop an outstanding generation before queueing a recovery behind it.
+            if session.current_speech:
+                session.interrupt()
+            session.say(line, allow_interruptions=True)
+        except RuntimeError:
+            logger.warning("Could not recover speech on a closing session")
+
     def _schedule_micro_ack(self) -> None:
         """Speak a brief non-factual acknowledgement if a grounded reply is taking time."""
         if (os.environ.get("ENABLE_MICRO_ACK") or "true").strip().lower() not in ("1", "true", "yes"):
@@ -335,6 +363,10 @@ class CallStreamSession:
                 and self._has_pending_user_turn
                 and not self._assistant_spoke_in_current_turn
                 and self._caller_turn_ended_at is not None
+                and self.agent_session is not None
+                and self.agent_session.user_state != "speaking"
+                and self.agent_session.agent_state != "speaking"
+                and not (self.safety_manager and self.safety_manager.is_caller_speaking)
             ):
                 lang = str(self._language() or "te-IN").lower()
                 filler = (
@@ -607,12 +639,14 @@ class CallStreamSession:
         stt_provider = self._custom_stt_provider or SarvamSTTProvider()
         llm_provider = self._custom_llm_provider or SarvamLLMProvider()
 
+        if not self._custom_tts_provider:
+            self.context = local_speaker_context(self.context)
         default_voice = os.environ.get("TTS_VOICE") or "kavitha_te_conversation"
         raw_voice = self.context.get("voice") or default_voice
         if raw_voice in ("bulbul-v3", "bulbul:v3", "bulbul:v4", "bulbul:v4-flash", "default", "", None):
             raw_voice = default_voice
-        voice_name = raw_voice
-        pace = float(os.environ.get("TTS_PACE", "0.92"))
+        voice_name = raw_voice if self._custom_tts_provider else call_voice(self.context, raw_voice)
+        pace = call_pace(self.context.get("language_mode", "te-IN"), 0.92)
         temperature = float(os.environ.get("TTS_TEMPERATURE", "0.65"))
         language_mode = self.context.get("language_mode", "te-IN")
         # Bound in this call's task context before the session starts, so its TTS text transforms share it
@@ -672,6 +706,8 @@ class CallStreamSession:
         end_vh = vh_cfg.get("end", os.environ.get("SITE_VISIT_END_HOUR", "21:00"))
 
         async def _on_tool_started(tool_name: str) -> None:
+            if tool_name == "request_callback" and self._language().lower().startswith(("te", "en")):
+                return  # Direct saved-time confirmation replaces the queued tool filler.
             if self.metrics_tracker:
                 self.metrics_tracker.on_tool_called()
 
@@ -749,9 +785,10 @@ class CallStreamSession:
         )
 
         async def _safety_say(instruction: str) -> None:
-            # The LLM says it, in the call's language and its own words (no fixed line)
-            if self.agent_session:
-                await self.agent_session.generate_reply(instructions=instruction)
+            session = self.agent_session
+            if not session or session.user_state == "speaking" or self.safety_manager.is_caller_speaking:
+                return
+            await session.generate_reply(instructions=instruction, tool_choice="none", allow_interruptions=True)
 
         async def _safety_end(outcome: str) -> None:
             await self.finalize_call(outcome=outcome)
@@ -812,7 +849,7 @@ class CallStreamSession:
             vad=vad_instance,
             tools=self.tools,
             turn_handling=turn_handling,
-            tts_text_transforms=["filter_markdown", "filter_emoji", normalizer_transform],
+            tts_text_transforms=["filter_markdown", "filter_emoji", live_speech_transform],
             aec_warmup_duration=0.0,
         )
         session.input.audio = self.audio_input
@@ -821,6 +858,9 @@ class CallStreamSession:
 
         def _on_user_item() -> None:
             self._cancel_micro_ack()
+            self._cancel_reply_watch()
+            if not self._is_greeting_playing:
+                self._reply_watch = asyncio.create_task(self._recover_missing_reply())
             self._assistant_spoke_in_current_turn = False
             self._has_pending_user_turn = True
             self._spoken_parts.clear()
@@ -829,6 +869,7 @@ class CallStreamSession:
 
         def _resolve_assistant_text(raw_str: str) -> str:
             self._cancel_micro_ack()
+            self._cancel_reply_watch()
             self._assistant_spoke_in_current_turn = True
             self._has_pending_user_turn = False
             return self._take_spoken_agent_text() or raw_str
@@ -855,6 +896,8 @@ class CallStreamSession:
             on_agent_listening=self._confirm_recording_notice,
             on_user_turn_ended=_mark_user_turn_ended,
         )
+
+        session.on("error", self._provider_error)
 
         # Start agent session (Design A: no LiveKit room)
         await session.start(agent=self.agent)
@@ -898,7 +941,14 @@ class CallStreamSession:
                 if opener_text and self._custom_llm_provider is None and not script_mismatch:
                     # Fix fused Telugu lead name pronunciation (e.g. సైగగన్ -> సాయి గగన్)
                     opener_text = opener_text.replace("సైగగన్", "సాయి గగన్")
-                    if self.recorder is not None:
+                    if self.recorder is not None and not mentions_recording_notice(opener_text):
+                        notice = {
+                            "te": "ఈ కాల్ రికార్డ్ అవుతోంది అండి.",
+                            "en": "This call is being recorded.",
+                        }.get(call_lang[:2])
+                        if notice:
+                            opener_text = f"{notice} {opener_text}"
+                    if self.recorder is not None and mentions_recording_notice(opener_text):
                         self._recording_notice_pending = True
                     # Speak directly via TTS instead of waiting for an initial LLM round-trip
                     speech = session.say(
@@ -949,7 +999,31 @@ class CallStreamSession:
         self._spoken_parts = []
         return " ".join(parts).strip()
 
+    def _provider_error(self, event: Any) -> None:
+        err = event.error
+        status = getattr(err.error, "status_code", None)
+        logger.warning("Voice provider error type=%s class=%s recoverable=%s status=%s",
+                       err.type, type(err.error).__name__, err.recoverable, status)
+        if (err.type == "tts_error" and status in (401, 402, 403) and not err.recoverable
+                and self._running and not self._finalized and not self._tts_unavailable):
+            self._tts_unavailable = True
+            self._recording_notice_pending = False
+            self._cancel_reply_watch()
+            asyncio.create_task(self._end_unavailable_voice(status))
+
+    async def _end_unavailable_voice(self, status: int) -> None:
+        try:
+            if self.call_id:
+                await self.api_client.log_call_event(self.call_id, "tts_unavailable", {"status": status})
+        finally:
+            try:
+                await self.finalize_call(outcome="tts_unavailable")
+            finally:
+                await self._close_stream(code=1000)
+
     def _confirm_recording_notice(self) -> None:
+        if self._tts_unavailable:
+            return
         if not getattr(self, "_recording_notice_pending", False) or not self._running or self._finalized:
             return
         self._recording_notice_pending = False
@@ -1269,6 +1343,7 @@ class CallStreamSession:
             return
         self._running = False
         self._closed = True
+        self._cancel_reply_watch()
         self._cancel_micro_ack()
 
         # 0. Unexpected disconnect without finalize_call: record 'disconnected' cleanly before saving records

@@ -688,12 +688,9 @@ def create_call_tools(
         formatted_time = cb_dt.strftime("%H:%M")
         iso_cb = cb_dt.isoformat()
 
+        turn_number = ctx.current_turn_number
         await _notify_tool_started("request_callback")
         ctx.tools_called_in_turn.append("request_callback")
-        ctx.callback_state["has_callback"] = True
-        ctx.callback_state["date"] = formatted_date
-        ctx.callback_state["time"] = formatted_time
-        ctx.callback_state["datetime"] = iso_cb
         logger.info("[Tool: request_callback] Callback requested for call %s at %s", call_id, iso_cb)
         cb_res = await api_client.record_call_action(
             call_id,
@@ -705,8 +702,7 @@ def create_call_tools(
                 "requested_for": iso_cb,
             },
         )
-        if cb_res is False or (isinstance(cb_res, dict) and cb_res.get("ok") is False):
-            ctx.callback_state["has_callback"] = False
+        if cb_res is None or cb_res is False or (isinstance(cb_res, dict) and cb_res.get("ok") is False):
             logger.error("[Tool: request_callback] Backend rejected callback request for call %s", call_id)
             if not ctx.is_telugu():
                 return say_in_call_language(
@@ -741,16 +737,23 @@ def create_call_tools(
         team_en = "our team"
 
         if not ctx.is_telugu():
-            return (
+            result = (
                 "Callback time noted. "
                 + say_in_call_language(f"Okay, {team_en} will call you {spoken_date_en} at {formatted_time}.")
                 + " Then say goodbye."
             )
-        return (
-            f"కాల్ బ్యాక్ సమయం నోట్ చేయబడింది ({formatted_date} {formatted_time}). కస్టమర్‌కి ఒక్క వాక్యంలో "
-            f"'సరే అండి, {spoken_date} {spoken_time} గంటలకి {team_te} మీకు కాల్ చేస్తుంది.' "
-            f"అని చెప్పి వీడ్కోలు పలకండి."
-        )
+            confirmation = f"Okay, {team_en} will call you {spoken_date_en} at {cb_dt.strftime('%I:%M %p').lstrip('0')}."
+        else:
+            when = f"{spoken_time} గంటలకి" if not minute else f"{spoken_time}కి"
+            confirmation = f"సరే అండి, {spoken_date} {when} {team_te} మీకు కాల్ చేస్తుంది."
+            result = (
+                f"కాల్ బ్యాక్ సమయం నోట్ చేయబడింది ({formatted_date} {formatted_time}). కస్టమర్‌కి ఒక్క వాక్యంలో "
+                f"'{confirmation}' అని చెప్పి వీడ్కోలు పలకండి."
+            )
+        # Publish only acknowledged writes. A rejected correction leaves the original slot intact.
+        ctx.callback_state.update(has_callback=True, date=formatted_date, time=formatted_time,
+                                  datetime=iso_cb, confirmation=confirmation, result=result, turn=turn_number)
+        return result
 
     @function_tool
     async def schedule_auto_retry(preferred_iso_time: str = "", reason: str = "busy") -> str:

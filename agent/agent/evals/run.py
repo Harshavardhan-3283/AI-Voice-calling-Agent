@@ -79,7 +79,11 @@ def load_project_facts_and_prompt() -> Tuple[str, str]:
         return content[start:end].strip()
 
     facts = extract_const("VENNELA_HEIGHTS_PROJECT_FACTS")
-    prompt = extract_const("REAL_ESTATE_SYSTEM_PROMPT")
+    # Python reads the TS source without evaluating template interpolation.
+    # Unresolved JS braces would prevent *all* Python prompt substitutions.
+    prompt = extract_const("REAL_ESTATE_SYSTEM_PROMPT").replace(
+        "${getWhatsAppConfirmationLine()}", "లొకేషన్ వివరాలను సేల్స్ టీమ్ మీకు చెబుతారు అండి."
+    )
     return facts, prompt
 
 

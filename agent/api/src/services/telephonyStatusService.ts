@@ -6,6 +6,7 @@ import { CALL_STATUSES } from "../types/call";
 import { last4 } from "../utils/phone";
 import { isUuid } from "../utils/http";
 import { enqueueCrmEvent, deliverPendingCrmEvents } from "./crmOutboxService";
+import { getPlayableRecording } from "./callRecordService";
 
 function scheduleTwoHourRetry(): { nextAttemptAt: Date; delayMs: number } {
   const twoHoursLater = new Date(Date.now() + 2 * 60 * 60 * 1000);
@@ -490,6 +491,19 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
         );
         const crmLeadId = leadRes.rows[0]?.crm_lead_id || null;
 
+        // A carrier hangup can beat the worker's final transcript, recording and outcome.
+        // Bound the wait so disconnected workers cannot stall the webhook indefinitely.
+        if (call.answered_at) {
+          for (const delay of [50, 100, 200, 400]) {
+            const finalized = await query(
+              "SELECT 1 FROM call_events WHERE call_id = $1 AND type = 'session_finalized' LIMIT 1",
+              [call.id]
+            );
+            if (finalized.rows.length) break;
+            await new Promise(resolve => setTimeout(resolve, delay));
+          }
+        }
+
         const turnsRes = await query<{ speaker: string; text: string }>(
           "SELECT speaker, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY seq ASC",
           [call.id]
@@ -513,6 +527,11 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
           [call.id]
         );
         const bookingData = bookingEvt.rows[0]?.payload_json || null;
+        const callback = await query<{ requested_for: Date }>(
+          "SELECT requested_for FROM callbacks WHERE call_id = $1 AND status = 'scheduled' ORDER BY created_at DESC LIMIT 1",
+          [call.id]
+        );
+        const slot = callback.rows[0]?.requested_for;
 
         const waEvents = await query<{ payload_json: any }>(
           "SELECT payload_json FROM call_events WHERE call_id = $1 AND type = 'whatsapp_requested' ORDER BY created_at ASC",
@@ -533,8 +552,8 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
           )
         );
 
-        const callMetaRes = await query<{ outcome: string | null; score: string | null }>(
-          "SELECT c.outcome, l.score FROM calls c LEFT JOIN leads l ON l.id = c.lead_id WHERE c.id = $1",
+        const callMetaRes = await query<{ outcome: string | null; score: string | null; duration_seconds: number }>(
+          "SELECT c.outcome, c.duration_seconds, l.score FROM calls c LEFT JOIN leads l ON l.id = c.lead_id WHERE c.id = $1",
           [call.id]
         );
         const realOutcome = callMetaRes.rows[0]?.outcome || "completed";
@@ -543,7 +562,10 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
         const parsedScore = rawScore in scoreMap ? scoreMap[rawScore] : Number(rawScore);
         const realScore = Number.isFinite(parsedScore) ? parsedScore : 0;
 
-        const finalDuration = normalized.duration_seconds || 0;
+        const finalDuration = talkSeconds(Number(callMetaRes.rows[0]?.duration_seconds) || 0, normalized.duration_seconds || 0);
+        // A call can end before the recording notice. The worker then stores
+        // a null path, which must not create a broken CRM playback link.
+        const recording = await getPlayableRecording(call.tenant_id, call.id);
         await enqueueCrmEvent(call.tenant_id, crmOrgId, "call.completed", {
           crm_lead_id: crmLeadId,
           crm_org_id: crmOrgId,
@@ -552,10 +574,15 @@ export async function processTelephonyStatus(rawBody: any): Promise<TelephonySta
           outcome: realOutcome,
           call_score: Number.isFinite(realScore) ? realScore : 0,
           transcript,
-          recording_url: `/service/calls/${call.id}/recording`,
+          ...(recording && recording.size > 0 ? {
+            recording_url: `/service/calls/${call.id}/recording`,
+            recording_bytes: recording.size,
+          } : {}),
           summary: `Call completed (${finalDuration}s)`,
           duration_seconds: finalDuration,
           booking: bookingData,
+          ...(slot && ["appointment_booked", "callback_requested"].includes(realOutcome)
+            ? { callback: { datetime: new Date(slot).toISOString() } } : {}),
           whatsapp_requests: whatsappRequests,
         });
 

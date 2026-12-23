@@ -346,8 +346,45 @@ def test_short_latin_piece_follows_the_call_language():
         return ctx.run(run)
 
     assert in_call("te-IN", "70 lakhs,") == "డెబ్బై లక్షలు,"
+    assert in_call("te-IN", "The price is 85 lakhs.") == "ధర ఎనభై ఐదు లక్షలు."
+    assert in_call("te-IN", "Budget is around 70 lakhs.") == "బడ్జెట్ దాదాపు డెబ్బై లక్షలు."
+    assert in_call("te-IN", "The price is 1.5 crores.") == "ధర ఒక కోటి యాభై లక్షలు."
     assert in_call("en-IN", "70 lakhs,") == "seventy lakh rupees,"
     assert in_call("en-IN", "Budget is around 70 lakhs.") == "Budget is around seventy lakh rupees."
+
+
+def test_explicit_language_overrides_call_without_changing_it():
+    import contextvars
+
+    from agent.normalizer import bind_speech_language, normalize_speech
+
+    def run():
+        bind_speech_language({"lang": "en-IN"})
+        phrase = "The price is 85 lakhs."
+        assert normalize_speech(phrase, "te-IN") == "ధర ఎనభై ఐదు లక్షలు."
+        assert normalize_text(phrase) == "The price is eighty-five lakh rupees."
+        assert normalize_speech("नमस्ते", "te-IN") == "नमस्ते"
+
+    contextvars.copy_context().run(run)
+
+
+@pytest.mark.asyncio
+async def test_stream_follows_language_switch_between_sentences():
+    from agent.normalizer import bind_speech_language, normalizer_transform
+
+    holder = {"lang": "te-IN"}
+    bind_speech_language(holder)
+
+    async def chunks():
+        yield "The price is "
+        yield "85 lakhs. "
+        holder["lang"] = "en-IN"
+        yield "The price is 85 lakhs."
+
+    assert [part async for part in normalizer_transform(chunks())] == [
+        "ప్రైస్ ఎనభై ఐదు లక్షలు.",  # streaming applies the colloquial speech dictionary
+        "The price is eighty-five lakh rupees.",
+    ]
 
 
 @pytest.mark.asyncio

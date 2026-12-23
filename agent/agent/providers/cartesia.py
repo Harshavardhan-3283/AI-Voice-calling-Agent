@@ -12,6 +12,7 @@ from typing import Optional
 
 import aiohttp
 from livekit.agents import tokenize, tts, utils
+from livekit.agents.language import LanguageCode
 from livekit.plugins import cartesia
 
 from .base import TTSProvider
@@ -59,11 +60,12 @@ KAVITHA_VOICE_ID = "01d7796d-ac10-4ea3-8df0-3cc04f2d25ff"
 DEFAULT_CARTESIA_VOICES: dict[str, str] = {
     "te": KAVITHA_VOICE_ID,
     "hi": "ce45ddca-5f4b-4047-ada3-3fce2bc78acd",  # Kavya - Clear Briefing (Hindi, feminine)
-    "en": "f8f5f1b2-f02d-4d8e-a40d-fd850a487b3d",  # Kiara - Joyful Woman (Indian English, feminine)
+    "en": KAVITHA_VOICE_ID,  # Keep the multilingual speaker across switches unless explicitly configured.
 }
 
 # Friendly name aliases for Cartesia voices
 CARTESIA_VOICE_ALIASES: dict[str, str] = {
+    "vennela_te": "03d50989-32d3-43e8-a1b5-623316649d29",  # Public Telugu voice from the provider test fixture.
     "deepthi": "062c17da-6ab6-4ecc-9f8a-d2a3dace8003",
     "pavan": "ebecd063-10f4-422e-a8ff-556ce5c4d4e4",
     "divya": "292708e4-1200-4214-a3b7-f522a88c7284",
@@ -80,14 +82,90 @@ CARTESIA_VOICE_ALIASES: dict[str, str] = {
 }
 
 DEFAULT_CARTESIA_VOICE = DEFAULT_CARTESIA_VOICES["te"]
+# Public Telugu catalog entry "Sindhu - Conversational Partner".
+SINDHU_VOICE_ID = "07bc462a-c644-49f1-baf7-82d5599131be"
+CARTESIA_VOICE_ALIASES["sindhu"] = SINDHU_VOICE_ID
 # Languages whose Cartesia voice can be swapped in-call. Other languages stay on the current Cartesia voice.
 CARTESIA_NATIVE_LANGUAGES = frozenset({"te", "hi", "en"})
+
+
+def local_profile() -> bool:
+    """Use one tested profile across projects on the development worker."""
+    return os.getenv("NODE_ENV", "").strip().lower() == "development"
+
+
+def call_pace(language: str, default: float) -> float:
+    """Keep explicit deployment settings and non-Sindhu voices at their existing pace."""
+    if (local_profile() and os.getenv("TTS_PROVIDER", "cartesia").lower() == "cartesia"
+            and (language or "te").lower().startswith(("te", "en"))):
+        default = 1.14
+    return float(os.getenv("TTS_PACE") or default)
+
+
+def local_speaker_context(context: dict) -> dict:
+    """Align the local Sindhu introduction with the voice without editing CRM training."""
+    if (not local_profile() or os.getenv("TTS_PROVIDER", "cartesia").lower() != "cartesia"
+            or not str(context.get("language_mode") or "te-IN").lower().startswith(("te", "en"))):
+        return context
+    old = str(context.get("agent_name") or "").strip()
+    if not old:
+        return context
+    name = "Sindhu"
+    pattern = re.compile(r"(?<!\w)" + re.escape(old) + r"(?!\w)", re.I)
+    def rename(value):
+        return pattern.sub(name, value) if isinstance(value, str) else value
+
+    result = dict(context, agent_name=name)
+    if context.get("system_prompt"):
+        result["system_prompt"] = rename(context["system_prompt"])
+    if isinstance(context.get("greeting_templates"), dict):
+        result["greeting_templates"] = {k: rename(v) for k, v in context["greeting_templates"].items()}
+    if isinstance(context.get("training_spec"), dict):
+        result["training_spec"] = dict(context["training_spec"], agent_name=name)
+    return result
+
+
+def call_voice(context: dict, voice: str) -> str:
+    """Leave project settings intact. Local overrides apply at synthesis time."""
+    if local_profile():
+        return voice
+    if (
+        context.get("tenant_id") == "00000000-0000-0000-0000-000000000001"
+        and context.get("company_name") == "ఆరుణ్య డెవలపర్స్"
+        and context.get("project") == "వెన్నెల హైట్స్"
+        and str(context.get("language_mode") or "te-IN").lower().startswith("te")
+        and os.environ.get("TTS_PROVIDER", "cartesia").lower() == "cartesia"
+        and voice in ("", "default", "kavitha_te_conversation")
+        and not (os.environ.get("CARTESIA_VOICE_TE") or os.environ.get("CARTESIA_VOICE"))
+    ):
+        return "vennela_te"
+    return voice
 
 
 def cartesia_speaks(language: Optional[str]) -> bool:
     raw = (language or "te").strip().lower().replace("_", "-")
     target = LANGUAGE_MAP.get(raw, raw[:2] if len(raw) >= 2 else "te")
     return target in CARTESIA_NATIVE_LANGUAGES
+
+
+class _CartesiaLocale(LanguageCode):
+    """LiveKit's Cartesia serializer reads .language, which normally drops the region."""
+
+    @property
+    def language(self) -> str:
+        return str(self)
+
+
+def cartesia_output(language: str, voice: Optional[str]) -> tuple[str, str]:
+    if local_profile() and language in ("te", "en"):
+        return ("en-IN" if language == "en" else "te"), SINDHU_VOICE_ID
+    return language, voice_for_cartesia_language(language, voice)
+
+
+def preserve_cartesia_locale(instance: tts.TTS, language: str) -> None:
+    if language == "en-IN":
+        # Both HTTP and WebSocket requests serialize this instance's options.
+        instance._opts.language = _CartesiaLocale(language)
 
 _UUID_REGEX = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 
@@ -108,6 +186,8 @@ def voice_for_cartesia_language(lang: str, custom_voice: Optional[str] = None) -
     raw = (lang or "te").strip().lower()
     target_lang = LANGUAGE_MAP.get(raw, raw[:2] if len(raw) >= 2 else "te")
 
+    if custom_voice == "vennela_te" and target_lang != "te":
+        custom_voice = None
     # 1. Custom voice passed as alias or valid UUID
     if custom_voice:
         clean = custom_voice.strip().lower()
@@ -179,17 +259,21 @@ class CartesiaTTSProvider(TTSProvider):
         # Bulbul-specific temperature, codec, and preprocessing flags do not apply to Cartesia.
         _ = (temperature, output_audio_codec, enable_preprocessing)
         model = (os.environ.get("CARTESIA_MODEL") or "sonic-3.6").strip()
+        if local_profile() or voice == "vennela_te":
+            model = "sonic-3.6"
         raw_lang = (language or os.environ.get("CARTESIA_LANGUAGE") or "te").strip().lower()
         target_lang = LANGUAGE_MAP.get(raw_lang, raw_lang[:2] if len(raw_lang) >= 2 else "te")
 
         # A Sarvam speaker name such as kavitha_te_conversation is not a Cartesia voice id.
-        selected_voice = voice_for_cartesia_language(target_lang, voice)
+        target_lang, selected_voice = cartesia_output(target_lang, voice)
         sr = sample_rate if sample_rate is not None else int(os.environ.get("TTS_SAMPLE_RATE", "8000"))
         session = self._get_http_session()
 
         # Cartesia Sonic 3.6 accepts speed in [0.6, 2.0].
         env_speed = os.environ.get("CARTESIA_SPEED")
-        raw_speed = float(env_speed) if env_speed else (float(pace) if pace is not None else 1.0)
+        raw_speed = float(env_speed) if env_speed else (
+            float(pace) if pace is not None else call_pace(target_lang, 1.0)
+        )
         speed = max(0.6, min(2.0, raw_speed))
         pronunciation_dict_id = (os.environ.get("CARTESIA_PRONUNCIATION_DICT_ID") or "").strip() or None
 
@@ -221,6 +305,7 @@ class CartesiaTTSProvider(TTSProvider):
             kwargs["http_session"] = session
 
         primary_tts = cartesia.TTS(**kwargs)
+        preserve_cartesia_locale(primary_tts, target_lang)
         allow_fallback = os.environ.get("TTS_ALLOW_PROVIDER_FALLBACK", "false").strip().lower() in (
             "true",
             "1",

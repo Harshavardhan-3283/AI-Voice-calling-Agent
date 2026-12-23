@@ -10,23 +10,26 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import AsyncGenerator, AsyncIterable, Optional, Union
 
 try:
+    from agent.normalizer import english_amounts_to_digits, number_to_telugu
     from agent.training_spec import (
-        TrainingSpec,
         _EMAIL_RE,
         _PHONE_RE,
         _URL_RE,
+        TrainingSpec,
         _extract_block,
         parse_training_spec,
     )
 except ImportError:
+    from normalizer import english_amounts_to_digits, number_to_telugu
     from training_spec import (
-        TrainingSpec,
         _EMAIL_RE,
         _PHONE_RE,
         _URL_RE,
+        TrainingSpec,
         _extract_block,
         parse_training_spec,
     )
@@ -384,15 +387,38 @@ def number_words_in(text: str) -> list[str]:
     return found
 
 
+_TELUGU_VALUES = {number_to_telugu(i): str(i) for i in range(1, 100)}
+_TELUGU_VALUES.update({"ఒక": "1", "తొంబై": "90", "డెబ్భై": "70"})
+_COUNT = "|".join(sorted(_TELUGU_VALUES, key=len, reverse=True))
+_SPOKEN_COUNT = re.compile(
+    rf"(?<![\u0c00-\u0c7f])({_COUNT})(?=\s+(?:లక్ష|కోట[ి్ల]|వేల))"
+)
+_COMPOUND = re.compile(r"(?<![\d.])(\d+)\s+(?:కోటి|crores?)\s+(\d{1,2})\s+(?:లక్ష(?:లు|ల)?|lakhs?)", re.I)
+
+
+def _numeric_money(text: str) -> str:
+    """Compare Telugu speech and written amounts without changing the audio text."""
+    text = re.sub(r"క్రోర్(?:స్|లు)?", "crore", text)
+    text = re.sub(r"(?<=\d)\s*(?:లాక్స్|లాఖ్స్|లాక్సు|లాక్స)(?![\u0c00-\u0c7f])", " lakh", text)
+    if re.search(r"\b(?:lakhs?|crores?)\b", text, re.I):
+        text = english_amounts_to_digits(text)
+    text = _SPOKEN_COUNT.sub(lambda m: _TELUGU_VALUES[m[1]], text)
+    text = re.sub(r"(?<!\d )(?<![\d\u0c00-\u0c7f])కోటి(?=\s+\d+\s+లక్ష)", "1 కోటి", text)
+    text = _COMPOUND.sub(lambda m: f"{m[1]}.{m[2].zfill(2)} crore", text)
+    return re.sub(r"(\d)\s*కోట్ల(?:ు)?", r"\1 crore", text)
+
+
 def _figure_key(number: str, unit: str) -> str:
     """'20' + 'crores' and '20' + 'కోట్లు' are the same stored figure."""
     canon = _UNIT_CANON.get(unit.lower(), unit.lower())
+    if canon == "crore" and "." in number:
+        number = number.rstrip("0").rstrip(".")
     return f"{number.replace(',', '')} {canon}"
 
 
 def _money_numbers(text: str) -> set[str]:
     """Money mentions as 'number unit', supporting ranges and 50k/1.5L/2Cr shorthand."""
-    stripped = _CLOCK_RE.sub(" ", text or "")
+    stripped = _CLOCK_RE.sub(" ", _numeric_money(text or ""))
     stripped = re.sub(
         r"(?i)((?:₹|rs\.?|inr)\s*)(\d{1,3}(?:\.\d{3})+)(?!\d)",
         lambda m: m.group(1) + m.group(2).replace(".", ""),
@@ -469,9 +495,9 @@ class ClaimValidationResult:
     reasons: list[str] = field(default_factory=list)
 
 
-def _combined_facts_text(spec: TrainingSpec) -> str:
+def training_facts(spec: TrainingSpec) -> str:
     """Build combined searchable authorized text from raw_facts + structured TrainingSpec fields."""
-    parts = [spec.raw_facts or ""]
+    parts = []
     if spec.company_name:
         parts.append(spec.company_name)
     if spec.project_name:
@@ -490,6 +516,11 @@ def _combined_facts_text(spec: TrainingSpec) -> str:
         parts.append(off.searchable_text())
     for faq in spec.faqs:
         parts.append(f"{faq.question} {faq.answer}")
+    raw = spec.raw_facts or ""
+    # Compiled prompts often already contain the structured entries. Avoid
+    # repeating them while keeping structured-only projects searchable.
+    if raw:
+        return "\n".join([raw, *(p for p in parts if p and p not in raw)]).strip()
     return "\n".join(p for p in parts if p).strip()
 
 
@@ -629,6 +660,247 @@ def has_factual_claims(text: str) -> bool:
     return False
 
 
+_PARKING = re.compile(r"parking|పార్కింగ్", re.I)
+_INCLUSION = re.compile(r"includ|inclus|exclu|extra|ఇంక్లూ|ఇన్క్లూ|కలిపి|కలుపు|అదనం", re.I)
+_BOOKING_FEE = re.compile(r"(?:booking|token)\s*(?:fee|amount)|(?:బుకింగ్|టోకెన్)\s*(?:అమౌంట్|మొత్తం)", re.I)
+_BHK = re.compile(r"(?<![\d.])(టూ|త్రీ|two|three|[1-9])\s*(?:bhk|బీహెచ్కే|బిహెచ్కే|బీ హెచ్ కే)", re.I)
+_BUDGET = re.compile(r"budget|బడ్జెట్", re.I)
+_PRICE = re.compile(r"price|ప్రైస్|ధర|రేటు|రేటుకి|రేటుకు|starting rate", re.I)
+_RANGE = re.compile(
+    r"(?:ధర|price)\s*:?\s*(?:సుమారు|around|approx\.?)?\s*"
+    r"(\d+(?:\.\d+)?)\s*(లక్షల|కోట్ల|lakhs?|crores?)\s*(?:నుంచి|to|-)\s*"
+    r"(\d+(?:\.\d+)?)\s*(లక్షల|కోట్ల|lakhs?|crores?)", re.I
+)
+
+
+def flat_types(text: str) -> set[str]:
+    words = {"టూ": "2", "త్రీ": "3", "two": "2", "three": "3"}
+    return {words.get(key.lower(), key) for key in _BHK.findall(text)}
+
+
+def _flat_range(facts: str, flat: str) -> tuple[str, str] | None:
+    """Accept only a single explicit price range linked to one configuration."""
+    matches = [m for line in facts.splitlines() if flat_types(line) == {flat} for m in _RANGE.finditer(line)]
+    if len(matches) != 1:
+        return None
+    low, unit, high, end_unit = matches[0].groups()
+
+    def amount(value, unit):
+        return _figure_key(value, "crore" if unit.lower().startswith(("కోట", "cr")) else "lakh")
+
+    return amount(low, unit), amount(high, end_unit)
+
+
+def _price_reply(flat, bounds, language, question):
+    low, high = bounds
+    budget = _money_numbers(question)
+    below = False
+    if _BUDGET.search(question) and len(budget) == 1:
+        value, unit = next(iter(budget)).split()
+        minimum, base = low.split()
+        scales = {"lakh": 100000, "crore": 10000000, "rupee": 1}
+        if unit in scales:
+            below = Decimal(value) * scales[unit] < Decimal(minimum) * scales[base]
+    if language.startswith("en"):
+        if below:
+            return f"That is below the listed starting price of {low} for a {flat} BHK."
+        return f"The approximate {flat} BHK range is {low} to {high}."
+    if below:
+        return f"మీ బడ్జెట్ కంటే ఎక్కువ అండి. {flat} BHK ధర సుమారు {low} నుంచి మొదలవుతుంది."
+    return f"{flat} BHK ధర సుమారు {low} నుంచి {high} వరకు అండి."
+
+
+_NO_BOOKING = re.compile(
+    r"బుక్\s*చేయ(?:కండి|ొద్దు)|book\s*chey(?:akandi|oddu)|(?:do not|don't|don't want to)\s+book", re.I
+)
+_VISIT_PITCH = re.compile(
+    r"(?:site visit|appointment|సైట్ విజిట్|అపాయింట్మెంట్|అపాయింట్‌మెంట్).{0,70}\?\s*$", re.I
+)
+
+_PARKING_UNKNOWN = {
+    "en": "Our sales team needs to verify whether parking costs extra.",
+    "te": "పార్కింగ్ ధరలో కలిపారా లేదా అన్నది మా టీమ్ కన్ఫర్మ్ చేయాలి అండి.",
+}
+_ACTION = re.compile(
+    r"\b(?:call|callback|visit|transfer|stop|cancel|schedule|send|whatsapp|appointment|book|unsubscribe|remove)\b|"
+    r"కాల్|విజిట్|ఆపండి|పంపండి|వద్దు|అపాయింట్|బుక్|వాట్సాప్|మాట్లాడను|తీసేయండి", re.I,
+)
+
+
+def _booking_fees(facts: str) -> set[str]:
+    # A possession year in Telugu words can look like "two thousand".
+    # Exclude only the labelled date, retaining alternative fees on the same line.
+    clauses = (
+        re.split(r"[,;]\s*(?:పొసెషన్|possession)\s*[:\-]?", line, maxsplit=1, flags=re.I)[0]
+        for line in facts.splitlines() if _BOOKING_FEE.search(line)
+    )
+    return _money_numbers("\n".join(clause for clause in clauses if _BOOKING_FEE.search(clause)))
+
+
+def _booking_info(facts: str, lang: str) -> str | None:
+    fees = _booking_fees(facts)
+    if len(fees) != 1:
+        return None
+    fee = next(iter(fees))
+    if not fee.endswith((" lakh", " crore")):
+        return None
+    return {
+        "te": f"సరే అండి, వివరాలు మాత్రమే చెప్తాను. బుకింగ్ అమౌంట్ {fee} అండి.",
+        "en": f"Of course. Just for your information, the booking amount is {fee}.",
+    }.get(lang)
+
+
+def funding_requirement(text: str) -> str:
+    """Recognise a stated requirement, never a quote, fee, percentage or approval."""
+    raw = text.strip().lower().rstrip(" .!")
+    amount = re.fullmatch(
+        r"(?:(?:approximately|అప్రాక్సిమేట్లీ|around|about|దాదాపు|నాకు|మాకు|i need|we need|ఒక)\s+)*"
+        r"(?P<amount>\d+(?:\.\d+)?\s*(?:lakhs?|lacs?|crores?|లక్షలు|లక్ష|లాక్స్|లాఖ్స్|కోట్లు|కోటి|క్రోర్స్))"
+        r"(?:[., ]+\1)?(?:\s*(?:అండి|కావాలి|కావాలండి|please))?", raw)
+    if not amount:
+        return ""
+    return next(iter(_money_numbers(amount["amount"])), "")
+
+
+def finance_answer(question: str, facts: str, language: str, *, active_service: str = "",
+                   service_details: str = "", previous_reply: str = "", requirement: str = "") -> str | None:
+    """Handle short definition questions and amounts only with matching project facts."""
+    q, data = question.lower().strip(), facts.lower()
+    te = language.lower().startswith("te")
+    if not language.lower().startswith(("te", "en")) or "invoice financing" not in data:
+        return None
+    details = service_details.lower()
+    if re.fullmatch(r"(?:approximately|అప్రాక్సిమేట్లీ|దాదాపు)?\s*(?:[1-9]|two|రెండు)\s*"
+                    r"(?:rupees?|రూపీస్|రూపాయలు)(?:[., ]+(?:i said|ఐ సే|అండి))?[. !]*", q):
+        if re.search(r"మొత్తం మళ్లీ|repeat the full amount", previous_reply, re.I):
+            return ("సరే అండి. మీరు చెప్పింది రూపాయల్లోనేనా?" if te else
+                    "Just to check, did you mean rupees?")
+        return ("మొత్తం మళ్లీ స్పష్టంగా చెప్తారా అండి?" if te else
+                "Could you repeat the full amount, please?")
+    amount = funding_requirement(q)
+    if amount and requirement == amount:
+        value, unit = amount.split()
+        spoken = f"{value} " + (("లక్ష" if value == "1" else "లక్షలు") if unit == "lakh"
+                                else ("కోటి" if value == "1" else "కోట్లు"))
+        return (f"మీకు {spoken} కావాలని అర్థమైంది. ఈ డబ్బు దేనికి ఉపయోగించాలనుకుంటున్నారు?"
+                if te else f"You need {value} {unit}. What would you use the funds for?")
+    if requirement and re.fullmatch(r"(?:బిజినెస్\s*మిల్క్|milk business|dairy business|పాల వ్యాపారం)[. !]*", q):
+        return ("మీ పాల వ్యాపారంలో ఏ అవసరానికి ఈ డబ్బు కావాలి అండి?" if te else
+                "What would you use the funds for in your dairy business?")
+    if (re.fullmatch(r"(?:ఆ\s*)?(?:చెప్పండి|చెప్పండండి|yes please|go ahead)[. !]*", q)
+            and re.search(r"invoice financing|ఇన్వాయిస్ ఫైనాన్సింగ్", previous_reply, re.I)
+            and "approved customer invoices into working capital" in data):
+        return ("మీ కస్టమర్ బిల్లును ఆమోదించిన తర్వాత, ఆ బిల్లు ఆధారంగా మీ వ్యాపారానికి డబ్బు పొందవచ్చు. "
+                "దీన్నే ఇన్వాయిస్ ఫైనాన్సింగ్ అంటారు." if te else
+                "Invoice financing helps you get working capital against invoices your customers have approved.")
+    rate_question = re.fullmatch(
+        r"(?:(?:దాని|దీని|దానికి|దీనికి)\s*)?(?:వడ్డీ|రేటు|వడ్డీ రేటు)\s*(?:ఎంత|ఎంతండి)|"
+        r"(?:(?:what is|what's)\s+)?(?:the\s+)?(?:interest\s+)?rate", q.rstrip("?. "))
+    if rate_question and "invoice financing" in active_service.lower() and (
+        "rate is confirmed by the funding team on the application" in details
+        or "funding team confirms rates after review" in data
+    ):
+        return ("మీ దరఖాస్తు పరిశీలించిన తర్వాత మా ఫండింగ్ టీమ్ వడ్డీ రేటు చెప్తారు అండి."
+                if te else "Our funding team confirms the interest rate after reviewing your application.")
+    if _ACTION.search(q) or re.search(r"చేయక|కాదు|don't|not interested", q):
+        return None
+    if ("రేట్" in q and re.search(r"ఎక్స్?ప్లెయిన్|ఎక్స్ప్లెయిన్|వివరిం", q)
+            and re.search(r"డిసైడ్|నిర్ణయ", q)):
+        return ("మీరు ఒక్కో సేవ గురించి తెలుసుకోవాలనుకుంటున్నారా, లేక వడ్డీ రేటు గురించా?"
+                if te else "Would you like me to explain each service or the interest rate?")
+    if re.search(r"rate|fee|eligible|వడ్డీ|అర్హత", q):
+        return None
+    # When ASR kept a funding amount but lost the service, clarify instead of
+    # guessing from the amount or reading the entire menu back to the caller.
+    if (not active_service and "funding team" in data and "joint venture" in data
+            and re.fullmatch(r"\d+(?:\.\d+)?\s*(?:లక్షలు|కోట్లు|lakhs?|crores?)\s*[.,]?\s*"
+                             r"(?:[\u0c00-\u0c7f]+\s*){0,3}[. ]*", q)
+            and not re.search(r"జాయింట్|వెంచర్|ఇన్వాయిస్|స్టార్టప్|ఎలా|ఏంటి|ఎంత|వస్తుందా|అవుతుందా", q)):
+        return ("ఫండింగ్ మొత్తం విన్నాను అండి. ఏ సేవ కోసం అడుగుతున్నారో మరోసారి చెప్తారా?"
+                if te else "I heard the amount. Could you repeat the service you need?")
+    if re.fullmatch(r"(?:ఒకసారి\s*)?(?:placements?|ప్లేస్మెంట్స్|ప్లేస్‌మెంట్స్)\s*(?:ద్వారా)?[.?! ]*", q):
+        return ("క్షమించండి, ఏ విషయం గురించి వివరించమంటారు?" if te
+                else "Sorry, which service would you like me to explain?")
+    # A short selection after a clarification is a request for that service.
+    # Keep procedural and eligibility questions on the full Training Room path.
+    selection = re.fullmatch(
+        r"(?:(?:\d+(?:\.\d+)?\s*(?:లక్షలు|కోట్లు|lakhs?|crores?)|₹?\d{1,3}(?:,\d{2})*,\d{3})[. ,]*)?"
+        r"(?:project\s+|ప్రాజెక్ట్\s+)?(?:joint\s*ventures?|జాయింట్\s*వెంచర్(?:స్|లు)?)"
+        r"(?:\s*(?:అండి|కావాలి|please))?[. !?]*", q)
+    process_question = re.fullmatch(
+        r"(?:అది ఎలా (?:పనిచేస్తుంది|పని చేస్తుంది|జరుగుతుంది)|how does (?:that|it) work)[? .]*", q)
+    if ((selection or process_question) and "joint venture" in active_service.lower()
+            and all(term in details for term in ("one project", "tranches", "active oversight"))):
+        if process_question:
+            return ("ప్రాజెక్ట్ ఆమోదం పొందితే, పెట్టుబడి అంతా ఒకేసారి ఇవ్వరు. "
+                    "పని తీరుని పర్యవేక్షిస్తూ విడతలుగా అందిస్తారు." if te else
+                    "If the project is approved, capital is released in stages as the team monitors progress.")
+        return ("జాయింట్ వెంచర్‌లో ఒకే ప్రాజెక్టుకి దశలవారీగా పెట్టుబడి అందిస్తారు. "
+                "పని ఎలా సాగుతోందో కూడా పర్యవేక్షిస్తారు." if te else
+                "A joint venture funds one project in stages. The team also monitors its progress.")
+    if re.search(r"అంటే|వివరిం|ఐడియా లేదు|what (?:is|are)|explain|ఎలా పనిచే|how does", q):
+        venture = re.search(r"joint ventures?|జాయింట్\s*వెంచ", q)
+        invoice = re.search(r"invoice financ|ఇన్వా[యి]|ఇన్వాయిస్", q)
+        # A garbled second question is a reason to clarify, never to pitch another product.
+        unclear = venture and not invoice and q.count("అంటే") > 1
+        lines = []
+        if venture and "joint venture" in data and "one project" in data and "tranches" in data:
+            lines.append("ప్రాజెక్ట్ జాయింట్ వెంచర్ అంటే, ఒకే ప్రాజెక్టుకి దశలవారీగా పెట్టుబడి అందించడం."
+                         if te else "A project joint venture provides capital for one project in stages.")
+        if invoice and "approved customer invoices into working capital" in data:
+            lines.append("ఇన్వాయిస్ ఫైనాన్సింగ్ అంటే, మీ కస్టమర్ ఆమోదించిన బిల్లుల ఆధారంగా మీ వ్యాపారానికి వర్కింగ్ క్యాపిటల్ పొందడం."
+                         if te else "Invoice financing turns invoices approved by your customers into working capital.")
+        if lines and unclear:
+            lines.append("మీరు అడిగిన రెండో విషయం ఇన్వాయిస్ ఫైనాన్సింగ్ గురించేనా?" if te
+                         else "Was your second question about invoice financing?")
+        return " ".join(lines) or None
+    if (not active_service and "funding team" in data and business_figures_from_caller(q)
+            and re.fullmatch(r"(?:నాకు|మాకు|i need|we need)\s*(?:ఒక\s*)?(\d+(?:\.\d+)?)\s*"
+                             r"(?:క్రోర్స్|క్రోర్|కోట్లు|కోటి|crores?)\s*(?:కావాలండి|కావాలి)?[. ]*", q)):
+        amount = re.search(r"\d+(?:\.\d+)?", q)[0]
+        return (f"మీకు {amount} కోట్లు అవసరమని అర్థమైంది అండి. ఏ అవసరానికి ఈ ఫండింగ్ కావాలి?"
+                if te else f"Understood, you need {amount} crore. What would you use the funding for?")
+    return None
+
+
+def project_fact_answer(question: str, facts: str, language: str, previous_flat: str = "") -> str | None:
+    """Resolve single factual intents before generation. Leave actions to the tool-capable node."""
+    lang = _lang_prefix(language)
+    if lang not in _PARKING_UNKNOWN or not question or _ACTION.search(_NO_BOOKING.sub("", question)):
+        return None
+    if _PARKING.search(question) and (
+        _INCLUSION.search(question) or re.search(r"ఇంక్లూ|ఇంక్లుడ|ప్రైస్|ధర|cost|price|fee", question, re.I)
+    ):
+        if not any(_PARKING.search(line) and _INCLUSION.search(line) for line in facts.splitlines()):
+            return _PARKING_UNKNOWN[lang]
+        return None
+    if _BOOKING_FEE.search(question):
+        if _NO_BOOKING.search(question) or re.search(r"how much|what is|ఎంత|entha", question, re.I):
+            return _booking_info(facts, lang) or unknown_line(facts, language=language)
+        return None
+    if re.search(r"per\s*(sq|square)|discount|maintenance|emi\b|డిస్కౌంట్|మెయింటెనెన్స్|ఈఎంఐ|చదరపు", question, re.I):
+        return None
+    current = flat_types(question)
+    if not (_PRICE.search(question) or (_BUDGET.search(question) and _money_numbers(question))):
+        return None
+    requested = current or flat_types(previous_flat)
+    if len(requested) != 1:
+        return None
+    flat = next(iter(requested))
+    bounds = _flat_range(facts, flat)
+    if bounds:
+        return _price_reply(flat, bounds, language, question)
+    return None
+
+
+ANSWER_POLICY = (
+    "Answer the current question first in the requested language. Never treat a caller's budget as "
+    "a quoted price. A parking allocation does not establish whether it costs extra. "
+    "Do not pitch visits, appointments or callbacks during factual questions, after a refusal "
+    "or on a budget mismatch. Only discuss scheduling when the caller asks."
+)
+
+
 def validate_response_claims(
     reply: str,
     concept: Union[str, TrainingSpec],
@@ -643,11 +915,11 @@ def validate_response_claims(
     """Claim-level validation gateway executed before any response reaches TTS."""
     if isinstance(concept, TrainingSpec):
         spec = concept
-        facts = _combined_facts_text(spec)
+        facts = training_facts(spec)
     else:
         raw_facts = extract_facts(concept)
         spec = parse_training_spec(raw_facts)
-        facts = _combined_facts_text(spec) or raw_facts
+        facts = training_facts(spec) or raw_facts
 
     spoken = (reply or "").strip()
     if not spoken:
@@ -668,6 +940,20 @@ def validate_response_claims(
             effective_override = spec.unknown_strategy
     replacement = unknown_line(spec.raw_facts or facts, language=language, localized_override=effective_override)
     reasons: list[str] = []
+    if ("underwriting" in facts.lower() and "invoice financing" in facts.lower()
+            and re.search(r"72|seventy.two|డెబ్బై రెండు", spoken, re.I)
+            and re.search(r"working capital|funds?|disburs|డబ్బు|వస్తుంది|వస్తాయి|అందుత", spoken, re.I)
+            and not re.search(r"underwriting|అండర్.?రైటింగ్", spoken, re.I)):
+        reasons.append("unsupported_disbursement_time")
+        return ClaimValidationResult(approved=False, spoken=replacement, blocked=True, reasons=reasons)
+    if caller_text and re.search(
+        r"price|ప్రైస్|ధర|budget|బడ్జెట్|parking|పార్కింగ్|బుక్ చేయకండి|book cheyakandi|do not book|don't book",
+        caller_text, re.I,
+    ) and not re.search(r"site visit|సైట్ విజిట్|appointment", caller_text, re.I):
+        # Remove only a trailing sales question, never the substantive answer.
+        sentences = re.split(r"(?<=[.!?।])\s+", spoken)
+        if len(sentences) > 1 and _VISIT_PITCH.search(sentences[-1]):
+            spoken = " ".join(sentences[:-1])
 
     if not facts:
         unsupported_amount = _money_numbers(spoken) - stored
@@ -691,6 +977,24 @@ def validate_response_claims(
         logger.warning("[Training] ungrounded contact or URL blocked")
         return ClaimValidationResult(approved=False, spoken=replacement, blocked=True, reasons=[bad_contact])
 
+    if spoken != _PARKING_UNKNOWN.get(_lang_prefix(language)) and (
+        _PARKING.search(spoken) or _PARKING.search(caller_text)
+    ) and _INCLUSION.search(spoken):
+        if not any(_PARKING.search(line) and _INCLUSION.search(line) for line in facts.splitlines()):
+            clarification = _PARKING_UNKNOWN.get(_lang_prefix(language), replacement)
+            return ClaimValidationResult(False, clarification, True, ["parking_price_unknown"])
+
+    # A valid project price cannot be reused as a deposit, or vice versa.
+    if _BOOKING_FEE.search(spoken) or _BOOKING_FEE.search(caller_text):
+        fees = _booking_fees(facts)
+        if fees and _money_numbers(spoken) - fees:
+            return ClaimValidationResult(False, replacement, True, ["booking_amount_mismatch"])
+        if _BOOKING_FEE.search(caller_text) and _NO_BOOKING.search(caller_text):
+            # Avoid echoing a refusal as a near-identical sounding affirmative.
+            info = _booking_info(facts, _lang_prefix(language))
+            if info and info != spoken:
+                return ClaimValidationResult(False, info, True, ["information_only"])
+
     disc_or_guar = _unsupported_discount_or_guarantee(spoken, facts)
     if disc_or_guar:
         logger.warning("[Training] blocked unsupported claim reason=%s", disc_or_guar.split(":", 1)[0])
@@ -702,6 +1006,23 @@ def validate_response_claims(
     if mismatch:
         logger.warning("[Training] blocked cross-offering price mismatch")
         return ClaimValidationResult(approved=False, spoken=replacement, blocked=True, reasons=[mismatch])
+
+    # A budget is never proof of availability. Reconstruct the range from
+    # trusted bounds if the draft conflates it with the customer's figure.
+    requested = flat_types(caller_text) or flat_types(active_offering or "") or flat_types(spoken)
+    budget_question = _BUDGET.search(caller_text) and (_money_numbers(caller_text) or _PRICE.search(caller_text))
+    if len(requested) == 1 and (_PRICE.search(caller_text) or budget_question) and not _BOOKING_FEE.search(caller_text):
+        flat = next(iter(requested))
+        bounds = _flat_range(spec.raw_facts, flat)
+        if bounds and (language or "")[:2] in {"en", "te"} and not _PARKING.search(caller_text):
+            amounts = _money_numbers(spoken)
+            if budget_question or (amounts and not amounts <= set(bounds)):
+                verified = _price_reply(flat, bounds, language, caller_text)
+                if spoken == verified:
+                    return ClaimValidationResult(True, spoken, False)
+                return ClaimValidationResult(
+                    False, verified, True, ["verified_price_range"]
+                )
 
     # Interest, EMI, and percentages are never proved by the caller's turnover or requirement.
     facts_nums = _money_numbers(facts)
@@ -717,12 +1038,22 @@ def validate_response_claims(
             )
         return ClaimValidationResult(approved=True, spoken=spoken, blocked=False)
 
-    if _OUR_CHARGE.search(spoken):
+    if _OUR_CHARGE.search(spoken) or re.search(r"ప్రైస్|బుకింగ్ అమౌంట్|booking amount", spoken, re.I):
+        # A clearly attributed budget echo is not a price claim. It must match
+        # this caller's figure, never a figure extracted from project notes.
+        def budget_echo(match: re.Match) -> str:
+            amounts = _money_numbers(match[0])
+            return "" if amounts and amounts <= _money_numbers(caller_text) else match[0]
+
+        claim = re.sub(
+            r"(?:మీ బడ్జెట్|your budget)(?: is| of)?\s+[\d,.]+\s*(?:లక్షలు|లక్షల|లక్ష|lakhs?)",
+            budget_echo, _numeric_money(spoken), flags=re.I,
+        )
         missing_words = [
-            word for word in number_words_in(spoken)
+            word for word in number_words_in(_AMOUNT_RE.sub(" ", claim))
             if word.lower() not in facts.lower() and word not in facts
         ]
-        invented = _money_numbers(spoken) - facts_nums
+        invented = _money_numbers(claim) - facts_nums
         if missing_words or invented:
             logger.info(
                 "[Training] price sentence is not in this project's Training Room (words=%s amounts=%s)",

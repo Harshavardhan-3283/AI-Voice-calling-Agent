@@ -13,6 +13,107 @@ from livekit import rtc
 from livekit.agents import Agent
 
 
+@pytest.mark.asyncio
+async def test_saved_callback_correction_is_spoken_without_another_model_call(agent_setup):
+    from datetime import datetime
+    from unittest.mock import AsyncMock
+    from zoneinfo import ZoneInfo
+
+    from agent.call_stream.session import CallStreamSession
+    from agent.tools import create_call_tools
+    from livekit.agents import llm
+
+    now = datetime(2026, 10, 1, 14, tzinfo=ZoneInfo("Asia/Kolkata"))
+    client = AsyncMock(spec=ApiClient)
+    client.record_call_action.side_effect = [True, True, False]
+    tools = create_call_tools("test", client, now_fn=lambda: now)
+    callback = next(t for t in tools if t.info.name == "request_callback")
+    agent, _ = agent_setup
+    agent.tools_context = tools.context
+    chat = llm.ChatContext()
+    for day, phrase in (("02", "రేపు"), ("01", "ఈరోజు")):
+        text = f"{phrase} సాయంత్రం ఆరు గంటలకు"
+        tools.reset_turn(text)
+        chat.add_message(role="user", content=text)
+        output = await callback(date=f"2026-10-{day}", time="18:00")
+        chat.items.append(llm.FunctionCallOutput(name="request_callback", call_id=day,
+                                                 output=output, is_error=False))
+        lines = [part async for part in agent.llm_node(chat, tools, {})]
+        assert len(lines) == 1 and phrase in lines[0] and "18:00" not in lines[0]
+        chat.add_message(role="assistant", content=lines[0])
+
+    stream = CallStreamSession(MagicMock(closed=False), api_client=client)
+    stream.agent_session = MagicMock(current_speech=None, agent_state="listening", user_state="listening")
+    stream.tools = tools
+    stream._is_greeting_playing = False
+    stream._has_pending_user_turn = True
+    await stream._recover_missing_reply(0)
+    stream.agent_session.say.assert_called_once_with(lines[0], allow_interruptions=True)
+    stream.agent_session.user_state = "speaking"
+    await stream._recover_missing_reply(0)
+    assert stream.agent_session.say.call_count == 1
+    tools.reset_turn("మళ్ళీ మార్చండి")
+    await callback(date="2026-10-02", time="19:00")
+    assert tools.context.callback_state["date"] == "2026-10-01"
+    assert tools.context.callback_state["time"] == "18:00"
+
+
+def test_finance_call_replay():
+    from agent.training_grounding import finance_answer, validate_response_claims
+
+    facts = ("Invoice financing turns approved customer invoices into working capital. "
+             "Project joint venture capital for one project, in tranches. "
+             "Funding team reviews applications. 72-hour underwriting.")
+    both = finance_answer("జాయింట్ వెంచర్స్ అంటే ఏంటి? ఇన్వాయిస్ ఫైనాన్సింగ్ అంటే ఏంటి?", facts, "te")
+    assert "దశలవారీగా" in both and "బిల్లుల" in both
+    assert "వివరించ" in finance_answer("ఒకసారి ప్లేస్మెంట్స్ ద్వారా.", facts, "te")
+    question = "నాకు ఒక 2 క్రోర్స్ కావాలండి."
+    reply = finance_answer(question, facts, "te")
+    assert "2 కోట్లు" in reply
+    assert validate_response_claims(reply, facts, "te", caller_text=question).approved
+    assert validate_response_claims("Working capital in 72 hours.", facts, "en").blocked
+    assert finance_answer(question, "Apartments", "te") is None
+
+
+def test_local_sindhu_intro_does_not_edit_training(monkeypatch):
+    from agent.providers.cartesia import local_speaker_context
+
+    context = {"agent_name": "Tara", "greeting_templates": {"training_welcome": "నేను Tara"}}
+    monkeypatch.setenv("NODE_ENV", "development")
+    monkeypatch.setenv("TTS_PROVIDER", "cartesia")
+    assert local_speaker_context(context)["greeting_templates"]["training_welcome"] == "నేను Sindhu"
+    monkeypatch.setenv("NODE_ENV", "production")
+    assert local_speaker_context(context)["greeting_templates"]["training_welcome"] == "నేను Tara"
+
+
+@pytest.mark.asyncio
+async def test_tts_credit_failure_ends_silent_call_only_once():
+    from unittest.mock import AsyncMock
+
+    from agent.call_stream.session import CallStreamSession
+
+    client = AsyncMock(spec=ApiClient)
+    stream = CallStreamSession(MagicMock(closed=False), api_client=client)
+    stream.call_id = "test"
+    stream.finalize_call = AsyncMock()
+    stream._close_stream = AsyncMock()
+    stream._recording_notice_pending = True
+    event = MagicMock()
+    event.error.type = "tts_error"
+    event.error.error.status_code = 402
+    event.error.recoverable = True
+    stream._provider_error(event)
+    assert not stream._tts_unavailable
+    event.error.recoverable = False
+    stream._provider_error(event)
+    stream._provider_error(event)
+    stream._confirm_recording_notice()
+    await asyncio.sleep(0)
+    assert not stream.recording_notice_played
+    stream.finalize_call.assert_awaited_once_with(outcome="tts_unavailable")
+    stream._close_stream.assert_awaited_once()
+
+
 @pytest.fixture
 def agent_setup(tmp_path):
     api_client = MagicMock(spec=ApiClient)

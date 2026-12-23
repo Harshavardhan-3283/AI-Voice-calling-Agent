@@ -3,12 +3,12 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-
 from agent.providers import CartesiaTTSProvider, SarvamTTSProvider, get_tts_provider
 from agent.providers.cartesia import (
     DEFAULT_CARTESIA_VOICES,
     KAVITHA_VOICE_ID,
     LANGUAGE_MAP,
+    SINDHU_VOICE_ID,
     is_valid_uuid,
     voice_for_cartesia_language,
 )
@@ -18,6 +18,7 @@ from agent.providers.sarvam import switch_tts_language
 @pytest.fixture(autouse=True)
 def _clear_cartesia_voice_environment(monkeypatch):
     """Keep default voice and language-switch tests independent of the developer's .env file."""
+    monkeypatch.delenv("NODE_ENV", raising=False)
     for name in (
         "CARTESIA_VOICE",
         "CARTESIA_VOICE_TE",
@@ -186,3 +187,47 @@ def test_cartesia_switch_tts_language():
         language="hi",
         voice=DEFAULT_CARTESIA_VOICES["hi"],
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("project_voice", ["divya", "kavitha_te_conversation", None])
+async def test_development_cartesia_wire_locale_and_switching(monkeypatch, project_voice):
+    from livekit.plugins.cartesia.tts import _to_cartesia_options
+
+    monkeypatch.setenv("NODE_ENV", "development")
+    monkeypatch.setenv("TTS_PROVIDER", "cartesia")
+    monkeypatch.delenv("TTS_PACE", raising=False)
+    monkeypatch.delenv("CARTESIA_SPEED", raising=False)
+    monkeypatch.setenv("CARTESIA_MODEL", "sonic-3")
+    monkeypatch.setenv("CARTESIA_VOICE_EN", "kiara")
+    monkeypatch.delenv("TTS_ALLOW_PROVIDER_FALLBACK", raising=False)
+    voice = CartesiaTTSProvider(api_key="test").create_tts(voice=project_voice, language="en-IN")
+    try:
+        for lang, expected in [("en-IN", "en-IN"), ("te-IN", "te"), ("en-IN", "en-IN")]:
+            switch_tts_language(voice, lang, telugu_voice=project_voice)
+            for streaming in (True, False):
+                payload = _to_cartesia_options(voice._opts, streaming=streaming)
+                assert payload["language"] == expected
+                assert payload["voice"]["id"] == SINDHU_VOICE_ID
+                assert payload["model_id"] == "sonic-3.6"
+                assert payload["generation_config"]["speed"] == 1.14
+    finally:
+        await voice.aclose()
+
+
+def test_local_speed_respects_other_providers_and_config(monkeypatch):
+    from agent.providers.cartesia import call_pace
+
+    monkeypatch.setenv("NODE_ENV", "development")
+    monkeypatch.delenv("TTS_PACE", raising=False)
+    monkeypatch.setenv("TTS_PROVIDER", "cartesia")
+    assert call_pace("te-IN", 0.92) == 1.14
+    assert call_pace("hi-IN", 0.92) == 0.92
+    monkeypatch.setenv("TTS_PROVIDER", "sarvam")
+    assert call_pace("te-IN", 0.92) == 0.92
+    monkeypatch.setenv("TTS_PROVIDER", "cartesia")
+    monkeypatch.setenv("NODE_ENV", "production")
+    assert call_pace("te-IN", 0.92) == 0.92
+    monkeypatch.setenv("NODE_ENV", "development")
+    monkeypatch.setenv("TTS_PACE", "1.03")
+    assert call_pace("te-IN", 0.92) == 1.03

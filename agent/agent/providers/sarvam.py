@@ -11,7 +11,6 @@ import os
 import re
 from typing import Any, Optional
 
-import httpx
 from livekit.agents import llm, stt, tokenize, tts
 from livekit.plugins import openai, sarvam
 
@@ -277,7 +276,9 @@ class SarvamLLMProvider(LLMProvider):
             model=fallback_model,
             base_url=self.base_url,
             api_key=self.api_key,
-            timeout=httpx.Timeout(3.0, connect=2.0),
+            # LiveKit may use httpx2 internally. Its client rejects httpx.Timeout
+            # instances, whereas both clients accept (connect, read, write, pool).
+            timeout=(2.0, 3.0, 3.0, 3.0),
             parallel_tool_calls=False,
             max_completion_tokens=max_tokens,
         )
@@ -378,20 +379,26 @@ def switch_tts_language(tts_instance: Any, language: str, telugu_voice: Optional
     )
     if is_cartesia:
         try:
-            from agent.providers.cartesia import LANGUAGE_MAP, cartesia_speaks, voice_for_cartesia_language
+            from agent.providers.cartesia import (
+                LANGUAGE_MAP,
+                cartesia_output,
+                cartesia_speaks,
+                preserve_cartesia_locale,
+            )
         except ImportError:
-            from providers.cartesia import LANGUAGE_MAP, cartesia_speaks, voice_for_cartesia_language
+            from providers.cartesia import LANGUAGE_MAP, cartesia_output, cartesia_speaks, preserve_cartesia_locale
 
         raw = (language or "te").strip().lower()
         target_lang = LANGUAGE_MAP.get(raw, raw[:2] if len(raw) >= 2 else "te")
         if not cartesia_speaks(target_lang):
             return False
-        target_voice = voice_for_cartesia_language(target_lang, telugu_voice)
+        target_lang, target_voice = cartesia_output(target_lang, telugu_voice)
 
         current_lang = getattr(getattr(opts, "language", None), "language", None) or str(getattr(opts, "language", "") or "")
         current_voice = getattr(opts, "voice", None)
         if current_lang != target_lang or current_voice != target_voice:
             tts_instance.update_options(language=target_lang, voice=target_voice)
+            preserve_cartesia_locale(tts_instance, target_lang)
             return True
         return False
 

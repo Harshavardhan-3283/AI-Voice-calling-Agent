@@ -2,7 +2,7 @@
 
 Converts all English real-estate terms, BHK configurations, prices (lakhs & crores),
 times, square footage, percentages, measurements, and numerals into natural spoken Telugu script.
-Acts as a safety net ensuring that TTS receives pure Telugu script without Latin characters or digits.
+Unknown words are preserved. This normalizer does not translate arbitrary sentences.
 Also provides streaming sentence/clause chunking for smooth Bulbul v3 speech synthesis.
 """
 
@@ -17,18 +17,26 @@ from typing import Dict, List, Optional, Tuple
 try:
     from agent.speech_normalizer import (
         clean_price_punctuation,
-        currency_to_words,
-        indian_integer_to_words,
         normalize_indian_speech,
         sanitize_for_tts,
+    )
+    from agent.speech_normalizer import (
+        currency_to_words as currency_to_words,
+    )
+    from agent.speech_normalizer import (
+        indian_integer_to_words as indian_integer_to_words,
     )
 except ImportError:
     from speech_normalizer import (
         clean_price_punctuation,
-        currency_to_words,
-        indian_integer_to_words,
         normalize_indian_speech,
         sanitize_for_tts,
+    )
+    from speech_normalizer import (
+        currency_to_words as currency_to_words,
+    )
+    from speech_normalizer import (
+        indian_integer_to_words as indian_integer_to_words,
     )
 
 logger = logging.getLogger("voice_agent.normalizer")
@@ -533,9 +541,9 @@ def number_to_telugu(n: int) -> str:
 PHRASE_IDIOM_PATTERNS: List[Tuple[re.Pattern, str]] = [
     (
         re.compile(
-            rf"(?:^|(?<=[\s,;.!?।॥\(\)\[\]{{}}\"']))"
+            r"(?:^|(?<=[\s,;.!?।॥\(\)\[\]{}\"']))"
             + re.escape(idiom)
-            + rf"(?:$|(?=[\s,;.!?।॥\(\)\[\]{{}}\"']))",
+            + r"(?:$|(?=[\s,;.!?।॥\(\)\[\]{}\"']))",
             re.IGNORECASE | re.UNICODE,
         ),
         natural_spoken,
@@ -1350,8 +1358,7 @@ def detect_text_language(text: str, default: str = "te-IN") -> str:
 
 
 # The language the agent is speaking in this call ({"lang": "te-IN"}), bound once per call in the call's task
-# context (all of its tasks share the same dict; an in-call language switch updates it). A short piece without
-# Telugu letters ("70 lakhs,", "OK.") in a Telugu call is then still spoken as Telugu.
+# context (all of its tasks share the same dict; an in-call language switch updates it).
 _SPEECH_LANGUAGE: ContextVar[Optional[dict]] = ContextVar("speech_language", default=None)
 
 
@@ -1373,7 +1380,26 @@ def _call_language() -> Optional[str]:
     return str(holder.get("lang") or "") if holder else None
 
 
-def normalize_text(text: str) -> str:
+_AMOUNT_CUE = re.compile(
+    r"₹\s*\d|\b(?:rs\.?|inr)\s*\d|\b(?:lakhs?|lacs?|crores?|rupees?|thousand|million)\b"
+    r"|\d\s*(?:lakhs?|lacs?|crores?|cr|rupees?|thousand|million)\b"
+    r"|^(?:the price is|budget is around)\s+\d",
+    re.IGNORECASE,
+)
+
+
+def _telugu_speech_boundaries(text: str) -> str:
+    """Restore lost word breaks in mixed-script speech without splitting numbers or URLs."""
+    text = re.sub(r"(?<=[,\u0964])(?=[A-Za-z\u0c00-\u0c7f])", " ", text)
+    text = re.sub(r"(?<=[\u0c00-\u0c7f])(?=[a-zA-Z])|(?<=[a-zA-Z])(?=చే|అవు|ఉంటు|ఇస్త)", " ", text)
+    text = re.sub(r"\bjointventures?\b", lambda m: m[0][:5] + " " + m[0][5:], text, flags=re.I)
+    text = re.sub(r"(కన్ఫర్మ్|షేర్|కాల్|రిలీజ్|మానిటర్)(?=చే|అవు)", r"\1 ", text)
+    text = text.replace("వాయిస్విని", "వాయిస్ విని").replace("ప్రాజెక్ట్లో", "ప్రాజెక్ట్ లో")
+    text = re.sub(r"(అవుతుంది|చేస్తాము|ఉంటుంది)\s*అలాగే", r"\1. అలాగే", text)
+    return text
+
+
+def normalize_text(text: str, *, language: Optional[str] = None) -> str:
     """Master normalization function.
 
     If text is detected as Telugu (te-IN), converts English words, BHKs, prices,
@@ -1390,14 +1416,12 @@ def normalize_text(text: str) -> str:
     text = normalize_phrase_idioms(text)
 
     lang = detect_text_language(text, default="te-IN")
-    call_lang = _call_language()
-    if (
-        lang == "en-IN"
-        and call_lang
-        and call_lang.lower().startswith("te")
-        and len(re.findall(r"[A-Za-z]+", text)) < 4
-    ):
-        lang = "te-IN"  # a short Latin-only piece of a Telugu reply (numbers, units, "OK")
+    call_lang = language or _call_language()
+    # Keep complete English replies (including names) intact. Amounts and short
+    # fragments in a Telugu turn need Telugu pronunciation regardless of chunking.
+    if lang == "en-IN" and call_lang and call_lang.lower().startswith("te"):
+        if _AMOUNT_CUE.search(text) or len(re.findall(r"[A-Za-z]+", text)) < 4:
+            lang = "te-IN"
     elif call_lang and not call_lang.lower().startswith("te") and not re.search(r"[\u0C00-\u0C7F]", text):
         lang = call_lang  # an English (or other) call: never turn its words into Telugu script
     if lang != "te-IN":
@@ -1405,7 +1429,14 @@ def normalize_text(text: str) -> str:
             return normalize_indian_speech(text, lang)
         return re.sub(r"\s+", " ", text).strip()
 
-    normalized = clean_price_punctuation(text.strip(), language="te-IN")
+    normalized = clean_price_punctuation(_telugu_speech_boundaries(text.strip()), language="te-IN")
+    # Restrict spoken prefixes to numeric amounts, preserving qualifiers.
+    normalized = re.sub(
+        r"^the price is\s+(?=(?:₹\s*|Rs\.?\s*)?\d)", "ధర ", normalized, flags=re.IGNORECASE
+    )
+    normalized = re.sub(
+        r"^budget is around\s+(?=(?:₹\s*|Rs\.?\s*)?\d)", "బడ్జెట్ దాదాపు ", normalized, flags=re.IGNORECASE
+    )
 
     # 1. Normalize BHK configurations first
     normalized = normalize_bhk(normalized)
@@ -1465,10 +1496,11 @@ def normalize_speech(text: str, language: Optional[str] = None) -> str:
     """Normalize text for TTS in the specified language without altering underlying data."""
     if not text:
         return ""
-    lang = (language or _call_language() or "te-IN").strip()
+    selected = (language or _call_language() or "").strip()
+    lang = selected or "te-IN"
     cleaned_input = clean_price_punctuation(text, language=lang)
     if lang.lower().startswith("te"):
-        return normalize_text(cleaned_input)
+        return normalize_text(cleaned_input, language=selected or None)
     if lang.lower().startswith(("en", "hi")):
         return normalize_indian_speech(cleaned_input, lang)
     return sanitize_for_tts(cleaned_input)
@@ -1521,6 +1553,15 @@ def _clean_tts_chunk(text: str) -> str:
     cleaned = re.sub(r"గంటలకి", "గంటలకు", cleaned)
     cleaned = normalize_bookish_to_spoken(cleaned)
     return re.sub(r"(అండి)(?:[\s,।!?]+\1)+", r"\1", cleaned)
+
+
+async def live_speech_transform(text_stream: AsyncIterable[str]) -> AsyncIterable[str]:
+    """LiveKit concatenates chunks verbatim. Restore the space stripped by clause cleanup."""
+    first = True
+    async for clause in normalizer_transform(text_stream):
+        if clause:
+            yield clause if first else " " + clause
+            first = False
 
 
 async def normalizer_transform(text_stream: AsyncIterable[str]) -> AsyncIterable[str]:
@@ -1654,9 +1695,9 @@ BOOKISH_TO_SPOKEN_MAP: List[Tuple[str, str]] = [
 BOOKISH_PATTERNS: List[Tuple[re.Pattern, str]] = [
     (
         re.compile(
-            rf"(?:^|(?<=[\s,;.!?।॥\(\)\[\]{{}}\"']))"
+            r"(?:^|(?<=[\s,;.!?।॥\(\)\[\]{}\"']))"
             + re.escape(bookish)
-            + rf"(?:$|(?=[\s,;.!?।॥\(\)\[\]{{}}\"']))"
+            + r"(?:$|(?=[\s,;.!?।॥\(\)\[\]{}\"']))"
         ),
         spoken,
     )

@@ -80,16 +80,16 @@ try:
     from agent.lead_scoring import build_sales_lead_summary, compute_lead_score
     from agent.metrics_tracker import TurnMetricsTracker, clean_plain_text
     from agent.normalizer import (
-        INDIC_SCRIPT_MAP,
         bind_speech_language,
         convert_loanwords_to_latin,
         detect_text_language,
         is_latin_english_words_enabled,
         normalize_speech,
         normalize_telugu_speech,
-        normalizer_transform,
+        live_speech_transform,
     )
     from agent.providers import get_tts_provider
+    from agent.providers.cartesia import call_pace, call_voice, local_speaker_context
     from agent.providers.sarvam import (
         SarvamLLMProvider,
         SarvamSTTProvider,
@@ -116,16 +116,21 @@ try:
         opening_note,
         smooth_spoken_text,
     )
+    from agent.tools import create_call_tools
     from agent.training_grounding import (
+        funding_requirement,
+        training_facts,
+        finance_answer,
+        ANSWER_POLICY,
         business_figures_from_caller,
-        extract_facts,
         extract_prompt_facts,
+        flat_types,
+        project_fact_answer,
         retrieve,
         stream_grounded_text,
         unknown_line,
     )
     from agent.training_spec import is_real_estate_vertical, parse_training_spec
-    from agent.tools import create_call_tools
 except ImportError:
     from api_client import ApiClient
     from call_lifecycle import (
@@ -141,16 +146,16 @@ except ImportError:
     from lead_scoring import build_sales_lead_summary, compute_lead_score
     from metrics_tracker import TurnMetricsTracker, clean_plain_text
     from normalizer import (
-        INDIC_SCRIPT_MAP,
         bind_speech_language,
         convert_loanwords_to_latin,
         detect_text_language,
         is_latin_english_words_enabled,
         normalize_speech,
         normalize_telugu_speech,
-        normalizer_transform,
+        live_speech_transform,
     )
     from providers import get_tts_provider
+    from providers.cartesia import call_pace, call_voice, local_speaker_context
     from providers.sarvam import (
         SarvamLLMProvider,
         SarvamSTTProvider,
@@ -177,16 +182,21 @@ except ImportError:
         opening_note,
         smooth_spoken_text,
     )
+    from tools import create_call_tools
     from training_grounding import (
+        funding_requirement,
+        training_facts,
+        finance_answer,
+        ANSWER_POLICY,
         business_figures_from_caller,
-        extract_facts,
         extract_prompt_facts,
+        flat_types,
+        project_fact_answer,
         retrieve,
         stream_grounded_text,
         unknown_line,
     )
     from training_spec import is_real_estate_vertical, parse_training_spec
-    from tools import create_call_tools
 
 def configure_logging() -> None:
     """Configures logging handlers once.
@@ -334,16 +344,25 @@ async def spoken_name_spellings(context: dict, timeout: float = 1.5) -> dict[str
     """The call's company, agent and project names written in English letters, mapped to Telugu script
     ({"Demo Builders": "డెమో బిల్డర్స్"}). Looked up in parallel and cached per name; names not back within the
     timeout stay as they are for this call (the lookup still finishes and fills the cache for the next one)."""
+    approved = {}
+    for field in ("company_name", "agent_name", "project"):
+        original = str(context.get(field) or "").strip()
+        pronunciation = str(context.get(field + "_pronunciation_te") or "").strip()
+        if original and re.fullmatch(r"[\u0c00-\u0c7f ]{1,100}", pronunciation):
+            approved[original] = pronunciation
+        elif original.casefold() in {"karncy", "karncyy"}:
+            approved.setdefault(original, "కర్న్ సీ")
     api_key = os.environ.get("SARVAM_API_KEY", "")
     if not api_key or api_key.startswith("fake"):
-        return {}
+        return approved
     names = {
         raw
         for key in ("company_name", "agent_name", "project")
         if (raw := str(context.get(key) or "").split("(")[0].strip()) and any(c.isascii() and c.isalpha() for c in raw)
     }
+    names.difference_update(approved)
     if not names:
-        return {}
+        return approved
 
     async def _one(name: str) -> tuple[str, str]:
         return name, await asyncio.to_thread(transliterate_name_to_language, name, "te-IN", True)
@@ -352,8 +371,8 @@ async def spoken_name_spellings(context: dict, timeout: float = 1.5) -> dict[str
         results = await asyncio.wait_for(asyncio.gather(*(_one(n) for n in names)), timeout)
     except asyncio.TimeoutError:
         logger.warning("[Names] Telugu spelling of %d name(s) not back within %.1fs; kept as written", len(names), timeout)
-        return {}
-    return {name: spelled for name, spelled in results if spelled and spelled != name}
+        return approved
+    return {**approved, **{name: spelled for name, spelled in results if spelled and spelled != name}}
 
 
 def name_spelling_note(spellings: dict[str, str]) -> str:
@@ -812,6 +831,33 @@ def _opener_key(text: str) -> str:
     return re.sub(r"[\s,.!?।]", "", m.group(1))
 
 
+async def retry_empty_turn(generate, is_current, language, question=""):
+    """Retry a completed empty stream once. Never replay tools, speech or a cancelled turn."""
+    for _ in range(2):
+        if not is_current():
+            return
+        responded = False
+        async for chunk in generate():
+            if not is_current():
+                return
+            delta = getattr(chunk, "delta", None)
+            text = chunk if isinstance(chunk, str) else getattr(delta, "content", None)
+            if (text and text.strip()) or getattr(delta, "tool_calls", None):
+                responded = True
+            if responded or text is None:
+                yield chunk
+        if responded:
+            return
+    if is_current():
+        # An unanswered farewell is not a request for more project details.
+        farewell = re.search(r"ఇప్పటికి ఇంతే|ఇంతే అండి|that['’]s all|goodbye|\bbye\b", question, re.I)
+        closing = {
+            "te": "సరే అండి, మాట్లాడినందుకు ధన్యవాదాలు. మీకు మంచి రోజు కావాలి.",
+            "en": "Thank you for your time. Have a good day.",
+        }.get((language or "")[:2])
+        yield closing if farewell and closing else unknown_line("", language=language)
+
+
 async def drop_repeated_opener(
     chunks: AsyncIterable[Any], previous_reply: str
 ) -> AsyncGenerator[Any, None]:
@@ -1119,6 +1165,8 @@ class TeluguVoiceAgent(Agent):
         self._pending_fragment: str = ""
         self._last_caller_text: str = ""
         self._business_figures: set[str] = set()
+        self._uncertain_figure = ""
+        self._last_flat_type = ""
         self._last_turn_was_grounded_blocked: bool = False
         self._call_context: dict = dict(context or {})
         self._training_spec = parse_training_spec(self._call_context or (instructions or ""))
@@ -1348,7 +1396,7 @@ class TeluguVoiceAgent(Agent):
 
             spec_or_facts = (
                 self._training_spec
-                if (getattr(self, "_training_spec", None) and (self._training_spec.raw_facts or self._training_spec.offerings))
+                if (getattr(self, "_training_spec", None) and training_facts(self._training_spec))
                 else extract_prompt_facts(getattr(self, "instructions", "") or "")
             )
             call_lang = (
@@ -1368,7 +1416,7 @@ class TeluguVoiceAgent(Agent):
                 language=call_lang,
                 business_figures=set(self._business_figures),
                 caller_text=self._last_caller_text,
-                active_offering=getattr(self.conversation_memory, "active_offering", ""),
+                active_offering=getattr(self.conversation_memory, "active_offering", "") or self._last_flat_type,
                 atomic_turn=True,
             )
             try:
@@ -1534,6 +1582,20 @@ class TeluguVoiceAgent(Agent):
             self.language_mode = self.language_controller.active_language
             self.conversation_memory.current_language = self.language_controller.active_language
 
+            # Answer the *current* successful callback tool output directly. A second
+            # model round trip can fail or invent a different slot after a correction.
+            saved = getattr(self.tools_context, "callback_state", {}) or {}
+            last = chat_ctx.items[-1] if chat_ctx.items else None
+            lang = self.language_mode.lower()
+            if (lang.startswith(("te", "en")) and saved.get("confirmation")
+                    and getattr(last, "type", "") == "function_call_output"
+                    and getattr(last, "name", "") in ("request_callback", "schedule_auto_retry")
+                    and not last.is_error and last.output == saved.get("result")
+                    and saved.get("turn") == self.tools_context.current_turn_number):
+                has_yielded = True
+                yield saved["confirmation"]
+                return
+
             # Item 2: History pruning beyond 12 user turns
             user_indices = [
                 idx for idx, item in enumerate(chat_ctx.items)
@@ -1571,10 +1633,56 @@ class TeluguVoiceAgent(Agent):
                 )
 
             active_lang = self.current_language()
-            facts = extract_facts(getattr(self, "instructions", "") or "")
+            facts = training_facts(self._training_spec) or extract_prompt_facts(getattr(self, "instructions", "") or "")
             question = getattr(last_user, "text_content", "") if last_user else ""
+            lookup, focus = question, ""
+            if last is last_user and last_user:
+                lookup, focus = self.conversation_memory.training_focus(question, self._training_spec)
+                if focus:
+                    runtime_notes.append(focus)
+            if not system_turn and (flats := flat_types(question)):
+                self._last_flat_type = f"{next(iter(flats))} BHK" if len(flats) == 1 else ""
+            # Only route a fresh user question. Tool results and system turns
+            # must finish through LiveKit, even when the last user asked a price.
+            if not self._is_real_estate and last is last_user and last_user:
+                active = self.conversation_memory.active_offering
+                details = next((o.searchable_text() for o in self._training_spec.offerings
+                                if o.name.strip() == active), "")
+                prior = next((m.text_content or "" for m in reversed(messages)
+                              if getattr(m, "role", None) == "assistant"), "")
+                if (self._uncertain_figure and question == self._uncertain_figure
+                        and self.language_mode.lower().startswith(("te", "en"))):
+                    verified = ("మొత్తం సరిగ్గా వినిపించలేదు. మళ్లీ చెప్తారా అండి?"
+                                if self.language_mode.lower().startswith("te")
+                                else "I didn't catch the amount. Could you repeat it, please?")
+                else:
+                    verified = finance_answer(
+                        question, facts, self.language_mode, active_service=active, service_details=details,
+                        previous_reply=prior, requirement=self.conversation_memory.customer_info.get("funding_need", ""),
+                    )
+                if verified and self.call_state_machine.is_turn_current(turn_id):
+                    has_yielded = True
+                    yield verified
+                    return
+                runtime_notes.append(
+                    "Never infer a caller's business from an unclear fragment. Ask for clarification. "
+                    "Explain only the services asked about."
+                )
+                if "invoice financing" in facts.lower():
+                    runtime_notes.append(
+                        "A funding requirement is not a price question. Treat the amount only as a request. "
+                        "Never use the caller's amount as a payout example or imply that it was approved. "
+                        "Underwriting time is never a payout deadline. Explain tranches as funding in stages "
+                        "and oversight as monitoring progress. Use only terms relevant to the selected service."
+                    )
+            if self._is_real_estate and chat_ctx.items and chat_ctx.items[-1] is last_user:
+                verified = project_fact_answer(question, facts, self.language_mode, self._last_flat_type)
+                if verified and self.call_state_machine.is_turn_current(turn_id):
+                    has_yielded = True
+                    yield verified
+                    return
             if facts and question and not system_turn:
-                retrieved = retrieve(facts, question, language=active_lang)
+                retrieved = retrieve(facts, lookup, language=active_lang)
                 localized_unknown = unknown_line(facts, language=active_lang)
                 custom_unknown = getattr(getattr(self, "_training_spec", None), "unknown_strategy", "") or ""
                 unknown_rule = (
@@ -1596,6 +1704,23 @@ class TeluguVoiceAgent(Agent):
                 stage_directive = self.stage_controller.build_stage_directive(self.conversation_memory)
                 if stage_directive:
                     runtime_notes.append(stage_directive)
+                if self._is_real_estate:
+                    runtime_notes.append(ANSWER_POLICY)
+                if last is last_user and last_user:
+                    runtime_notes.append(
+                        "Answer the current question first in everyday language. Use the project's descriptions, "
+                        "features, FAQ and restrictions. Explain the process and what it means to this caller. "
+                        "Preserve qualifications. Never turn a condition into a promise. "
+                        "Use simple words in the caller's language for technical terms. Do not volunteer "
+                        "pricing, eligibility, other products or next steps when explaining a service. "
+                        "Keep simple turns to one or two short sentences. Ask at most one relevant question, "
+                        "never a compound question. Vary your openings. Avoid routine honorifics and filler. "
+                        "In Telugu prefer conversational phrasing like 'మీరు ఏ వ్యాపారం చేస్తున్నారు?' "
+                        "Use 'పెట్టుబడి', 'విడతలుగా', 'పని ఎలా సాగుతోందో చూస్తారు' instead of financial jargon. "
+                        "If the caller asks to explain each option, briefly distinguish them before asking for a choice. "
+                        "only if needed. Do not repeat the service list or ask again for a stated amount. "
+                        "If unclear, ask for only the missing detail. Tool and safety rules still apply."
+                    )
 
             if runtime_notes:
                 target_chat_ctx = target_chat_ctx.copy()
@@ -1626,9 +1751,13 @@ class TeluguVoiceAgent(Agent):
                 ),
                 "",
             )
-            async for chunk in drop_repeated_opener(
-                Agent.default.llm_node(self, target_chat_ctx, tools, model_settings), previous_reply
-            ):
+            def generate():
+                return Agent.default.llm_node(self, target_chat_ctx, tools, model_settings)
+
+            source = generate() if system_turn else retry_empty_turn(
+                generate, lambda: self.call_state_machine.is_turn_current(turn_id), self.language_mode, question
+            )
+            async for chunk in drop_repeated_opener(source, previous_reply):
                 if not self.call_state_machine.is_turn_current(turn_id):
                     logger.info("[LLM Node] Stopping superseded generation turn_id=%d", turn_id)
                     return
@@ -1644,7 +1773,6 @@ class TeluguVoiceAgent(Agent):
                         has_yielded = True
                         yield chunk
             except Exception as fallback_err:
-                # No fixed apology line: the caller hears silence and can say it again
                 logger.exception("[LLM Node] Default llm_node also failed: %s", fallback_err)
 
     async def on_user_turn_completed(self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage) -> None:
@@ -1682,7 +1810,8 @@ class TeluguVoiceAgent(Agent):
 
         stt_conf = getattr(self, "_last_stt_confidence", 0.0)
         self._last_stt_confidence = 0.0
-        if is_low_confidence_critical_turn(clean_text, stt_conf):
+        uncertain = is_low_confidence_critical_turn(clean_text, stt_conf)
+        if uncertain:
             turn_ctx.add_message(
                 role="system",
                 content=(
@@ -1828,7 +1957,17 @@ class TeluguVoiceAgent(Agent):
         new_message.content = [clean_text]
         self._last_caller_text = clean_text
         asked = self.tracker.get_last_agent_text() if hasattr(self.tracker, "get_last_agent_text") else ""
-        self._business_figures |= business_figures_from_caller(clean_text, asked or "")
+        self._uncertain_figure = clean_text if uncertain and funding_requirement(clean_text) else ""
+        if not uncertain:
+            self._business_figures |= business_figures_from_caller(clean_text, asked or "")
+        if not uncertain and not self._is_real_estate and "invoice financing" in training_facts(self._training_spec).lower():
+            need = funding_requirement(clean_text)
+            if need:
+                old = self.conversation_memory.customer_info.get("funding_need")
+                if old:
+                    self._business_figures.discard(old)
+                self.conversation_memory.customer_info["funding_need"] = need
+                self._business_figures.add(need)
         # A new caller turn cancels a pending "please continue".
         self._continue_token += 1
 
@@ -2051,6 +2190,12 @@ def _pickup_intro(lang: str, lead: str, agent: str, company: str, project: str, 
     if detail.lower() == topic.lower() or _is_platform_brand(detail):
         detail = ""
     code = (lang or "te").lower()
+    if (code.startswith(("te", "en")) and detail.lower() == "invoice financing"
+            and (not topic or topic.casefold().rstrip("y") == company.casefold().rstrip("y"))):
+        if code.startswith("en"):
+            return f"Hello {lead}, this is {agent} from {company}. May I explain how invoice financing works?"
+        return (f"నమస్తే {lead} గారు. నేను {company} నుంచి {agent} మాట్లాడుతున్నాను. "
+                "Invoice Financing ఎలా పనిచేస్తుందో చెప్పనా?")
     if code.startswith("kn"):
         if topic:
             middle = f"ನಾವು {topic} ಸೇವೆಗಳನ್ನು ನೀಡುತ್ತಿದ್ದೇವೆ." + (f" {detail}." if detail else "")
@@ -2946,7 +3091,8 @@ async def entrypoint(ctx: JobContext) -> None:
         logger.error("[Worker] Could not fetch call context for %s: %s", call_id, e)
         context = {}
 
-    voice = context.get("voice", os.environ.get("TTS_VOICE", "kavitha_te_conversation"))
+    context = local_speaker_context(context)
+    voice = call_voice(context, context.get("voice") or os.environ.get("TTS_VOICE", "kavitha_te_conversation"))
     language_mode = context.get("language_mode", "te-IN")
 
     formatted_prompt = format_system_prompt(context)
@@ -2972,7 +3118,7 @@ async def entrypoint(ctx: JobContext) -> None:
         output_audio_codec = os.environ.get("TTS_OUTPUT_AUDIO_CODEC", "linear16")
         logger.info("[Worker] Browser call detected: using sample_rate=%d, stt_sample_rate=%d, codec=%s", sample_rate, stt_sample_rate, output_audio_codec)
 
-    tts_pace = float(os.environ.get("TTS_PACE", "0.98"))
+    tts_pace = call_pace(language_mode, 0.98)
     validate_tts_pace(tts_pace)
     tts_temperature = float(os.environ.get("TTS_TEMPERATURE", "0.65"))
 
@@ -3143,7 +3289,7 @@ async def entrypoint(ctx: JobContext) -> None:
         vad=vad_instance,
         tools=tools,
         turn_handling=turn_handling,
-        tts_text_transforms=["filter_markdown", "filter_emoji", normalizer_transform],
+        tts_text_transforms=["filter_markdown", "filter_emoji", live_speech_transform],
     )
 
     # 8. Set up Call Safety Manager (8s silence, 360s hard limit)

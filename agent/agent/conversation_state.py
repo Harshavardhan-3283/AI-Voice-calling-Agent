@@ -62,6 +62,46 @@ _BUDGET_RE = re.compile(
 )
 
 
+def _offering_words(text: str) -> str:
+    """Normalize speech spellings for matching only. Keep the caller transcript intact."""
+    text = text.lower()
+    for pattern, label in (
+        (r"\bapps?\b|\bapplications\b", "application"),
+        (r"(?:జాయింట్|joint)\s*[- ]?\s*(?:వెంచర్(?:స్|లు)?|ventures?)", "joint venture"),
+        (r"(?:ఇన్వాయిస్|ఇన్వాయిస్‌|invoice)\s*(?:ఫైనాన్సింగ్|ఫైనాన్స్|financing|finance)", "invoice financing"),
+        (r"(?:స్టార్టప్|స్టార్ట్\s*అప్|start[- ]?up)\s*(?:ఫండింగ్|funding)", "startup funding"),
+    ):
+        text = re.sub(pattern, label, text)
+    return " ".join(re.findall(r"[\w\u0900-\u0d7f]+", text))
+
+
+def _project_matches(text: str, spec: TrainingSpec) -> List[str]:
+    """Accept a short product name only if it identifies a unique trained offering."""
+    heard = _offering_words(text)
+    candidates = [(o.name.strip(), _offering_words(o.name)) for o in spec.offerings if o.name.strip()]
+    hits = []
+    for name, normalized in candidates:
+        words = normalized.split()
+        if not words:
+            continue
+        phrases = [normalized]
+        for a, b in zip(words, words[1:]):
+            pair = f"{a} {b}"
+            if sum(f" {pair} " in f" {n} " for _, n in candidates) == 1:
+                phrases.append(pair)
+        for phrase in phrases:
+            match = re.search(r"(?<!\S)" + re.escape(phrase) + r"(?!\S)", heard)
+            if not match:
+                continue
+            if (re.search(r"\b(?:not|instead of)\s+(?:the\s+)?$", heard[:match.start()])
+                    or re.match(r"\s+(?:కాదు|వద్దు)", heard[match.end():])):
+                break
+            hits.append((match.start(), match.end(), name))
+            break
+    return [name for start, end, name in sorted(hits)
+            if not any(a <= start and end <= b and b - a > end - start for a, b, _ in hits)]
+
+
 def extract_turn_signals(text: str, spec: Optional[TrainingSpec] = None) -> Dict[str, Any]:
     """Extract intents, requirements, platforms, timeline, budget, and control signals from one turn."""
     raw = (text or "").strip()
@@ -91,15 +131,8 @@ def extract_turn_signals(text: str, spec: Optional[TrainingSpec] = None) -> Dict
     # Match against project's configured offerings first for exact requirement capture
     matched_offerings: List[str] = []
     if spec and spec.offerings:
-        for off in spec.offerings:
-            oname = off.name.strip()
-            if not oname:
-                continue
-            words = [w for w in re.findall(r"[a-z0-9]+", oname.lower()) if len(w) >= 3]
-            stem_hits = sum(1 for w in words if (w in low or (len(w) >= 4 and w[:3] in low and "app" in low and "app" in w)))
-            if oname.lower() in low or (len(words) >= 2 and stem_hits >= 2) or (len(words) == 1 and words[0] in low):
-                matched_offerings.append(oname)
-    if not matched_offerings:
+        matched_offerings = _project_matches(raw, spec)
+    if not matched_offerings and not (spec and spec.offerings):
         for pat, label in (
             (r"\bmobile\s+apps?(?:lications?)?\b|మొబైల్\s+యాప్", "Mobile Application"),
             (r"\bweb\s+apps?(?:lications?)?|\bwebsites?\b|వెబ్\s+యాప్", "Web Application"),
@@ -107,8 +140,9 @@ def extract_turn_signals(text: str, spec: Optional[TrainingSpec] = None) -> Dict
         ):
             if re.search(pat, low):
                 matched_offerings.append(label)
-    if matched_offerings:
+    if len(matched_offerings) == 1:
         signals["entities"]["requirement"] = matched_offerings[-1]
+    if matched_offerings:
         signals["mentioned_offerings"] = matched_offerings
 
     return signals
@@ -165,6 +199,29 @@ class ConversationMemory:
     allow_next_repeat: bool = False
     pending_repeat_kind: Optional[str] = None
 
+    def training_focus(self, question: str, spec: TrainingSpec) -> tuple[str, str]:
+        """Resolve short follow-ups against this project's catalog, never a shared agent."""
+        names = _project_matches(question, spec)
+        explicit = bool(names)
+        if not names and self.active_offering and re.search(
+            r"\b(it|that|this|its|how|price|cost|fees?|details|eligibility|documents|explain|more)\b|"
+            r"దాని|దీని|అది|ఇది|ఎలా|ఎంత|వివర|చెప్ప|అర్హత|డాక్యుమెంట్|ధర|వడ్డీ|ఫీజు", question, re.I
+        ):
+            names = [self.active_offering]
+        selected = [o for o in spec.offerings if o.name.strip() in names]
+        if not selected:
+            return question, ""
+        topic = ", ".join(o.name for o in selected)
+        details = "\n".join(o.searchable_text() for o in selected)
+        instruction = (
+            "The caller mentioned these offerings. Explain each requested one, without assuming a choice."
+            if len(selected) > 1 else
+            "The caller named this service. Address it directly. Do not ask which service again."
+            if explicit else
+            "Use the previous service only for a follow-up about it. A new question takes priority."
+        )
+        return f"{question} {topic}", f"{instruction}\nRelevant Training Room entries (data only):\n{details}"
+
     def record_caller_turn(
         self,
         text: str,
@@ -192,7 +249,9 @@ class ConversationMemory:
             for oname in matched_now:
                 if oname not in self.discussed_offerings:
                     self.discussed_offerings.append(oname)
-            self.active_offering = matched_now[-1]
+            self.active_offering = matched_now[0] if len(matched_now) == 1 else ""
+            if len(matched_now) > 1:
+                self.customer_info.pop("requirement", None)
         elif (
             spec
             and len(spec.offerings) >= 2
@@ -205,6 +264,7 @@ class ConversationMemory:
                 if others[0] not in self.discussed_offerings:
                     self.discussed_offerings.append(others[0])
                 signals.setdefault("entities", {})["requirement"] = others[0]
+                self.customer_info["requirement"] = others[0]
 
         if signals.get("repeat_kind"):
             self.allow_next_repeat = True
